@@ -817,7 +817,7 @@ scene {
 #[test]
 fn the_model_holds_what_the_document_declared() {
     let doc = open("compressor.fui");
-    assert!(matches!(doc.model.get("tab"), Some(Value::Num(n, _)) if *n == 0.0));
+    assert!(matches!(doc.model.get("tab"), Some(Value::Int(0))));
     assert!(matches!(doc.model.get("input"), Some(Value::Num(n, _)) if *n == 0.5));
     assert!(doc.model.get("nope").is_none());
 }
@@ -3271,30 +3271,57 @@ fn a_pair_takes_a_bare_auto() {
 
 /// An index is a whole number from 0. A cast took `-1` and `NaN` to the first
 /// element and `1.7` to the second, which read the wrong one and said
-/// nothing.
+/// nothing; a number that is not whole is now refused at load, and a whole
+/// one below 0 when it runs.
 #[test]
 fn an_index_is_a_whole_number_from_0() {
-    for (ix, found) in [("-1", "-1"), ("1.7", "1.7"), ("0 / 0", "NaN")] {
+    for (ix, found) in [("-1", "an element is numbered from 0, found -1"), ("1.7", "an index is a whole number, and this is a bare number"), ("0 / 0", "an index is a whole number, and this is a bare number")] {
         let text = strictly(&format!("model {{ xs = [10, 20, 30] }}\nscene {{ size = (40px, 40px); text {{ content = \"{{[10, 20, 30][{ix}]}}\" }} }}"));
-        assert!(text.contains(&format!("an element is numbered from 0, found {found}")), "{ix}: {text}");
+        assert!(text.contains(found), "{ix}: {text}");
         let slot = strictly(&format!("model {{ xs = [10, 20, 30] }}\nscene {{ size = (40px, 40px); text {{ content = \"{{model.xs[{ix}]}}\" }} }}"));
-        assert!(slot.contains(&format!("an element is numbered from 0, found {found}")), "{ix}: {slot}");
+        assert!(slot.contains(found), "{ix}: {slot}");
         let id = strictly(&format!("scene {{ size = (40px, 40px); stack {{ id = cell[{ix}]; size = (10px, 10px) }} }}"));
-        assert!(id.contains(&format!("an element is numbered from 0, found {found}")), "{ix}: {id}");
+        assert!(id.contains(found), "{ix}: {id}");
     }
     assert_eq!(strictly("model { xs = [10, 20, 30] }\nscene { size = (40px, 40px); text { content = \"{model.xs[2]}\" } }"), "");
 }
 
-/// A count and a loop are bounded. A count of `1e30` is a whole number, and
-/// `fill` asked the allocator for that many and stopped the process.
+/// Only a whole number indexes, and the check pass knows which are: a loop's
+/// index is one, a slot declared `int` is one, and half of one is not.
+#[test]
+fn the_check_pass_knows_a_whole_number() {
+    let doc = |model: &str, ix: &str| format!("model {{ {model} }}\nscene {{ size = (40px, 40px); column {{ for i in 0 .. 3 {{ text {{ content = \"{{model.xs[{ix}]}}\" }} }} }} }}");
+    for (model, ix) in [("xs = [1, 2, 3]", "i"), ("xs = [1, 2, 3]; k: int = 1", "model.k"), ("xs = [1, 2, 3]", "floor(i / 2)")] {
+        assert_eq!(strictly(&doc(model, ix)), "", "{model}, {ix}");
+    }
+    for (model, ix) in [("xs = [1, 2, 3]", "i / 2"), ("xs = [1, 2, 3]; k = 1", "model.k")] {
+        let said = strictly(&doc(model, ix));
+        assert!(said.contains("an index is a whole number, and this is a bare number"), "{model}, {ix}: {said}");
+    }
+}
+
+/// A slot declared `int` holds whole numbers, and a host writing a number
+/// to one is a host's mistake.
+#[test]
+fn an_int_slot_holds_whole_numbers() {
+    let doc = Document::parse_strict("t.fui", "model { k: int = 1 }\nscene { size = (40px, 40px) }").unwrap_or_else(|e| panic!("{e}"));
+    let mut model = doc.model.clone();
+    model.set("k", Value::int(3));
+    let wrote = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| model.set("k", Value::num(3.0))));
+    assert!(wrote.is_err(), "a number written to an int slot");
+}
+
+/// A count and a loop are bounded. A count of `1e30` was a whole number,
+/// and `fill` asked the allocator for that many and stopped the process.
 #[test]
 fn a_count_and_a_loop_are_bounded() {
     let most = fairlightui_lang::env::MOST;
     let fill = |n: &str| strictly(&format!("model {{ xs = fill(0, {n}) }}\nscene {{ size = (40px, 40px) }}"));
     assert_eq!(fill(&most.to_string()), "");
-    for n in ["1e30".to_string(), (most + 1).to_string()] {
-        assert!(fill(&n).contains(&format!("a count is a whole number up to {most}")), "{n}: {}", fill(&n));
+    for n in [(most + 1).to_string(), "1000000000000".to_string()] {
+        assert!(fill(&n).contains(&format!("a count is from 0 to {most}")), "{n}: {}", fill(&n));
     }
+    assert!(fill("1e30").contains("a count is a whole number, and this is a bare number"), "{}", fill("1e30"));
     let each = |range: &str| strictly(&format!("scene {{ size = (40px, 40px); column {{ for i in {range} {{ stack {{ size = (1px, 1px) }} }} }} }}"));
     assert_eq!(each("-2 .. 2"), "");
     assert!(each("0 .. 1e30").contains(&format!("a `for` takes at most {most} steps")), "{}", each("0 .. 1e30"));
@@ -3421,9 +3448,11 @@ fn a_literal_pair_edges_or_corners_holds_as_many_as_it_takes() {
 #[test]
 fn a_literal_count_that_is_not_one_is_refused_at_load() {
     for (prop, said) in [
-        ("lines = 0.6", "`lines` is a count of lines, and 0.6 is not one"),
+        ("lines = 0.6", "`lines` is a whole number, and this is a bare number"),
+        ("lines = 0", "`lines` is a count of lines, and 0 is not one"),
         ("steps = 1", "`steps` is how many positions a control stops at, and 1 is not one"),
-        ("seed = 2.5", "`seed` picks a texture's variant, and 2.5 is not one"),
+        ("seed = 2.5", "`seed` is a whole number, and this is a bare number"),
+        ("seed = -1", "`seed` picks a texture's variant, and -1 is not one"),
     ] {
         let src = format!("model {{ v = 0.5 }}\nscene {{ size = (40px, 40px); text {{ id = t1; bind = model.v; content = \"x\"; {prop} }} }}");
         let e = Document::parse_strict("t.fui", src.as_str()).err().unwrap_or_else(|| panic!("{prop} was taken"));

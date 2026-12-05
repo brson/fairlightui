@@ -321,7 +321,7 @@ fn type_atom(s: &mut Stream<'_>) -> Result<TypeExpr, Diag> {
         return Ok(TypeExpr { kind: TypeKind::Record(fields), span });
     }
     Err(Diag::new(span, "a type is a name, a string, `[T]` or `{ name: T }`")
-        .note("`str`, `bool`, `colour`, `finish`, `range`, `number`, a unit such as `px`, or a word such as `center`"))
+        .note("`str`, `bool`, `colour`, `finish`, `range`, `number`, `int`, a unit such as `px`, or a word such as `center`"))
 }
 
 fn for_member(s: &mut Stream<'_>, span: Span) -> Result<Member, Diag> {
@@ -972,7 +972,7 @@ fn string(raw: &str, span: Span) -> Result<Expr, Diag> {
 fn shift(e: &mut Expr, by: usize) {
     e.span = Span::new(e.span.start + by, e.span.end + by);
     match &mut e.kind {
-        ExprKind::Num(..) | ExprKind::Bool(_) | ExprKind::Hex(_) | ExprKind::Name(_) => {}
+        ExprKind::Num(..) | ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Hex(_) | ExprKind::Name(_) => {}
         ExprKind::Str { holes, .. } => holes.iter_mut().for_each(|h| shift(h, by)),
         ExprKind::Field(b, _) => shift(b, by),
         ExprKind::Index(a, b) | ExprKind::Range(a, b) | ExprKind::Binary(_, a, b) => {
@@ -1159,6 +1159,12 @@ impl<'db> Stream<'db> {
             text.push('-');
         }
         text.push_str(&n.digits);
+        if !n.float && unit == Unit::None {
+            let value: i64 = text
+                .parse()
+                .map_err(|_| Diag::new(span, format!("`{text}` is past the largest whole number, {}", i64::MAX)))?;
+            return Ok(Some(Expr::new(ExprKind::Int(value), span)));
+        }
         if let Some(f) = &n.fraction {
             text.push('.');
             text.push_str(f);
@@ -1248,6 +1254,7 @@ mod tests {
     fn show(e: &Expr) -> String {
         match &e.kind {
             ExprKind::Num(v, u) => format!("{v}{}", u.as_str()),
+            ExprKind::Int(n) => n.to_string(),
             ExprKind::Bool(b) => b.to_string(),
             ExprKind::Hex(h) => format!("#{h:06x}"),
             ExprKind::Name(n) => n.to_string(),

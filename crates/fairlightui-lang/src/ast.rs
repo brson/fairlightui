@@ -274,6 +274,8 @@ pub struct Expr {
 #[derive(Clone, Debug)]
 pub enum ExprKind {
     Num(f32, Unit),
+    /// Digits with no point, no exponent and no unit: a whole number.
+    Int(i64),
     /// A string, possibly with `{expr}` interpolations spliced between the
     /// literal parts. `parts.len()` is always `holes.len() + 1`. Shared, so
     /// that one with no holes evaluates without a copy.

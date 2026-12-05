@@ -69,6 +69,7 @@ pub fn ty_to_json(t: &Ty) -> Json {
     match t {
         Ty::Num(UnitOf::Known(u)) => json!({ "num": unit_to_json(*u) }),
         Ty::Num(UnitOf::Unknown) => json!({ "num": null }),
+        Ty::Int => json!("int"),
         Ty::Str => json!("str"),
         Ty::Bool => json!("bool"),
         Ty::Colour => json!("colour"),
@@ -90,6 +91,7 @@ pub fn ty_to_json(t: &Ty) -> Json {
 pub fn value_to_json(v: &Value) -> Json {
     match v {
         Value::Num(_, u) => json!({ "num": unit_to_json(*u) }),
+        Value::Int(_) => json!("int"),
         Value::Str(s) => json!({ "str": s.as_str() }),
         Value::Bool(_) => json!("bool"),
         Value::Colour(..) => json!("colour"),
@@ -108,6 +110,7 @@ pub fn value_to_json(v: &Value) -> Json {
 pub fn want_to_json(w: Want) -> Json {
     match w {
         Want::Ratio => json!("ratio"),
+        Want::Int => json!("int"),
         Want::Length => json!("length"),
         Want::Dim => json!("dim"),
         Want::Angle => json!("angle"),
@@ -141,6 +144,7 @@ pub const UNITS: &[Unit] = &[Unit::None, Unit::Px, Unit::Pct, Unit::Db, Unit::De
 pub fn wants() -> Vec<Want> {
     let mut all = vec![
         Want::Ratio,
+        Want::Int,
         Want::Length,
         Want::Dim,
         Want::Angle,
@@ -202,7 +206,7 @@ impl Gen {
     /// check pass makes them.
     pub fn ty(&mut self, depth: u32) -> Ty {
         let leaf = depth == 0;
-        match self.rng.random_range(0..if leaf { 13 } else { 17 }) {
+        match self.rng.random_range(0..if leaf { 14 } else { 18 }) {
             0 => Ty::Num(UnitOf::Known(self.pick(UNITS))),
             1 => Ty::Num(UnitOf::Unknown),
             2 => Ty::Str,
@@ -216,9 +220,10 @@ impl Gen {
             10 => Ty::Material,
             11 => Ty::Lit(self.name()),
             12 => Ty::Unknown,
-            13 => Ty::List(Box::new(self.ty(depth - 1))),
-            14 => Ty::Record(self.keys().into_iter().map(|k| (k.to_string(), self.ty(depth - 1))).collect()),
-            15 => {
+            13 => Ty::Int,
+            14 => Ty::List(Box::new(self.ty(depth - 1))),
+            15 => Ty::Record(self.keys().into_iter().map(|k| (k.to_string(), self.ty(depth - 1))).collect()),
+            16 => {
                 let n = self.rng.random_range(0..=2);
                 Ty::Tagged(self.name(), (0..n).map(|_| self.ty(depth - 1)).collect())
             }
@@ -265,8 +270,9 @@ impl Gen {
     /// A value.
     pub fn value(&mut self, depth: u32) -> Value {
         let leaf = depth == 0;
-        match self.rng.random_range(0..if leaf { 10 } else { 13 }) {
+        match self.rng.random_range(0..if leaf { 11 } else { 14 }) {
             0 => Value::Num(1.0, self.pick(UNITS)),
+            10 => Value::Int(1),
             1 => Value::Str(self.name().into()),
             2 => Value::Bool(true),
             3 => Value::Colour(Color::BLACK, None),
@@ -276,11 +282,11 @@ impl Gen {
             7 => Value::Name(self.name().into()),
             8 => Value::Indexed(self.name().into(), 0),
             9 => Value::Nil,
-            10 => {
+            11 => {
                 let n = self.rng.random_range(0..=4);
                 Value::List((0..n).map(|_| self.value(depth - 1)).collect::<Vec<_>>().into())
             }
-            11 => Value::Record(
+            12 => Value::Record(
                 self.keys().into_iter().map(|k| (k.to_string(), self.value(depth - 1))).collect::<Vec<_>>().into(),
             ),
             _ => {
@@ -298,6 +304,7 @@ impl Gen {
         }
         match t {
             Ty::Num(UnitOf::Known(u)) => Value::Num(1.0, *u),
+            Ty::Int => Value::Int(1),
             Ty::Lit(text) => Value::Str(text.clone().into()),
             Ty::Ident(n) => Value::Name(n.as_str().into()),
             Ty::Tagged(n, _) => Value::Call(n.as_str().into(), Arc::from([])),

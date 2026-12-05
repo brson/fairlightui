@@ -29,8 +29,13 @@ pub fn of(v: &Value) -> Ty {
 ///
 /// Only for the wants `Props::read` reads by the value alone, which are the
 /// ones the model has; the others panic there.
+///
+/// The value is put in a property of the want's kind, since `Props::new`
+/// widens a whole number for every property but a count's: a `seed` for
+/// `Int`, and `w` for the rest.
 pub fn accepts(want: Want, v: &Value) -> bool {
-    let entry = Entry { prop: Prop::W, value: v.clone(), span: Span::default() };
-    let props = Props::new("scene", Span::default(), vec![entry], Rc::new(MaterialTable::new()));
-    props.read(want, Prop::W).is_ok()
+    let prop = if want == Want::Int { Prop::Seed } else { Prop::W };
+    let entry = Entry { prop, value: v.clone(), span: Span::default() };
+    let props = Props::new("stack", Span::default(), vec![entry], Rc::new(MaterialTable::new()));
+    props.read(want, prop).is_ok()
 }

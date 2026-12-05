@@ -862,7 +862,7 @@ fn an_element_passed_to_a_component_has_no_elements_of_its_own() {
 fn fill_counts_in_whole_numbers() {
     let (_dir, main) = files(&[("main.fui", "model { xs = fill(0, 2.5) }\nscene { size = (1px, 1px) }\n")]);
     let err = Document::open_strict(&main).err().expect("it does not load");
-    assert!(err.contains("a count is a whole number up to 65536, found 2.5"), "{err}");
+    assert!(err.contains("a count is a whole number, and this is a bare number"), "{err}");
 }
 
 #[test]

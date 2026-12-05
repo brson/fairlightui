@@ -406,8 +406,11 @@ impl Gen {
                 Prop::Weight => (self.rng.random_range(3..=7) * 100).to_string(),
                 Prop::Grow | Prop::Shrink => self.rng.random_range(0..=2).to_string(),
                 Prop::Dim => format!("{:.1}", self.rng.random_range(3..=10) as f32 / 10.0),
-                Prop::Lines => self.rng.random_range(1..=3).to_string(),
                 other => todo!("a ratio for `{other}`"),
+            },
+            Want::Int => match p.name {
+                Prop::Lines => self.rng.random_range(1..=3).to_string(),
+                other => todo!("a whole number for `{other}`"),
             },
             Want::LineWeight => match self.chance(0.7) {
                 true => self.rng.random_range(1..=3).to_string(),

@@ -42,25 +42,25 @@ palette {
 model {
   // 0 is the icons, 1 the emoji. Each keeps its own page and pick, so
   // switching back finds the page that was left.
-  tab = 0
+  tab: int = 0
   // Where the page slider is, per tab: 0 to 1, stopping on the pages.
-  at = [0, 0]
+  at: [number] = [0, 0]
   // Per tab, an index into that tab's list.
-  pick = [0, 0]
+  pick: [int] = [0, 0]
   // Icon size within its cell, 0 to 1 over 16 to 48 pixels.
   size = 0.4
   // Stroke weight, 0 to 1 over 0.5 to 3 grid units or pixels.
   weight = 0.6
   pixels = false
-  finish = 0
+  finish: int = 0
 
   // Written by `main.rs` before each frame; these are only what is shown
   // before it has run.
-  count = 0
-  pages = 1
-  page = 0
-  first = 0
-  on_page = 0
+  count: int = 0
+  pages: int = 1
+  page: int = 0
+  first: int = 0
+  on_page: int = 0
   items: [{ name: str, char: str, label: str }] = []
   picked_name = "audio-waveform"
   picked_char = ""

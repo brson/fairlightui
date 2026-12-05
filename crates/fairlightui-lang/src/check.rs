@@ -47,6 +47,8 @@ use crate::unit::Unit;
 #[derive(Clone, PartialEq, Debug)]
 pub enum Ty {
     Num(UnitOf),
+    /// A whole number, which goes wherever a bare number does.
+    Int,
     Str,
     Bool,
     Colour,
@@ -90,6 +92,21 @@ impl Ty {
         Ty::Num(UnitOf::Known(u))
     }
 
+    /// What a number of this type is measured in, a whole number being a
+    /// bare one; `None` for what is no number.
+    fn quantity(&self) -> Option<UnitOf> {
+        match self {
+            Ty::Num(u) => Some(*u),
+            Ty::Int => Some(UnitOf::Known(Unit::None)),
+            _ => None,
+        }
+    }
+
+    /// Whether this is a number of any kind.
+    fn numeric(&self) -> bool {
+        self.quantity().is_some()
+    }
+
     /// The type `gradient`: `linear(angle, from, to)`.
     fn gradient() -> Ty {
         Ty::Tagged("linear".to_string(), Vec::new())
@@ -105,6 +122,8 @@ impl Ty {
             Ty::Num(UnitOf::Known(Unit::None)) => "a bare number".into(),
             Ty::Num(UnitOf::Known(u)) => format!("a number in {}", u.as_str()),
             Ty::Num(UnitOf::Unknown) => "a number".into(),
+            // Wherever it lands it is read as one, and the reader says so.
+            Ty::Int => "a bare number".into(),
             Ty::Str | Ty::Lit(_) => "a string".into(),
             Ty::Either(ts) if ts.iter().all(Ty::is_text) => "a string".into(),
             Ty::Either(ts) => {
@@ -126,12 +145,22 @@ impl Ty {
         }
     }
 
+    /// The type as what a position asks for, which says of a whole number
+    /// that it is one: what `describe` says of one landing anywhere is what
+    /// it is read as there, a bare number.
+    fn wanted(&self) -> String {
+        match self {
+            Ty::Int => "a whole number".into(),
+            t => t.describe(),
+        }
+    }
+
     /// What a value of this type is called, in the words
     /// [`crate::value::Value::kind`] uses, so that this pass and the
     /// evaluator say one thing of one mistake.
     fn kind(&self) -> &'static str {
         match self {
-            Ty::Num(_) => "a number",
+            Ty::Num(_) | Ty::Int => "a number",
             Ty::Str | Ty::Lit(_) => "a string",
             Ty::Either(ts) => ts[0].kind(),
             Ty::Bool => "a boolean",
@@ -165,6 +194,7 @@ impl Ty {
             Ty::Num(UnitOf::Known(Unit::None)) => "number".into(),
             Ty::Num(UnitOf::Known(u)) => u.as_str().into(),
             Ty::Num(UnitOf::Unknown) => "number in some unit".into(),
+            Ty::Int => "int".into(),
             Ty::Str => "str".into(),
             Ty::Lit(t) => format!("\"{t}\""),
             Ty::Bool => "bool".into(),
@@ -191,6 +221,7 @@ impl Ty {
         use crate::value::Value;
         match v {
             Value::Num(_, u) => Ty::num(*u),
+            Value::Int(_) => Ty::Int,
             Value::Str(s) => Ty::Lit(s.as_str().to_string()),
             Value::Bool(_) => Ty::Bool,
             Value::Colour(..) => Ty::Colour,
@@ -223,10 +254,14 @@ impl Ty {
         }
     }
 
-    /// The same, forgetting which text a string has and which word a word
-    /// is: what a binding that may change holds, typed by what it starts as.
+    /// The same, forgetting which text a string has, which word a word is
+    /// and that a number is whole: what a binding that may change holds,
+    /// typed by what it starts as. `gain = 0` is a level a slider writes
+    /// `0.37` into as readily as an index, and only a declared `int` says
+    /// which.
     pub(crate) fn widened(&self) -> Ty {
         match self {
+            Ty::Int => Ty::num(Unit::None),
             t if t.is_text() => Ty::Str,
             Ty::Ident(_) => Ty::Word,
             Ty::Either(ts) if ts.iter().all(|t| matches!(t, Ty::Ident(_))) => Ty::Word,
@@ -240,9 +275,12 @@ impl Ty {
     pub(crate) fn join(self, other: Ty) -> Ty {
         match (self, other) {
             (a, b) if a == b => a,
+            // A whole number joined with a bare one is a bare number, as it
+            // widens to one.
+            (Ty::Int, Ty::Num(UnitOf::Known(Unit::None))) | (Ty::Num(UnitOf::Known(Unit::None)), Ty::Int) => Ty::num(Unit::None),
             // Two numbers of different units are still a number, and which
             // unit is then nobody's business but the position's.
-            (Ty::Num(_), Ty::Num(_)) => Ty::Num(UnitOf::Unknown),
+            (Ty::Num(_) | Ty::Int, Ty::Num(_) | Ty::Int) => Ty::Num(UnitOf::Unknown),
             (a, b) if a.is_text() && b.is_text() && (a == Ty::Str || b == Ty::Str) => Ty::Str,
             (Ty::List(a), Ty::List(b)) => Ty::List(Box::new(a.join(*b))),
             // Records of the same fields are a record of each field's join.
@@ -261,7 +299,7 @@ impl Ty {
             // Otherwise, one of the two: `[sans, mono]`, `edge = ogee` and
             // `edge = none` in one table. A number is left out, since a
             // quantity is one quantity or none, as an unknown is.
-            (a, b) if ![&a, &b].iter().any(|t| matches!(t, Ty::Num(_) | Ty::Unknown)) => {
+            (a, b) if ![&a, &b].iter().any(|t| matches!(t, Ty::Num(_) | Ty::Int | Ty::Unknown)) => {
                 let mut all = a.members();
                 for t in b.members() {
                     if !all.contains(&t) {
@@ -396,6 +434,7 @@ fn undecided(e: &Expr, ty: &Ty) -> Diag {
 fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
     match &e.kind {
         ExprKind::Num(_, u) => Ty::num(*u),
+        ExprKind::Int(_) => Ty::Int,
         ExprKind::Bool(_) => Ty::Bool,
         ExprKind::Hex(_) => Ty::Colour,
 
@@ -543,9 +582,10 @@ fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
                 }
                 return scope.any_slot();
             }
-            if !matches!(i, Ty::Num(_) | Ty::Unknown | Ty::Either(_)) {
+            if !(i.numeric() || matches!(i, Ty::Unknown | Ty::Either(_))) {
                 out.push(Diag::new(idx.span, format!("expected an index, found {}", i.kind())).about(i.describe()));
             }
+            whole(&i, idx.span, "an index", out);
             match synth(scope, base, out) {
                 Ty::List(t) => *t,
                 // A bare name subscripted is an id, `cfg[i]`, and no longer
@@ -579,7 +619,7 @@ fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
         ExprKind::Unary(op, x) => {
             let t = synth(scope, x, out);
             match (*op, &t) {
-                ("-", Ty::Num(_) | Ty::Unknown) => t,
+                ("-", Ty::Num(_) | Ty::Int | Ty::Unknown) => t,
                 ("not", Ty::Bool | Ty::Unknown) => Ty::Bool,
                 (_, Ty::Either(_)) => Ty::Unknown,
                 _ => refused(scope, out, Diag::new(e.span, format!("cannot apply `{op}` to {}", t.kind())).about(t.describe())),
@@ -640,6 +680,19 @@ fn condition(scope: &Scope<'_>, c: &Expr, span: Span, out: &mut Vec<Diag>) {
     }
 }
 
+/// Where only a whole number will do -- an index, a count -- a number of
+/// some known unit is refused, in the evaluator's words. One of unknown unit
+/// may be a whole number when it runs, and is left alone.
+fn whole(t: &Ty, span: Span, what: &str, out: &mut Vec<Diag>) {
+    if let Ty::Num(UnitOf::Known(_)) = t {
+        out.push(
+            Diag::new(span, crate::env::not_whole(what, &t.describe()))
+                .about(t.describe())
+                .help("`floor` or `round` makes one, and a prop or slot that holds one says `int`"),
+        );
+    }
+}
+
 /// A call: a function from the closed set, or a tagged value.
 fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<Diag>) -> Ty {
     if !FUNCTIONS.contains(&name) {
@@ -660,9 +713,23 @@ fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<
     };
     for (_, (a, t)) in args.iter().zip(&tys).enumerate().filter(|(i, _)| numeric(*i)) {
         mixed(scope, out, a.span, t);
-        if !matches!(t, Ty::Num(_) | Ty::Unknown | Ty::Either(_)) {
+        if !(t.numeric() || matches!(t, Ty::Unknown | Ty::Either(_))) {
             out.push(Diag::new(a.span, format!("expected a number, found {}", t.kind())).about(t.describe()));
         }
+    }
+    // A count and a number of places are whole.
+    match name {
+        "fill" => {
+            if let (Some(a), Some(t)) = (args.get(1), tys.get(1)) {
+                whole(t, a.span, "a count", out);
+            }
+        }
+        "fixed" | "signed" => {
+            for ((a, t), what) in args.iter().zip(&tys).skip(1).zip(["a count of places", "a width"]) {
+                whole(t, a.span, what, out);
+            }
+        }
+        _ => {}
     }
     let mut arity = |want: usize| {
         if tys.len() != want {
@@ -704,9 +771,15 @@ fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<
             Ty::num(Unit::None)
         }
         "sqrt" => Ty::num(Unit::None),
+        // A whole number from a bare one; from a measured one it is still
+        // measured, and so no whole number.
+        "floor" | "round" if tys.first().is_some_and(|t| t.quantity() == Some(UnitOf::Known(Unit::None))) => Ty::Int,
+        // Of whole numbers, a whole number.
+        "min" | "max" | "abs" | "clamp" if !tys.is_empty() && tys.iter().all(|t| *t == Ty::Int) => Ty::Int,
         // The rest hand back what went in, measured the same way, which is
         // what `lerp(-180deg, 180deg, t)` being an angle depends on.
         _ => {
+            let tys: Vec<Ty> = tys.iter().map(|t| t.quantity().map_or_else(|| t.clone(), Ty::Num)).collect();
             let (measured, fraction) = measured_args(name);
             let first = match tys.first() {
                 Some(Ty::Num(UnitOf::Known(u))) => Some(*u),
@@ -783,18 +856,18 @@ fn binary(
             }
             return Ty::Bool;
         }
-        "==" | "!=" if !matches!((&x, &y), (Ty::Num(_), Ty::Num(_))) => return Ty::Bool,
+        "==" | "!=" if !(x.numeric() && y.numeric()) => return Ty::Bool,
         // Scaling a finish or a colour turns its light down and is not
         // arithmetic on a number.
-        "*" if matches!((&x, &y), (Ty::Finish | Ty::Colour, Ty::Num(_) | Ty::Unknown) | (Ty::Num(_) | Ty::Unknown, Ty::Finish | Ty::Colour)) => {
+        "*" if matches!((&x, &y), (Ty::Finish | Ty::Colour, Ty::Num(_) | Ty::Int | Ty::Unknown) | (Ty::Num(_) | Ty::Int | Ty::Unknown, Ty::Finish | Ty::Colour)) => {
             return if x == Ty::Finish || y == Ty::Finish { Ty::Finish } else { Ty::Colour };
         }
         // An albedo scales whichever it is, a gradient stop by stop, and is
         // still an albedo.
-        "*" if matches!((&x, &y), (Ty::Tagged(t, _), Ty::Num(_) | Ty::Unknown) | (Ty::Num(_) | Ty::Unknown, Ty::Tagged(t, _)) if t == "linear") => {
+        "*" if matches!((&x, &y), (Ty::Tagged(t, _), Ty::Num(_) | Ty::Int | Ty::Unknown) | (Ty::Num(_) | Ty::Int | Ty::Unknown, Ty::Tagged(t, _)) if t == "linear") => {
             return Ty::gradient();
         }
-        "*" if (x == Ty::albedo() && matches!(y, Ty::Num(_) | Ty::Unknown)) || (y == Ty::albedo() && matches!(x, Ty::Num(_) | Ty::Unknown)) => {
+        "*" if (x == Ty::albedo() && matches!(y, Ty::Num(_) | Ty::Int | Ty::Unknown)) || (y == Ty::albedo() && matches!(x, Ty::Num(_) | Ty::Int | Ty::Unknown)) => {
             return Ty::albedo();
         }
         "+" if x.is_text() && y.is_text() => return Ty::Str,
@@ -807,7 +880,7 @@ fn binary(
     }
 
     let ordering = matches!(op, "<" | "<=" | ">" | ">=" | "==" | "!=");
-    let (Ty::Num(ux), Ty::Num(uy)) = (&x, &y) else {
+    let (Some(ux), Some(uy)) = (x.quantity(), y.quantity()) else {
         // One of several may be a number when it runs, and a complete check
         // says this is undecided rather than that it is wrong.
         if [&x, &y].iter().any(|t| matches!(t, Ty::Unknown | Ty::Either(_))) {
@@ -827,7 +900,11 @@ fn binary(
             false => refused(scope, out, d),
         };
     };
-    let (ux, uy) = (*ux, *uy);
+    // Two whole numbers added, taken away or multiplied are a whole number;
+    // divided, they are a number, since `7 / 2` is `3.5`.
+    if x == Ty::Int && y == Ty::Int && matches!(op, "+" | "-" | "*") {
+        return Ty::Int;
+    }
     // One quantity in two units is one quantity, and the right side is
     // converted to the left's, as `env::binary` does: `10deg - 1rad` is in
     // degrees.
@@ -924,7 +1001,7 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
 
         // A count written as a number is known where it is written, and which
         // numbers are counts is `build.rs`'s to say, for the reader too.
-        (ExprKind::Num(n, Unit::None), Want::Ratio) if matches!(name, "steps" | "lines" | "seed") => {
+        (ExprKind::Int(n), Want::Int) if matches!(name, "steps" | "lines" | "seed") => {
             let refused = match name {
                 "steps" => crate::build::steps_count(*n, e.span).err(),
                 "lines" => crate::build::lines_count(*n, e.span).err(),
@@ -1324,14 +1401,21 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
         Err(Diag::new(span, format!("{subject} is {wanted}, and this is {}", ty.describe()))
             .about(ty.describe()))
     };
-    let number = |ok: &[Unit], wanted: &str| match ty {
-        Ty::Num(UnitOf::Unknown) => Ok(()),
-        Ty::Num(UnitOf::Known(u)) if ok.contains(u) => Ok(()),
+    let number = |ok: &[Unit], wanted: &str| match ty.quantity() {
+        Some(UnitOf::Unknown) => Ok(()),
+        Some(UnitOf::Known(u)) if ok.contains(&u) => Ok(()),
         _ => no(wanted),
     };
 
     match want {
         Want::Ratio => number(&[Unit::None], "a number with no unit"),
+        Want::Int => match ty {
+            Ty::Int | Ty::Num(UnitOf::Unknown) => Ok(()),
+            Ty::Num(UnitOf::Known(_)) => {
+                Err(Diag::new(span, crate::env::not_whole(subject, &ty.describe())).about(ty.describe()))
+            }
+            _ => no("a whole number"),
+        },
         Want::Length => number(&[Unit::Px], "a length"),
         Want::Dim => match ty {
             Ty::Ident(n) if n == "auto" => Ok(()),
@@ -1391,7 +1475,7 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
             let each = if *want == Want::Pair { Want::Dim } else { Want::Length };
             match ty {
                 Ty::List(t) => satisfies(&each, t, subject, span),
-                Ty::Num(_) => satisfies(&each, ty, subject, span),
+                Ty::Num(_) | Ty::Int => satisfies(&each, ty, subject, span),
                 _ => no("one or more lengths"),
             }
         }
@@ -1496,7 +1580,7 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
         Want::Slot | Want::Payload => Ok(()),
         // The reader's sentence, so a branch that runs says it once.
         Want::LineWeight => match ty {
-            Ty::Num(UnitOf::Known(Unit::None | Unit::Px) | UnitOf::Unknown) => Ok(()),
+            _ if matches!(ty.quantity(), Some(UnitOf::Known(Unit::None | Unit::Px) | UnitOf::Unknown)) => Ok(()),
             _ => Err(Diag::new(span, LINE_WEIGHT).about(ty.describe())),
         },
     }
@@ -1631,7 +1715,7 @@ fn unbound_yet(scope: &Scope<'_>, e: &Expr, later: &[(&str, &str, &str)], out: &
                 out.push(Diag::new(e.span, format!("`{n}` is not bound yet here")).about(format!("{what}, bound later")).note(*why));
             }
         }
-        ExprKind::Num(..) | ExprKind::Bool(_) | ExprKind::Hex(_) => {}
+        ExprKind::Num(..) | ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Hex(_) => {}
         ExprKind::Str { holes, .. } => holes.iter().for_each(walk),
         ExprKind::Field(base, _) | ExprKind::Unary(_, base) => walk(base),
         ExprKind::Index(a, b) | ExprKind::Range(a, b) | ExprKind::Binary(_, a, b) => {
@@ -1693,6 +1777,7 @@ pub fn declared(t: &ast::TypeExpr) -> Ty {
             "gradient" => Ty::gradient(),
             "albedo" => Ty::albedo(),
             "number" => Ty::num(Unit::None),
+            "int" => Ty::Int,
             n => match Unit::from_suffix(n) {
                 Some(u) => Ty::num(u),
                 None => Ty::Ident(n.to_string()),
@@ -1725,6 +1810,8 @@ pub fn conforms(v: &crate::value::Value, t: &Ty) -> bool {
         (_, Ty::Either(ts)) => ts.iter().any(|t| conforms(v, t)),
         (Value::Num(_, u), Ty::Num(UnitOf::Known(w))) => u.same_quantity(*w),
         (Value::Num(..), Ty::Num(UnitOf::Unknown)) => true,
+        // A whole number is a bare number too, and never the other way.
+        (Value::Int(_), Ty::Int | Ty::Num(UnitOf::Known(Unit::None) | UnitOf::Unknown)) => true,
         (Value::Str(_), Ty::Str) => true,
         (Value::Str(s), Ty::Lit(text)) => s.as_str() == text,
         (Value::Bool(_), Ty::Bool) => true,
@@ -1815,7 +1902,7 @@ fn against(scope: &Scope<'_>, e: &Expr, want: &Ty, name: &str, out: &mut Vec<Dia
             let got = synth(scope, e, out);
             if !fits(&got, want) {
                 out.push(
-                    Diag::new(e.span, format!("`{name}` is {}, as its type says, and this is {}", want.describe(), got.describe()))
+                    Diag::new(e.span, format!("`{name}` is {}, as its type says, and this is {}", want.wanted(), got.describe()))
                         .about(got.describe()),
                 );
             }
@@ -1975,7 +2062,7 @@ impl Uses<'_> {
             return;
         }
         match &e.kind {
-            ExprKind::Num(..) | ExprKind::Bool(_) | ExprKind::Hex(_) | ExprKind::Name(_) => {}
+            ExprKind::Num(..) | ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Hex(_) | ExprKind::Name(_) => {}
             ExprKind::Str { holes, .. } => {
                 for h in holes {
                     if self.param(h).is_none() {
@@ -2077,6 +2164,9 @@ fn fits(got: &Ty, declared: &Ty) -> bool {
         (_, Ty::Either(ts)) => ts.iter().any(|t| fits(got, t)),
         (Ty::Num(UnitOf::Known(a)), Ty::Num(UnitOf::Known(b))) => a.same_quantity(*b),
         (Ty::Num(_), Ty::Num(_)) => true,
+        (Ty::Int, Ty::Int | Ty::Num(UnitOf::Known(Unit::None) | UnitOf::Unknown)) => true,
+        // A number of unknown unit may be a whole one when it runs.
+        (Ty::Num(UnitOf::Unknown), Ty::Int) => true,
         // A string of unknown text is not one of a set of texts, and some
         // word is not one of a set of words.
         (Ty::Str | Ty::Lit(_), Ty::Str) => true,
@@ -2172,7 +2262,7 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
                 mixed(scope, out, seq.span, &ty);
                 let each = match ty {
                     Ty::List(t) => *t,
-                    Ty::Range => Ty::num(Unit::None),
+                    Ty::Range => Ty::Int,
                     Ty::Unknown | Ty::Either(_) => Ty::Unknown,
                     other => {
                         // The evaluator's sentence, at the evaluator's span.
@@ -2181,7 +2271,7 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
                 };
                 let inner = scope.mark();
                 if let Some(i) = index {
-                    scope.push(i, Ty::num(Unit::None));
+                    scope.push(i, Ty::Int);
                 }
                 scope.push(binding, each);
                 if let Some(k) = key {
@@ -2265,7 +2355,7 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &Component<'_>, out: &mut
                 out.push(
                     Diag::new(p.value.span, format!(
                         "`{}`'s `{}` is {}, and this is {}",
-                        e.name, p.name, declared.describe(), got.describe()
+                        e.name, p.name, declared.wanted(), got.describe()
                     ))
                     .about(got.describe())
                     .note("a prop is typed by its default"),
@@ -2300,7 +2390,7 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &Component<'_>, out: &mut
                         out.push(
                             Diag::new(p.value.span, format!(
                                 "`{}`'s `{}` holds {}, and this slot holds {}",
-                                e.name, p.name, declared.describe(), got.describe()
+                                e.name, p.name, declared.wanted(), got.describe()
                             ))
                             .about(got.describe())
                             .note(why),
@@ -2324,7 +2414,7 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &Component<'_>, out: &mut
         } else if p.name == "seed" {
             // An instance is seeded as an element is, which `doc::instance`
             // reads alongside placement.
-            check(scope, &p.value, &Want::Ratio, "seed", out);
+            check(scope, &p.value, &Want::Int, "seed", out);
         } else {
             out.push(crate::doc::not_an_argument(e, comp.ast, p));
         }
@@ -2859,15 +2949,19 @@ mod tests {
         let all = said(src);
         assert!(all.is_empty(), "{}", all.join("\n"));
         let out = said_once(&src.replace("seed = 3", "seed = 3px"));
-        assert!(out.contains("`seed` is a number with no unit, and this is a number in px"), "{out}");
+        assert!(out.contains("`seed` is a whole number, and this is a number in px"), "{out}");
         let out = said_once(&src.replace("seed = 3", "seed = 2.5"));
-        assert!(out.contains("`seed` picks a texture's variant, and 2.5 is not one"), "{out}");
+        assert!(out.contains("`seed` is a whole number, and this is a bare number"), "{out}");
+        let out = said_once(&src.replace("seed = 3", "seed = -1"));
+        assert!(out.contains("`seed` picks a texture's variant, and -1 is not one"), "{out}");
     }
 
     #[test]
     fn a_seed_is_a_whole_number() {
         let out = said_once("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; seed = 2.5 } }\n");
-        assert!(out.contains("`seed` picks a texture's variant, and 2.5 is not one"), "{out}");
+        assert!(out.contains("`seed` is a whole number, and this is a bare number"), "{out}");
+        let out = said_once("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; seed = -1 } }\n");
+        assert!(out.contains("`seed` picks a texture's variant, and -1 is not one"), "{out}");
     }
 
     /// Degrees and radians are one quantity, so they convert rather than

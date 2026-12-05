@@ -47,21 +47,21 @@ palette {
 }
 
 model {
-  n = 10
-  level = 1
-  pattern = 0
-  in fresh = 0
-  in clear = 0
+  n: int = 10
+  level: int = 1
+  pattern: int = 0
+  in fresh: int = 0
+  in clear: int = 0
   out solved = false
   out offered = [true, true, true, true]
 
-  rows = [[0], [0], [0], [0], [0], [0], [0], [0], [0], [0]]
-  cols = [[0], [0], [0], [0], [0], [0], [0], [0], [0], [0]]
+  rows: [[int]] = [[0], [0], [0], [0], [0], [0], [0], [0], [0], [0]]
+  cols: [[int]] = [[0], [0], [0], [0], [0], [0], [0], [0], [0], [0]]
   row_done = [false, false, false, false, false, false, false, false, false, false]
   col_done = [false, false, false, false, false, false, false, false, false, false]
-  cells = fill(0, 100)
+  cells: [int] = fill(0, 100)
   marking = false
-  undo = 0
+  undo: int = 0
 }
 
 let cell = 30px

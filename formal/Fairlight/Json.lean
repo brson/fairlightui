@@ -54,6 +54,7 @@ partial def Ty.fromJson (j : Json) : Except String Ty := do
       | "str" => pure .str | "bool" => pure .bool | "colour" => pure .colour
       | "finish" => pure .finish | "range" => pure .range | "word" => pure .word
       | "indexed" => pure .indexed | "material" => pure .material | "unknown" => pure .unknown
+      | "int" => pure .int
       | s => throw s!"no type `{s}`"
   let (k, v) ← single j
   match k with
@@ -86,7 +87,7 @@ partial def Ty.toJson : Ty → Json
   | .num (.known u) => Json.mkObj [("num", u.name)]
   | .str => "str" | .bool => "bool" | .colour => "colour" | .finish => "finish"
   | .range => "range" | .word => "word" | .indexed => "indexed"
-  | .material => "material" | .unknown => "unknown"
+  | .material => "material" | .unknown => "unknown" | .int => "int"
   | .list t => Json.mkObj [("list", t.toJson)]
   | .record fs => Json.mkObj [("record", Fields.toJson fs)]
   | .ident n => Json.mkObj [("ident", n)]
@@ -113,6 +114,7 @@ partial def Value.fromJson (j : Json) : Except String Value := do
     return ← match s with
       | "bool" => pure .bool | "colour" => pure .colour | "finish" => pure .finish
       | "material" => pure .material | "range" => pure .range | "nil" => pure .nil
+      | "int" => pure .int
       | s => throw s!"no value `{s}`"
   let (k, v) ← single j
   match k with
@@ -134,7 +136,7 @@ partial def Value.fromJson (j : Json) : Except String Value := do
 def Want.fromJson (j : Json) : Except String Want := do
   if let .ok s := j.getStr? then
     return ← match s with
-      | "ratio" => pure .ratio | "length" => pure .length | "dim" => pure .dim
+      | "ratio" => pure .ratio | "int" => pure .int | "length" => pure .length | "dim" => pure .dim
       | "angle" => pure .angle | "duration" => pure .duration | "str" => pure .str
       | "bool" => pure .bool | "list" => pure .list | "ident" => pure .ident
       | "pair" => pure .pair | "edges" => pure .edges | "corners" => pure .corners

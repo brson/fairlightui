@@ -175,7 +175,7 @@ scene {
 "#,
     );
     draw(&doc, 0.0);
-    doc.model.set("cells", Value::List(vec![Value::num(1.0), Value::num(5.0), Value::num(3.0)].into()));
+    doc.model.set("cells", Value::List(vec![Value::int(1), Value::int(5), Value::int(3)].into()));
     let after = draw(&doc, 0.0);
     // The column and the two rows that read element 1 are built again; the
     // other four rows, and what is in them, are not.

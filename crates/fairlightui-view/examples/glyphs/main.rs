@@ -105,11 +105,11 @@ impl Libraries {
         let on_page = (self.len(tab) - first).min(PER_PAGE);
         let pick = (list(model, "pick")[tab].as_num().expect("a pick is a number") as usize).min(self.len(tab) - 1);
 
-        model.set("count", Value::num(self.len(tab) as f32));
-        model.set("pages", Value::num(pages as f32));
-        model.set("page", Value::num(page as f32));
-        model.set("first", Value::num(first as f32));
-        model.set("on_page", Value::num(on_page as f32));
+        model.set("count", Value::int(self.len(tab) as i64));
+        model.set("pages", Value::int(pages as i64));
+        model.set("page", Value::int(page as i64));
+        model.set("first", Value::int(first as i64));
+        model.set("on_page", Value::int(on_page as i64));
         model.set("items", Value::List((first..first + on_page).map(|i| self.item(tab, i)).collect()));
         let picked = self.item(tab, pick);
         for (slot, field) in [("picked_name", "name"), ("picked_char", "char"), ("picked_label", "label")] {
@@ -122,7 +122,7 @@ impl Libraries {
     /// document's. `var` is the environment, passed in for a test's sake.
     fn start(&self, model: &mut Model, var: impl Fn(&str) -> Option<String>) {
         let tab = usize::from(var("GLYPHS_TAB").as_deref() == Some("emoji"));
-        model.set("tab", Value::num(tab as f32));
+        model.set("tab", Value::int(tab as i64));
         let mut pick = [self.find(0, "audio-waveform").unwrap_or(0), 0];
         let mut page = [0, 0];
         if let Some(name) = var("GLYPHS_PICK") {
@@ -134,11 +134,11 @@ impl Libraries {
             page[tab] = p.min(self.pages(tab) - 1);
         }
         if let Some(f) = var("GLYPHS_FINISH").and_then(|v| v.parse::<usize>().ok()).filter(|f| *f < FINISHES) {
-            model.set("finish", Value::num(f as f32));
+            model.set("finish", Value::int(f as i64));
         }
         let at = |t: usize| Value::num(page[t] as f32 / (self.pages(t) - 1).max(1) as f32);
         model.set("at", Value::List(Arc::from([at(0), at(1)])));
-        model.set("pick", Value::List(Arc::from([Value::num(pick[0] as f32), Value::num(pick[1] as f32)])));
+        model.set("pick", Value::List(Arc::from([Value::int(pick[0] as i64), Value::int(pick[1] as i64)])));
     }
 }
 
@@ -272,10 +272,10 @@ mod tests {
         let mut doc = Document::open_complete(path()).unwrap_or_else(|e| panic!("{e}"));
         let libraries = Libraries::new();
         libraries.start(&mut doc.model, |_| None);
-        for tab in [0.0, 1.0] {
+        for tab in [0, 1] {
             for finish in 0..FINISHES {
-                doc.model.set("tab", Value::num(tab));
-                doc.model.set("finish", Value::num(finish as f32));
+                doc.model.set("tab", Value::int(tab));
+                doc.model.set("finish", Value::int(finish as i64));
                 libraries.show(&mut doc.model);
                 doc.scene(0.0, &mut fairlightui_text::bundled::shaper()).unwrap_or_else(|e| panic!("tab {tab}, finish {finish}: {e}"));
             }

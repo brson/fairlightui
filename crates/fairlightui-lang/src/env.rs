@@ -1355,6 +1355,7 @@ pub fn measured_fraction(name: &str, unit: Unit) -> String {
 pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
     match &e.kind {
         ExprKind::Num(v, u) => Ok(Value::Num(*v, *u)),
+        ExprKind::Int(n) => Ok(Value::Int(*n)),
         ExprKind::Bool(b) => Ok(Value::Bool(*b)),
         ExprKind::Hex(v) => Ok(Value::Colour(Color::hex(*v), Some(Lit::at(env.instance.module, e.span)))),
         ExprKind::Str { parts, holes } if holes.is_empty() => Ok(Value::Str(Str::Shared(parts[0].clone()))),
@@ -1365,7 +1366,7 @@ pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
 #[inline(never)]
 fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
     match &e.kind {
-        ExprKind::Num(..) | ExprKind::Bool(_) | ExprKind::Hex(_) => unreachable!("a literal is `eval`'s"),
+        ExprKind::Num(..) | ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Hex(_) => unreachable!("a literal is `eval`'s"),
         ExprKind::Str { parts, holes } => {
             let mut s = String::from(&*parts[0]);
             for (hole, part) in holes.iter().zip(&parts[1..]) {
@@ -1469,10 +1470,7 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                         .did_you_mean(name.as_str(), env.slot_names())
                 });
             }
-            let n = i
-                .as_num()
-                .ok_or_else(|| Diag::new(idx.span, format!("expected an index, found {}", i.kind())))?;
-            let n = element_number(n).ok_or_else(|| Diag::new(idx.span, numbered_from_0(&i)))?;
+            let n = element_number(&i).map_err(|m| Diag::new(idx.span, m))?;
             // An element of a slot's list is read as that element, so a
             // change to another does not reach what reads this one.
             if let ExprKind::Field(root, name) = &base.kind
@@ -1515,6 +1513,7 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
             let v = eval(x, env)?;
             match (*op, &v) {
                 ("-", Value::Num(n, u)) => Ok(Value::Num(-n, *u)),
+                ("-", Value::Int(n)) => n.checked_neg().map(Value::Int).ok_or_else(|| Diag::new(e.span, overflowed("-"))),
                 ("not", Value::Bool(b)) => Ok(Value::Bool(!b)),
                 _ => Err(Diag::new(e.span, format!("cannot apply `{op}` to {}", v.kind()))),
             }
@@ -1560,21 +1559,33 @@ fn angle(name: &str, v: &Value, span: Span) -> Result<f32, Diag> {
 /// Thousands of controls is a large document; this is well past that.
 pub const MOST: usize = 1 << 16;
 
-/// The element a number names, where it names one: a whole number from 0.
+/// The element an index names: a whole number from 0, or what it says.
 ///
 /// A cast would take `-1` and `NaN` to element 0 and `1.7` to element 1,
 /// which reads the wrong element rather than saying so.
-pub fn element_number(n: f32) -> Option<usize> {
-    (n >= 0.0 && n.fract() == 0.0).then_some(n as usize)
+pub fn element_number(i: &Value) -> Result<usize, String> {
+    match i {
+        Value::Int(n) => usize::try_from(*n).map_err(|_| format!("an element is numbered from 0, found {n}")),
+        Value::Num(..) => Err(not_whole("an index", &i.described())),
+        other => Err(format!("expected an index, found {}", other.kind())),
+    }
 }
 
-/// What an index that is not [`element_number`]'s says.
-pub fn numbered_from_0(i: &Value) -> String {
-    let found = match i {
-        Value::Num(n, Unit::None) => format_num(*n),
-        other => other.described(),
-    };
-    format!("an element is numbered from 0, found {found}")
+/// The whole number a float holds, where it holds one an `i64` can: not
+/// `NaN`, not infinite, not past 2^63.
+pub fn whole_of(x: f32) -> Option<i64> {
+    (x.fract() == 0.0 && x.abs() < 9.2e18).then_some(x as i64)
+}
+
+/// What arithmetic on whole numbers says when the answer is past an `i64`.
+pub fn overflowed(op: &str) -> String {
+    format!("`{op}` of these whole numbers is past the largest, {}", i64::MAX)
+}
+
+/// What a number says where only a whole number will do: `what` is "an
+/// index" or "a count", and `this` the number's description.
+pub fn not_whole(what: &str, this: &str) -> String {
+    format!("{what} is a whole number, and this is {this}")
 }
 
 fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Value, Diag> {
@@ -1664,7 +1675,23 @@ fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Val
         return Ok(Value::Call(Arc::from("own"), Arc::from([b])));
     }
 
-    let (&Value::Num(x, p), &Value::Num(y, q)) = (&a, &b) else {
+    // Two whole numbers are worked out whole, so a count or an index does
+    // not pass through a float; a sum past an `i64` is said, not wrapped.
+    // Division leaves them, since `7 / 2` is `3.5`.
+    if let (&Value::Int(x), &Value::Int(y)) = (&a, &b) {
+        let whole = |r: Option<i64>| r.map(Value::Int).ok_or_else(|| Diag::new(span, overflowed(op)));
+        match op {
+            "+" => return whole(x.checked_add(y)),
+            "-" => return whole(x.checked_sub(y)),
+            "*" => return whole(x.checked_mul(y)),
+            "<" => return Ok(Value::Bool(x < y)),
+            "<=" => return Ok(Value::Bool(x <= y)),
+            ">" => return Ok(Value::Bool(x > y)),
+            ">=" => return Ok(Value::Bool(x >= y)),
+            _ => {}
+        }
+    }
+    let (Some((x, p)), Some((y, q))) = (a.quantity(), b.quantity()) else {
         return Err(Diag::new(span, format!("cannot apply `{op}` to {} and {}", a.kind(), b.kind())));
     };
     // One quantity written in two units is still one quantity: the right
@@ -1745,11 +1772,12 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
             }
         };
         let whole = |e: &Expr, what: &str| -> Result<usize, Diag> {
-            let n = number(e, env)?;
-            if n < 0.0 || n.fract() != 0.0 || n > 32.0 {
-                return Err(Diag::new(e.span, format!("{what} is a whole number up to 32, found {}", format_num(n))));
+            match eval(e, env)? {
+                Value::Int(n) if (0..=32).contains(&n) => Ok(n as usize),
+                Value::Int(n) => Err(Diag::new(e.span, format!("{what} is from 0 to 32, found {n}"))),
+                v @ Value::Num(..) => Err(Diag::new(e.span, not_whole(what, &v.described()))),
+                v => Err(Diag::new(e.span, format!("expected a number, found {}", v.kind()))),
             }
-            Ok(n as usize)
         };
         let v = number(v, env)?;
         let places = whole(places, "a count of places")?;
@@ -1770,11 +1798,13 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
             return Err(Diag::new(span, "`fill` takes a value and a count: `fill(0, 100)`"));
         };
         let value = eval(value, env)?;
-        let n = number(count, env)?;
-        if !(0.0..=MOST as f32).contains(&n) || n.fract() != 0.0 {
-            return Err(Diag::new(count.span, format!("a count is a whole number up to {MOST}, found {}", format_num(n))));
-        }
-        return Ok(Value::List(std::iter::repeat_n(value, n as usize).collect()));
+        let n = match eval(count, env)? {
+            Value::Int(n) if (0..=MOST as i64).contains(&n) => n as usize,
+            Value::Int(n) => return Err(Diag::new(count.span, format!("a count is from 0 to {MOST}, found {n}"))),
+            v @ Value::Num(..) => return Err(Diag::new(count.span, not_whole("a count", &v.described()))),
+            v => return Err(Diag::new(count.span, format!("expected a number, found {}", v.kind()))),
+        };
+        return Ok(Value::List(std::iter::repeat_n(value, n).collect()));
     }
 
     if !FUNCTIONS.contains(&name) {
@@ -1797,13 +1827,13 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
     // A function that picks or blends between numbers gives back what they
     // were measured in: `lerp(-180deg, 180deg, t)` is an angle, and the rig
     // that reads it says so. The one that is not a measurement says so below.
-    let unit = match vs.first() {
-        Some(Value::Num(_, u)) => *u,
-        _ => Unit::None,
+    let unit = match vs.first().and_then(Value::quantity) {
+        Some((_, u)) => u,
+        None => Unit::None,
     };
     let (measured, fraction) = measured_args(name);
     for (i, (a, v)) in args.iter().zip(&vs).enumerate() {
-        let Value::Num(_, u) = *v else { continue };
+        let Some((_, u)) = v.quantity() else { continue };
         if i < measured && i > 0 && u != unit && !(u != Unit::None && unit != Unit::None && u.same_quantity(unit)) {
             return Err(Diag::new(a.span, mixed_args(name, unit, u)));
         }
@@ -1816,10 +1846,10 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
     let n: Vec<f32> = args
         .iter()
         .zip(&vs)
-        .map(|(a, v)| match *v {
-            Value::Num(x, u) if u != unit && u != Unit::None && u.same_quantity(unit) => Ok(u.convert(x, unit)),
-            Value::Num(x, _) => Ok(x),
-            ref other => Err(Diag::new(a.span, format!("expected a number, found {}", other.kind()))),
+        .map(|(a, v)| match v.quantity() {
+            Some((x, u)) if u != unit && u != Unit::None && u.same_quantity(unit) => Ok(u.convert(x, unit)),
+            Some((x, _)) => Ok(x),
+            None => Err(Diag::new(a.span, format!("expected a number, found {}", v.kind()))),
         })
         .collect::<Result<_, _>>()?;
     let unit = match name {
@@ -1834,6 +1864,38 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
             Err(Diag::new(span, format!("`{name}` takes {k} arguments, given {}", n.len())))
         }
     };
+    // Of whole numbers, a whole number, worked out whole.
+    if matches!(name, "min" | "max" | "abs" | "clamp")
+        && let Some(k) = vs.iter().map(Value::as_int).collect::<Option<Vec<i64>>>()
+    {
+        return Ok(Value::Int(match name {
+            "min" => {
+                want(2)?;
+                k[0].min(k[1])
+            }
+            "max" => {
+                want(2)?;
+                k[0].max(k[1])
+            }
+            "abs" => {
+                want(1)?;
+                k[0].checked_abs().ok_or_else(|| Diag::new(span, overflowed(name)))?
+            }
+            _ => {
+                want(3)?;
+                k[0].clamp(k[1].min(k[2]), k[2].max(k[1]))
+            }
+        }));
+    }
+    // A bare number rounded is a whole number; a measured one is still
+    // measured.
+    if matches!(name, "floor" | "round") && unit == Unit::None {
+        want(1)?;
+        let r = if name == "floor" { n[0].floor() } else { n[0].round() };
+        return whole_of(r).map(Value::Int).ok_or_else(|| {
+            Diag::new(span, format!("`{name}` of {} is no whole number", format_num(n[0])))
+        });
+    }
     Ok(Value::Num(
         match name {
         "lerp" => {
@@ -1893,6 +1955,31 @@ mod tests {
         eval(&e, &env).unwrap_err()
     }
 
+    /// Digits alone are a whole number, worked out whole; a point, an
+    /// exponent or a unit makes a number, and so does dividing.
+    #[test]
+    fn whole_numbers_are_worked_out_whole() {
+        assert!(matches!(ev("1"), Value::Int(1)));
+        assert!(matches!(ev("-3"), Value::Int(-3)));
+        assert!(matches!(ev("1.0"), Value::Num(v, Unit::None) if v == 1.0));
+        assert!(matches!(ev("1e3"), Value::Num(v, Unit::None) if v == 1000.0));
+        assert!(matches!(ev("2 + 3 * 4"), Value::Int(14)));
+        assert!(matches!(ev("2 - 5"), Value::Int(-3)));
+        assert!(matches!(ev("7 / 2"), Value::Num(v, Unit::None) if v == 3.5));
+        assert!(matches!(ev("2 + 0.5"), Value::Num(v, Unit::None) if v == 2.5));
+        assert!(matches!(ev("3 * 20px"), Value::Num(v, Unit::Px) if v == 60.0));
+        assert!(matches!(ev("floor(2.7)"), Value::Int(2)));
+        assert!(matches!(ev("round(-2.5)"), Value::Int(-3)));
+        assert!(matches!(ev("floor(2.7px)"), Value::Num(v, Unit::Px) if v == 2.0));
+        assert!(matches!(ev("max(2, 7)"), Value::Int(7)));
+        assert!(matches!(ev("max(2, 7.5)"), Value::Num(v, Unit::None) if v == 7.5));
+        assert!(matches!(ev("1 == 1.0"), Value::Bool(true)));
+        assert!(matches!(ev("9007199254740993 .> 9007199254740992"), Value::Bool(true)));
+        assert!(err("9223372036854775807 + 1").message.contains("past the largest"));
+        assert!(err("-9223372036854775807 - 2").message.contains("past the largest"));
+        assert!(err("floor(1 / 0)").message.contains("is no whole number"));
+    }
+
     #[test]
     fn arithmetic_keeps_a_unit_if_either_side_had_one() {
         // `size * 1.28` has to stay pixels; `(i + 1) / 4` has to stay a plain
@@ -1940,7 +2027,8 @@ mod tests {
         assert_eq!(err("lerp(0px, 8px, 2px)").message, "`lerp`'s fraction is a bare number, and this is a length");
         assert!(matches!(ev("min(90deg, 1rad)"), Value::Num(v, Unit::Deg) if (v - 57.29578).abs() < 1e-3));
         assert!(matches!(ev("lerp(0px, 8px, 0.5)"), Value::Num(v, Unit::Px) if v == 4.0));
-        assert!(matches!(ev("clamp(2, 0, 1)"), Value::Num(v, Unit::None) if v == 1.0));
+        assert!(matches!(ev("clamp(2, 0, 1)"), Value::Int(1)));
+        assert!(matches!(ev("clamp(2.5, 0, 1)"), Value::Num(v, Unit::None) if v == 1.0));
     }
 
     #[test]

@@ -36,14 +36,14 @@ palette {
 }
 
 model {
-  page = 0
+  page: int = 0
   // The specimen's weight, 0 to 1 over 100 to 900.
   weight = 0.375
   // The paragraph's box, 0 to 1 over 80px to 560px. Narrower than the long
   // word, so it opens on an emergency break.
   width = 0.3
-  align = 0
-  cap = 0
+  align: int = 0
+  cap: int = 0
 
   // Each sentence exercises one rule.
   paragraph = "Lines break where Unicode allows: after spaces and hyphens in well-known places, never between 10\u{A0}dB and its unit, which a no-break space holds together. A word longer than the line, like SUPERCALIFRAGILISTICEXPIALIDOCIOUS, breaks between letters rather than running off the edge. Emoji \u{1F3B5}\u{1F3A7} wrap like words.\nA newline always starts a new line."

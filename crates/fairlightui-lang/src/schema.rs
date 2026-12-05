@@ -175,6 +175,8 @@ impl std::fmt::Display for Prop {
 pub enum Want {
     /// A number with no unit: a share, a ratio, a weight, a multiplier.
     Ratio,
+    /// A whole number: a count, a seed.
+    Int,
     /// A length in pixels, and only pixels.
     Length,
     /// A length the layout resolves: pixels or a percentage of the parent.
@@ -417,7 +419,7 @@ pub const COMMON: &[PropSpec] = &[
     prop(Prop::Elevation, Want::Length, Default_::Length(0.0)),
     prop(Prop::Profile, Want::Profile, Default_::Name("flat")),
     prop(Prop::Dim, Want::Ratio, Default_::Ratio(1.0)),
-    prop(Prop::Seed, Want::Ratio, Default_::None),
+    prop(Prop::Seed, Want::Int, Default_::None),
     prop(Prop::Transition, Want::Motion, Default_::None),
     // No default: everything the transition beside it moves.
     prop(Prop::Animates, Want::List, Default_::None),
@@ -426,7 +428,7 @@ pub const COMMON: &[PropSpec] = &[
     prop(Prop::Role, Want::OneOf(ROLES), Default_::Name("none")),
     prop(Prop::Label, Want::Str, Default_::None),
     prop(Prop::Readout, Want::Str, Default_::None),
-    prop(Prop::Steps, Want::Ratio, Default_::None),
+    prop(Prop::Steps, Want::Int, Default_::None),
     prop(Prop::Travel, Want::Travel, Default_::None),
     prop(Prop::Wheel, Want::Ratio, Default_::Ratio(0.0)),
     prop(Prop::Strokable, Want::Bool, Default_::Bool(false)),
@@ -513,7 +515,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
             prop(Prop::Tracking, Want::Length, Default_::Length(0.0)),
             prop(Prop::Valign, Want::OneOf(VALIGNS), Default_::Name("top")),
             prop(Prop::Face, Want::OneOf(FACES), Default_::Name("sans")),
-            prop(Prop::Lines, Want::Ratio, Default_::None),
+            prop(Prop::Lines, Want::Int, Default_::None),
             prop(Prop::Overflow, Want::OneOf(OVERFLOWS), Default_::None),
         ],
         &[
@@ -617,7 +619,7 @@ pub const MATERIAL: &[PropSpec] = &[
     prop(Prop::TextureGloss, Want::Ratio, Default_::Ratio(0.0)),
     prop(Prop::TextureStretch, Want::Ratio, Default_::Ratio(24.0)),
     prop(Prop::TextureDetail, Want::Ratio, Default_::Ratio(0.5)),
-    prop(Prop::TextureSeed, Want::Ratio, Default_::Ratio(0.0)),
+    prop(Prop::TextureSeed, Want::Int, Default_::Ratio(0.0)),
 ];
 
 /// A finish's three fields.
@@ -804,7 +806,7 @@ mod tests {
     fn sample(w: Want) -> &'static str {
         match w {
             Want::Ratio | Want::Payload => "0.5",
-            Want::LineWeight => "2",
+            Want::LineWeight | Want::Int => "2",
             Want::Length | Want::Dim | Want::Edges | Want::Corners => "4px",
             Want::Angle => "30deg",
             Want::Duration => "150ms",

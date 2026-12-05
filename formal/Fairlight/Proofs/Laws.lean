@@ -77,6 +77,7 @@ theorem conforms_widened (v : Value) (t : Ty) (h : conforms v t = true) : confor
       simp only [Ty.widened, conforms] at h ⊢
       exact fields_widened xs fs h
     | _ => simp_all [conforms]
+  | int => cases v <;> simp_all [Ty.widened, conforms]
   | _ => simpa [Ty.widened] using h
 
 theorem fields_widened (xs : List (String × Value)) (fs : Fields) (h : allConform xs fs = true) :
@@ -94,6 +95,21 @@ theorem fields_widened (xs : List (String × Value)) (fs : Fields) (h : allConfo
 end
 
 /-! ## The join -/
+
+/-- A number of some unit is a number. -/
+theorem conforms_unknown_of_num {v : Value} {u : UnitOf} (h : conforms v (.num u) = true) :
+    conforms v (.num .unknown) = true := by
+  cases v <;> cases u <;> simp_all [conforms]
+
+/-- A whole number is a number. -/
+theorem conforms_unknown_of_int {v : Value} (h : conforms v .int = true) :
+    conforms v (.num .unknown) = true := by
+  cases v <;> simp_all [conforms]
+
+/-- A whole number is a bare one. -/
+theorem conforms_bare_of_int {v : Value} (h : conforms v .int = true) :
+    conforms v (.num (.known .none)) = true := by
+  cases v <;> simp_all [conforms]
 
 theorem conforms_union_left {v : Value} (a b : Ty) (h : conforms v a = true) :
     conforms v (.either (a.union b)) = true := by
@@ -163,7 +179,12 @@ theorem conforms_join_left (v : Value) (a b : Ty) (h : conforms v a = true) :
   split
   · exact h
   · split
-    · next u1 u2 _ => cases u1 <;> cases u2 <;> cases v <;> simp_all [conforms]
+    -- The numbers' rules, whole or not, each a number of some unit.
+    any_goals first
+      | exact h
+      | exact conforms_unknown_of_num h
+      | exact conforms_unknown_of_int h
+      | exact conforms_bare_of_int h
     · next a' b' _ =>
       cases v with
       | list xs =>
@@ -200,7 +221,11 @@ theorem conforms_join_right (v : Value) (a b : Ty) (h : conforms v b = true) :
   split
   · subst_vars; exact h
   · split
-    · next u1 u2 _ => cases u1 <;> cases u2 <;> cases v <;> simp_all [conforms]
+    any_goals first
+      | exact h
+      | exact conforms_unknown_of_num h
+      | exact conforms_unknown_of_int h
+      | exact conforms_bare_of_int h
     · next a' b' _ =>
       cases v with
       | list xs =>

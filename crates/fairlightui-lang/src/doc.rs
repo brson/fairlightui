@@ -27,7 +27,7 @@ use crate::ast::{self, Scheme};
 use crate::build::{self, Bound};
 use crate::diag::{Diag, Span, Warnings};
 use crate::files::{Disk, Files};
-use crate::env::{Closed, Env, Inputs, Instance, MOST, Model, Read, Slot, Trace, element_number, eval, numbered_from_0};
+use crate::env::{Closed, Env, Inputs, Instance, MOST, Model, Read, Slot, Trace, element_number, eval};
 use crate::unit::Unit;
 use crate::schema::{self, Prop};
 use crate::props::{Entry, Props, This};
@@ -843,7 +843,7 @@ impl Document {
                     Prop::TextureGloss => m.texture.gloss = x,
                     Prop::TextureStretch => m.texture.stretch = x,
                     Prop::TextureDetail => m.texture.detail = x,
-                    Prop::TextureSeed => m.texture.seed = x.max(0.0) as u32 & SEED_MASK,
+                    Prop::TextureSeed => m.texture.seed = x as u32 & SEED_MASK,
                     other => unreachable!("`{other}` is in `schema::MATERIAL` and read nowhere"),
                 }
             }
@@ -1202,6 +1202,9 @@ impl Document {
                     .filter_map(|p| match p.value.kind {
                         ast::ExprKind::Num(v, _) => {
                             Some((Arc::from(p.name.as_str()), v, self.site(Lit::at(mi, p.value.span))?))
+                        }
+                        ast::ExprKind::Int(n) => {
+                            Some((Arc::from(p.name.as_str()), n as f32, self.site(Lit::at(mi, p.value.span))?))
                         }
                         _ => None,
                     })
@@ -1940,7 +1943,7 @@ impl<'p> Pass<'p> {
                             for (i, v) in items.into_iter().enumerate() {
                                 let inner = env.mark();
                                 if let Some(ix) = index {
-                                    env.push(ix, Value::num(i as f32));
+                                    env.push(ix, Value::int(i as i64));
                                 }
                                 env.push(binding, v);
                                 // A repetition is where it is in the list,
@@ -2186,7 +2189,7 @@ impl<'p> Pass<'p> {
         // Its texture seed: the one written, or where it is in the document.
         // What is inside it steps on from the same place, so a `seed` gives a
         // whole subtree its variants and two elements given one seed match.
-        let written = props.opt_ratio(Prop::Seed).and_then(|n| {
+        let written = props.opt_int(Prop::Seed).and_then(|n| {
             build::seed_of(n, props.span_of(Prop::Seed).unwrap_or(props.span))
                 .inspect_err(|d| self.damaged(d.clone(), "seeding it by where it is"))
                 .ok()
@@ -2319,11 +2322,8 @@ impl<'p> Pass<'p> {
                 // In `check::instance`'s words for a seed of the wrong kind,
                 // so the two count as one complaint.
                 match eval(&p.value, env).and_then(|v| match v {
-                    Value::Num(x, Unit::None) => build::seed_of(x, p.value.span),
-                    other => Err(Diag::new(
-                        p.value.span,
-                        format!("`seed` is a number with no unit, and this is {}", other.described()),
-                    )),
+                    Value::Int(n) => build::seed_of(n, p.value.span),
+                    other => Err(Diag::new(p.value.span, crate::env::not_whole("`seed`", &other.described()))),
                 }) {
                     Ok(x) => seed = Some(x),
                     Err(d) => self.damaged(d, "seeding it by where it is"),
@@ -2510,10 +2510,7 @@ impl<'p> Pass<'p> {
                 return Err(Diag::new(e.span, format!("`{name}` is element {j} of `{stored}`, and has no elements of its own to name"))
                     .note("a slot passed one element of a list is that element; index the list where it is whole"));
             }
-            let i = eval(ix, env)?;
-            let Some(i) = i.as_num().and_then(element_number) else {
-                return Err(Diag::new(ix.span, numbered_from_0(&i)));
-            };
+            let i = element_number(&eval(ix, env)?).map_err(|m| Diag::new(ix.span, m))?;
             // Its length alone, where it is a stored list, so the element
             // bound does not read every other.
             let len = match env.slot_len(&name) {
@@ -2703,6 +2700,7 @@ impl<'p> Pass<'p> {
         let active = payload.as_ref().map(|p| held.equals(p)).unwrap_or(false);
         let position = match held {
             Value::Num(v, Unit::None) => Some(v),
+            Value::Int(n) => Some(n as f32),
             _ => None,
         };
         // A control that writes no payload of its own is adjusted, and what
@@ -3768,7 +3766,10 @@ fn rig_value(want: schema::Want, v: &Value, name: Prop, span: Span) -> Result<Ri
     };
     match (want, v) {
         (schema::Want::Ratio, Value::Num(x, Unit::None)) => Ok(RigValue::Num(*x)),
+        (schema::Want::Ratio, Value::Int(n)) => Ok(RigValue::Num(*n as f32)),
         (schema::Want::Ratio, _) => no("a number with no unit"),
+        (schema::Want::Int, Value::Int(n)) if *n >= 0 => Ok(RigValue::Num(*n as f32)),
+        (schema::Want::Int, _) => no("a whole number, 0 or more"),
         (schema::Want::Angle, Value::Num(x, u)) if u.is_angle() => {
             Ok(RigValue::Num(u.to_degrees(*x)))
         }
@@ -3788,7 +3789,6 @@ fn rig_value(want: schema::Want, v: &Value, name: Prop, span: Span) -> Result<Ri
     }
 }
 
-/// [`rig_value`] for a field that is a number, as every material field is.
 /// The numbers a `for` over `lo .. hi` steps through: whole steps from `lo`,
 /// short of `hi`, as the language reference says, and at most [`MOST`].
 fn steps(lo: f32, hi: f32) -> Result<Vec<Value>, String> {
@@ -3800,9 +3800,10 @@ fn steps(lo: f32, hi: f32) -> Result<Vec<Value>, String> {
     if n > MOST as f32 {
         return Err(format!("a `for` takes at most {MOST} steps, and `{} .. {}` is more", format_num(lo), format_num(hi)));
     }
-    Ok((0..n as usize).map(|k| Value::num(lo + k as f32)).collect())
+    Ok((0..n as i64).map(|k| Value::int(lo as i64 + k)).collect())
 }
 
+/// [`rig_value`] for a field that is a number, as every material field is.
 fn rig_number(want: schema::Want, v: &Value, name: Prop, span: Span) -> Result<f32, Diag> {
     match rig_value(want, v, name, span)? {
         RigValue::Num(x) => Ok(x),

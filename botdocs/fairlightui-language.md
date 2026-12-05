@@ -233,7 +233,8 @@ member's shape up is `src/parse.rs`, and every node carries a span.
 
 | kind | written | notes |
 | --- | --- | --- |
-| number | `4`, `0.85`, `-1`, `1e3` | no unit: a share, a ratio, a weight |
+| whole number | `4`, `-1`, `0` | digits alone: an index, a count, a selection; type `int` |
+| number | `0.85`, `4.0`, `1e3` | no unit: a share, a ratio, a weight; type `number` |
 | length | `200px`, `50pct` | `pct` is a fraction of the parent's inner box |
 | decibels | `-36db` | for ranges labelled in dB |
 | angle | `55deg`, `1.5rad` | the rig, grain, gradients, rim angles, `sin` and `cos` |
@@ -246,6 +247,16 @@ member's shape up is `src/parse.rs`, and every node carries a span.
 | list | `[1, 2, 3]`, `(40px, 40px)` | |
 | record | `{ label = "ATK", unit = "ms" }` | fields by name |
 | name | `dome`, `center`, `input`, `cfg[i]` | a bare identifier no binding claims |
+
+**A whole number is a number**, and goes wherever a bare number does: `grow
+= 1` and `weight = 700` are whole numbers read as bare numbers. The other
+way does not hold. An index, `fill`'s count, a `for`'s range, an `id`'s
+index, a `seed`, `steps`, `lines` and `fixed`'s places are whole numbers,
+and a number is refused there, `xs[i / 2]` at load, even when it happens to
+be whole; `floor` and `round` make one. Whole numbers are worked out whole,
+as an `i64`: `+`, `-` and `*` of two are one, and one past the largest is a
+mistake said rather than a wrap. `/` is always a number, `7 / 2` being
+`3.5`. A whole number with a unit is that unit, `i * 20px`.
 
 A bare name that is not bound is not an error where it is written: it is a
 `name`, and the property that receives it reads it as a setting
@@ -341,18 +352,19 @@ The list is closed, and every function but `format` is arity-checked.
 | --- | --- |
 | `lerp(a, b, t)` | `a + (b - a) * t`; `a` and `b` one quantity, `t` a bare number |
 | `clamp(v, lo, hi)` | `v` held between the bounds, given in either order; all three one quantity |
-| `min(a, b)`, `max(a, b)` | both one quantity |
-| `abs(v)`, `floor(v)`, `round(v)` | |
+| `min(a, b)`, `max(a, b)` | both one quantity; of whole numbers, a whole number |
+| `abs(v)` | of a whole number, a whole number |
+| `floor(v)`, `round(v)` | of a bare number, a whole number; of a measured one, that unit |
 | `sin(angle)`, `cos(angle)` | a bare number; the argument must be an angle |
 | `sqrt(v)` | a bare number |
 | `format(a, b, …)` | every argument as interpolation writes it, joined |
 | `fixed(v, places)`, `fixed(v, places, width)` | `v` with exactly `places` decimals, zero-padded to `width`, without its unit |
 | `signed(v, places)`, `signed(v, places, width)` | the same, always signed: `signed(12.34, 1, 6)` is `+012.3` |
-| `fill(value, count)` | a list of `count` copies, a whole number up to 65536: `cells = fill(0, 100)` |
+| `fill(value, count)` | a list of `count` copies, a whole number from 0 to 65536: `cells = fill(0, 100)` |
 
 The numeric functions bar `sin`, `cos` and `sqrt` return the unit of the first
 argument that has one, so `lerp(-180deg, 180deg, model.az)` is an angle.
-Places and widths are whole numbers up to 32, and a `fill` count is whole.
+Places and widths are whole numbers from 0 to 32.
 Interpolation and `format` write a number with at most three decimals and no
 trailing zeros, so `"{5.0} ms"` is `5 ms`; `fixed` is for a readout that
 should keep its width.
@@ -1028,7 +1040,8 @@ takes it.
 | `str`, `bool`, `colour`, `finish`, `material`, `range` | those kinds |
 | `gradient` | `linear(angle, from, to)`, an albedo that is not one colour |
 | `albedo` | `colour \| gradient`, what a finish paints |
-| `number` | a bare number |
+| `number` | a bare number, whole or not |
+| `int` | a whole number |
 | `px`, `pct`, `db`, `deg`, `rad`, `ms`, `s` | a number in that unit; `deg` and `rad` are one quantity, as are `ms` and `s` |
 | any other name | that word: `center` |
 | `"left"` | a string of that text |
@@ -1036,8 +1049,12 @@ takes it.
 | `{ name: T, … }` | a record with at least those fields |
 | `T \| U` | either: `start \| center \| end` is a setting's words |
 
-A slot needs a type only where its value does not say one: an empty list, or
-a word or string that is one of a set. A complete check asks for one there.
+A slot needs a type only where its value does not say one: an empty list, a
+word or string that is one of a set, or a whole number that counts or
+selects. A complete check asks for one at the first two. Untyped, a slot
+starting at `0` holds a number, so a slider may write `0.37` into it; one
+that indexes or selects says `tab: int = 0`, and a host writes it
+`Value::int`.
 
 **A slot holds plain data**, the state a document shares with its host, so
 it may not be typed `finish` or `material`, which are the document's own. A

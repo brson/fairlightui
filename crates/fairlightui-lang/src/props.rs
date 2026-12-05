@@ -59,6 +59,7 @@ pub fn out_of_range(span: Span, hex: u32, bad: OutOfRange) -> Diag {
 #[derive(Clone, Debug)]
 pub enum Read {
     Ratio(f32),
+    Int(i64),
     Length(f32),
     Dim(Dim),
     /// In radians, however it was written.
@@ -91,6 +92,7 @@ impl Read {
     pub fn kind(&self) -> &'static str {
         match self {
             Read::Ratio(_) => "a ratio",
+            Read::Int(_) => "a whole number",
             Read::Length(_) => "a length",
             Read::Dim(_) => "a dimension",
             Read::Angle(_) => "an angle",
@@ -184,9 +186,16 @@ impl Props {
         }
     }
 
-    pub fn new(element: &str, span: Span, entries: Vec<Entry>, materials: Rc<MaterialTable>) -> Self {
+    pub fn new(element: &str, span: Span, mut entries: Vec<Entry>, materials: Rc<MaterialTable>) -> Self {
         let table = crate::schema::element_table(element)
             .unwrap_or_else(|| panic!("`{element}` is built, so it is an element"));
+        // A whole number goes where a number goes, and is one there: every
+        // reader but a count's and a control's payload sees a bare number.
+        for e in &mut entries {
+            if e.value.holds_int() && table.prop(e.prop).is_some_and(|p| !matches!(p.want, Want::Int | Want::Slot | Want::Payload)) {
+                e.value = e.value.widened();
+            }
+        }
         let written = entries.iter().fold(0, |w, e| w | 1 << e.prop as u32);
         Props { entries, written, table: Some(table), ..Props::bare(table.spec.name, span, materials) }
     }
@@ -265,6 +274,13 @@ impl Props {
     pub fn opt_f32(&self, name: Prop) -> Option<f32> {
         self.expect(name, |r| match r {
             Read::Ratio(v) => Some(v),
+            _ => None,
+        })
+    }
+
+    pub fn opt_int(&self, name: Prop) -> Option<i64> {
+        self.expect(name, |r| match r {
+            Read::Int(v) => Some(v),
             _ => None,
         })
     }
@@ -440,6 +456,16 @@ impl Props {
             Want::Ratio => match self.bare_number(name)? {
                 Some(v) => Read::Ratio(v),
                 None => return Ok(None),
+            },
+            Want::Int => match self.find(name) {
+                None => return Ok(None),
+                Some(e) => match &e.value {
+                    Value::Int(n) => Read::Int(*n),
+                    v @ Value::Num(..) => {
+                        return Err(Diag::new(e.span, crate::env::not_whole(&format!("`{name}`"), &v.described())).about(v.described()));
+                    }
+                    _ => return Err(self.wrong(e, "a whole number")),
+                },
             },
             Want::Length => match self.pixels(name)? {
                 Some(v) => Read::Length(v),

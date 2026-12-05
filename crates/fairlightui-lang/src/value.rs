@@ -17,6 +17,10 @@ use crate::unit::Unit;
 #[derive(Clone, Debug)]
 pub enum Value {
     Num(f32, Unit),
+    /// A whole number: a count, an index, a selection. It goes wherever a
+    /// bare number goes, and is converted there; a number never goes where
+    /// one of these must.
+    Int(i64),
     Str(Str),
     Bool(bool),
     /// A colour, and only that: a quantity of light with no claim about what
@@ -116,6 +120,7 @@ impl PartialEq for Value {
     fn eq(&self, other: &Value) -> bool {
         match (self, other) {
             (Value::Num(a, u), Value::Num(b, v)) => a.to_bits() == b.to_bits() && u == v,
+            (Value::Int(a), Value::Int(b)) => a == b,
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             // Where a value was written is not part of what it is: the same
@@ -140,6 +145,44 @@ impl Value {
         Value::Num(v, Unit::None)
     }
 
+    pub fn int(n: i64) -> Value {
+        Value::Int(n)
+    }
+
+    /// A number as one of some unit, a whole number being a bare one: what
+    /// arithmetic and the comparisons see of either.
+    pub fn quantity(&self) -> Option<(f32, Unit)> {
+        match self {
+            Value::Num(v, u) => Some((*v, *u)),
+            Value::Int(n) => Some((*n as f32, Unit::None)),
+            _ => None,
+        }
+    }
+
+    /// This, with every whole number in it a bare number: what an `int`
+    /// becomes where a number goes, a property that measures.
+    pub fn widened(&self) -> Value {
+        match self {
+            Value::Int(n) => Value::num(*n as f32),
+            Value::List(xs) if xs.iter().any(Value::holds_int) => Value::List(xs.iter().map(Value::widened).collect()),
+            Value::Record(fs) if fs.iter().any(|(_, v)| v.holds_int()) => {
+                Value::Record(fs.iter().map(|(k, v)| (k.clone(), v.widened())).collect())
+            }
+            Value::Call(f, xs) if xs.iter().any(Value::holds_int) => Value::Call(f.clone(), xs.iter().map(Value::widened).collect()),
+            other => other.clone(),
+        }
+    }
+
+    /// Whether a whole number is anywhere in this.
+    pub fn holds_int(&self) -> bool {
+        match self {
+            Value::Int(_) => true,
+            Value::List(xs) | Value::Call(_, xs) => xs.iter().any(Value::holds_int),
+            Value::Record(fs) => fs.iter().any(|(_, v)| v.holds_int()),
+            _ => false,
+        }
+    }
+
     /// A short name for the kind, for "expected a number, found a list".
     /// What this is, in the words a diagnostic uses.
     ///
@@ -151,6 +194,8 @@ impl Value {
         match self {
             Value::Num(_, Unit::None) => "a bare number".to_string(),
             Value::Num(_, u) => format!("a number in {}", u.as_str()),
+            // Wherever it lands it is read as one.
+            Value::Int(_) => "a bare number".to_string(),
             Value::Name(n) => format!("`{n}`"),
             Value::Call(n, _) => format!("`{n}(…)`"),
             Value::Bool(_) => "true or false".to_string(),
@@ -165,7 +210,7 @@ impl Value {
 
     pub fn kind(&self) -> &'static str {
         match self {
-            Value::Num(..) => "a number",
+            Value::Num(..) | Value::Int(_) => "a number",
             Value::Str(_) => "a string",
             Value::Bool(_) => "a boolean",
             Value::Colour(..) => "a colour",
@@ -181,8 +226,12 @@ impl Value {
     }
 
     pub fn as_num(&self) -> Option<f32> {
+        self.quantity().map(|(v, _)| v)
+    }
+
+    pub fn as_int(&self) -> Option<i64> {
         match self {
-            Value::Num(v, _) => Some(*v),
+            Value::Int(n) => Some(*n),
             _ => None,
         }
     }
@@ -242,8 +291,11 @@ impl Value {
         match (self, other) {
             // An angle in degrees against one in radians is converted, as it
             // is for `.<`.
-            (Value::Num(a, u), Value::Num(b, v)) if u.same_quantity(*v) => *a == v.convert(*b, *u),
-            (Value::Num(..), Value::Num(..)) => false,
+            (Value::Int(a), Value::Int(b)) => a == b,
+            (Value::Num(..) | Value::Int(_), Value::Num(..) | Value::Int(_)) => {
+                let ((a, u), (b, v)) = (self.quantity().expect("a number"), other.quantity().expect("a number"));
+                u.same_quantity(v) && a == v.convert(b, u)
+            }
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Colour(a, _), Value::Colour(b, _)) => a == b,
@@ -274,7 +326,10 @@ impl Value {
     pub fn mismatch(&self, other: &Value) -> Option<(Unit, Unit)> {
         let pairs = |a: &[Value], b: &[Value]| a.iter().zip(b).find_map(|(x, y)| x.mismatch(y));
         match (self, other) {
-            (Value::Num(_, u), Value::Num(_, v)) if !u.same_quantity(*v) => Some((*u, *v)),
+            (Value::Num(..) | Value::Int(_), Value::Num(..) | Value::Int(_)) => {
+                let ((_, u), (_, v)) = (self.quantity().expect("a number"), other.quantity().expect("a number"));
+                (!u.same_quantity(v)).then_some((u, v))
+            }
             (Value::List(a), Value::List(b)) => pairs(a, b),
             (Value::Call(f, a), Value::Call(g, b)) if f == g => pairs(a, b),
             (Value::Record(a), Value::Record(b)) => a
@@ -291,6 +346,7 @@ impl Value {
     pub fn display(&self) -> String {
         match self {
             Value::Num(v, _) => format_num(*v),
+            Value::Int(n) => n.to_string(),
             Value::Str(s) => s.as_str().to_string(),
             Value::Bool(b) => b.to_string(),
             Value::Colour(c, _) => {
@@ -325,6 +381,9 @@ impl Value {
         let (kind, h) = match self {
             // Zero is zero, whatever its sign.
             Value::Num(v, _) => (1, (*v + 0.0).to_bits() as u64),
+            // The same key as the number it is, so a host's `3.0` and a
+            // literal's `3` name one repetition.
+            Value::Int(n) => (1, (*n as f32 + 0.0).to_bits() as u64),
             Value::Str(s) => (2, fnv(s.as_str().as_bytes())),
             Value::Bool(b) => (3, *b as u64),
             Value::Name(n) => (4, fnv(n.as_bytes())),

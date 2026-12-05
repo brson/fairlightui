@@ -60,6 +60,7 @@ mutual
 /-- What an expression is known to be. -/
 inductive Ty where
   | num (u : UnitOf)
+  | int
   | str
   | bool
   | colour
@@ -95,6 +96,7 @@ instance : Inhabited Ty := ⟨.unknown⟩
 /-- What an expression evaluates to, keeping only what a rule reads. -/
 inductive Value where
   | num (u : Unit)
+  | int
   | str (s : String)
   | bool
   | colour
@@ -185,7 +187,7 @@ def Ty.members : Ty → Tys
   | t => .cons t .nil
 
 def Ty.isNumOrUnknown : Ty → Bool
-  | .num _ | .unknown => true
+  | .num _ | .int | .unknown => true
   | _ => false
 
 /-- The members of `a` and then those of `b` not already among them, in
@@ -195,6 +197,7 @@ def Ty.union (a b : Ty) : Tys := a.members.addAll b.members
 mutual
 
 def Ty.widened : Ty → Ty
+  | .int => .num (.known .none)
   | .str | .lit _ => .str
   | .either ts => if ts.allText then .str else if ts.allIdent then .word else .either ts
   | .ident _ => .word
@@ -221,7 +224,8 @@ mutual
 def Ty.join (a b : Ty) : Ty :=
   if a = b then a else
   match a, b with
-  | .num _, .num _ => .num .unknown
+  | .int, .num (.known .none) | .num (.known .none), .int => .num (.known .none)
+  | .num _, .num _ | .int, .num _ | .num _, .int => .num .unknown
   | .list a, .list b => .list (a.join b)
   | .record fa, .record fb =>
     if fa.length == fb.length && fa.keysIn fb then .record (fa.joinWith fb)
@@ -242,6 +246,7 @@ def Ty.joinAll : List Ty → Ty
 
 def Ty.of : Value → Ty
   | .num u => .num (.known u)
+  | .int => .int
   | .str s => .lit s
   | .bool => .bool
   | .colour => .colour
@@ -268,8 +273,10 @@ def conforms (v : Value) : Ty → Bool
   | .either ts => anyConforms v ts
   | .num (.known w) => match v with
     | .num u => u.sameQuantity w
+    | .int => w == .none
     | _ => false
-  | .num .unknown => (v matches .num _)
+  | .num .unknown => (v matches .num _ | .int)
+  | .int => (v matches .int)
   | .str => (v matches .str _)
   | .lit text => match v with
     | .str s => s == text

@@ -143,12 +143,14 @@ have can be written as a type; nothing is left that only inference can say.
   `number` never goes where an `int` must; `floor` and `round` make one,
   and are `int`. Comparisons and `==` compare across the two:
   `1 == 1.0`.
-- **Where an `int` must go**: an index, `fill`'s count, a `for`'s range's
-  bounds (and the loop's variable is an `int`), an `id`'s index, a `seed`,
-  `fixed`'s and `signed`'s places and width. The checker says so at load;
-  the run-time checks stay, for values the checker could not type.
-- **Functions.** `len`, `floor` and `round` are `int`. `min`, `max`, `abs`
-  and `clamp` of `int`s are `int`; of anything else, `number`.
+- **Where an `int` must go**: an index, `fill`'s count, an `id`'s index, a
+  `seed`, `steps`, `lines`, and `fixed`'s and `signed`'s places and width.
+  The checker says so at load; the run-time checks stay, for values the
+  checker could not type. A `for`'s range is held to whole bounds when it
+  runs, since a range value keeps its ends as `f32` for a slider's sake,
+  and its variable, and a `for`'s index, are `int`.
+- **Functions.** `floor` and `round` of a bare number are `int`. `min`,
+  `max`, `abs` and `clamp` of `int`s are `int`; of anything else, `number`.
 
 ### Type variables
 
@@ -191,8 +193,9 @@ Each step leaves the suite passing and is committed alone.
 1. **`int`.** `Value::Int(i64)`, `Ty::Int`, the literal rule, arithmetic,
    widening, the functions, and the places that require one; the Lean
    model's `Ty` and `Value` gain it, and its proofs and oracle follow. An
-   inferred default stays `number` (the recovery rule), so no document
-   changes meaning yet.
+   inferred default stays `number` (the recovery rule), so only documents
+   that index or count with an undeclared slot change, and they say `int`.
+   Done.
 2. **`word`, tagged types and type variables** in declarations, with the
    generic groups taken from the variables where they are written.
 3. **`uilib/toggle.fui`**, and the toggles moved to it.

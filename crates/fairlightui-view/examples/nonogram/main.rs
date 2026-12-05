@@ -75,10 +75,10 @@ impl Board {
     /// A level the picture or size does not offer becomes the nearest one it
     /// does, and the level buttons show the change.
     fn fresh(&mut self, scope: &Scope<'_>) {
-        let num = |name: &str| scope.get(name).as_num().expect("the board's slots are numbers");
-        let n = num("n") as usize;
-        let pattern = Pattern::ALL[num("pattern") as usize];
-        let asked = Tier::ALL[num("level") as usize];
+        let whole = |name: &str| scope.get(name).as_int().expect("the board's slots are whole numbers");
+        let n = whole("n") as usize;
+        let pattern = Pattern::ALL[whole("pattern") as usize];
+        let asked = Tier::ALL[whole("level") as usize];
         let tier = Tier::ALL
             .into_iter()
             .filter(|&t| pattern.offers(n, t))
@@ -97,7 +97,7 @@ impl Board {
         let Value::List(cells) = scope.get("cells") else { panic!("the board's cells are a list") };
         assert_eq!(cells.len(), n * n, "the grid wrote a board of another size");
         for (i, s) in cells.iter().enumerate() {
-            self.cells[i / n][i % n] = s.as_num().expect("a cell is a number") as u8;
+            self.cells[i / n][i % n] = s.as_int().expect("a cell is a whole number") as u8;
         }
     }
 
@@ -108,7 +108,7 @@ impl Board {
             // A line with no runs is written as a zero, which is what a
             // printed puzzle does, rather than as nothing at all.
             let c = if c.is_empty() { &[0][..] } else { c };
-            list(c.iter().map(|&n| Value::num(n as f32)))
+            list(c.iter().map(|&n| Value::int(n.into())))
         }));
         let done = |line: fn(&puzzle::Grid, usize) -> Vec<bool>, clues: &[Vec<u8>]| {
             list((0..self.size()).map(|i| Value::Bool(puzzle::clue(&line(&filled, i)) == clues[i])))
@@ -121,11 +121,11 @@ impl Board {
         // The generator only keeps puzzles with one answer, so matching the
         // solution and satisfying every clue are the same thing.
         scope.set("solved", Value::Bool(filled == self.puzzle.solution));
-        scope.set("n", Value::num(self.size() as f32));
-        scope.set("level", Value::num(self.tier as u8 as f32));
-        scope.set("pattern", Value::num(self.pattern as u8 as f32));
+        scope.set("n", Value::int(self.size() as i64));
+        scope.set("level", Value::int(self.tier as i64));
+        scope.set("pattern", Value::int(self.pattern as i64));
         scope.set("offered", list(Tier::ALL.into_iter().map(|t| Value::Bool(self.pattern.offers(self.size(), t)))));
-        scope.set("cells", list(self.cells.iter().flatten().map(|&s| Value::num(s as f32))));
+        scope.set("cells", list(self.cells.iter().flatten().map(|&s| Value::int(s.into()))));
     }
 
     fn is_cell(&self, scope: &Scope<'_>, id: fairlightui_core::node::Id) -> bool {

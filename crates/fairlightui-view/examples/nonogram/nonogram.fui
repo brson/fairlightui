@@ -37,13 +37,13 @@ palette {
 // The board writes `solved`, `offered` and perhaps `level` before the first
 // frame.
 model {
-  n = 10
-  level = 1
-  pattern = 0
+  n: int = 10
+  level: int = 1
+  pattern: int = 0
   offered = [true, true, true, true]
   solved = false
-  fresh = 0
-  clear = 0
+  fresh: int = 0
+  clear: int = 0
   options = false
 }
 

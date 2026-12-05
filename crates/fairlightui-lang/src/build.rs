@@ -345,7 +345,7 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
 /// Two or more, whole: a gesture on the control writes only `k / (steps - 1)`,
 /// so a slider over 34 pages stops on each page and nowhere between.
 pub fn steps_of(p: &Props) -> Result<Option<u32>, Diag> {
-    match p.opt_f32(Prop::Steps) {
+    match p.opt_int(Prop::Steps) {
         None => Ok(None),
         Some(n) => steps_count(n, p.span_of(Prop::Steps).unwrap_or(p.span)),
     }
@@ -353,10 +353,10 @@ pub fn steps_of(p: &Props) -> Result<Option<u32>, Diag> {
 
 /// What a `steps` of `n`, written at `span`, stops at, which the check pass
 /// asks of a literal too.
-pub fn steps_count(n: f32, span: Span) -> Result<Option<u32>, Diag> {
+pub fn steps_count(n: i64, span: Span) -> Result<Option<u32>, Diag> {
     match n {
-        0.0 => Ok(None),
-        n if n >= 2.0 && n.fract() == 0.0 && n <= u32::MAX as f32 => Ok(Some(n as u32)),
+        0 => Ok(None),
+        n if n >= 2 && let Ok(n) = u32::try_from(n) => Ok(Some(n)),
         n => Err(Diag::new(span, format!("`steps` is how many positions a control stops at, and {n} is not one"))
             .note("a whole number, 2 or more; 0 for a control that does not step")),
     }
@@ -364,9 +364,9 @@ pub fn steps_count(n: f32, span: Span) -> Result<Option<u32>, Diag> {
 
 /// The cap a `lines` of `n`, written at `span`, puts on wrapped text, which
 /// the check pass asks of a literal too.
-pub fn lines_count(n: f32, span: Span) -> Result<u16, Diag> {
-    if n >= 1.0 && n.fract() == 0.0 && n <= u16::MAX as f32 {
-        return Ok(n as u16);
+pub fn lines_count(n: i64, span: Span) -> Result<u16, Diag> {
+    if n >= 1 && let Ok(n) = u16::try_from(n) {
+        return Ok(n);
     }
     Err(Diag::new(span, format!("`lines` is a count of lines, and {n} is not one")).note("a whole number, 1 or more"))
 }
@@ -374,10 +374,10 @@ pub fn lines_count(n: f32, span: Span) -> Result<u16, Diag> {
 /// The texture seed a `seed` of `n` restarts from, written at `span`.
 ///
 /// Any whole number, 0 or more: it is hashed into a variant rather than
-/// read as an amount, so 2.5 is not between 2 and 3.
-pub fn seed_of(n: f32, span: Span) -> Result<u64, Diag> {
-    if n >= 0.0 && n.fract() == 0.0 {
-        return Ok(n as u64);
+/// read as an amount.
+pub fn seed_of(n: i64, span: Span) -> Result<u64, Diag> {
+    if let Ok(n) = u64::try_from(n) {
+        return Ok(n);
     }
     Err(Diag::new(span, format!("`seed` picks a texture's variant, and {n} is not one"))
         .note("a whole number, 0 or more"))
@@ -562,7 +562,7 @@ fn text(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
 
     // `lines` is a cap on wrapped lines, and a cap is only worth having if the
     // reader can tell something was cut: it always ends in an ellipsis.
-    let max_lines = match p.opt_f32(Prop::Lines) {
+    let max_lines = match p.opt_int(Prop::Lines) {
         None => None,
         Some(n) => Some(lines_count(n, p.span_of(Prop::Lines).unwrap_or(p.span))?),
     };

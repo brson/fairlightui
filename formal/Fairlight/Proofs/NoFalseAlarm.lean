@@ -46,6 +46,7 @@ mutual
 def Ty.sample : Ty → Value
   | .num (.known u) => .num u
   | .num .unknown => .num .none
+  | .int => .int
   | .str => .str ""
   | .lit s => .str s
   | .bool => .bool
@@ -129,7 +130,11 @@ edges. -/
 theorem refused_edges_record (fs : Fields) (h : isEdges fs = false) :
     accepts .edges (.record fs.sample) = false := by
   simp only [isEdges, Bool.and_eq_false_iff] at h
-  simp only [accepts, Fields.sample_length, Fields.sample_hasKey, Bool.and_eq_false_iff]
+  have hl : (fs.sample.map fun p => (p.1, p.2.widened)).length = fs.length := by
+    simp [Fields.sample_length]
+  have hk : ∀ n, (fs.sample.map fun p => (p.1, p.2.widened)).any (·.1 == n) = fs.hasKey n := by
+    intro n; simp [List.any_map, Function.comp_def, ← Fields.sample_hasKey n fs]
+  simp only [accepts, Value.widened_record, reads, hl, hk, Bool.and_eq_false_iff]
   rcases h with h | h
   · exact .inl (.inl h)
   · exact .inl (.inr h)
@@ -159,28 +164,29 @@ theorem no_false_alarm (w : Want) (t : Ty) (hw : t.wf = true) (h : satisfies w t
     | pair =>
       simp only [satisfies, listed, Bool.or_eq_false_iff] at h
       obtain ⟨v, hc, ha⟩ := no_false_alarm .dim e hew h.2
-      exact ⟨.list [v, v], by simp [conforms, hc], by simp_all [accepts]⟩
+      exact ⟨.list [v, v], by simp [conforms, hc], by simp_all [accepts, reads]⟩
     | edges =>
       simp only [satisfies, listed] at h
       obtain ⟨v, hc, ha⟩ := no_false_alarm .length e hew h
-      exact ⟨.list [v], by simp [conforms, hc], by simp_all [accepts]⟩
+      exact ⟨.list [v], by simp [conforms, hc], by simp_all [accepts, reads]⟩
     | corners =>
       simp only [satisfies, listed] at h
       obtain ⟨v, hc, ha⟩ := no_false_alarm .length e hew h
-      exact ⟨.list [v, v, v, v], by simp [conforms, hc], by simp_all [accepts]⟩
-    | _ => exact ⟨.list [], by simp [conforms], by simp_all [satisfies, accepts, isPx, dimOf]⟩
+      exact ⟨.list [v, v, v, v], by simp [conforms, hc], by simp_all [accepts, reads]⟩
+    | _ => exact ⟨.list [], by simp [conforms], by simp_all [satisfies, accepts, reads, isPx, dimOf]⟩
   | num u =>
     cases u <;> cases w <;> exact ⟨_, conforms_sample _ hw, by
-      simp_all [satisfies, listed, numberIn, accepts, Ty.sample, isPx, dimOf, Unit.isAngle, Unit.isTime]⟩
+      simp_all [satisfies, listed, numberIn, accepts, reads, Ty.sample, isPx, dimOf, Unit.isAngle, Unit.isTime]⟩
   | record fs =>
     cases w with
     | edges =>
       simp only [satisfies] at h
       exact ⟨_, conforms_sample _ hw, refused_edges_record fs h⟩
-    | _ => exact ⟨_, conforms_sample _ hw, by simp_all [satisfies, listed, numberIn, accepts, Ty.sample, isPx, dimOf]⟩
+    | _ => exact ⟨_, conforms_sample _ hw, by simp_all [satisfies, listed, numberIn, accepts, reads, Ty.sample, isPx, dimOf]⟩
   | _ =>
     cases w <;> exact ⟨_, conforms_sample _ hw, by
-      simp_all [satisfies, satisfiesStr, listed, numberIn, accepts, Ty.sample, isPx, dimOf, Want.takesWord]⟩
+      simp_all [satisfies, satisfiesStr, listed, numberIn, accepts, reads, Ty.sample, isPx, dimOf, Want.takesWord,
+        Unit.isAngle, Unit.isTime]⟩
 termination_by sizeOf t
 decreasing_by all_goals (subst_vars; simp <;> omega)
 

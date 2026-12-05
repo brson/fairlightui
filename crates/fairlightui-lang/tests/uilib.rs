@@ -450,14 +450,14 @@ fn a_tree_row_writes_its_index_to_one_slot_when_pressed_and_another_from_its_che
         );
         let d = drawn(&doc);
         held_to(&format!("uilib_tree_row_{i}"), &d);
-        assert_eq!(bound(&doc, "r/hit"), ("sel".to_string(), Some(Value::num(3.0))));
+        assert_eq!(bound(&doc, "r/hit"), ("sel".to_string(), Some(Value::int(3))));
         let chevron = doc.binding_of(Id::new("r/chevron"));
         if open == 0 {
             assert!(chevron.is_none(), "a line with nothing under it has a chevron");
         } else {
             let label = d.semantics.iter().find(|e| e.id == Some(Id::new("r/chevron"))).and_then(|e| e.semantics.label.clone());
             assert_eq!(label.as_deref(), Some(if open == 2 { "CLOSE" } else { "OPEN" }));
-            assert_eq!(bound(&doc, "r/chevron"), ("toggle".to_string(), Some(Value::num(3.0))));
+            assert_eq!(bound(&doc, "r/chevron"), ("toggle".to_string(), Some(Value::int(3))));
         }
     }
 }

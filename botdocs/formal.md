@@ -77,14 +77,18 @@ Each Lean definition names the Rust it transcribes.
 | `conforms` | `check::conforms` | `Fairlight/Ty.lean` |
 | `Want` | `schema::Want`, the wants below | `Fairlight/Want.lean` |
 | `satisfies` | `check::satisfies`, whether it is `Ok` | `Fairlight/Want.lean` |
-| `accepts` | `Props::read`, whether it is `Ok` | `Fairlight/Want.lean` |
+| `Value.widened` | `Value::widened`, as `Props::new` applies it | `Fairlight/Want.lean` |
+| `reads`, `accepts` | `Props::read`, whether it is `Ok`, of the value `Props::new` keeps | `Fairlight/Want.lean` |
 
 A `Value` keeps only what a modelled rule reads: a number's unit and not its
-magnitude, a string's text, a list's and a record's contents, a name. Every
+magnitude, that a whole number is one, a string's text, a list's and a
+record's contents, a name. A whole number reaches every reader but a
+count's as a bare number, since `Props::new` widens it on the way in;
+`accepts` is `reads` of the value so widened. Every
 rule modelled answers the same of any magnitude, colour or finish.
 
 The wants modelled are those `Props::read` reads by the value alone:
-`Ratio`, `Length`, `Dim`, `Angle`, `Duration`, `Str`, `Bool`, `List`,
+`Ratio`, `Int`, `Length`, `Dim`, `Angle`, `Duration`, `Str`, `Bool`, `List`,
 `Ident`, `OneOf`, `Pair`, `Edges` and `Corners`. The rest -- a finish, a
 material, a profile, a motion, a carve, an outline -- are read through
 accessors that need the material table, the theme or the properties beside

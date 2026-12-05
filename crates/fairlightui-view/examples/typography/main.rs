@@ -51,7 +51,7 @@ fn start_from_env(model: &mut Model) {
     let env = |k: &str| std::env::var(k).ok();
     let index = |k: &str, n: usize| env(k).and_then(|v| v.parse::<usize>().ok()).filter(|i| *i < n);
     if let Some(i) = index("TYPO_PAGE", PAGES) {
-        model.set("page", Value::num(i as f32));
+        model.set("page", Value::int(i as i64));
     }
     if let Some(w) = env("TYPO_WEIGHT").and_then(|v| v.parse::<f32>().ok()) {
         model.set("weight", Value::num(((w - 100.0) / 800.0).clamp(0.0, 1.0)));
@@ -60,10 +60,10 @@ fn start_from_env(model: &mut Model) {
         model.set("width", Value::num(w.clamp(0.0, 1.0)));
     }
     if let Some(i) = index("TYPO_ALIGN", ALIGNS) {
-        model.set("align", Value::num(i as f32));
+        model.set("align", Value::int(i as i64));
     }
     if let Some(i) = index("TYPO_LINES", CAPS) {
-        model.set("cap", Value::num(i as f32));
+        model.set("cap", Value::int(i as i64));
     }
 }
 
@@ -177,7 +177,7 @@ mod tests {
 
     fn on_page(page: usize) -> Typography {
         let t = Typography::new(path());
-        t.hosted.borrow_mut().doc.model.set("page", Value::num(page as f32));
+        t.hosted.borrow_mut().doc.model.set("page", Value::int(page as i64));
         t
     }
 
@@ -198,9 +198,9 @@ mod tests {
     fn every_page_draws_without_a_complaint() {
         let mut doc = Document::open_strict(path()).unwrap_or_else(|e| panic!("{e}"));
         for page in 0..PAGES {
-            doc.model.set("page", Value::num(page as f32));
+            doc.model.set("page", Value::int(page as i64));
             for cap in 0..CAPS {
-                doc.model.set("cap", Value::num(cap as f32));
+                doc.model.set("cap", Value::int(cap as i64));
                 doc.scene(0.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("page {page}, cap {cap}: {e}"));
             }
         }

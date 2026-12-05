@@ -27,7 +27,7 @@ instance, where `self` names something.
 namespace Fairlight
 
 inductive Want where
-  | ratio | length | dim | angle | duration
+  | ratio | int | length | dim | angle | duration
   | str | bool | list | ident
   | oneOf (names : List String)
   | pair | edges | corners
@@ -58,6 +58,7 @@ end Want
 def numberIn (ok : List Unit) : Ty → Bool
   | .num .unknown => true
   | .num (.known u) => ok.contains u
+  | .int => ok.contains .none
   | _ => false
 
 /-- The four edges' names, which a record holding edges has and no other. -/
@@ -89,6 +90,7 @@ def satisfies (w : Want) (t : Ty) : Bool :=
     | w => satisfiesStr w
   | t => match w with
     | .ratio => numberIn [Unit.none] t
+    | .int => (t matches .int | .num .unknown)
     | .length => numberIn [.px] t
     | .dim => t == .ident "auto" || numberIn [.px, .pct] t
     | .angle => numberIn [.deg, .rad] t
@@ -121,6 +123,7 @@ def listed (each : Want) (t : Ty) : Bool :=
   match t with
   | .list e => satisfies each e
   | .num u => numberIn (if each == .dim then [.px, .pct] else [.px]) (.num u)
+  | .int => numberIn (if each == .dim then [.px, .pct] else [.px]) .int
   | _ => false
 termination_by (sizeOf t, 0)
 
@@ -136,10 +139,61 @@ def isPx : Value → Bool
   | .num .px => true
   | _ => false
 
-/-- Whether the reader takes a value where `w` is wanted. -/
-def accepts (w : Want) (v : Value) : Bool :=
+/-- `Value::widened`: every whole number in it a bare number, which is what
+`Props::new` makes of a value bound for any property but a count's. -/
+def Value.widened : Value → Value
+  | .int => .num .none
+  | .list xs => .list (xs.attach.map fun ⟨x, _⟩ => x.widened)
+  | .record fs => .record (fs.attach.map fun ⟨p, _⟩ => (p.1, p.2.widened))
+  | .call n xs => .call n (xs.attach.map fun ⟨x, _⟩ => x.widened)
+  | v => v
+decreasing_by
+  all_goals simp_wf
+  · have := List.sizeOf_lt_of_mem ‹x ∈ xs›; omega
+  · have := List.sizeOf_lt_of_mem ‹p ∈ fs›
+    cases p; simp_all; omega
+  · have := List.sizeOf_lt_of_mem ‹x ∈ xs›; omega
+
+@[simp] theorem Value.widened_list (xs : List Value) :
+    (Value.list xs).widened = .list (xs.map Value.widened) := by
+  rw [Value.widened]; simp
+
+@[simp] theorem Value.widened_record (fs : List (String × Value)) :
+    (Value.record fs).widened = .record (fs.map fun p => (p.1, p.2.widened)) := by
+  rw [Value.widened]; congr 1
+  exact List.attach_map_val (l := fs) (f := fun (p : String × Value) => (p.1, p.2.widened))
+
+@[simp] theorem Value.widened_call (n : String) (xs : List Value) :
+    (Value.call n xs).widened = .call n (xs.map Value.widened) := by
+  rw [Value.widened]; simp
+
+@[simp] theorem Value.widened_int : Value.int.widened = .num .none := by
+  simp [Value.widened]
+
+@[simp] theorem Value.widened_num (u : Unit) : (Value.num u).widened = .num u := by
+  simp [Value.widened]
+
+@[simp] theorem Value.widened_str (s : String) : (Value.str s).widened = .str s := by
+  simp [Value.widened]
+
+@[simp] theorem Value.widened_name (n : String) : (Value.name n).widened = .name n := by
+  simp [Value.widened]
+
+@[simp] theorem Value.widened_indexed (n : String) : (Value.indexed n).widened = .indexed n := by
+  simp [Value.widened]
+
+@[simp] theorem Value.widened_bool : Value.bool.widened = .bool := by simp [Value.widened]
+@[simp] theorem Value.widened_colour : Value.colour.widened = .colour := by simp [Value.widened]
+@[simp] theorem Value.widened_finish : Value.finish.widened = .finish := by simp [Value.widened]
+@[simp] theorem Value.widened_material : Value.material.widened = .material := by simp [Value.widened]
+@[simp] theorem Value.widened_range : Value.range.widened = .range := by simp [Value.widened]
+@[simp] theorem Value.widened_nil : Value.nil.widened = .nil := by simp [Value.widened]
+
+/-- Whether a reader takes a value, once it reaches the reader. -/
+def reads (w : Want) (v : Value) : Bool :=
   match w with
   | .ratio => (v matches .num Unit.none)
+  | .int => (v matches .int)
   | .length => isPx v
   | .dim => dimOf v
   | .angle => match v with
@@ -172,5 +226,12 @@ def accepts (w : Want) (v : Value) : Bool :=
     | .num _ => isPx v
     | .list xs => xs.length == 4 && xs.all isPx
     | _ => false
+
+/-- Whether the reader takes a value where `w` is wanted: `Props::read`, of
+the value `Props::new` keeps, whole numbers widened for all but a count. -/
+def accepts (w : Want) (v : Value) : Bool :=
+  match w with
+  | .int => reads .int v
+  | w => reads w v.widened
 
 end Fairlight
