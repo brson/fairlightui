@@ -153,6 +153,16 @@
     (should (eq (fui--face-of src "out") 'font-lock-keyword-face))
     (should (eq (fui--face-of src "fresh") 'font-lock-variable-name-face))))
 
+(ert-deftest fui-a-declaration-names-a-property-and-a-type ()
+  ;; The name is the property and what follows its colon is a type, whose
+  ;; last word is not taken for a property by the `=' after it.
+  (let ((src "props {\n  align: start | center = center\n  in n: int = 2\n}\n"))
+    (should (eq (fui--face-of src "align") 'font-lock-variable-name-face))
+    (should (eq (fui--face-of src "start | center") 'font-lock-type-face))
+    (should (eq (fui--face-of src "n") 'font-lock-variable-name-face))
+    (should (eq (fui--face-of src "int") 'font-lock-type-face))
+    (should (eq (fui--face-of src "in") 'font-lock-keyword-face))))
+
 (ert-deftest fui-a-theme-block-is-a-block ()
   (let ((src "theme {\n  bg_inset = { albedo = #303a48, material = matte_plastic }\n}\n"))
     (should (eq (fui--face-of src "theme") 'font-lock-keyword-face))))

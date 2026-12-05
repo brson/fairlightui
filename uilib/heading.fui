@@ -9,10 +9,10 @@
 // it is given.
 
 props {
-  content = "HEADING"
-  type_size = 9px
-  tracking = 1px
-  finish = theme.text_label
+  content: str = "HEADING"
+  type_size: px = 9px
+  tracking: px = 1px
+  finish: finish = theme.text_label
 }
 
 scene {

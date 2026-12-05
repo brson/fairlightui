@@ -9,13 +9,13 @@
 use "../../../../uilib/button.fui" as lib_button
 
 props {
-  label = "EASY"
-  value = 0
-  offered = true
+  label: str = "EASY"
+  value: T = 0
+  offered: bool = true
 }
 
 model {
-  slot = 0
+  slot: T = 0
 }
 
 scene {

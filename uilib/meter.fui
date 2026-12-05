@@ -14,10 +14,10 @@
 use "style.fui" as style
 
 props {
-  accent = theme.accent
-  level = 0.6
-  top_down = false
-  width = 24px
+  accent: finish = theme.accent
+  level: number = 0.6
+  top_down: bool = false
+  width: px = 24px
 }
 
 let fill = clamp(level, 0, 1)

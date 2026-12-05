@@ -77,7 +77,7 @@ fn signal(model: &mut Model, t: f64) {
 /// `var` is the environment, passed in so a test need not set the process's.
 fn start_from_env(model: &mut Model, var: impl Fn(&str) -> Option<String>) {
     if let Some(page) = var("SHOWCASE_PAGE").and_then(|v| v.parse::<usize>().ok()).filter(|p| *p < PAGES) {
-        model.set("page", Value::num(page as f32));
+        model.set("page", Value::int(page as i64));
     }
     if let Some(mask) = var("SHOWCASE_LAYERS") {
         for (slot, c) in LAYERS.iter().zip(mask.chars()) {
@@ -151,7 +151,7 @@ mod tests {
 
     fn on_page(page: usize) -> Showcase {
         let s = Showcase::new(path());
-        s.hosted.borrow_mut().doc.model.set("page", Value::num(page as f32));
+        s.hosted.borrow_mut().doc.model.set("page", Value::int(page as i64));
         s
     }
 
@@ -159,7 +159,7 @@ mod tests {
     fn every_page_draws_without_a_complaint() {
         let mut doc = Document::open_strict(path()).unwrap_or_else(|e| panic!("{e}"));
         for page in 0..PAGES {
-            doc.model.set("page", Value::num(page as f32));
+            doc.model.set("page", Value::int(page as i64));
             signal(&mut doc.model, 1.0);
             doc.scene(1.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("page {page}: {e}"));
         }

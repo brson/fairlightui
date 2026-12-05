@@ -10,7 +10,7 @@
 use "../uilib/toggle.fui" as lib_toggle
 
 model {
-  auto = true
+  auto: bool = true
 }
 
 // Read the clock only while it is asked to: an `if` evaluates one arm.

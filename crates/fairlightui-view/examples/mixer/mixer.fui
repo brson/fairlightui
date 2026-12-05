@@ -29,18 +29,18 @@ palette {
 }
 
 model {
-  gain = [0.8, 0.65, 0.5, 0.72]
-  pan = [0.5, 0.5, 0.3, 0.7]
-  muted = [false, false, false, false]
-  master = 0.75
+  gain: [number] = [0.8, 0.65, 0.5, 0.72]
+  pan: [number] = [0.5, 0.5, 0.3, 0.7]
+  muted: [bool] = [false, false, false, false]
+  master: number = 0.75
 
   // Written by the engine every frame; these are only what is drawn before it
   // has run.
-  left = [0, 0, 0, 0]
-  right = [0, 0, 0, 0]
-  bus_left = 0
-  bus_right = 0
-  clipping = false
+  left: [number] = [0, 0, 0, 0]
+  right: [number] = [0, 0, 0, 0]
+  bus_left: number = 0
+  bus_right: number = 0
+  clipping: bool = false
 }
 
 let strips = [

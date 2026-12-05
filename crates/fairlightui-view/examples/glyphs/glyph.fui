@@ -11,14 +11,14 @@
 // size; an emoji has no line.
 
 props {
-  is_emoji = false
-  name = "rocket"
-  char = "\u{1F680}"
-  px = 48px
-  tone = theme.text_label
-  cut = 0px
+  is_emoji: bool = false
+  name: str = "rocket"
+  char: str = "\u{1F680}"
+  px: px = 48px
+  tone: finish = theme.text_label
+  cut: px = 0px
   weight: number = 2
-  pixels = false
+  pixels: bool = false
 }
 
 scene {

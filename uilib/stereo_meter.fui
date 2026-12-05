@@ -10,12 +10,12 @@ use "style.fui" as style
 use "meter.fui" as lib_meter
 
 props {
-  label = "IN"
-  accent = theme.accent
-  left = 0.6
-  right = 0.5
-  top_down = false
-  marks = [{ text = "0", at = 0 }, { text = "-60", at = 1 }]
+  label: str = "IN"
+  accent: finish = theme.accent
+  left: number = 0.6
+  right: number = 0.5
+  top_down: bool = false
+  marks: [{ text: str, at: number }] = [{ text = "0", at = 0 }, { text = "-60", at = 1 }]
 }
 
 scene {

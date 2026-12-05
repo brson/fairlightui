@@ -39,7 +39,8 @@ pub enum Class {
     Keyword,
     /// An element, built in or a component, at its brace.
     Element,
-    /// A property or record field before its `=`, and a flag.
+    /// A property or record field before its `=` or its type's `:`, and a
+    /// flag.
     Property,
     /// A call to one of the built-in functions.
     Function,
@@ -158,17 +159,21 @@ pub fn highlight(src: &str) -> Vec<Highlight> {
                     Some(Class::Keyword)
                 } else if (word == "in" || word == "out")
                     && toks.get(i + 1).is_some_and(|t| t.kind == TokenKind::Word)
-                    && sigil(i + 2) == Some(Sigil::Equals)
+                    && matches!(sigil(i + 2), Some(Sigil::Equals | Sigil::Colon))
                 {
-                    // `in fresh = 0`, a model slot's direction.
+                    // `in fresh: int = 0`, a model slot's direction.
                     Some(Class::Keyword)
+                } else if matches!(prev, Some(Sigil::Colon | Sigil::Pipe)) {
+                    // A type, `fresh: int` or `start | center`: the only
+                    // places those two are written.
+                    None
                 } else if KEYWORDS.contains(&word) {
                     Some(Class::Keyword)
                 } else if word == "key" && for_before(&toks, i, &text, &same_line) {
                     Some(Class::Keyword)
                 } else if word == "true" || word == "false" {
                     Some(Class::Constant)
-                } else if next == Some(Sigil::Equals) {
+                } else if matches!(next, Some(Sigil::Equals | Sigil::Colon)) {
                     Some(Class::Property)
                 } else if next == Some(Sigil::ParenOpen) && FUNCTIONS.contains(&word) {
                     Some(Class::Function)
@@ -371,9 +376,17 @@ mod tests {
         ]);
     }
 
+    /// A declaration's name is the property, and its type is left plain,
+    /// whatever its words are.
+    #[test]
+    fn declarations() {
+        let src = "props { align: start | center = center; n: int = 2 }";
+        assert_eq!(runs(src), ["keyword:props", "property:align", "property:n", "number:2"]);
+    }
+
     #[test]
     fn grammar() {
-        let src = "// A note.\nuse \"b.fui\" as lib\nmodel { in fresh = 0 }\nfor (i, x) in xs key x.id { lib { on = not theme.dark } }";
+        let src = "// A note.\nuse \"b.fui\" as lib\nmodel { in fresh: number = 0 }\nfor (i, x) in xs key x.id { lib { on = not theme.dark } }";
         assert_eq!(runs(src), [
             "comment:// A note.",
             "keyword:use", "string:\"b.fui\"", "keyword:as",

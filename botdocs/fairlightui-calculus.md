@@ -171,10 +171,15 @@ wrote it, so its type is **plain data**: no part of it is `finish` or
 is evaluated with nothing bound, so no other type can arise from it either.
 A record in a slot is a record, and becomes a finish where it lands in one.
 
-An unannotated prop or slot is typed by its default, widened. That is
-gradual type *inference* (Siek and Vachharajani; Garcia and Cimini), not
-gradual typing: an unannotated binding is not `?`, and the language has no
-way to write `?`. The consequence is below, under the gradual guarantee.
+Every prop and slot is annotated: one that is not is a diagnostic (since
+December 2026, [Declared types at the boundary](declared-types.md)), and is
+meanwhile typed by its default, widened, so that an editing load can go on.
+That recovery is gradual type *inference* (Siek and Vachharajani; Garcia
+and Cimini), not gradual typing: an unannotated binding is not `?`, and the
+language has no way to write `?`. The consequence is below, under the
+gradual guarantee. A type variable, `value: T`, makes a parameter generic by
+declaration; undeclared, genericity is still inferred, as the recovery of an
+interface without types.
 
 Generic props and slots, those only passed along, compared and
 interpolated, are grouped by union-find (`check::generics`) and each group
@@ -300,7 +305,8 @@ tests and `reuse.rs` draw.
 **T5, the gradual guarantee** (Siek et al. 2015): making a program less
 precisely typed never makes a working program fail. In its standard form it
 does not apply, since `?` cannot be written. In the form that would --
-removing an annotation -- it **does not hold**, by design: the binding is
+removing an annotation -- it **does not hold**, by design, and removing one
+is now itself a diagnostic: the binding is
 then typed by its default, which may be narrower than the annotation. With
 `g: px | pct = 4px`, a caller passing `20pct` is fine; with `g = 4px` the same
 caller is told `g` is a number in px. What does hold, and is the statement to

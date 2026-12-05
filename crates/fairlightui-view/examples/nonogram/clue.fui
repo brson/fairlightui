@@ -8,9 +8,9 @@
 // instance's is; the 30x96 here is only what it is opened alone.
 
 props {
-  numbers = [1, 3]
-  done = false
-  across = false
+  numbers: [number] = [1, 3]
+  done: bool = false
+  across: bool = false
 }
 
 scene {

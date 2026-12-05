@@ -601,7 +601,7 @@ scheme. An `if` whose arms both say `appear = fade` crosses over; a keyed `for`
 lets rows in and out while the rest make room:
 
 ```fui
-model { rows = [{ id = 3, n = "a" }, { id = 7, n = "b" }]; open = true }
+model { rows: [{ id: int, n: str }] = [{ id = 3, n = "a" }, { id = 7, n = "b" }]; open: bool = true }
 
 scene {
   size = (200px, 100px)
@@ -652,7 +652,7 @@ the finger. `swatches/mobile.fui`'s faders are written so. With `steps`, a gestu
 notch moves one step.
 
 ```fui
-model { cutoff = 0.5 }
+model { cutoff: number = 0.5 }
 
 scene {
   size = (100px, 100px)
@@ -737,7 +737,7 @@ host's router's until they are written, and the field draws them over its
 text, sliding the text to keep the caret in view.
 
 ```fui
-model { name = "" }
+model { name: str = "" }
 scene {
   size = (240px, 48px)
   field {
@@ -839,7 +839,7 @@ bad when a slot moves, costs that field and not the frame.
 | `normalize` | flag: rebalance the key so a flat surface returns its albedo | absent |
 
 ```fui
-model { az = 0.4306; key = true }
+model { az: number = 0.4306; key: bool = true }
 
 lighting {
   key_azimuth = lerp(-180deg, 180deg, model.az)
@@ -994,23 +994,26 @@ built, embedded in it.
 
 ### `model`
 
-The state the document owns, with its initial values; each slot's type comes
-from its value, unless it says one, below. Initial values are evaluated once, before anything else is in
+The state the document owns, each slot with its type and its initial value. Initial values are evaluated once, before anything else is in
 scope, so they are literals or arithmetic on them -- `fill(0, 100)` -- never a
 read of the palette or a `let`.
 
 ```fui
 model {
-  input = 0.5
-  tab = 0
-  bypass = false
-  cells = fill(0, 100)
+  input: number = 0.5
+  tab: int = 0
+  bypass: bool = false
+  cells: [int] = fill(0, 100)
 }
 
 scene { size = (100px, 60px) }
 ```
 
-**A slot may say its type**, `name: type = value`, where its value cannot:
+**Every slot says its type**, `name: type = value`, as every prop does: a
+default is not a declaration. `gain = 0` and `tab = 0` are the same text, and
+one is a level a slider writes `0.37` into while the other is an index; only
+`gain: number = 0` and `tab: int = 0` say which. A type also says what a
+value cannot, an empty list's elements or a set of words:
 
 ```fui
 model {
@@ -1044,6 +1047,7 @@ takes it.
 | `int` | a whole number |
 | `px`, `pct`, `db`, `deg`, `rad`, `ms`, `s` | a number in that unit; `deg` and `rad` are one quantity, as are `ms` and `s` |
 | `word` | any word, which one not fixed: a setting its caller chooses |
+| `id` | a name indexed, `cell[i]`: an id |
 | `name(T, …)` | a tagged value of that name: `bevel(px)` |
 | a name starting with a capital, `T` | a type variable, below |
 | any other name | that word: `center` |
@@ -1052,12 +1056,11 @@ takes it.
 | `{ name: T, … }` | a record with at least those fields |
 | `T \| U` | either: `start \| center \| end` is a setting's words |
 
-A slot needs a type only where its value does not say one: an empty list, a
-word or string that is one of a set, or a whole number that counts or
-selects. A complete check asks for one at the first two. Untyped, a slot
-starting at `0` holds a number, so a slider may write `0.37` into it; one
-that indexes or selects says `tab: int = 0`, and a host writes it
-`Value::int`.
+**A prop or slot that says no type is a mistake, and a recoverable one**:
+said as a warning in a lenient load, refused in a strict or complete one,
+and meanwhile taken as its default's type, widened as a binding is, so
+`gain = 0` still takes a slider's `0.37`. Its help says which type the
+default would make it. A host writes a slot typed `int` with `Value::int`.
 
 **A slot holds plain data**, the state a document shares with its host, so
 it may not be typed `finish` or `material`, which are the document's own. A
@@ -1127,7 +1130,7 @@ the scene's size and a plugin host does not tell it a window.
 > the user acts. Nothing else in a document writes anything.**
 
 ```fui
-model { input = 0.5; tab = 0; bypass = false; cells = fill(0, 4) }
+model { input: number = 0.5; tab: int = 0; bypass: bool = false; cells: [int] = fill(0, 4) }
 
 let p = { slot = "input" }
 
@@ -1197,7 +1200,7 @@ document. Which slots a controller may write is what `in` and `out` say.
 | `let name = expr` | bound for the rest of the enclosing block |
 
 ```fui
-model { tab = 1 }
+model { tab: int = 1 }
 
 let names = ["MAIN", "CONFIG", "FX"]
 let level = sin(t * 0.6rad) * 0.5 + 0.5
@@ -1249,7 +1252,7 @@ what this uses:
 ```fui
 use "../uilib/button.fui" as lib_button
 
-model { fresh = 0 }
+model { fresh: int = 0 }
 
 scene {
   size = (200px, 40px)
@@ -1273,9 +1276,9 @@ passed one, it is the instance's own, starting at its default. A model slot is
 never passed a plain value.
 
 **An argument is typed by its parameter's type**: what is written on it,
-`align: start | center | end = center`, as on a model slot, or else its
-default's, a slot's its initial value's, less the text of a string and which
-word a word is, since a caller may give another. An argument is held to it: a
+`align: start | center | end = center`, as on a model slot, or, where
+nothing is, its default's, less the text of a string and which word a word
+is, since a caller may give another. An argument is held to it: a
 number of the same quantity, a record with at least the default's fields,
 and so on. The component's body was checked against that type, so this is
 what makes the check sound across the boundary.
@@ -1432,13 +1435,13 @@ palette {
 }
 
 model {
-  input = 0.5
-  attack = 0.12
-  release = 0.12
-  knee = 0.2
-  ratio = 0.08
-  response = 0.5
-  tab = 0
+  input: number = 0.5
+  attack: number = 0.12
+  release: number = 0.12
+  knee: number = 0.2
+  ratio: number = 0.08
+  response: number = 0.5
+  tab: int = 0
 }
 
 let db_scale = [
@@ -1769,6 +1772,7 @@ is not kept. It checks:
 - operations on the wrong kind, in the evaluator's words: a condition that is not true or false, a `for` over what is not a list or a range, `and`, `or` and `not` on what is not a boolean, arithmetic and orderings on what is not a number, a field of what has none, an index into what is not a list, a model slot named by what is not a string or a string naming no slot
 - what a bound control's slot holds: a bare number for one that is adjusted, a string for a `field`, the payload's type for a button
 - a name in a string's hole that names nothing: `"{lable}"` would show the word "lable"
+- a prop or a model slot that says no type
 - component arguments: one the component does not take, one not of its parameter's type, a generic group given two types, a slot passed a plain value, a write to an `in` slot, a slot of another type than the caller's in the direction its flow forbids
 - a palette name only one scheme gives
 - a name read before the file binds it: a file binds its theme, its definitions, its palette, its props and its `let`s in that order, each seeing those before it, so a palette entry reading a `let`, or the theme reading definitions, would otherwise evaluate the bare word and fail far from where it is written. A colour a palette is made from goes in `defs`. When such a mistake fails the load, what the check pass said comes first in the error

@@ -1344,16 +1344,16 @@ mod tests {
 
     #[test]
     fn an_else_follows_the_brace_on_the_same_line() {
-        let same = "model { p = 0 }\nscene { size = (1px,1px)\n  \
+        let same = "model { p: number = 0 }\nscene { size = (1px,1px)\n  \
                     if model.p == 0 { stack { } } else { row { } } }";
         assert_eq!(sketch(same), "scene{if[stack(){}][row(){}]}");
 
         // On its own line it began a member of its own, and was read as an
         // element called `else` whose body was silently dropped.
         for bad in [
-            "model { p = 0 }\nscene { size = (1px,1px)\n  \
+            "model { p: number = 0 }\nscene { size = (1px,1px)\n  \
              if model.p == 0 { stack { } }\n  else { row { } } }",
-            "model { p = 0 }\nscene { size = (1px,1px)\n  \
+            "model { p: number = 0 }\nscene { size = (1px,1px)\n  \
              if model.p == 0 { stack { } }; else { row { } } }",
         ] {
             assert!(sketch(bad).contains("an `else` continues the `if` above it"), "{bad}");
@@ -1514,7 +1514,7 @@ mod tests {
     /// take it, since the scene is the only block that has to be there.
     #[test]
     fn a_document_with_no_scene_still_parses() {
-        let doc = parse("model { x = 1 }").expect("it parses");
+        let doc = parse("model { x: number = 1 }").expect("it parses");
         assert!(doc.scene.is_none());
         assert_eq!(doc.model.len(), 1);
     }

@@ -18,19 +18,19 @@
 use "style.fui" as style
 
 props {
-  index = 0
-  depth = 0
-  open = 0
-  label = "stack"
-  note = ""
-  selected = false
+  index: int = 0
+  depth: int = 0
+  open: int = 0
+  label: str = "stack"
+  note: str = ""
+  selected: bool = false
   // How far in each level of depth is.
-  indent = 8px
+  indent: px = 8px
 }
 
 model {
-  select = -1
-  toggle = -1
+  select: int = -1
+  toggle: int = -1
 }
 
 // A line under the pointer, a shade off the panel it is drawn on.

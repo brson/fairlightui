@@ -15,7 +15,7 @@ props {
 }
 
 model {
-  slot = 0.5
+  slot: number = 0.5
 }
 
 scene {

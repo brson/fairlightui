@@ -17,17 +17,17 @@ materials {
 }
 
 props {
-  label = "OPEN"
-  icon = "panel-right-open"
-  value = true
+  label: str = "OPEN"
+  icon: str = "panel-right-open"
+  value: T = true
   // The icon's line, and the ring of black around it, in the icon's 24-unit
   // grid.
-  weight = 2
-  ring = 2.5
+  weight: number = 2
+  ring: number = 2.5
 }
 
 model {
-  slot = false
+  slot: T = false
 }
 
 let side = 2 * style.label_size

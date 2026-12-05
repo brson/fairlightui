@@ -26,24 +26,24 @@ model {
   // The window's size and the browser's width, in this file's units. The
   // scene is the whole window, so the mark can be drawn anywhere over the
   // canvas, and nothing but the browser is painted in it.
-  h = 0
-  window_w = 0
-  w = 0
+  h: number = 0
+  window_w: number = 0
+  w: number = 0
   // Folded away to the switch that opens it.
-  collapsed = false
+  collapsed: bool = false
   // The right edge, as the sash holds it: 0 at the narrowest and 1 at the
   // widest, over `edge_travel`.
-  edge = 0
-  edge_travel = 336
+  edge: number = 0
+  edge_travel: number = 336
   // The info panel's share of the height the two panels split, as the sash
   // between them holds it, rising as it is dragged up.
-  split = 0.5
+  split: number = 0.5
   // Whether a click on the scene selects what is under it.
-  picking = true
+  picking: bool = true
 
   // The tree's lines in view: how deep each is, 0 with nothing under it, 1
   // closed or 2 open, and what it says.
-  rows = [
+  rows: [{ depth: number, open: number, label: str, note: str, selected: bool }] = [
     { depth = 0, open = 2, label = "scene", note = "doc.fui:12", selected = false },
     { depth = 1, open = 2, label = "row", note = "doc.fui:14", selected = false },
     { depth = 2, open = 0, label = "stack", note = "#knob", selected = true },
@@ -51,31 +51,31 @@ model {
   ]
   // Each list's scrollbar: the slot, 1 at the top, how much is in view, the
   // groove's length in this file's units, and a wheel notch.
-  tree_top = 1
-  tree_shown = 1
-  tree_track = 100
-  tree_wheel = 0.05
+  tree_top: number = 1
+  tree_shown: number = 1
+  tree_track: number = 100
+  tree_wheel: number = 0.05
   // The selected element's lines in view.
-  lines = [
+  lines: [{ heading: bool, name: str, value: str, note: str }] = [
     { heading = true, name = "PROPS", value = "", note = "" },
     { heading = false, name = "size", value = "(20px, 20px)", note = "" },
     { heading = false, name = "finish", value = "theme.accent", note = "" },
   ]
-  info_top = 1
-  info_shown = 1
-  info_track = 100
-  info_wheel = 0.05
+  info_top: number = 1
+  info_shown: number = 1
+  info_track: number = 100
+  info_wheel: number = 0.05
   // What is selected and where it is written.
-  title = "stack"
-  place = "doc.fui:16"
+  title: str = "stack"
+  place: str = "doc.fui:16"
   // Where the selected element is drawn over the scene, in this file's
   // units, which is past its right edge.
-  mark = { on = false, x = 0, y = 0, w = 0, h = 0 }
+  mark: { on: bool, x: number, y: number, w: number, h: number } = { on = false, x = 0, y = 0, w = 0, h = 0 }
 
   // Where a tree line writes its index when its line is pressed, and when
   // its chevron is. The host reads which from the binding.
-  sel = -1
-  toggle = -1
+  sel: int = -1
+  toggle: int = -1
 }
 
 let pad = 8.4px

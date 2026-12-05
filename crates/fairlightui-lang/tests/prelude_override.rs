@@ -53,7 +53,7 @@ fn the_prelude_is_found_where_it_is_said_to_be_and_must_be_whole() {
     assert!(e.contains("must give every field of the rig") && e.contains("ao_radius"), "{e}");
 
     // The four blocks and nothing else.
-    let e = with(&format!("{standard}\nmodel {{ x = 1 }}")).err().expect("a prelude with a model");
+    let e = with(&format!("{standard}\nmodel {{ x: number = 1 }}")).err().expect("a prelude with a model");
     assert!(e.contains("and this one has `model`"), "{e}");
 
     // A palette in it is in every file's scope, beneath that file's own:

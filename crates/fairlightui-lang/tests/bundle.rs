@@ -77,6 +77,6 @@ fn a_component_file_names_only_its_own_materials_and_the_preludes() {
     let naming = "scene { size = (20px, 20px); stack { w = 4px; h = 4px; finish = { albedo = #808080, material = felt } } }";
     let said = doc(naming, "");
     assert!(said.contains("no material named `felt`"), "{said}");
-    let handed = "props { m = lens }\nscene { size = (20px, 20px); stack { w = 4px; h = 4px; finish = { albedo = #808080, material = m } } }";
+    let handed = "props { m: material = lens }\nscene { size = (20px, 20px); stack { w = 4px; h = 4px; finish = { albedo = #808080, material = m } } }";
     assert_eq!(doc(handed, "m = felt"), "");
 }

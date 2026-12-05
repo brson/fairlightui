@@ -48,10 +48,10 @@ model {
   // Per tab, an index into that tab's list.
   pick: [int] = [0, 0]
   // Icon size within its cell, 0 to 1 over 16 to 48 pixels.
-  size = 0.4
+  size: number = 0.4
   // Stroke weight, 0 to 1 over 0.5 to 3 grid units or pixels.
-  weight = 0.6
-  pixels = false
+  weight: number = 0.6
+  pixels: bool = false
   finish: int = 0
 
   // Written by `main.rs` before each frame; these are only what is shown
@@ -62,10 +62,10 @@ model {
   first: int = 0
   on_page: int = 0
   items: [{ name: str, char: str, label: str }] = []
-  picked_name = "audio-waveform"
-  picked_char = ""
-  picked_label = "audio-waveform"
-  detail = ""
+  picked_name: str = "audio-waveform"
+  picked_char: str = ""
+  picked_label: str = "audio-waveform"
+  detail: str = ""
 }
 
 let is_emoji = model.tab == 1

@@ -129,43 +129,43 @@ use "../../../../uilib/bar.fui" as lib_bar
 // The state the document owns. The tab row writes `page`, page four writes the
 // control values, and the SHADING row writes the six switches the rig reads.
 model {
-  page = 0
-  gain = 0.5
-  atk = 0.3
-  rel = 0.55
-  knee = 0.7
-  ratio = 0.45
-  detent = 0.5
-  az = 0.4583
-  elev = 0.5625
-  key_i = 0.5249331
-  soft_i = 0.5
-  shadow_i = 0.4
-  amb_i = 0.28
-  exposure = 0.5
-  spec_i = 0.5
-  relief_i = 0.5
-  ao_i = 0.9333
-  ao_r = 0.625
-  bloom_i = 0.1
-  bloom_t = 0.5
-  bloom_r = 0.0833
-  sweep = 0.375
-  floor = 0.1
-  card = 0.25
-  horizon = 0.6333333
-  key = true
-  amb = true
-  spec = true
-  relief = true
-  ao = true
-  bloom = true
+  page: int = 0
+  gain: number = 0.5
+  atk: number = 0.3
+  rel: number = 0.55
+  knee: number = 0.7
+  ratio: number = 0.45
+  detent: number = 0.5
+  az: number = 0.4583
+  elev: number = 0.5625
+  key_i: number = 0.5249331
+  soft_i: number = 0.5
+  shadow_i: number = 0.4
+  amb_i: number = 0.28
+  exposure: number = 0.5
+  spec_i: number = 0.5
+  relief_i: number = 0.5
+  ao_i: number = 0.9333
+  ao_r: number = 0.625
+  bloom_i: number = 0.1
+  bloom_t: number = 0.5
+  bloom_r: number = 0.0833
+  sweep: number = 0.375
+  floor: number = 0.1
+  card: number = 0.25
+  horizon: number = 0.6333333
+  key: bool = true
+  amb: bool = true
+  spec: bool = true
+  relief: bool = true
+  ao: bool = true
+  bloom: bool = true
 
   // The waveform, written by `main.rs` before each frame: the column series'
   // envelope, one `{ lo, hi }` per sample, and the same signal as a path.
   // What is here is only the flat line it is before anything has run.
-  series = [{ lo = 0.5, hi = 0.5 }]
-  wave = "M 0,0.5 L 1,0.5"
+  series: [{ lo: number, hi: number }] = [{ lo = 0.5, hi = 0.5 }]
+  wave: str = "M 0,0.5 L 1,0.5"
 }
 
 // The rig, normalized. Every one of these is `Lighting::STUDIO`'s value

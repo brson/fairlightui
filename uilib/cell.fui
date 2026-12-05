@@ -15,10 +15,10 @@ use "style.fui" as style
 use "panel.fui" as lib_panel
 
 props {
-  caption = "CELL"
-  across = false
-  pad = 8px
-  gap = 6px
+  caption: str = "CELL"
+  across: bool = false
+  pad: px = 8px
+  gap: px = 6px
   align: stretch | start | center | end = stretch
   justify: start | center | end | space_between = start
 }

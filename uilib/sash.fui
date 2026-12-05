@@ -17,14 +17,14 @@
 use "style.fui" as style
 
 props {
-  label = "WIDTH"
+  label: str = "WIDTH"
   // How far a drag goes to sweep the slot from 0 to 1.
-  travel = 300px
-  vertical = false
+  travel: px = 300px
+  vertical: bool = false
 }
 
 model {
-  slot = 0.5
+  slot: number = 0.5
 }
 
 scene {

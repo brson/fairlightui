@@ -16,7 +16,7 @@
 ;; material table (`fairlightui-widgets/src/theme.rs').
 ;;
 ;; A member starts with a name and what follows it says which kind it is:
-;; `name = value' is a property, `name { ... }' is an element, and a name on
+;; `name = value' is a property, as is the name in `name: type = value', `name { ... }' is an element, and a name on
 ;; its own is a flag.  That is a lexical distinction, so this mode makes it the
 ;; same way the parser does rather than guessing.
 ;;
@@ -178,8 +178,9 @@ value."
     ;; Where a component puts its caller's body.
     ("\\_<children\\_>" 0 font-lock-keyword-face)
 
-    ;; `in fresh = 0' and `out solved = false', a model slot's direction.
-    (,(concat "^[ \t]*\\(in\\|out\\)[ \t]+" fairlightui--ident "[ \t]*=")
+    ;; `in fresh: int = 0' and `out solved: bool = false', a model slot's
+    ;; direction.
+    (,(concat "^[ \t]*\\(in\\|out\\)[ \t]+" fairlightui--ident "[ \t]*[=:]")
      1 font-lock-keyword-face)
 
     ;; `for x in xs' and `for (i, x) in xs'.
@@ -201,8 +202,14 @@ value."
     (,(concat (regexp-opt fairlightui-elements 'symbols) "[ \t\n]*{")
      1 font-lock-function-name-face)
 
-    ;; A property, and a record field, which look the same on purpose.
-    (,(concat "\\_<\\(" fairlightui--ident "\\)\\_>[ \t]*=[^=]")
+    ;; A declaration's type, `int' in `tab: int = 0', before the property
+    ;; rule can take its last word for a property.
+    (,(concat "\\_<" fairlightui--ident "\\_>[ \t]*:[ \t]*\\([^=\n]*[^= \t\n]\\)[ \t]*=[^=]")
+     1 font-lock-type-face)
+
+    ;; A property, and a record field, which look the same on purpose; and
+    ;; the name a declaration types.
+    (,(concat "\\_<\\(" fairlightui--ident "\\)\\_>[ \t]*\\(?:=[^=]\\|:\\)")
      1 font-lock-variable-name-face)
 
     (fairlightui--match-flag 1 font-lock-variable-name-face)

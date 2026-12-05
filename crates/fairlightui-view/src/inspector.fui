@@ -28,59 +28,59 @@ use "../../../uilib/float_switch.fui" as lib_float_switch
 model {
   // The window's height, in this file's units. The sidebar is never shorter
   // than its contents, so a short window clips the page instead.
-  h = 0
+  h: number = 0
   // The sidebar's width, in this file's units: what the host keeps, and
   // never narrower than `min_w`.
-  w = 0
+  w: number = 0
   // The left edge, as the sash holds it: 0 at the widest and 1 at the
   // narrowest, over `edge_travel`, which is the difference.
-  edge = 1
-  edge_travel = 336
+  edge: number = 1
+  edge_travel: number = 336
   // Collapsed to the one switch that opens it again, drawn over the scene.
-  collapsed = false
+  collapsed: bool = false
   // 0 for the rig, 1 for the finish page.
-  mode = 0
+  mode: int = 0
   // Which page: 0 shading, 1 key, 2 the key's colour, 3 fill and tone,
   // 4 occlusion and bloom, 5 the studio.
-  tab = 0
+  tab: int = 0
   // Each page's name, and each shading switch's.
-  tabs = ["SHADING", "KEY", "KEY COLOUR", "FILL & TONE", "OCCLUSION & BLOOM", "STUDIO"]
-  layer_names = ["KEY", "AMB", "SPEC", "RELIEF", "AO", "BLOOM"]
+  tabs: [str] = ["SHADING", "KEY", "KEY COLOUR", "FILL & TONE", "OCCLUSION & BLOOM", "STUDIO"]
+  layer_names: [str] = ["KEY", "AMB", "SPEC", "RELIEF", "AO", "BLOOM"]
   // 0 while the rig follows the scene's, 1 once the sliders have adopted it.
-  source = 0
-  layers = [true, true, true, true, true, true]
+  source: int = 0
+  layers: [bool] = [true, true, true, true, true, true]
   // Every rig slider, by index into `params`, at 0 to 1: one per numeric
   // field, then the key colour's hue and saturation.
-  params = [{ label = "AZIMUTH", unit = "deg", lo = -180, hi = 180, tab = 1 }]
-  vals = [0.5]
+  params: [{ label: str, unit: str, lo: number, hi: number, tab: number }] = [{ label = "AZIMUTH", unit = "deg", lo = -180, hi = 180, tab = 1 }]
+  vals: [number] = [0.5]
   // The key's colour at full brightness, and as a hex literal.
-  key_color = #ffffff
-  key_hex = "#ffffff"
+  key_color: colour = #ffffff
+  key_hex: str = "#ffffff"
   // What the shading page says is missing.
-  caption = "switch a layer off to see what it was doing"
-  zoom = "100%"
-  pixels = false
+  caption: str = "switch a layer off to see what it was doing"
+  zoom: str = "100%"
+  pixels: bool = false
   // 0 follows the window system, 1 is light and 2 dark.
-  scheme = 0
+  scheme: int = 0
   // Where a momentary switch writes its name. The host reads which switch
   // was pressed from its binding, and the slot itself is never read.
-  act = ""
+  act: str = ""
 
   // The finish page: what was picked and where it is written, its albedo
   // as a light and as a literal, what the albedo is in other terms, its
   // emission and material, and a slider for each literal that can be
   // rewritten, the albedo's first.
-  f_title = "click a surface in the scene to pick it"
-  f_picked = false
-  f_colour = #000000
-  f_hex = "#000000"
-  f_albedo = ""
-  f_lch = ""
-  f_readout = ""
-  f_emission = ""
-  f_material = ""
-  f_params = [{ label = "L*", unit = "", lo = 0, hi = 100, albedo = true }]
-  f_vals = [0.5]
+  f_title: str = "click a surface in the scene to pick it"
+  f_picked: bool = false
+  f_colour: colour = #000000
+  f_hex: str = "#000000"
+  f_albedo: str = ""
+  f_lch: str = ""
+  f_readout: str = ""
+  f_emission: str = ""
+  f_material: str = ""
+  f_params: [{ label: str, unit: str, lo: number, hi: number, albedo: bool }] = [{ label = "L*", unit = "", lo = 0, hi = 100, albedo = true }]
+  f_vals: [number] = [0.5]
 }
 
 let pad = 8.4px

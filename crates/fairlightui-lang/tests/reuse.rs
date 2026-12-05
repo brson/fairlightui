@@ -25,7 +25,7 @@ fn draw(doc: &Document, t: f64) -> ReuseStats {
 fn a_frame_drawn_again_could_have_kept_all_of_itself() {
     let doc = open(
         r#"
-model { level = 0.5 }
+model { level: number = 0.5 }
 scene {
   size = (200px, 100px)
   column {
@@ -46,7 +46,7 @@ scene {
 fn a_changed_slot_costs_what_reads_it_and_what_holds_that() {
     let mut doc = open(
         r#"
-model { a = 1; b = 1 }
+model { a: number = 1; b: number = 1 }
 scene {
   size = (200px, 100px)
   column {
@@ -88,9 +88,9 @@ fn what_builds_a_callers_children_is_asked_again_in_the_callers_scope() {
     // which the column reaches through the instance it is in.
     let mut doc = open(
         r#"
-model { title = "one"; inside = "a" }
+model { title: str = "one"; inside: str = "a" }
 component panel {
-  props { title = "" }
+  props { title: str = "" }
   scene { size = (10px, 10px); stack { column { gap = 2px; children }; text { content = title } } }
 }
 let word = "{model.inside}!"
@@ -114,7 +114,7 @@ scene { size = (100px, 100px); panel { title = model.title; row { text { content
 fn what_a_kept_element_read_is_read_by_what_holds_it() {
     let mut doc = open(
         r#"
-model { a = 1; b = 1 }
+model { a: number = 1; b: number = 1 }
 scene {
   size = (200px, 100px)
   column { gap = model.a * 1px; row { text { content = "{model.b}" } } }
@@ -137,7 +137,7 @@ scene {
 fn an_element_kept_inside_a_kept_one_is_known_the_frame_after() {
     let mut doc = open(
         r#"
-model { a = 1; b = 1 }
+model { a: number = 1; b: number = 1 }
 scene {
   size = (200px, 100px)
   column {
@@ -160,7 +160,7 @@ scene {
 fn an_element_of_a_list_is_read_as_that_element() {
     let mut doc = open(
         r#"
-model { cells = [1, 2, 3] }
+model { cells: [number] = [1, 2, 3] }
 scene {
   size = (200px, 100px)
   column {
@@ -188,9 +188,9 @@ fn storing_an_instances_defaults_changes_nothing_that_read_them() {
     // which is where they were already read.
     let mut doc = open(
         r#"
-model { level = 0.5 }
+model { level: number = 0.5 }
 component meter {
-  model { on = false; cells = [1, 2] }
+  model { on: bool = false; cells: [number] = [1, 2] }
   scene {
     size = (100px, 40px)
     column {

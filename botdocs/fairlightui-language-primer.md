@@ -122,7 +122,7 @@ And the smallest with a control in it:
 ```fui
 use "../uilib/knob.fui" as lib_knob
 
-model { gain = 0.5 }
+model { gain: number = 0.5 }
 
 scene {
   size = (200px, 200px)
@@ -675,10 +675,10 @@ of a phone's status and navigation bars and its cutout with
 
 ```fui
 model {
-  input = 0.5
-  tab = 0
-  bypass = false
-  cells = fill(0, 16)
+  input: number = 0.5
+  tab: int = 0
+  bypass: bool = false
+  cells: [int] = fill(0, 16)
 }
 ```
 
@@ -693,7 +693,7 @@ The uilib controls are boxes like these, bound by passing a place to their
 ### Dragged: a knob by hand
 
 ```fui
-model { cutoff = 0.5 }
+model { cutoff: number = 0.5 }
 scene {
   size = (80px, 80px)
   finish = theme.bg_panel
@@ -718,7 +718,7 @@ host and announced, but not dragged: a readout.
 ### Clicked: buttons, tabs, toggles
 
 ```fui
-model { tab = 0; bypass = false; count = 0 }
+model { tab: int = 0; bypass: bool = false; count: int = 0 }
 scene {
   size = (220px, 40px)
   finish = theme.bg_panel
@@ -782,7 +782,7 @@ pressed while held with the pointer still on it; a knob or slider for the
 whole drag.
 
 ```fui
-model { go = 0 }
+model { go: int = 0 }
 scene {
   size = (80px, 50px)
   finish = theme.bg_panel
@@ -824,7 +824,7 @@ reaches the value; the two are independent.
 | `let name = expr` | a binding, for the rest of its block |
 
 ```fui
-model { tab = 0 }
+model { tab: int = 0 }
 let tabs = ["MAIN", "CONFIG", "FX"]
 scene {
   size = (240px, 60px)
@@ -869,7 +869,7 @@ parameters, and `model[p.slot]` indexes the model by a computed name:
 ```fui
 use "../uilib/slider.fui" as lib_slider
 
-model { attack = 0.2; release = 0.6 }
+model { attack: number = 0.2; release: number = 0.6 }
 
 let params = [
   { slot = "attack",  label = "ATK", unit = "ms", range = 0.01 .. 200  }
@@ -955,7 +955,7 @@ none, it appears at once whatever `appear` says. It is inherited too.
 ```fui
 use "../uilib/button.fui" as lib_button
 
-model { count = 3 }
+model { count: int = 3 }
 
 scene {
   size = (200px, 160px)
@@ -993,7 +993,7 @@ what this uses:
 ```fui
 use "../uilib/button.fui" as lib_button
 
-model { fresh = 0 }
+model { fresh: int = 0 }
 
 scene {
   size = (200px, 40px)
@@ -1016,8 +1016,8 @@ The interface is two blocks: `props` holds values, `model` holds places.
 ```fui
 // badge.fui
 props {
-  label = "OK"
-  lit = false
+  label: str = "OK"
+  lit: bool = false
 }
 
 scene {
@@ -1036,7 +1036,7 @@ scene {
 ```fui
 use "badge.fui" as badge
 
-model { armed = false }
+model { armed: bool = false }
 
 scene {
   size = (200px, 40px)
@@ -1063,9 +1063,9 @@ A slot may be marked with which way it flows:
 
 ```fui
 model {
-  n = 10                 // both ways: what a button's `slot` is
-  in fresh = 0           // the caller's to write; nothing inside may
-  out solved = false     // the component's to write; the caller reads it
+  n: int = 10                 // both ways: what a button's `slot` is
+  in fresh: int = 0           // the caller's to write; nothing inside may
+  out solved: bool = false     // the component's to write; the caller reads it
 }
 ```
 
@@ -1096,7 +1096,7 @@ caller's scope:
 
 ```fui
 // labelled.fui
-props { label = "SIZE" }
+props { label: str = "SIZE" }
 scene {
   size = (240px, 28px)
   row {
@@ -1156,15 +1156,15 @@ file that uses it:
 
 ```fui
 component pad {
-  props { label = "OK"; value = 1 }
-  model { slot = 0 }
+  props { label: str = "OK"; value: T = 1 }
+  model { slot: T = 0 }
   scene {
     size = (96px, 48px)
     stack { id = self; bind = model.slot; value = value; role = button; label = label; h = 48px }
   }
 }
 
-model { tab = 0 }
+model { tab: int = 0 }
 
 scene {
   size = (320px, 48px)

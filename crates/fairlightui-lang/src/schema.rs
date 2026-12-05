@@ -877,7 +877,7 @@ mod tests {
             _ => "",
         };
         format!(
-            "model {{ x = 0.5\n s = \"\" }}\nscene {{ size = (100px, 100px)\n  \
+            "model {{ x: number = 0.5\n s: str = \"\" }}\nscene {{ size = (100px, 100px)\n  \
              {} {{ {props}{extra}{kids} }} }}\n",
             spec.name
         )

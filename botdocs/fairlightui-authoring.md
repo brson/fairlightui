@@ -54,8 +54,8 @@ use "../uilib/button.fui" as lib_button
 use "../uilib/meter.fui" as lib_meter
 
 model {
-  gain = 0.5
-  bypass = false
+  gain: number = 0.5
+  bypass: bool = false
 }
 
 scene {
@@ -243,7 +243,7 @@ a driven indicator and an idle one differ in one term, and driving one from a
 signal is a multiplication.
 
 ```fui
-model { level = 0.5 }
+model { level: number = 0.5 }
 scene {
   size = (120px, 40px)
   finish = theme.bg_panel
@@ -352,7 +352,7 @@ theme {
   accent = { albedo = #ffb74d * 0.15, emission = #ffb74d * 6, material = lens }
 }
 
-model { gain = 0.5 }
+model { gain: number = 0.5 }
 
 scene {
   size = (160px, 190px)
@@ -908,7 +908,7 @@ warm lit faces over neutral shadows. Black has no hue and is reported.
 is switched off by zeroing a magnitude:
 
 ```fui
-model { key = true; az = 0.5 }
+model { key: bool = true; az: number = 0.5 }
 lighting {
   key_intensity = if model.key { 1.05 } else { 0 }
   key_azimuth = lerp(-180deg, 180deg, model.az)

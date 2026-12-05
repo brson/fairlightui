@@ -40,11 +40,11 @@ model {
   n: int = 10
   level: int = 1
   pattern: int = 0
-  offered = [true, true, true, true]
-  solved = false
+  offered: [bool] = [true, true, true, true]
+  solved: bool = false
   fresh: int = 0
   clear: int = 0
-  options = false
+  options: bool = false
 }
 
 let pictures = ["RANDOM", "SHAPES", "BLOBS", "CAVES", "TRUCHET", "MIRROR", "PIPES", "CIRCUIT"]

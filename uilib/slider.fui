@@ -15,14 +15,14 @@
 use "style.fui" as style
 
 props {
-  label = "ATK"
-  unit = ""
-  range = 0 .. 1
+  label: str = "ATK"
+  unit: str = ""
+  range: range = 0 .. 1
   steps: int = 0
 }
 
 model {
-  slot = 0.3
+  slot: number = 0.3
 }
 
 // What the readout says, and what is announced: the value in the range's

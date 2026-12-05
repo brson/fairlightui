@@ -47,13 +47,13 @@ defs phone {
 // `active`, or while it is held if it `flash`es.
 component pad {
   props {
-    label = "OK"
-    value = 1
-    active = model.slot == value
-    flash = false
-    lit = style.lit
+    label: str = "OK"
+    value: T = 1
+    active: bool = model.slot == value
+    flash: bool = false
+    lit: finish = style.lit
   }
-  model { slot = 0 }
+  model { slot: T = 0 }
   scene {
     size = (96px, 48px)
     stack {
@@ -74,10 +74,10 @@ component pad {
 // An upright fader, with its value under it, as long as its caller makes it.
 component fader {
   props {
-    label = "L"
-    thumb = phone.target
+    label: str = "L"
+    thumb: px = phone.target
   }
-  model { slot = 0.5 }
+  model { slot: number = 0.5 }
   scene {
     size = (120px, 320px)
     column {
@@ -110,12 +110,12 @@ component fader {
 // A row of a list, picked by a tap, and striped by whether it is `even`.
 component pick_row {
   props {
-    label = "ROW"
-    value = 0
-    even = true
-    picked = model.slot == value
+    label: str = "ROW"
+    value: T = 0
+    even: bool = true
+    picked: bool = model.slot == value
   }
-  model { slot = 0 }
+  model { slot: T = 0 }
   scene {
     size = (240px, 48px)
     stack {
@@ -132,7 +132,7 @@ component pick_row {
 
 // A section's heading.
 component caption {
-  props { content = "" }
+  props { content: str = "" }
   scene {
     size = (120px, 16px)
     text { content = content; size = phone.caption; weight = 700; tracking = 1px }
@@ -141,7 +141,7 @@ component caption {
 
 // A lit patch at `gain` times diffuse white, and what it is.
 component glow {
-  props { gain = 1 }
+  props { gain: number = 1 }
   scene {
     size = (80px, 70px)
     column {
@@ -156,10 +156,10 @@ component glow {
 }
 
 model {
-  tab = 0
-  taps = 0
-  faders = [0.7, 0.3]
-  picked = 0
+  tab: int = 0
+  taps: int = 0
+  faders: [number] = [0.7, 0.3]
+  picked: int = 0
 }
 
 let tabs = ["ONE", "TWO", "THREE"]

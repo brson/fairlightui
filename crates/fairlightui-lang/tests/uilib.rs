@@ -62,7 +62,7 @@ fn the_button_used_as_a_component_draws_as_the_widget_did_and_writes_the_callers
         &main,
         format!(
             "use \"{button}\" as lib_button\n\
-             model {{ tab = 0 }}\n\
+             model {{ tab: number = 0 }}\n\
              scene {{ size = (60px, 28px); lib_button {{ id = two; slot = model.tab; value = 2; label = \"TWO\" }} }}\n"
         ),
     )
@@ -128,7 +128,7 @@ fn the_switch_placed_by_its_caller_draws_as_the_widget_did_in_that_box() {
         &main,
         format!(
             "use \"{switch}\" as lib_switch\n\
-             model {{ on = true }}\n\
+             model {{ on: bool = true }}\n\
              scene {{ size = (100px, 20px); row {{ w = 100px; lib_switch {{ id = s; slot = model.on; label = \"ON\"; grow = 1 }} }} }}\n"
         ),
     )
@@ -246,7 +246,7 @@ fn the_slider_draws_what_the_widget_drew_and_says_what_it_says() {
         let (_dir, doc) = using(
             "slider.fui",
             "lib_slider",
-            &format!("model {{ x = {v} }}"),
+            &format!("model {{ x: number = {v} }}"),
             (240.0, 18.0),
             &format!("column {{ w = 240px; lib_slider {{ id = s; slot = model.x; label = \"ATK\"; unit = \"{unit}\"; range = {range} }} }}"),
         );
@@ -291,7 +291,7 @@ fn the_response_slider_draws_what_the_widget_drew_and_says_what_it_says() {
         let (_dir, doc) = using(
             "response_slider.fui",
             "lib_response_slider",
-            &format!("model {{ x = {v} }}"),
+            &format!("model {{ x: number = {v} }}"),
             (200.0, 40.0),
             "column { w = 200px; lib_response_slider { id = r; slot = model.x } }",
         );
@@ -305,7 +305,7 @@ fn the_knob_draws_what_the_widget_drew_and_says_what_it_says() {
         let (_dir, doc) = using(
             "knob.fui",
             "lib_knob",
-            &format!("{HUES}model {{ x = {v} }}"),
+            &format!("{HUES}model {{ x: number = {v} }}"),
             (200.0, 200.0),
             &format!("lib_knob {{ id = k; slot = model.x; label = \"GAIN\"; accent = green; diameter = {size}px; range = {lo}db .. {hi}db }}"),
         );
@@ -347,7 +347,7 @@ fn a_stepped_slider_stops_on_its_steps_under_a_drag_and_the_wheel() {
     let (_dir, mut doc) = using(
         "slider.fui",
         "lib_slider",
-        "model { x = 0 }",
+        "model { x: number = 0 }",
         (240.0, 18.0),
         "column { w = 240px; lib_slider { id = s; slot = model.x; label = \"PAGE\"; range = 1 .. 5; steps = 5 } }",
     );
@@ -417,7 +417,7 @@ fn the_stacked_slider_draws_what_the_widget_drew_and_says_what_it_says() {
         let (_dir, doc) = using(
             "stacked_slider.fui",
             "lib_stacked_slider",
-            &format!("model {{ v = {v} }}"),
+            &format!("model {{ v: number = {v} }}"),
             (200.0, 40.0),
             &format!("column {{ w = 200px\n lib_stacked_slider {{ id = s; slot = model.v; label = \"BLOOM THRESHOLD\"; unit = \"{unit}\"; range = {range} }} }}"),
         );
@@ -437,7 +437,7 @@ fn the_scrollbar_draws_a_thumb_as_long_as_what_is_in_view_where_the_slot_says() 
         let (_dir, doc) = using(
             "scrollbar.fui",
             "lib_scrollbar",
-            &format!("model {{ top = {top} }}"),
+            &format!("model {{ top: number = {top} }}"),
             (6.0, 200.0),
             &format!("lib_scrollbar {{ id = bar; slot = model.top; shown = {shown}; track = 200px; wheel = 0.1; h = 200px }}"),
         );
@@ -465,7 +465,7 @@ fn a_tree_row_writes_its_index_to_one_slot_when_pressed_and_another_from_its_che
         let (_dir, doc) = using(
             "tree_row.fui",
             "lib_tree_row",
-            "model { sel = -1\n toggle = -1 }",
+            "model { sel: int = -1\n toggle: int = -1 }",
             (200.0, 16.0),
             &format!(
                 "column {{ w = 200px; lib_tree_row {{ id = r; select = model.sel; toggle = model.toggle; index = 3; depth = 2; open = {open}; label = \"stack\"; note = \"#knob\"; selected = {selected} }} }}"
@@ -504,7 +504,7 @@ fn a_float_switch_writes_its_value_and_draws_nothing_but_its_icon() {
     let (_dir, doc) = using(
         "float_switch.fui",
         "lib_float_switch",
-        "model { open = false }",
+        "model { open: bool = false }",
         (18.0, 18.0),
         "lib_float_switch { id = f; slot = model.open; value = true; icon = \"panel-left-open\"; label = \"SHOW\" }",
     );
@@ -526,7 +526,7 @@ fn a_float_switch_writes_its_value_and_draws_nothing_but_its_icon() {
         ("row { at = (5px, 5px); lib_float_switch { id = f; slot = model.open; icon = \"panel-left-open\" } }", 18.0),
         ("lib_float_switch { id = f; slot = model.open; icon = \"panel-left-open\"; at = (5px, 5px); size = (30px, 30px) }", 30.0),
     ] {
-        let (_dir, doc) = using("float_switch.fui", "lib_float_switch", "model { open = false }", (40.0, 40.0), body);
+        let (_dir, doc) = using("float_switch.fui", "lib_float_switch", "model { open: bool = false }", (40.0, 40.0), body);
         let d = drawn(&doc);
         let r = hit(&d);
         assert_eq!((r.x, r.y, r.w, r.h), (5.0, 5.0, side, side), "{body}");
@@ -543,7 +543,7 @@ fn a_vertical_sash_is_dragged_up_and_down() {
     let (_dir, doc) = using(
         "sash.fui",
         "lib_sash",
-        "model { split = 0.5 }",
+        "model { split: number = 0.5 }",
         (200.0, 7.0),
         "lib_sash { id = s; slot = model.split; travel = 300px; vertical; w = 200px; h = 7px }",
     );

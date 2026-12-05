@@ -14,7 +14,7 @@
 // guessed, and a guess 4px short hangs the buttons off its bottom edge.
 
 props {
-  gap = 5px
+  gap: px = 5px
   align: stretch | start | center | end = center
 }
 

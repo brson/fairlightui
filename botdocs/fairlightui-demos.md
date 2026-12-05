@@ -285,14 +285,14 @@ A die, and a button that rolls it:
 
 ```fui
 // dice.fui
-model { in roll = 0; out face = 1 }
+model { in roll: int = 0; out face: int = 1 }
 scene { size = (40px, 20px); text { content = "{model.face}" } }
 ```
 
 ```fui
 // table.fui
 use "dice.fui" as dice
-model { roll = 0 }
+model { roll: int = 0 }
 scene {
   size = (100px, 60px)
   column {
@@ -309,13 +309,13 @@ struct Dice { rolls: u32 }
 
 impl Controller for Dice {
     fn start(&mut self, scope: &mut Scope<'_>) {
-        scope.set("face", Value::num(1.0));
+        scope.set("face", Value::int(1));
     }
 
     fn changed(&mut self, scope: &mut Scope<'_>, slot: &str) {
         assert_eq!(slot, "roll");
         self.rolls += 1;
-        scope.set("face", Value::num((self.rolls * 5 % 6 + 1) as f32));
+        scope.set("face", Value::int((self.rolls * 5 % 6 + 1).into()));
     }
 }
 

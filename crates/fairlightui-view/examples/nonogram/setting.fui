@@ -7,7 +7,7 @@
 // with the first row however many follow.
 
 props {
-  label = "SIZE"
+  label: str = "SIZE"
 }
 
 scene {

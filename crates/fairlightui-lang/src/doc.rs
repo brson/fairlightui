@@ -3894,7 +3894,7 @@ mod tests {
     /// all four replaced, which was backwards for the three.
     #[test]
     fn a_repeated_block_merges_into_the_first() {
-        let d = doc("model { a = 1 }\nmodel { a = 2, b = 3 }\nscene { size = (10px,10px) }");
+        let d = doc("model { a: number = 1 }\nmodel { a: number = 2, b: number = 3 }\nscene { size = (10px,10px) }");
         assert_eq!(d.model.get("a").and_then(|v| v.as_num()), Some(2.0), "the last wins");
         assert_eq!(d.model.get("b").and_then(|v| v.as_num()), Some(3.0), "the first survives");
 
@@ -3940,7 +3940,7 @@ mod tests {
     #[test]
     fn a_palette_entry_may_read_the_model_and_a_let_may_read_the_palette() {
         // A palette entry reads the model, because the model binds first.
-        doc("model { c = 0.1 }\npalette { p = { emission = #4fc3f7 * model.c } }\n\
+        doc("model { c: number = 0.1 }\npalette { p = { emission = #4fc3f7 * model.c } }\n\
              scene { size = (10px,10px) }");
         // A `let` reads the palette, because the palette binds before the lets.
         doc("palette { p = { emission = #4fc3f7 * 6 } }\nlet q = p * 0.5\n\
@@ -3966,7 +3966,7 @@ mod tests {
     /// drawn by: a field may read the model, and the model moves.
     #[test]
     fn the_seed_rig_is_what_the_document_opened_on() {
-        let d = doc("model { k = 1 }\nlighting { exposure = model.k }\n\
+        let d = doc("model { k: number = 1 }\nlighting { exposure = model.k }\n\
                      scene { size = (10px,10px) }");
         assert_eq!(d.lighting().exposure, 1.0);
         assert_eq!(drawn(&d).lighting.exposure, 1.0);
@@ -3983,7 +3983,7 @@ mod tests {
     /// intents rather than letting the document own the state.
     #[test]
     fn a_binding_names_the_slot_a_control_writes() {
-        let d = doc("model { gain = 0.5 }\nscene { size = (100px,100px)\n  \
+        let d = doc("model { gain: number = 0.5 }\nscene { size = (100px,100px)\n  \
                      stack { id = g; bind = model.gain; role = knob; travel = vertical(100px) } }");
         drawn(&d);
         let b = d.binding_of(Id::new("g")).expect("the knob's binding");
@@ -3991,7 +3991,7 @@ mod tests {
         assert!(b.payload.is_none(), "a knob is adjusted, not activated");
 
         // A button carries what activating it writes.
-        let d = doc("model { tab = 0 }\nscene { size = (100px,100px)\n  \
+        let d = doc("model { tab: number = 0 }\nscene { size = (100px,100px)\n  \
                      stack { id = tab; bind = model.tab; value = 2; role = button } }");
         drawn(&d);
         let b = d.binding_of(Id::new("tab")).expect("the button's binding");
@@ -4007,7 +4007,7 @@ mod tests {
     /// a sentence at load.
     #[test]
     fn the_clock_is_not_available_as_an_id() {
-        let d = doc("model { x = 0.5 }\nscene { size = (100px,100px)\n  \
+        let d = doc("model { x: number = 0.5 }\nscene { size = (100px,100px)\n  \
                      stack { id = t; bind = model.x; role = knob } }");
         drawn(&d);
         let ws = d.take_warnings().concat();
@@ -4023,7 +4023,7 @@ mod tests {
     fn a_control_that_became_a_placeholder_binds_nothing() {
         // No `label` is fine; no `id` is not, and a knob without one cannot be
         // built at all.
-        let d = doc("model { gain = 0.5 }\nscene { size = (100px,100px)\n  \
+        let d = doc("model { gain: number = 0.5 }\nscene { size = (100px,100px)\n  \
                      knob { bind = model.gain } }");
         drawn(&d);
         assert!(d.binding_of(Id::new("gain")).is_none());
@@ -4149,7 +4149,7 @@ mod tests {
     #[test]
     fn a_travel_is_the_controls_own_length_less_a_thumb() {
         use fairlightui_core::semantics::{Extent, Travel};
-        let d = doc("model { v = 0 }\n\
+        let d = doc("model { v: number = 0 }\n\
                      scene { size = (100px, 100px)\n\
                      stack { size = (20px, 100px); id = s; bind = model.v; role = slider; travel = vertical(own - 40px) } }");
         let s = drawn(&d);

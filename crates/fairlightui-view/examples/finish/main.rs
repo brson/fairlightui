@@ -249,7 +249,7 @@ impl Settings {
         model.set("gradient", Value::Bool(self.gradient));
         model.set("radial", Value::Bool(self.radial));
         let pattern = PATTERNS.iter().position(|p| *p == self.pattern).expect("every pattern is a switch");
-        model.set("pattern", Value::num(pattern as f32));
+        model.set("pattern", Value::int(pattern as i64));
     }
 
     fn stop(&self, first: usize) -> Stop {
@@ -525,7 +525,7 @@ impl Editor {
         if let Ok(p) = std::env::var("FINISH_PAGE") {
             let page: usize = p.parse().unwrap_or_else(|_| panic!("FINISH_PAGE is 0 to {}, not {p:?}", PAGES - 1));
             assert!(page < PAGES, "FINISH_PAGE is 0 to {}, not {page}", PAGES - 1);
-            e.model_mut().set("page", Value::num(page as f32));
+            e.model_mut().set("page", Value::int(page as i64));
         }
         if let Ok(name) = std::env::var("FINISH_PRESET") {
             let table = e.hosted.borrow().doc.materials().clone();
@@ -533,7 +533,7 @@ impl Editor {
                 let names: Vec<String> = presets(&table).iter().map(|m| m.name.as_str().to_string()).collect();
                 panic!("FINISH_PRESET: no preset {name:?}; there are {}", names.join(" "))
             });
-            e.model_mut().set("preset", Value::num(i as f32));
+            e.model_mut().set("preset", Value::int(i as i64));
             e.react();
         }
         e
@@ -552,7 +552,7 @@ impl Editor {
             let mut s = Settings::read(&hosted.doc.model);
             s.adopt(&m);
             s.write(&mut hosted.doc.model);
-            hosted.doc.model.set("preset", Value::num(-1.0));
+            hosted.doc.model.set("preset", Value::int(-1));
         }
         let act = match hosted.doc.model.get("act") {
             Some(Value::Str(s)) => s.as_str().to_string(),

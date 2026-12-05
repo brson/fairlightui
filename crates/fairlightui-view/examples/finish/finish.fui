@@ -70,34 +70,34 @@ materials {
 model {
   // Which page: 0 albedo, 1 material, 2 layers, 3 texture, 4 emission,
   // 5 presets.
-  page = 0
+  page: int = 0
   // The albedo is a gradient rather than one colour, and which of its two
   // stops the colour sliders show.
-  gradient = false
-  stop = 0
+  gradient: bool = false
+  stop: int = 0
   // The grain runs round the centre rather than in a direction.
-  radial = false
+  radial: bool = false
   // The texture's pattern: 0 none, 1 noise, 2 streaks, 3 dimples, 4 pebbles.
-  pattern = 0
+  pattern: int = 0
   // Every field: its slider, by index into `params`, at 0 to 1, and whether
   // it is on show.
-  params = [{ label = "HUE", unit = "deg", lo = 0, hi = 360, page = 0 }]
-  vals = [0.5]
-  visible = [true]
+  params: [{ label: str, unit: str, lo: number, hi: number, page: number }] = [{ label = "HUE", unit = "deg", lo = 0, hi = 360, page = 0 }]
+  vals: [number] = [0.5]
+  visible: [bool] = [true]
   // The materials offered as presets, by name and as labelled.
-  presets = [{ name = "default", label = "DEFAULT" }]
+  presets: [{ name: str, label: str }] = [{ name = "default", label = "DEFAULT" }]
   // Where a preset switch writes its index. The host reads it, applies the
   // preset and puts it back to -1.
-  preset = -1
+  preset: int = -1
   // Where a momentary switch writes its name, read and cleared the same way.
-  act = ""
+  act: str = ""
   // The finish but its material: an albedo, a colour or a gradient, and the
   // light it makes.
   look: { albedo: albedo, emission: colour } = { albedo = #8a99a8, emission = #000000 }
   // The finish as a `.fui` would write it, and what is wrong with it.
-  spelled = ""
-  caption = ""
-  wave = [0.2, -0.4, 0.6, -0.2]
+  spelled: str = ""
+  caption: str = ""
+  wave: [number] = [0.2, -0.4, 0.6, -0.2]
 }
 
 palette {

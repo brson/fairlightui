@@ -17,9 +17,9 @@
 //     lib_panel { inset; clip; grow = 1; column { pin = 7px; … } }
 
 props {
-  inset = false
-  clip = false
-  pad = 0px
+  inset: bool = false
+  clip: bool = false
+  pad: px = 0px
 }
 
 scene {

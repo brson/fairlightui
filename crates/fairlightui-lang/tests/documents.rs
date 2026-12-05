@@ -289,7 +289,7 @@ fn an_unbound_control_cannot_be_dragged() {
     let doc = Document::parse(
         "t.fui",
         r#"
-model { a = 0.25 }
+model { a: number = 0.25 }
 scene {
     size = (200px, 200px)
     column {
@@ -735,7 +735,7 @@ fn an_unknown_property_names_the_element_and_lists_the_real_ones() {
     let e = error(r#"scene { size = (100px, 100px); stack { id = k; bind = model.x; unit = "ms" } }"#);
     assert!(e.contains("no model slot named `x`") || e.contains("has no property"), "{e}");
     let e = error(
-        "model { x = 0.5 }\nscene { size = (100px, 100px); stack { id = k; bind = model.x; nope = 1 } }",
+        "model { x: number = 0.5 }\nscene { size = (100px, 100px); stack { id = k; bind = model.x; nope = 1 } }",
     );
     assert!(e.contains("`stack` has no property `nope`"), "{e}");
     assert!(e.contains("available:"), "{e}");
@@ -744,7 +744,7 @@ fn an_unknown_property_names_the_element_and_lists_the_real_ones() {
 #[test]
 fn a_misspelled_slot_suggests_the_real_one() {
     let e = error(
-        "model { attack = 0.1 }\nscene { size = (100px, 100px); stack { id = s; bind = model.attak } }",
+        "model { attack: number = 0.1 }\nscene { size = (100px, 100px); stack { id = s; bind = model.attak } }",
     );
     assert!(e.contains("no model slot named `attak`"), "{e}");
     assert!(e.contains("did you mean `attack`?"), "{e}");
@@ -759,7 +759,7 @@ fn a_misspelled_element_suggests_the_real_one() {
 
 #[test]
 fn a_control_without_an_id_says_why_it_needs_one() {
-    let e = error("model { x = 0.5 }\nscene { size = (100px, 100px); stack { bind = model.x; role = knob } }");
+    let e = error("model { x: number = 0.5 }\nscene { size = (100px, 100px); stack { bind = model.x; role = knob } }");
     assert!(e.contains("`stack` is bound, and needs an `id`"), "{e}");
     assert!(e.contains("holds onto"), "{e}");
 }
@@ -1203,7 +1203,7 @@ fn a_rig_field_may_read_the_model() {
     // Which is the whole of what the SHADING row needs, and a read rather than
     // a write: the model still has exactly one writer.
     let src = r#"
-model { key = true }
+model { key: bool = true }
 lighting { key_intensity = if model.key { 1.05 } else { 0 } }
 scene {
     size = (100px, 40px)
@@ -1942,7 +1942,7 @@ fn a_placeholder_stands_where_an_element_could_not_be_built() {
 #[test]
 fn a_placeholder_is_marked_and_is_not_a_control() {
     use fairlightui_core::display::Cmd;
-    let src = "model { x = 0.5 }
+    let src = "model { x: number = 0.5 }
         scene { size = (60px, 40px); finish = theme.bg_panel
           knob { bind = model.x } }";
     let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
@@ -1996,7 +1996,7 @@ fn strict_refuses_what_the_placeholder_stands_in_for() {
     for src in [
         "scene { size = (10px, 10px); text { w = 4px } }",
         "scene { size = (10px, 10px); widgit { } }",
-        "model { x = 0.5 }\nscene { size = (10px, 10px); knob { bind = model.x } }",
+        "model { x: number = 0.5 }\nscene { size = (10px, 10px); knob { bind = model.x } }",
     ] {
         assert!(Document::parse("t.fui", src).is_ok(), "lax should draw: {src}");
         let Err(e) = Document::parse_strict("t.fui", src) else {
@@ -2024,9 +2024,9 @@ fn a_document_that_is_wrong_is_still_only_wrong() {
         "scene { size = (100px, 100px); stack { pin_x = 3 } }",
         "scene { size = (100px, 100px); stack { size = 40deg } }",
         // `bind` on the four elements that have no `id` to record it against.
-        "model { x = 0.5 }\nscene { size = (60px, 60px); meter { bind = model.x } }",
-        "model { x = 0.5 }\nscene { size = (60px, 60px); stereo_meter { bind = model.x } }",
-        "model { x = 0.5 }\nscene { size = (60px, 60px); panel { bind = model.x } }",
+        "model { x: number = 0.5 }\nscene { size = (60px, 60px); meter { bind = model.x } }",
+        "model { x: number = 0.5 }\nscene { size = (60px, 60px); stereo_meter { bind = model.x } }",
+        "model { x: number = 0.5 }\nscene { size = (60px, 60px); panel { bind = model.x } }",
         // A `scene` is a block; nesting one sent it through `structural`.
         "scene { size = (100px, 100px); scene { size = (10px, 10px) } }",
     ] {
@@ -2039,7 +2039,7 @@ fn a_document_that_is_wrong_is_still_only_wrong() {
 /// A `bind` on an element with no `id` is accepted and routes nowhere.
 #[test]
 fn a_meter_may_read_a_slot_without_being_a_control() {
-    let src = "model { x = 0.5 }\nscene { size = (60px, 60px); meter { bind = model.x } }";
+    let src = "model { x: number = 0.5 }\nscene { size = (60px, 60px); meter { bind = model.x } }";
     let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
     let s = scene(&doc, 0.0);
     assert!(s.display.semantics.is_empty(), "a meter is not a control: {:?}", s.display.semantics);
@@ -2081,9 +2081,9 @@ fn the_check_pass_refuses_nothing_the_readers_take() {
         "let f = { albedo = #202020 }\nscene { size = (40px, 40px); stack { finish = f } }",
         // A function over arguments whose types are undecidable has an
         // undecidable unit, and must not claim otherwise.
-        "model { a = 1px, b = \"x\" }\nlet k = \"a\"\n\
+        "model { a: px = 1px, b: str = \"x\" }\nlet k = \"a\"\n\
          scene { size = (40px, 40px); stack { w = max(model[k], model[k]) } }",
-        "model { a = 1px, b = \"x\" }\nlet k = \"a\"\n\
+        "model { a: px = 1px, b: str = \"x\" }\nlet k = \"a\"\n\
          scene { size = (40px, 40px); stack { w = max(model[k], model[k]) + 4px } }",
     ] {
         let doc = Document::parse_strict("t.fui", src)
@@ -2100,7 +2100,7 @@ fn the_check_pass_still_catches_what_it_was_built_for() {
         ("scene { size = (40px, 40px); stack { w = 10px + 5deg } }", "not the same quantity"),
         ("scene { size = (40px, 40px); row { justify = middle } }", "has no setting `middle`"),
         (
-            "model { p = 0 }\nscene { size = (40px, 40px)\n  \
+            "model { p: number = 0 }\nscene { size = (40px, 40px)\n  \
              if model.p == 1 { stack { radius = 4 } } }",
             "`radius` is a length",
         ),
@@ -2201,7 +2201,7 @@ fn a_box_with_a_payload_is_a_button_assembled_by_hand() {
     // A cell that steps 0, 1, 2 and round again: the payload is computed from
     // the slot it writes, which is how one click reaches three states.
     let src = r#"
-model { s = 0 }
+model { s: number = 0 }
 scene {
     size = (100px, 100px)
     stack {
@@ -2229,7 +2229,7 @@ fn a_right_click_writes_alt_value() {
     // Left toggles a fill and right toggles a mark; and a button with no
     // `alt_value` ignores the right click rather than writing anything.
     let src = r#"
-model { s = 0; t = 0; u = 0 }
+model { s: number = 0; t: number = 0; u: number = 0 }
 scene {
   size = (200px, 100px)
   row {
@@ -2271,7 +2271,7 @@ fn a_stroke_repeats_the_first_write_on_cells_that_held_what_the_first_did() {
     // cell fills the empty ones and passes over the mark; a stroke from a
     // filled cell then empties the filled ones and still leaves the mark.
     let src = r#"
-model { c0 = 0; c1 = 0; c2 = 2; c3 = 0 }
+model { c0: number = 0; c1: number = 0; c2: number = 2; c3: number = 0 }
 scene {
   size = (200px, 100px)
   row {
@@ -2413,7 +2413,7 @@ fn a_seed_survives_what_appears_before_it() {
     // an element is written, not how many nodes were built before it.
     let mut doc = Document::parse(
         "t.fui",
-        "model { open = false }\n\
+        "model { open: bool = false }\n\
          scene { size = (100px, 40px)\n\
            row { pin = 0px\n\
              if model.open { stack { w = 20px; finish = theme.bg_panel } }\n\
@@ -2495,7 +2495,7 @@ fn every_command_in_every_document_has_a_key_of_its_own() {
 fn a_key_survives_what_appears_before_it() {
     let mut doc = Document::parse(
         "t.fui",
-        "model { open = false }\n\
+        "model { open: bool = false }\n\
          scene { size = (100px, 40px)\n\
            row { pin = 0px\n\
              if model.open { stack { w = 20px; finish = theme.bg_panel } }\n\
@@ -2535,7 +2535,7 @@ fn rows(keyed: bool) -> Document {
     Document::parse(
         "t.fui",
         format!(
-            "model {{ rows = [{{ id = \"kick\" }}, {{ id = \"snare\" }}, {{ id = \"hat\" }}] }}\n\
+            "model {{ rows: [{{ id: str }}] = [{{ id = \"kick\" }}, {{ id = \"snare\" }}, {{ id = \"hat\" }}] }}\n\
              scene {{ size = (100px, 40px)\n\
                row {{ pin = 0px\n\
                  for r in model.rows{key} {{ stack {{ w = 20px; finish = theme.bg_panel }} }}\n\
@@ -2892,7 +2892,7 @@ fn on_its_side_the_list_is_beside_the_controls() {
 
 fn form(name: &str) -> Document {
     let src = format!(
-        "model {{ name = \"{name}\" }}\n\
+        "model {{ name: str = \"{name}\" }}\n\
          scene {{ size = (200px, 40px)\n\
          field {{ id = name; bind = model.name; w = 200px; h = 30px; padding = 4px; placeholder = \"who\" }} }}"
     );
@@ -2994,10 +2994,10 @@ fn strictly(src: &str) -> String {
 fn a_bound_slot_holds_what_its_control_writes() {
     let doc = |model: &str, element: &str| format!("model {{ {model} }}\nscene {{ size = (40px, 40px); {element} }}");
     for (model, element) in [
-        ("x = 0.5", "stack { id = s; bind = model.x; role = slider }"),
-        ("x = \"\"", "field { id = f; bind = model.x }"),
-        ("x = false", "stack { id = b; bind = model.x; value = not model.x; role = button }"),
-        ("xs = [1, 2]", "stack { id = b; bind = model.xs[0]; value = 3; alt_value = 0; role = button }"),
+        ("x: number = 0.5", "stack { id = s; bind = model.x; role = slider }"),
+        ("x: str = \"\"", "field { id = f; bind = model.x }"),
+        ("x: bool = false", "stack { id = b; bind = model.x; value = not model.x; role = button }"),
+        ("xs: [int] = [1, 2]", "stack { id = b; bind = model.xs[0]; value = 3; alt_value = 0; role = button }"),
     ] {
         assert_eq!(strictly(&doc(model, element)), "", "{element}");
     }
@@ -3029,7 +3029,7 @@ fn a_bound_slot_holds_what_its_control_writes() {
 #[test]
 fn an_adjusted_control_on_a_slot_with_no_number_is_refused_when_drawn() {
     // The slot's type is undecidable at load, so only the frame can say.
-    let src = "model { a = false, b = 0.5 }\nlet k = \"a\"\n\
+    let src = "model { a: bool = false, b: number = 0.5 }\nlet k = \"a\"\n\
                scene { size = (40px, 40px); stack { id = s; bind = model[k]; role = slider } }";
     let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
     let s = scene(&doc, 0.0);
@@ -3047,7 +3047,7 @@ fn completely(src: &str) -> String {
 }
 
 fn in_scene(lets: &str, body: &str) -> String {
-    format!("model {{ on = false; n = 2; k = \"on\" }}\n{lets}\nscene {{ size = (40px, 40px); {body} }}")
+    format!("model {{ on: bool = false; n: number = 2; k: str = \"on\" }}\n{lets}\nscene {{ size = (40px, 40px); {body} }}")
 }
 
 /// A mistake whose types are known is said at load, in the evaluator's
@@ -3192,7 +3192,7 @@ fn a_host_writes_a_typed_slot_its_type() {
 /// A reload keeps a slot's value only if the slot's type still takes it.
 #[test]
 fn a_reload_keeps_what_the_new_type_takes() {
-    let old = Document::parse_strict("t.fui", "model { a = 1; b = 2 }\nscene { size = (40px, 40px) }").unwrap();
+    let old = Document::parse_strict("t.fui", "model { a: number = 1; b: number = 2 }\nscene { size = (40px, 40px) }").unwrap();
     let mut old_model = old.model.clone();
     old_model.set("a", Value::num(5.0));
     old_model.set("b", Value::num(6.0));
@@ -3206,7 +3206,7 @@ fn a_reload_keeps_what_the_new_type_takes() {
 /// to, in the reader's words, on a branch no frame takes.
 #[test]
 fn an_icon_weight_is_grid_units_or_pixels() {
-    let icon = |w: &str| format!("model {{ on = false }}\nscene {{ size = (40px, 40px); if model.on {{ icon {{ name = \"rocket\"; size = 24px; weight = {w} }} }} }}");
+    let icon = |w: &str| format!("model {{ on: bool = false }}\nscene {{ size = (40px, 40px); if model.on {{ icon {{ name = \"rocket\"; size = 24px; weight = {w} }} }} }}");
     for w in ["2", "1.5px", "if model.on { 2px } else { 2 }"] {
         assert_eq!(completely(&icon(w)), "", "{w}");
     }
@@ -3221,7 +3221,7 @@ fn an_icon_weight_is_grid_units_or_pixels() {
 #[test]
 #[should_panic(expected = "`gain` holds `number`, and this is `str`")]
 fn a_host_writes_an_untyped_slot_the_type_it_starts_as() {
-    let mut doc = Document::parse_strict("t.fui", "model { gain = 0.5 }\nscene { size = (40px, 40px) }").unwrap();
+    let mut doc = Document::parse_strict("t.fui", "model { gain: number = 0.5 }\nscene { size = (40px, 40px) }").unwrap();
     doc.model.set("gain", Value::num(0.7));
     doc.model.set("gain", Value::Str("loud".into()));
 }
@@ -3230,18 +3230,21 @@ fn a_host_writes_an_untyped_slot_the_type_it_starts_as() {
 /// is writing its type.
 #[test]
 fn a_slot_started_as_an_indexed_id_takes_another() {
-    let mut doc = Document::parse_strict("t.fui", "model { sel = cell[0] }\nscene { size = (40px, 40px) }").unwrap();
+    let mut doc = Document::parse_strict("t.fui", "model { sel: id = cell[0] }\nscene { size = (40px, 40px) }").unwrap();
     doc.model.set("sel", Value::Indexed("cell".into(), 1));
     assert!(matches!(doc.model.get("sel"), Some(Value::Indexed(n, 1)) if &**n == "cell"));
 }
 
 /// A list of lists, one of them mixed, holds its own value: the mixed one's
 /// elements are of no one type, which is not the same as there being none.
+/// This is the type an undeclared slot is taken as, so the load is lenient.
 #[test]
 fn a_slot_holds_the_list_it_starts_as() {
-    let mut doc = Document::parse_strict("t.fui", "model { xs = [[1px, \"a\"], [2px]] }\nscene { size = (40px, 40px) }").unwrap();
+    let mut doc = Document::parse("t.fui", "model { xs = [[1px, \"a\"], [2px]] }\nscene { size = (40px, 40px) }").unwrap();
     let v = doc.model.get("xs").cloned().unwrap();
     doc.model.set("xs", v);
+    let said = doc.take_warnings();
+    assert!(said.iter().all(|w| w.contains("says no type")), "{}", said.join("\n"));
 }
 
 /// A record that names an edge twice is not edges, which a frame read
@@ -3261,7 +3264,7 @@ fn a_record_naming_an_edge_twice_is_not_edges() {
 /// strict load stopped on.
 #[test]
 fn a_pair_takes_a_bare_auto() {
-    let doc = |size: &str| format!("model {{ wide = true }}\nscene {{ size = (100px, 40px); row {{ w = 100px; stack {{ {size}grow = 1; finish = theme.bg_panel }} }} }}");
+    let doc = |size: &str| format!("model {{ wide: bool = true }}\nscene {{ size = (100px, 40px); row {{ w = 100px; stack {{ {size}grow = 1; finish = theme.bg_panel }} }} }}");
     for size in ["size = auto; ", "size = if model.wide { auto } else { (20px, 20px) }; ", "at = auto; ", "pin_x = auto; "] {
         assert_eq!(strictly(&doc(size)), "", "{size}");
     }
@@ -3276,14 +3279,33 @@ fn a_pair_takes_a_bare_auto() {
 #[test]
 fn an_index_is_a_whole_number_from_0() {
     for (ix, found) in [("-1", "an element is numbered from 0, found -1"), ("1.7", "an index is a whole number, and this is a bare number"), ("0 / 0", "an index is a whole number, and this is a bare number")] {
-        let text = strictly(&format!("model {{ xs = [10, 20, 30] }}\nscene {{ size = (40px, 40px); text {{ content = \"{{[10, 20, 30][{ix}]}}\" }} }}"));
+        let text = strictly(&format!("model {{ xs: [number] = [10, 20, 30] }}\nscene {{ size = (40px, 40px); text {{ content = \"{{[10, 20, 30][{ix}]}}\" }} }}"));
         assert!(text.contains(found), "{ix}: {text}");
-        let slot = strictly(&format!("model {{ xs = [10, 20, 30] }}\nscene {{ size = (40px, 40px); text {{ content = \"{{model.xs[{ix}]}}\" }} }}"));
+        let slot = strictly(&format!("model {{ xs: [number] = [10, 20, 30] }}\nscene {{ size = (40px, 40px); text {{ content = \"{{model.xs[{ix}]}}\" }} }}"));
         assert!(slot.contains(found), "{ix}: {slot}");
         let id = strictly(&format!("scene {{ size = (40px, 40px); stack {{ id = cell[{ix}]; size = (10px, 10px) }} }}"));
         assert!(id.contains(found), "{ix}: {id}");
     }
-    assert_eq!(strictly("model { xs = [10, 20, 30] }\nscene { size = (40px, 40px); text { content = \"{model.xs[2]}\" } }"), "");
+    assert_eq!(strictly("model { xs: [number] = [10, 20, 30] }\nscene { size = (40px, 40px); text { content = \"{model.xs[2]}\" } }"), "");
+}
+
+/// Every prop and model slot says its type. One that does not is said, and
+/// taken as its default's meanwhile, widened, so a lenient load still draws
+/// and a slider still writes a fraction into a slot that started at `0`.
+#[test]
+fn a_prop_or_slot_that_says_no_type_is_said_and_recovered() {
+    let src = "model { gain = 0; tab: int = 0 }\nprops { label = \"x\" }\nscene { size = (40px, 40px); stack { id = s; bind = model.gain; role = slider; size = (10px, 10px) } }";
+    let refused = Document::parse_strict("t.fui", src).err().expect("a strict load refuses it");
+    assert!(refused.contains("`gain` says no type"), "{refused}");
+    assert!(refused.contains("`gain: int` if it counts or selects, `gain: number` if it measures"), "{refused}");
+    assert!(refused.contains("`label` says no type"), "{refused}");
+    assert!(refused.contains("`label: str`"), "{refused}");
+    assert!(!refused.contains("`tab` says no type"), "{refused}");
+    let mut doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    doc.scene(0.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("{e}"));
+    doc.model.set("gain", Value::num(0.37));
+    let said = doc.take_warnings();
+    assert!(said.iter().all(|w| w.contains("says no type")), "{}", said.join("\n"));
 }
 
 /// Only a whole number indexes, and the check pass knows which are: a loop's
@@ -3291,10 +3313,10 @@ fn an_index_is_a_whole_number_from_0() {
 #[test]
 fn the_check_pass_knows_a_whole_number() {
     let doc = |model: &str, ix: &str| format!("model {{ {model} }}\nscene {{ size = (40px, 40px); column {{ for i in 0 .. 3 {{ text {{ content = \"{{model.xs[{ix}]}}\" }} }} }} }}");
-    for (model, ix) in [("xs = [1, 2, 3]", "i"), ("xs = [1, 2, 3]; k: int = 1", "model.k"), ("xs = [1, 2, 3]", "floor(i / 2)")] {
+    for (model, ix) in [("xs: [int] = [1, 2, 3]", "i"), ("xs: [int] = [1, 2, 3]; k: int = 1", "model.k"), ("xs: [int] = [1, 2, 3]", "floor(i / 2)")] {
         assert_eq!(strictly(&doc(model, ix)), "", "{model}, {ix}");
     }
-    for (model, ix) in [("xs = [1, 2, 3]", "i / 2"), ("xs = [1, 2, 3]; k = 1", "model.k")] {
+    for (model, ix) in [("xs: [int] = [1, 2, 3]", "i / 2"), ("xs: [int] = [1, 2, 3]; k: number = 1", "model.k")] {
         let said = strictly(&doc(model, ix));
         assert!(said.contains("an index is a whole number, and this is a bare number"), "{model}, {ix}: {said}");
     }
@@ -3316,7 +3338,7 @@ fn an_int_slot_holds_whole_numbers() {
 #[test]
 fn a_count_and_a_loop_are_bounded() {
     let most = fairlightui_lang::env::MOST;
-    let fill = |n: &str| strictly(&format!("model {{ xs = fill(0, {n}) }}\nscene {{ size = (40px, 40px) }}"));
+    let fill = |n: &str| strictly(&format!("model {{ xs: [number] = fill(0, {n}) }}\nscene {{ size = (40px, 40px) }}"));
     assert_eq!(fill(&most.to_string()), "");
     for n in [(most + 1).to_string(), "1000000000000".to_string()] {
         assert!(fill(&n).contains(&format!("a count is from 0 to {most}")), "{n}: {}", fill(&n));
@@ -3342,7 +3364,7 @@ fn a_hole_names_something() {
 #[test]
 fn a_functions_numbers_are_numbers() {
     for call in ["lerp(\"a\", 0, 1)", "max(true, 1)", "round(\"2\")", "fill(0, \"many\")", "fixed(\"x\", 1)", "signed(1, false)"] {
-        let src = format!("model {{ on = false }}\nscene {{ size = (40px, 40px); if model.on {{ let x = {call} }} }}");
+        let src = format!("model {{ on: bool = false }}\nscene {{ size = (40px, 40px); if model.on {{ let x = {call} }} }}");
         let said = strictly(&src);
         assert!(said.contains("expected a number, found"), "{call}\n{said}");
     }
@@ -3357,7 +3379,7 @@ fn a_functions_numbers_are_numbers() {
 /// before it; what reads the slot repairs it as it would anything else.
 #[test]
 fn a_lenient_host_write_of_the_wrong_type_is_said_and_stored() {
-    let mut doc = Document::parse("t.fui", "model { count = 0 }\nscene { size = (40px, 40px); text { content = \"{model.count}\" } }").unwrap();
+    let mut doc = Document::parse("t.fui", "model { count: number = 0 }\nscene { size = (40px, 40px); text { content = \"{model.count}\" } }").unwrap();
     doc.model.set("count", Value::Str("seven".into()));
     doc.model.set("count", Value::Str("seven".into()));
     assert!(matches!(doc.model.get("count"), Some(Value::Str(s)) if s.as_str() == "seven"));
@@ -3366,7 +3388,7 @@ fn a_lenient_host_write_of_the_wrong_type_is_said_and_stored() {
     doc.scene(0.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("{e}"));
 
     // A slot whose type the edit changed, written as before.
-    let old = Document::parse("t.fui", "model { items = [\"a\"] }\nscene { size = (40px, 40px) }").unwrap();
+    let old = Document::parse("t.fui", "model { items: [str] = [\"a\"] }\nscene { size = (40px, 40px) }").unwrap();
     let mut new = Document::parse("t.fui", "model { items: [{ name: str }] = [] }\nscene { size = (40px, 40px) }").unwrap();
     new.model.carry(&old.model);
     new.model.set("items", Value::List(vec![Value::Str("b".into())].into()));
@@ -3378,7 +3400,7 @@ fn a_lenient_host_write_of_the_wrong_type_is_said_and_stored() {
 /// strictly it is a misspelling, and panics.
 #[test]
 fn a_lenient_host_write_to_no_slot_is_said_and_dropped() {
-    let src = "model { gain = 0.5 }\nscene { size = (40px, 40px) }";
+    let src = "model { gain: number = 0.5 }\nscene { size = (40px, 40px) }";
     let mut doc = Document::parse("t.fui", src).unwrap();
     doc.model.set("gian", Value::num(0.7));
     doc.model.set("gian", Value::num(0.8));
@@ -3454,12 +3476,12 @@ fn a_literal_count_that_is_not_one_is_refused_at_load() {
         ("seed = 2.5", "`seed` is a whole number, and this is a bare number"),
         ("seed = -1", "`seed` picks a texture's variant, and -1 is not one"),
     ] {
-        let src = format!("model {{ v = 0.5 }}\nscene {{ size = (40px, 40px); text {{ id = t1; bind = model.v; content = \"x\"; {prop} }} }}");
+        let src = format!("model {{ v: number = 0.5 }}\nscene {{ size = (40px, 40px); text {{ id = t1; bind = model.v; content = \"x\"; {prop} }} }}");
         let e = Document::parse_strict("t.fui", src.as_str()).err().unwrap_or_else(|| panic!("{prop} was taken"));
         assert!(e.contains(said), "{prop}: {e}");
     }
     for prop in ["lines = 2", "steps = 0", "steps = 5", "seed = 3"] {
-        let src = format!("model {{ v = 0.5 }}\nscene {{ size = (40px, 40px); text {{ id = t1; bind = model.v; content = \"x\"; {prop} }} }}");
+        let src = format!("model {{ v: number = 0.5 }}\nscene {{ size = (40px, 40px); text {{ id = t1; bind = model.v; content = \"x\"; {prop} }} }}");
         Document::parse_strict("t.fui", src.as_str()).unwrap_or_else(|e| panic!("{prop}: {e}"));
     }
 }
@@ -3478,8 +3500,8 @@ fn a_complete_load_refuses_a_setting_of_unknown_text() {
 /// here a flag, which has no element to bind.
 #[test]
 fn a_passed_slot_reads_as_its_callers_default() {
-    let src = "component inner {\n  model { cells = fill(0, 3) }\n  scene { size = (40px, 20px); row { stack { size = (10px, 10px); id = c; bind = model.cells[1]; value = 1; role = button } } }\n}\n\
-               component outer {\n  model { on = false }\n  scene { size = (40px, 20px); row { inner { id = i; cells = model.on } } }\n}\n\
+    let src = "component inner {\n  model { cells: [number] = fill(0, 3) }\n  scene { size = (40px, 20px); row { stack { size = (10px, 10px); id = c; bind = model.cells[1]; value = 1; role = button } } }\n}\n\
+               component outer {\n  model { on: bool = false }\n  scene { size = (40px, 20px); row { inner { id = i; cells = model.on } } }\n}\n\
                scene { size = (100px, 100px); outer { id = o } }";
     let mut doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
     let _ = scene(&doc, 0.0);
@@ -3541,10 +3563,10 @@ fn a_component_is_given_its_callers_material() {
              scene {{ size = (40px, 40px); bar {{ {arg} }} }}"
         )
     };
-    for (decl, arg) in [("m = lens", ""), ("m = lens", "m = felt"), ("m: material = lens", "m = felt")] {
-        assert_eq!(completely(&src(decl, arg)), "", "`{decl}`, `{arg}`");
+    for arg in ["", "m = felt"] {
+        assert_eq!(completely(&src("m: material = lens", arg)), "", "`{arg}`");
     }
-    let doc = Document::parse("t.fui", src("m = lens", "m = felt").as_str()).expect("loads");
+    let doc = Document::parse("t.fui", src("m: material = lens", "m = felt").as_str()).expect("loads");
     let scene = doc.scene(0.0, &mut FixedMetrics::default()).expect("draws");
     let felt = doc.materials().iter().position(|m| m.name.as_str() == "felt").expect("defined");
     assert!(
@@ -3583,7 +3605,7 @@ fn a_slot_holds_plain_data() {
         let said = completely(&format!("model {{ {decl} }}\nscene {{ size = (10px, 10px) }}"));
         assert!(said.contains(&format!("is a model slot, which holds plain data, and {what} is not")), "`{decl}`: {said}");
     }
-    let src = |body: &str| format!("model {{ f = {{ albedo = #808080 }} }}\nscene {{ size = (10px, 10px); {body} }}");
+    let src = |body: &str| format!("model {{ f: {{ albedo: colour }} = {{ albedo = #808080 }} }}\nscene {{ size = (10px, 10px); {body} }}");
     assert_eq!(completely(&src("stack { w = 4px; h = 4px; finish = model.f }")), "");
     let scaled = completely(&src("stack { w = 4px; h = 4px; finish = model.f * 0.5 }"));
     assert!(scaled.contains("cannot apply `*` to a record and a number"), "{scaled}");
@@ -3619,7 +3641,7 @@ fn a_record_a_finish_prop_holds_answers_as_a_finish() {
       stack { w = 4px; h = 4px; finish = f * 0.5 }
       stack { w = 4px; h = 4px; finish = g * 0.5 }";
     let src = format!(
-        "component bar {{\n  props {{ f: finish = {{ albedo = linear(90deg, #202020, #404040) }}; g = theme.bg_panel }}\n  scene {{ size = (20px, 20px); {body} }}\n}}\nscene {{ size = (40px, 40px); bar {{ }}\n  bar {{ f = {{ albedo = #808080; material = matte_plastic }}; g = {{ albedo = #303030 }} }} }}"
+        "component bar {{\n  props {{ f: finish = {{ albedo = linear(90deg, #202020, #404040) }}; g: finish = theme.bg_panel }}\n  scene {{ size = (20px, 20px); {body} }}\n}}\nscene {{ size = (40px, 40px); bar {{ }}\n  bar {{ f = {{ albedo = #808080; material = matte_plastic }}; g = {{ albedo = #303030 }} }} }}"
     );
     assert_eq!(completely(&src), "");
     let doc = Document::parse("t.fui", src.as_str()).expect("loads");

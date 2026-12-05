@@ -8,7 +8,7 @@ use "../../../uilib/panel.fui" as lib_panel
 use "../../../uilib/stereo_meter.fui" as lib_stereo_meter
 
 model {
-  level = 0.6
+  level: number = 0.6
 }
 
 let marks = [{ text = "0", at = 0 }, { text = "-6", at = 0.25 }, { text = "-18", at = 0.5 }, { text = "-36", at = 0.75 }]

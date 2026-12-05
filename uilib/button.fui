@@ -14,13 +14,13 @@
 use "style.fui" as style
 
 props {
-  label = "OK"
-  value = 1
-  active = model.slot == value
+  label: str = "OK"
+  value: T = 1
+  active: bool = model.slot == value
 }
 
 model {
-  slot = 0
+  slot: T = 0
 }
 
 scene {

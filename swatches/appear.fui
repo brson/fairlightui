@@ -16,15 +16,15 @@ use "../uilib/button.fui" as lib_button
 use "../uilib/toggle.fui" as lib_toggle
 
 model {
-  auto = true
-  tab = 0
-  open = false
-  count = 3
-  swapped = false
-  hot = false
-  dialog = false
-  loaded = false
-  pokes = 0
+  auto: bool = true
+  tab: int = 0
+  open: bool = false
+  count: int = 3
+  swapped: bool = false
+  hot: bool = false
+  dialog: bool = false
+  loaded: bool = false
+  pokes: int = 0
 }
 
 // The drivers, each on its own period so the cells do not move together.

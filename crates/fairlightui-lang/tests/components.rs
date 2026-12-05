@@ -15,8 +15,8 @@ use rmx::tempfile::{TempDir, tempdir};
 /// A counter: its own state, a prop for its label, and a slot for a total
 /// that a caller may share.
 const COUNTER: &str = r#"
-props { label = "N" }
-model { count = 0; total = 0 }
+props { label: str = "N" }
+model { count: number = 0; total: number = 0 }
 scene {
   size = (40px, 20px)
   stack {
@@ -109,7 +109,7 @@ fn a_slot_passed_a_place_is_the_callers() {
             "main.fui",
             r#"
 use "counter.fui" as counter
-model { clicks = 5; sum = 7 }
+model { clicks: number = 5; sum: number = 7 }
 scene {
   size = (100px, 100px)
   column { counter { id = a; count = model.clicks; total = model.sum }; counter { id = b; total = model.sum } }
@@ -167,7 +167,7 @@ scene { size = (100px, 100px); frame { title = "T"; text { content = word } } }
         (
             "frame.fui",
             r#"
-props { title = "" }
+props { title: str = "" }
 let word = "component"
 scene { size = (100px, 100px); column { text { content = "{title} {word}" }; children } }
 "#,
@@ -213,7 +213,7 @@ fn an_instance_with_state_of_its_own_needs_an_id() {
     let (_dir, main) = files(&[
         (
             "main.fui",
-            "use \"counter.fui\" as counter\nmodel { c = 0 }\nscene { size = (100px, 100px); counter { count = model.c; total = model.c } }\n",
+            "use \"counter.fui\" as counter\nmodel { c: number = 0 }\nscene { size = (100px, 100px); counter { count = model.c; total = model.c } }\n",
         ),
         ("counter.fui", COUNTER),
     ]);
@@ -310,7 +310,7 @@ fn how_a_component_lays_out_its_own_box_is_not_the_callers() {
 fn a_component_declares_no_prop_with_a_placement_name() {
     let (_dir, main) = files(&[
         ("main.fui", "use \"wide.fui\" as wide\nscene { size = (200px, 100px); wide { w = 50px } }\n"),
-        ("wide.fui", "props { w = 30px }\nscene { size = (30px, 30px); stack { w = w; h = 30px } }\n"),
+        ("wide.fui", "props { w: px = 30px }\nscene { size = (30px, 30px); stack { w = w; h = 30px } }\n"),
     ]);
     let err = Document::open_strict(&main).err().expect("it does not load");
     assert!(err.contains("`w` is placement, which a caller gives any instance"), "{err}");
@@ -390,7 +390,7 @@ use fairlightui_lang::{Controller, Hosted, Scope, Value};
 /// A tally, whose note and count its controller writes.
 const TALLY: &str = r#"
 use "press.fui" as press
-model { note = ""; starts = 0 }
+model { note: str = ""; starts: number = 0 }
 scene {
   size = (40px, 20px)
   column {
@@ -402,7 +402,7 @@ scene {
 
 /// A button with state of its own and no controller.
 const PRESS: &str = r#"
-model { n = 0 }
+model { n: number = 0 }
 scene { size = (10px, 10px); stack { id = hit; bind = model.n; value = model.n + 1; role = button } }
 "#;
 
@@ -462,7 +462,7 @@ fn frame_texts(h: &mut Hosted) -> Vec<String> {
 
 const TWO_TALLIES: &str = r#"
 use "tally.fui" as tally
-model { show = true }
+model { show: bool = true }
 scene { size = (100px, 100px); column { tally { id = a }; if model.show { tally { id = b } } } }
 "#;
 
@@ -512,7 +512,7 @@ fn a_controller_outlives_its_instance_going_away_and_a_reload() {
 
 /// Asked a number, answers ten times it. `ask` comes in and `said` goes out.
 const ECHO: &str = r#"
-model { in ask = 0; out said = 0 }
+model { in ask: number = 0; out said: number = 0 }
 scene { size = (10px, 10px); text { content = "{model.ask}>{model.said}" } }
 "#;
 
@@ -520,7 +520,7 @@ scene { size = (10px, 10px); text { content = "{model.ask}>{model.said}" } }
 /// a second echo asked whatever the first said.
 const CHAIN: &str = r#"
 use "echo.fui" as echo
-model { ask = 0; said = 0; show = true }
+model { ask: number = 0; said: number = 0; show: bool = true }
 scene {
   size = (100px, 100px)
   column {
@@ -556,7 +556,7 @@ fn echoes(main: &Path, heard: &Rc<RefCell<Vec<String>>>) -> Hosted {
 /// Two echoes, each asked one element of a list and saying into another.
 const ROW_OF_ECHOES: &str = r#"
 use "echo.fui" as echo
-model { asks = fill(0, 2); says = fill(0, 2) }
+model { asks: [number] = fill(0, 2); says: [number] = fill(0, 2) }
 scene {
   size = (100px, 100px)
   column {
@@ -619,7 +619,7 @@ fn an_instance_that_is_not_drawn_still_hears_what_it_was_passed() {
 /// Hears its `n` and writes it back one more, which is fine alone and a loop
 /// with two sharing it.
 const UPPER: &str = r#"
-model { n = 0 }
+model { n: number = 0 }
 scene { size = (10px, 10px); text { content = "{model.n}" } }
 "#;
 
@@ -645,7 +645,7 @@ fn uppers(main: &str) -> (TempDir, Hosted) {
 #[test]
 fn a_controller_is_not_told_of_its_own_writes() {
     let (_dir, mut h) = uppers(
-        "use \"upper.fui\" as upper\nmodel { n = 0 }\n\
+        "use \"upper.fui\" as upper\nmodel { n: number = 0 }\n\
          scene { size = (100px, 100px); column { stack { id = go; bind = model.n; value = 5; role = button }; upper { id = a; n = model.n } } }\n",
     );
     h.apply(Action::Activate { id: Id::new("go") });
@@ -656,7 +656,7 @@ fn a_controller_is_not_told_of_its_own_writes() {
 #[should_panic(expected = "the controllers did not settle")]
 fn controllers_answering_each_other_forever_are_stopped() {
     let (_dir, mut h) = uppers(
-        "use \"upper.fui\" as upper\nmodel { n = 0 }\n\
+        "use \"upper.fui\" as upper\nmodel { n: number = 0 }\n\
          scene { size = (100px, 100px); column {\n\
            stack { id = go; bind = model.n; value = 5; role = button }\n\
            upper { id = a; n = model.n }; upper { id = b; n = model.n } } }\n",
@@ -687,7 +687,7 @@ fn a_control_inside_a_component_may_not_write_its_input() {
         ("main.fui", "use \"bad.fui\" as bad\nscene { size = (100px, 100px); bad { id = b } }\n"),
         (
             "bad.fui",
-            "use \"echo.fui\" as echo\nmodel { in ask = 0; in other = 0 }\n\
+            "use \"echo.fui\" as echo\nmodel { in ask: number = 0; in other: number = 0 }\n\
              scene { size = (10px, 10px); column {\n\
                stack { id = hit; bind = model.ask; value = 1; role = button }\n\
                echo { id = e; said = model.other } } }\n",
@@ -701,7 +701,7 @@ fn a_control_inside_a_component_may_not_write_its_input() {
 
 #[test]
 fn in_and_out_belong_to_a_model() {
-    let (_dir, main) = files(&[("main.fui", "props { in x = 0 }\nscene { size = (1px, 1px) }\n")]);
+    let (_dir, main) = files(&[("main.fui", "props { in x: number = 0 }\nscene { size = (1px, 1px) }\n")]);
     let err = Document::open_strict(&main).err().expect("it does not parse");
     assert!(err.contains("`in` marks a component's model slot, and this is in `props`"), "{err}");
 }
@@ -777,7 +777,7 @@ fn a_theme_block_replaces_entries_and_adds_none() {
 
 /// A row of four cells, each bound to one element of a list.
 const ROW: &str = r#"
-model { cells = fill(0, 4) }
+model { cells: [number] = fill(0, 4) }
 scene {
   size = (100px, 20px)
   row {
@@ -821,7 +821,7 @@ fn a_components_slot_may_be_passed_one_element_of_a_list() {
     let (_dir, main) = files(&[
         (
             "main.fui",
-            "use \"counter.fui\" as counter\nmodel { xs = fill(0, 2) }\n\
+            "use \"counter.fui\" as counter\nmodel { xs: [number] = fill(0, 2) }\n\
              scene { size = (100px, 100px); column { for i in 0 .. 2 { counter { id = c[i]; count = model.xs[i] } } } }\n",
         ),
         ("counter.fui", COUNTER),
@@ -844,12 +844,12 @@ fn an_element_passed_to_a_component_has_no_elements_of_its_own() {
     let (_dir, main) = files(&[
         (
             "main.fui",
-            "use \"pick.fui\" as pick\nmodel { xs = [[0, 1], [2, 3]] }\n\
+            "use \"pick.fui\" as pick\nmodel { xs: [[number]] = [[0, 1], [2, 3]] }\n\
              scene { size = (100px, 100px); pick { id = p; row = model.xs[1] } }\n",
         ),
         (
             "pick.fui",
-            "model { row = [0, 0] }\nscene { size = (10px, 10px); stack { id = hit; bind = model.row[0]; value = 9; role = button } }\n",
+            "model { row: [number] = [0, 0] }\nscene { size = (10px, 10px); stack { id = hit; bind = model.row[0]; value = 9; role = button } }\n",
         ),
     ]);
     let err = Document::open_strict(&main)
@@ -860,7 +860,7 @@ fn an_element_passed_to_a_component_has_no_elements_of_its_own() {
 
 #[test]
 fn fill_counts_in_whole_numbers() {
-    let (_dir, main) = files(&[("main.fui", "model { xs = fill(0, 2.5) }\nscene { size = (1px, 1px) }\n")]);
+    let (_dir, main) = files(&[("main.fui", "model { xs: [number] = fill(0, 2.5) }\nscene { size = (1px, 1px) }\n")]);
     let err = Document::open_strict(&main).err().expect("it does not load");
     assert!(err.contains("a count is a whole number, and this is a bare number"), "{err}");
 }
@@ -871,7 +871,7 @@ fn binding_an_element_of_an_input_writes_the_input() {
         ("main.fui", "use \"bad.fui\" as bad\nscene { size = (100px, 100px); bad { id = b } }\n"),
         (
             "bad.fui",
-            "model { in xs = fill(0, 2) }\n\
+            "model { in xs: [number] = fill(0, 2) }\n\
              scene { size = (10px, 10px); stack { id = hit; bind = model.xs[0]; value = 1; role = button } }\n",
         ),
     ]);
@@ -908,7 +908,7 @@ fn seen(doc: &Document) -> (Vec<String>, Vec<Id>) {
 #[test]
 fn a_component_written_in_the_file_is_the_component_in_a_file_of_its_own() {
     let caller = r#"
-model { shared = 3 }
+model { shared: number = 3 }
 scene {
   size = (100px, 100px)
   column { counter { id = a; label = "A" }; counter { id = b; total = model.shared } }
@@ -936,7 +936,7 @@ fn a_component_in_a_file_sees_the_files_elements_and_none_of_its_values() {
 use "leaf.fui" as leaf
 let secret = "caller's"
 component label {
-  props { content = "" }
+  props { content: str = "" }
   scene { size = (10px, 10px); text { content = "{content} {secret}" } }
 }
 component pair {
@@ -983,7 +983,7 @@ fn a_component_takes_a_name_no_element_has() {
     .err()
     .expect("refused");
     assert!(err.contains("`a` is used twice"), "{err}");
-    let err = Document::parse("main.fui", "component a { model { x = 1 } }\nscene { size = (1px, 1px) }").err().expect("refused");
+    let err = Document::parse("main.fui", "component a { model { x: number = 1 } }\nscene { size = (1px, 1px) }").err().expect("refused");
     assert!(err.contains("`a` has no `scene`"), "{err}");
     let err = Document::parse("main.fui", "scene { size = (1px, 1px); component a { } }").err().expect("refused");
     assert!(err.contains("a `component` goes at the top level"), "{err}");
@@ -992,8 +992,8 @@ fn a_component_takes_a_name_no_element_has() {
 /// A button whose one control is the instance.
 const PAD: &str = r#"
 component pad {
-  props { value = 0 }
-  model { slot = 0 }
+  props { value: number = 0 }
+  model { slot: number = 0 }
   scene {
     size = (20px, 20px)
     stack { id = self; bind = model.slot; value = value; role = button; w = 20px; h = 20px }
@@ -1004,11 +1004,11 @@ component pad {
 #[test]
 fn a_control_that_is_self_has_the_instances_id() {
     let inline = r#"
-model { tab = 0 }
+model { tab: number = 0 }
 scene { size = (100px, 100px); row { for i in 0 .. 3 { stack { id = tab[i]; bind = model.tab; value = i; role = button; w = 20px; h = 20px } } } }
 "#;
     let pads = format!(
-        "{PAD}\nmodel {{ tab = 0 }}\nscene {{ size = (100px, 100px); row {{ for i in 0 .. 3 {{ pad {{ id = tab[i]; slot = model.tab; value = i }} }} }} }}\n"
+        "{PAD}\nmodel {{ tab: number = 0 }}\nscene {{ size = (100px, 100px); row {{ for i in 0 .. 3 {{ pad {{ id = tab[i]; slot = model.tab; value = i }} }} }} }}\n"
     );
     let inline = Document::parse_strict("main.fui", inline).unwrap_or_else(|e| panic!("{e}"));
     let mut pads = Document::parse_strict("main.fui", pads).unwrap_or_else(|e| panic!("{e}"));
@@ -1040,12 +1040,12 @@ fn self_is_one_control_of_an_instance_with_an_id() {
     assert!(err.contains("`id = self` inside a `for`"), "{err}");
     // One arm or the other is one control.
     let src = format!(
-        "model {{ s = 0 }}\ncomponent c {{ model {{ s = 0 }}\nscene {{ size = (20px, 20px); if model.s == 0 {{ {button} }} else {{ {button} }} }} }}\nscene {{ size = (1px, 1px); c {{ s = model.s }} }}"
+        "model {{ s: number = 0 }}\ncomponent c {{ model {{ s: number = 0 }}\nscene {{ size = (20px, 20px); if model.s == 0 {{ {button} }} else {{ {button} }} }} }}\nscene {{ size = (1px, 1px); c {{ s = model.s }} }}"
     );
     assert!(Document::parse("main.fui", src).is_ok());
 
     // With no id there is nothing for it to be.
-    let doc = Document::parse("main.fui", format!("{PAD}\nmodel {{ t = 0 }}\nscene {{ size = (100px, 100px); pad {{ slot = model.t }} }}")).unwrap();
+    let doc = Document::parse("main.fui", format!("{PAD}\nmodel {{ t: number = 0 }}\nscene {{ size = (100px, 100px); pad {{ slot = model.t }} }}")).unwrap();
     drawn(&doc);
     let said = doc.take_warnings().concat();
     assert!(said.contains("`pad` needs an `id`") && said.contains("`id = self`"), "{said}");
@@ -1103,7 +1103,7 @@ scene { size = (100px, 100px); column { tag { }; text { content = later.word } }
 #[test]
 fn definitions_read_definitions_and_the_theme_and_nothing_of_their_reader() {
     let src = r#"
-model { level = 1 }
+model { level: number = 1 }
 defs base { let unit = 4px }
 defs sizes {
   let gap = base.unit * 2
@@ -1114,7 +1114,7 @@ scene { size = (100px, 100px); column { gap = sizes.gap; text { content = "{fixe
     let doc = Document::parse_strict("main.fui", src).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(texts(&doc), ["8"]);
 
-    let src = "model { level = 1 }\ndefs d { let x = model.level }\nscene { size = (10px, 10px); text { content = \"{d.x}\" } }";
+    let src = "model { level: number = 1 }\ndefs d { let x = model.level }\nscene { size = (10px, 10px); text { content = \"{d.x}\" } }";
     let err = Document::parse_strict("main.fui", src).err().expect("strict refuses it");
     assert!(err.contains("no model slot named `level`"), "{err}");
 }
@@ -1129,8 +1129,8 @@ fn a_misspelt_definition_is_said_where_it_is_read() {
 #[test]
 fn definitions_hold_only_definitions_and_draw_nothing() {
     for (body, what) in [
-        ("model { x = 1 }", "`model`"),
-        ("props { x = 1 }", "`props`"),
+        ("model { x: number = 1 }", "`model`"),
+        ("props { x: number = 1 }", "`props`"),
         ("scene { size = (1px, 1px) }", "`scene`"),
         ("theme { accent = theme.bg_inset }", "`theme`"),
         ("component c { scene { size = (1px, 1px) } }", "`component`"),
@@ -1141,7 +1141,7 @@ fn definitions_hold_only_definitions_and_draw_nothing() {
     // A file another uses with no scene is definitions, and the same holds.
     let (_dir, main) = files(&[
         ("main.fui", "use \"d.fui\" as d\nscene { size = (1px, 1px) }"),
-        ("d.fui", "model { x = 1 }"),
+        ("d.fui", "model { x: number = 1 }"),
     ]);
     let err = Document::open(&main).err().expect("refused");
     assert!(err.contains("definitions hold no `model`") && err.contains("d.fui"), "{err}");
@@ -1169,7 +1169,7 @@ fn a_name_read_before_the_file_binds_it_is_said_where_it_is_read() {
     assert!(!s.contains("not bound yet"), "{s}");
 
     // A prop before the `let`s, and a `let` before those below it.
-    let s = said("props { a = b }\nlet b = 1\nscene { size = (1px, 1px) }");
+    let s = said("props { a: word = b }\nlet b = 1\nscene { size = (1px, 1px) }");
     assert!(s.contains("`b` is not bound yet here"), "{s}");
     let s = said("let a = b + 1\nlet b = 1\nscene { size = (1px, 1px) }");
     assert!(s.contains("`b` is not bound yet here"), "{s}");
@@ -1179,9 +1179,10 @@ fn a_name_read_before_the_file_binds_it_is_said_where_it_is_read() {
     assert!(s.contains("`hue` is not bound yet here") && s.contains("cannot read them"), "{s}");
 }
 
-/// A toggle as uilib writes one: what it writes into its slot and compares
-/// with it is generic, so either may be any type, as long as both are the
-/// same.
+/// A toggle as uilib wrote one before types were declared: what it writes
+/// into its slot and compares with it is inferred generic, so either may be
+/// any type, as long as both are the same. Every parameter says no type,
+/// which a strict load reports beside whatever else it finds.
 const TOGGLE: &str = r#"
 props { label = "ON"; value = true; active = model.slot == value }
 model { slot = false }
@@ -1213,15 +1214,23 @@ fn an_argument_is_held_to_its_parameters_type() {
     assert!(said.contains("`toggle`'s `label` is a string, and this is a number in px"), "{said}");
 
     // A slot the component uses at a type of its own is held to it.
-    let counter = "model { n = 0 }\nscene { size = (40px, 20px); stack { id = hit; bind = model.n; value = model.n + 1 } }\n";
+    let counter = "model { n: number = 0 }\nscene { size = (40px, 20px); stack { id = hit; bind = model.n; value = model.n + 1 } }\n";
     let (_dir, main) = files(&[
-        ("main.fui", "use \"counter.fui\" as counter\nmodel { x = false }\nscene { size = (100px, 100px); counter { id = c; n = model.x } }\n"),
+        ("main.fui", "use \"counter.fui\" as counter\nmodel { x: bool = false }\nscene { size = (100px, 100px); counter { id = c; n = model.x } }\n"),
         ("counter.fui", counter),
     ]);
     let e = Document::open_strict(&main).err().expect("refused");
     assert!(e.contains("`counter`'s `n` holds a bare number, and this slot holds true or false"), "{e}");
 }
 
+/// Whether everything `said` says is that a parameter or slot says no type,
+/// which is all an untyped document should hear when nothing else is wrong.
+fn only_untyped(said: &str) -> bool {
+    said.split(['\n']).filter(|l| l.starts_with("Warning: ") || l.starts_with("Error: ")).all(|l| l.ends_with("says no type"))
+}
+
+/// Undeclared, a pair only written and compared is inferred generic: how an
+/// interface without types is recovered.
 #[test]
 fn a_generic_pair_may_be_any_type_but_one_type() {
     for (model, instance) in [
@@ -1231,7 +1240,7 @@ fn a_generic_pair_may_be_any_type_but_one_type() {
         ("xs = [false, true]", "toggle { id = tg; slot = model.xs[1]; value = false }"),
     ] {
         let said = said(&using(model, instance), TOGGLE);
-        assert_eq!(said, "", "{instance}");
+        assert!(only_untyped(&said), "{instance}: {said}");
     }
 
     let said = self::said(&using("x = 0", "toggle { id = tg; slot = model.x; value = true }"), TOGGLE);
@@ -1244,17 +1253,22 @@ fn a_generic_pair_may_be_any_type_but_one_type() {
     assert!(said.contains("`value` is a bare number and `slot` holds true or false"), "{said}");
 }
 
-/// The toggle with its pair declared generic, `value: T` and `slot: T`.
+/// The toggle with its types declared, its pair generic: `value: T` and
+/// `slot: T`.
 fn declared_toggle() -> String {
-    TOGGLE.replace("value = true;", "value: T = true;").replace("slot = false", "slot: T = false")
+    TOGGLE
+        .replace("label = \"ON\";", "label: str = \"ON\";")
+        .replace("value = true;", "value: T = true;")
+        .replace("active = model.slot", "active: bool = model.slot")
+        .replace("slot = false", "slot: T = false")
 }
 
 #[test]
 fn a_declared_variable_makes_a_pair_generic() {
     for (model, instance) in [
-        ("x = false", "toggle { id = tg; slot = model.x; value = true }"),
+        ("x: bool = false", "toggle { id = tg; slot = model.x; value = true }"),
         ("x: int = 0", "toggle { id = tg; slot = model.x; value = 2 }"),
-        ("x = \"a\"", "toggle { id = tg; slot = model.x; value = \"b\" }"),
+        ("x: str = \"a\"", "toggle { id = tg; slot = model.x; value = \"b\" }"),
     ] {
         let said = said(&using(model, instance), &declared_toggle());
         assert_eq!(said, "", "{instance}");
@@ -1308,7 +1322,7 @@ fn a_parameter_used_at_a_type_is_not_generic() {
 
 #[test]
 fn a_record_argument_has_the_fields_of_its_default() {
-    let card = "props { p = { w = 10px, label = \"x\" } }\nscene { size = (40px, 20px); text { content = p.label; w = p.w } }\n";
+    let card = "props { p: { w: px, label: str } = { w = 10px, label = \"x\" } }\nscene { size = (40px, 20px); text { content = p.label; w = p.w } }\n";
     let (_dir, main) = files(&[
         ("main.fui", "use \"card.fui\" as card\nscene { size = (100px, 100px); card { p = { w = 20px } } }\n"),
         ("card.fui", card),
@@ -1400,7 +1414,7 @@ fn a_lenient_controller_write_to_no_slot_is_said() {
     }
     let (_dir, main) = files(&[
         ("main.fui", "use \"c.fui\" as c\nscene { size = (100px, 100px); c { id = c } }\n"),
-        ("c.fui", "model { n = 0 }\nscene { size = (40px, 20px); text { content = \"{model.n}\" } }\n"),
+        ("c.fui", "model { n: number = 0 }\nscene { size = (40px, 20px); text { content = \"{model.n}\" } }\n"),
     ]);
     let mut h = Hosted::new(Document::open(&main).unwrap());
     h.control(main.parent().unwrap().join("c.fui"), |_| Box::new(Renamed));
@@ -1424,7 +1438,7 @@ fn a_lenient_controller_that_panics_is_stopped_until_a_reload() {
             scope.set("shown", Value::num(n + 1.0));
         }
     }
-    let leaf = |n: &str| format!("model {{ {n} = 1; shown = 0 }}\nscene {{ size = (40px, 20px); text {{ content = \"{{model.shown}}\" }} }}\n");
+    let leaf = |n: &str| format!("model {{ {n} = 1; shown: number = 0 }}\nscene {{ size = (40px, 20px); text {{ content = \"{{model.shown}}\" }} }}\n");
     let (dir, main) = files(&[
         ("main.fui", "use \"c.fui\" as c\nscene { size = (100px, 100px); column { c { id = a }\n text { content = \"still\" } } }\n"),
         ("c.fui", leaf("count").as_str()),
@@ -1458,8 +1472,8 @@ fn a_lenient_controller_write_to_an_input_is_said_and_dropped() {
         }
     }
     let (_dir, main) = files(&[
-        ("main.fui", "use \"c.fui\" as c\nmodel { x = 1 }\nscene { size = (100px, 100px); c { id = c; n = model.x } }\n"),
-        ("c.fui", "model { in n = 0 }\nscene { size = (40px, 20px); text { content = \"{model.n}\" } }\n"),
+        ("main.fui", "use \"c.fui\" as c\nmodel { x: number = 1 }\nscene { size = (100px, 100px); c { id = c; n = model.x } }\n"),
+        ("c.fui", "model { in n: number = 0 }\nscene { size = (40px, 20px); text { content = \"{model.n}\" } }\n"),
     ]);
     let mut h = Hosted::new(Document::open(&main).unwrap());
     h.control(main.parent().unwrap().join("c.fui"), |_| Box::new(Writes));
@@ -1472,7 +1486,7 @@ fn a_lenient_controller_write_to_an_input_is_said_and_dropped() {
 /// differ from the caller's depends on which of them writes it.
 #[test]
 fn a_slot_argument_is_held_to_its_callers_type_by_its_flow() {
-    let main = "use \"c.fui\" as c\nmodel { x = { a = 1, b = 2, c = 3 } }\nscene { size = (100px, 100px); c { id = c; r = model.x } }\n";
+    let main = "use \"c.fui\" as c\nmodel { x: { a: number, b: number, c: number } = { a = 1, b = 2, c = 3 } }\nscene { size = (100px, 100px); c { id = c; r = model.x } }\n";
     let c = |model: &str| format!("model {{ {model} }}\nscene {{ size = (40px, 20px); text {{ content = \"c\" }} }}\n");
     let loads = |model: &str| {
         let (_dir, main) = files(&[("main.fui", main), ("c.fui", &c(model))]);
@@ -1505,9 +1519,9 @@ fn a_lenient_controller_write_its_callers_slot_does_not_take_is_said() {
     let (_dir, main) = files(&[
         (
             "main.fui",
-            "use \"c.fui\" as c\nmodel { x = { a = 1, b = 2, c = 3 } }\nscene { size = (100px, 100px); c { id = c; r = model.x } }\n",
+            "use \"c.fui\" as c\nmodel { x: { a: number, b: number, c: number } = { a = 1, b = 2, c = 3 } }\nscene { size = (100px, 100px); c { id = c; r = model.x } }\n",
         ),
-        ("c.fui", "model { r = { a = 0, b = 0 } }\nscene { size = (40px, 20px); text { content = \"{model.r.a}\" } }\n"),
+        ("c.fui", "model { r: { a: number, b: number } = { a = 0, b = 0 } }\nscene { size = (40px, 20px); text { content = \"{model.r.a}\" } }\n"),
     ]);
     let mut h = Hosted::new(Document::open(&main).unwrap());
     h.control(main.parent().unwrap().join("c.fui"), |_| Box::new(Narrow));

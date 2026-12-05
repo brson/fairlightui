@@ -21,16 +21,16 @@ use "../uilib/stereo_meter.fui" as lib_stereo_meter
 use "../uilib/toggle.fui" as lib_toggle
 
 model {
-  tab = 0
-  go = 0
-  a = true
-  b = false
-  gain = 0.7
-  drive = 0.35
-  atk = 0.3
-  steps = 0.5
-  level = 0.6
-  response = 0.5
+  tab: int = 0
+  go: int = 0
+  a: bool = true
+  b: bool = false
+  gain: number = 0.7
+  drive: number = 0.35
+  atk: number = 0.3
+  steps: number = 0.5
+  level: number = 0.6
+  response: number = 0.5
 }
 
 let tabs = ["ONE", "TWO", "THREE"]

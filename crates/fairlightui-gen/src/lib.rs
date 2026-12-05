@@ -71,7 +71,7 @@ pub fn generate(seed: u64, config: &Config) -> String {
     if !g.model.is_empty() {
         writeln!(out, "model {{").unwrap();
         for (name, slot) in &g.model {
-            writeln!(out, "  {name} = {}", slot.initial()).unwrap();
+            writeln!(out, "  {name}: {} = {}", slot.written(), slot.initial()).unwrap();
         }
         writeln!(out, "}}").unwrap();
     }
@@ -688,29 +688,25 @@ impl Gen {
         for i in 0..self.rng.random_range(0..=4) {
             let kind = *self.pick(&[Kind::Space, Kind::Finish, Kind::Word, Kind::Flag, Kind::Look, Kind::Form]);
             let prop = format!("{}{i}", kind.prop());
-            // A record default would type the prop as that record, which a
-            // theme's finish is not, so a finish says what it is.
+            // Every prop says its type. A profile's is the names it takes;
+            // made wrong, a material's or a profile's has the other kind's
+            // name for a default.
             let decl = match kind {
                 Kind::Finish => format!("{prop}: finish = {}", self.record()),
-                Kind::Space => format!("{prop} = {}", px(self.rng.random_range(0..=8))),
-                Kind::Word => format!("{prop} = \"{}\"", self.pick(WORDS)),
-                Kind::Flag => format!("{prop} = {}", self.chance(0.5)),
-                // A profile's is typed by the names it takes, and a
-                // material's is a material, said or not; made wrong, either
-                // has the other kind's name for a default.
+                Kind::Space => format!("{prop}: px = {}", px(self.rng.random_range(0..=8))),
+                Kind::Word => format!("{prop}: str = \"{}\"", self.pick(WORDS)),
+                Kind::Flag => format!("{prop}: bool = {}", self.chance(0.5)),
                 Kind::Look | Kind::Form => {
                     let words = self.words(kind);
-                    match self.wild() {
-                        true => {
-                            let other = self.words(if kind == Kind::Look { Kind::Form } else { Kind::Look });
-                            format!("{prop} = {}", self.pick(&other))
-                        }
-                        false if kind == Kind::Look => match self.chance(0.5) {
-                            true => format!("{prop}: material = {}", self.pick(&words)),
-                            false => format!("{prop} = {}", self.pick(&words)),
-                        },
-                        false => format!("{prop}: {} = {}", words.join(" | "), self.pick(&words)),
-                    }
+                    let ty = match kind {
+                        Kind::Look => "material".to_string(),
+                        _ => words.join(" | "),
+                    };
+                    let default = match self.wild() {
+                        true => self.pick(&self.words(if kind == Kind::Look { Kind::Form } else { Kind::Look })).clone(),
+                        false => self.pick(&words).clone(),
+                    };
+                    format!("{prop}: {ty} = {default}")
                 }
             };
             decls.push(decl);
@@ -750,7 +746,7 @@ impl Gen {
         if !model.is_empty() {
             writeln!(out, "  model {{").unwrap();
             for (n, slot) in &model {
-                writeln!(out, "    {n} = {}", slot.initial()).unwrap();
+                writeln!(out, "    {n}: {} = {}", slot.written(), slot.initial()).unwrap();
             }
             writeln!(out, "  }}").unwrap();
         }
@@ -885,6 +881,16 @@ impl Slot {
             Slot::Flag => 0,
             Slot::Level | Slot::Choice(_) | Slot::Count => 1,
             Slot::Cells(_) => 2,
+        }
+    }
+
+    /// Its type, as a declaration writes it.
+    fn written(self) -> &'static str {
+        match self {
+            Slot::Flag => "bool",
+            Slot::Level => "number",
+            Slot::Choice(_) | Slot::Count => "int",
+            Slot::Cells(_) => "[int]",
         }
     }
 

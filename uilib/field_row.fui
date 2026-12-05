@@ -14,11 +14,11 @@
 use "style.fui" as style
 
 props {
-  name = "name"
-  value = ""
-  note = ""
-  heading = false
-  split = 0.38
+  name: str = "name"
+  value: str = ""
+  note: str = ""
+  heading: bool = false
+  split: number = 0.38
 }
 
 scene {

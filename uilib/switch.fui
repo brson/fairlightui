@@ -25,14 +25,14 @@
 use "style.fui" as style
 
 props {
-  label = "ON"
-  icon = ""
-  value = true
-  active = model.slot == value
+  label: str = "ON"
+  icon: str = ""
+  value: T = true
+  active: bool = model.slot == value
 }
 
 model {
-  slot = false
+  slot: T = false
 }
 
 scene {

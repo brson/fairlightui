@@ -10,11 +10,11 @@ use "../uilib/button.fui" as lib_button
 use "../uilib/toggle.fui" as lib_toggle
 
 model {
-  tab = 0
-  go = 0
-  a = true
-  b = false
-  c = false
+  tab: int = 0
+  go: int = 0
+  a: bool = true
+  b: bool = false
+  c: bool = false
 }
 
 let tabs = ["ONE", "TWO", "THREE"]

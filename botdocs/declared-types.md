@@ -48,7 +48,7 @@ together share a type (`check::generics`). That is what lets one
 - **Genericity is inferred from use**, so it changes when the body does. A
   component's author who adds `value + 1` to a label makes every caller who
   passed a bool wrong, and the error is at the callers.
-- **The commonest generic use is a misuse.** Twenty call sites of
+- **The commonest generic use is a misuse.** Sixteen call sites of
   `lib_switch` are toggles: `value = not model.a; active = model.a`. The
   value is computed from the slot it writes, and `active` is overridden
   because `slot == value` is never true of a toggle. That is another control
@@ -206,7 +206,12 @@ Each step leaves the suite passing and is committed alone.
    two examples were switches that could only ever be turned on, and are
    toggles now.
 4. **Declarations made mandatory**, and every document, test source,
-   example in the docs and the generator's output given its types.
+   example in the docs and the generator's output given its types. Done.
+   A prop or slot with no type says so (`check::untyped`), with help naming
+   the type its default makes it. `id` joined the type names, for a slot
+   holding `cell[i]`. The highlighter and the emacs mode show a
+   declaration's name as a property and leave its type alone, where they
+   took the type's last word for the property.
 
 ## What it does for the formal model
 

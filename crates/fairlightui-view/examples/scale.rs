@@ -24,7 +24,7 @@ fn document(n: usize) -> Document {
     let slider = concat!(env!("CARGO_MANIFEST_DIR"), "/../../uilib/slider.fui").replace('\\', "/");
     let src = format!(
         "use \"{slider}\" as lib_slider\n\
-         model {{ x = fill(0.5, {n}) }}\n\
+         model {{ x: [number] = fill(0.5, {n}) }}\n\
          scene {{ size = (2400px, 1600px); finish = theme.bg_panel\n\
            column {{ pin = 0px; gap = 2px\n\
              for r in 0 .. {rows} {{ row {{ gap = 2px\n\

@@ -154,7 +154,7 @@ impl Sidebar {
         let (lo, hi) = Inspector::widths();
         m.set("edge", Value::num(Inspector::edge(s.width)));
         m.set("edge_travel", Value::num(hi - lo));
-        m.set("mode", Value::num(if s.mode == Mode::Finish { 1.0 } else { 0.0 }));
+        m.set("mode", Value::int(if s.mode == Mode::Finish { 1 } else { 0 }));
 
         let f = &s.finish;
         m.set("f_title", text(&f.title));
@@ -178,8 +178,8 @@ impl Sidebar {
         m.set("f_params", Value::List(params.collect()));
         m.set("f_vals", Value::List(f.sliders.iter().map(|s| Value::num(s.at)).collect()));
 
-        m.set("tab", Value::num(s.tab.index() as f32));
-        m.set("source", Value::num(if s.source == Source::Viewer { 1.0 } else { 0.0 }));
+        m.set("tab", Value::int(s.tab.index() as i64));
+        m.set("source", Value::int(if s.source == Source::Viewer { 1 } else { 0 }));
         m.set("layers", Value::List(s.layers.iter().map(|on| Value::Bool(*on)).collect()));
         let vals = PARAMS
             .iter()
@@ -193,11 +193,11 @@ impl Sidebar {
         m.set("zoom", text(&format!("{:.0}%", s.zoom * 100.0)));
         m.set("pixels", Value::Bool(s.pixels));
         let scheme = match s.choice {
-            None => 0.0,
-            Some(Scheme::Light) => 1.0,
-            Some(Scheme::Dark) => 2.0,
+            None => 0,
+            Some(Scheme::Light) => 1,
+            Some(Scheme::Dark) => 2,
         };
-        m.set("scheme", Value::num(scheme));
+        m.set("scheme", Value::int(scheme));
     }
 
     /// The sidebar for a `window` this big, at `unit` device pixels per

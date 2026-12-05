@@ -107,7 +107,7 @@ pub fn text(s: &str) -> Value {
 mod tests {
     use super::*;
 
-    const GOOD: &str = "model { n = 1 }\nscene { size = (10px, 10px) }\n";
+    const GOOD: &str = "model { n: number = 1 }\nscene { size = (10px, 10px) }\n";
 
     fn write(path: &std::path::Path, src: &str) {
         std::fs::write(path, src).unwrap();
@@ -134,7 +134,7 @@ mod tests {
         write(&path, "scene {");
         assert_eq!(p.refresh(), Refresh::Unchanged);
 
-        write(&path, &GOOD.replace("n = 1", "n = 2"));
+        write(&path, &GOOD.replace("n: number = 1", "n: number = 2"));
         assert_eq!(p.refresh(), Refresh::Reloaded("panel: reloaded\n".into()));
         assert_eq!(p.doc.model.get("n").and_then(Value::as_num), Some(2.0));
     }

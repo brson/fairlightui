@@ -151,13 +151,13 @@ fn material(scene: &Scene, key: Key) -> MaterialId {
         .expect("a fill of that key")
 }
 
-const OUTLINED: &str = r#"model { on = true }
+const OUTLINED: &str = r#"model { on: bool = true }
 
 let gap = 2px
 
 component pad {
-  props { tint = #808080 }
-  model { lit = false }
+  props { tint: colour = #808080 }
+  model { lit: bool = false }
   let half = 5px
   scene {
     size = (10px, 10px)

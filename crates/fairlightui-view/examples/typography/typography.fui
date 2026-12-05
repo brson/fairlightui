@@ -38,23 +38,23 @@ palette {
 model {
   page: int = 0
   // The specimen's weight, 0 to 1 over 100 to 900.
-  weight = 0.375
+  weight: number = 0.375
   // The paragraph's box, 0 to 1 over 80px to 560px. Narrower than the long
   // word, so it opens on an emergency break.
-  width = 0.3
+  width: number = 0.3
   align: int = 0
   cap: int = 0
 
   // Each sentence exercises one rule.
-  paragraph = "Lines break where Unicode allows: after spaces and hyphens in well-known places, never between 10\u{A0}dB and its unit, which a no-break space holds together. A word longer than the line, like SUPERCALIFRAGILISTICEXPIALIDOCIOUS, breaks between letters rather than running off the edge. Emoji \u{1F3B5}\u{1F3A7} wrap like words.\nA newline always starts a new line."
+  paragraph: str = "Lines break where Unicode allows: after spaces and hyphens in well-known places, never between 10\u{A0}dB and its unit, which a no-break space holds together. A word longer than the line, like SUPERCALIFRAGILISTICEXPIALIDOCIOUS, breaks between letters rather than running off the edge. Emoji \u{1F3B5}\u{1F3A7} wrap like words.\nA newline always starts a new line."
 
   // Written by `main.rs` from the shaper; these are only what is shown
   // before it has.
-  para_lines = 0
-  para_w = 0
-  para_h = 0
-  para_min = 0
-  para_max = 0
+  para_lines: number = 0
+  para_w: number = 0
+  para_h: number = 0
+  para_min: number = 0
+  para_max: number = 0
 }
 
 let pages = ["TYPE", "SHAPING", "WRAPPING", "SURFACE"]

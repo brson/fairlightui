@@ -6,8 +6,8 @@
 // What is held in the model is shown at the bottom.
 
 model {
-  name = "Ada"
-  gain = ""
+  name: str = "Ada"
+  gain: str = ""
 }
 
 let label = 14px

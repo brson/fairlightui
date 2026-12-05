@@ -208,9 +208,10 @@ impl Ty {
                 format!("{{ {} }}", each.join(", "))
             }
             Ty::Ident(n) => n.clone(),
-            Ty::Word => "some word".into(),
-            Ty::Indexed => "some id[i]".into(),
-            Ty::Tagged(n, _) => format!("{n}(…)"),
+            Ty::Word => "word".into(),
+            Ty::Indexed => "id".into(),
+            Ty::Tagged(n, args) if args.is_empty() => format!("{n}(…)"),
+            Ty::Tagged(n, args) => format!("{n}({})", args.iter().map(Ty::written).collect::<Vec<_>>().join(", ")),
             Ty::Either(ts) => ts.iter().map(Ty::written).collect::<Vec<_>>().join(" | "),
             Ty::Unknown => "anything".into(),
         }
@@ -1609,9 +1610,12 @@ pub fn document(
     // which is what makes everything downstream of `model.x` decidable.
     let empty: Vec<(String, Ty)> = Vec::new();
     let mut model: Vec<(String, Ty)> = Vec::new();
-    for (name, init, _, _, ty) in &ast.model {
+    for (name, init, span, _, ty) in &ast.model {
         let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme, complete, undecided: Cell::new(0) };
         let t = slot_type(&scope, name, init, ty.as_ref(), &mut out);
+        if ty.is_none() {
+            out.push(untyped(name, *span, init, &t));
+        }
         model.push((name.clone(), t));
     }
     let inputs: Vec<&str> =
@@ -1689,9 +1693,12 @@ pub fn document(
     }
     // A prop is a `let` its caller may override, typed by what is written on
     // it or by its default.
-    for (name, e, _, ty) in &ast.props {
+    for (name, e, span, ty) in &ast.props {
         unbound_yet(&scope, e, &later, &mut out);
         let t = binding_type(&scope, name, e, ty.as_ref(), &mut out);
+        if ty.is_none() {
+            out.push(untyped(name, *span, e, &t));
+        }
         scope.push(name, t);
     }
     for (name, e) in &ast.lets {
@@ -1794,6 +1801,7 @@ pub fn declared(t: &ast::TypeExpr) -> Ty {
             "number" => Ty::num(Unit::None),
             "int" => Ty::Int,
             "word" => Ty::Word,
+            "id" => Ty::Indexed,
             n => match Unit::from_suffix(n) {
                 Some(u) => Ty::num(u),
                 None => Ty::Ident(n.to_string()),
@@ -1847,6 +1855,19 @@ pub fn conforms(v: &crate::value::Value, t: &Ty) -> bool {
         (Value::Indexed(..), Ty::Indexed) => true,
         (Value::Call(f, _), Ty::Tagged(g, _)) => **f == **g,
         _ => false,
+    }
+}
+
+/// What a prop or a model slot that says no type is told: every one says
+/// its type, since a default is not a declaration. `t` is what it is taken
+/// as meanwhile, its default's type, which the help offers.
+fn untyped(name: &str, span: Span, default: &Expr, t: &Ty) -> Diag {
+    let d = Diag::new(span, format!("`{name}` says no type"))
+        .about("no type")
+        .note(format!("taken as its default's, `{}`; a prop or a model slot says its type, since its default may not", t.written()));
+    match (&default.kind, t) {
+        (ExprKind::Int(_), _) => d.help(format!("`{name}: int` if it counts or selects, `{name}: number` if it measures")),
+        _ => d.help(format!("`{name}: {}`", t.written())),
     }
 }
 
@@ -2777,7 +2798,7 @@ mod tests {
     #[test]
     fn a_branch_that_is_false_at_load_is_still_checked() {
         let out = one(
-            "model { page = 0 }\n\
+            "model { page: number = 0 }\n\
              scene {\n\
              \x20   size = (10px, 10px)\n\
              \x20   if model.page == 1 { stack { radius = 4 } }\n\
@@ -2827,7 +2848,7 @@ mod tests {
     #[test]
     fn the_arithmetic_a_document_actually_writes_is_quiet() {
         assert!(found(
-            "model { pos = 0.35, az = 0.5 }\n\
+            "model { pos: number = 0.35, az: number = 0.5 }\n\
              let angle = -240deg + model.pos * 300deg\n\
              let level = sin(t * 0.6rad) * 0.5 + 0.5\n\
              lighting { key_azimuth = lerp(-180deg, 180deg, model.az) }\n\
@@ -2844,7 +2865,7 @@ mod tests {
     #[test]
     fn a_conditional_is_checked_arm_by_arm() {
         let out = one(
-            "model { on = true }\n\
+            "model { on: bool = true }\n\
              scene { size = (10px, 10px)\n\
              \x20 stack { finish = if model.on { theme.accent } else { #202020 } } }\n",
         );
@@ -2878,7 +2899,7 @@ mod tests {
         assert!(!out.contains("did you mean"), "{out}");
         // `own` is the length only the layout knows, and is not a mistake.
         assert!(found(
-            "model { x = 0.5 }\nscene { size = (10px, 10px)\n  \
+            "model { x: number = 0.5 }\nscene { size = (10px, 10px)\n  \
              stack { id = s; bind = model.x; travel = horizontal(own) } }\n"
         )
         .is_empty());
@@ -2900,7 +2921,7 @@ mod tests {
     /// A slot and a theme entry that do not exist, found without a frame.
     #[test]
     fn a_name_that_resolves_to_nothing_is_named() {
-        let out = one("model { attack = 0.1 }\nscene { size = (10px, 10px)\n  \
+        let out = one("model { attack: number = 0.1 }\nscene { size = (10px, 10px)\n  \
                        stack { dim = model.attak } }\n");
         assert!(out.contains("no model slot named `attak`"), "{out}");
         assert!(out.contains("did you mean `attack`?"), "{out}");
@@ -2934,7 +2955,7 @@ mod tests {
         // A slot indexed by a computed name joins to whatever the slots agree
         // on, and to nothing when they do not.
         assert!(found(
-            "model { a = 1px, b = \"x\" }\n\
+            "model { a: px = 1px, b: str = \"x\" }\n\
              let k = \"a\"\n\
              scene { size = (10px, 10px)\n  stack { gap = model[k] } }\n"
         )
@@ -3002,7 +3023,7 @@ mod tests {
     #[test]
     fn an_instance_takes_a_seed() {
         let src = "use \"../../uilib/button.fui\" as lib_button\n\
-                   model { tab = 0 }\n\
+                   model { tab: number = 0 }\n\
                    scene { size = (60px, 28px)\n  lib_button { id = b; slot = model.tab; seed = 3 } }\n";
         let all = said(src);
         assert!(all.is_empty(), "{}", all.join("\n"));
