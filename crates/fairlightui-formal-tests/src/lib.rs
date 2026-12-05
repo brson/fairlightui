@@ -136,7 +136,7 @@ pub const NAMES: &[&str] = &["a", "b", "auto", "none", "self", "left", "top", "r
 pub const SETTINGS: &[&[&str]] = &[&[], &["a"], &["a", "b"], &["auto", "none"], &["left", "top", "self"]];
 
 /// A record's field names, which the four edges are among.
-pub const KEYS: &[&str] = &["left", "top", "right", "bottom", "a", "b"];
+pub const KEYS: &[&str] = &["left", "top", "right", "bottom", "a", "b", "albedo"];
 
 pub const UNITS: &[Unit] = &[Unit::None, Unit::Px, Unit::Pct, Unit::Db, Unit::Deg, Unit::Rad, Unit::Ms, Unit::S];
 
@@ -305,6 +305,7 @@ impl Gen {
         match t {
             Ty::Num(UnitOf::Known(u)) => Value::Num(1.0, *u),
             Ty::Int => Value::Int(1),
+            Ty::Finish => Value::Finish(Finish::default(), None),
             Ty::Lit(text) => Value::Str(text.clone().into()),
             Ty::Ident(n) => Value::Name(n.as_str().into()),
             Ty::Tagged(n, _) => Value::Call(n.as_str().into(), Arc::from([])),

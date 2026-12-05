@@ -82,6 +82,17 @@ fn cases(seed: u64) -> Vec<Case> {
                 what: fmt!("seed {seed}: join {pj} {qj}"),
             });
         }
+        // Whether one fits another, at the pairs `join` is asked of and
+        // the other way round, where a near type is what an argument
+        // usually is of its parameter's.
+        for (p, q) in [(&a, &b), (&a, &a), (&a, &near), (&near, &a), (&Ty::List(Box::new(a.clone())), &b)] {
+            let (pj, qj) = (ty_to_json(p), ty_to_json(q));
+            out.push(Case {
+                query: json!({ "fits": [pj, qj] }),
+                rust: json!(formal::fits(p, q)),
+                what: fmt!("seed {seed}: fits {pj} {qj}"),
+            });
+        }
         out.push(Case {
             query: json!({ "widened": ta }),
             rust: ty_to_json(&formal::widened(&a)),

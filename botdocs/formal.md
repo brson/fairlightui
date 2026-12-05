@@ -74,6 +74,7 @@ Each Lean definition names the Rust it transcribes.
 | `Ty.isText`, `Ty.members`, `Ty.widened` | `Ty::is_text`, `Ty::members`, `Ty::widened` | `Fairlight/Ty.lean` |
 | `Ty.join` | `Ty::join` | `Fairlight/Ty.lean` |
 | `Ty.of` | `Ty::of` | `Fairlight/Ty.lean` |
+| `fits` | `check::fits` | `Fairlight/Fits.lean` |
 | `conforms` | `check::conforms` | `Fairlight/Ty.lean` |
 | `Want` | `schema::Want`, the wants below | `Fairlight/Want.lean` |
 | `satisfies` | `check::satisfies`, whether it is `Ok` | `Fairlight/Want.lean` |
@@ -141,6 +142,21 @@ the witness for its element at a length the reader takes.
   lets a host write back the value of a slot whose type is the one it
   started as.
 
+**`fits` is sound** (`fits_sound`, `Proofs/Fits.lean`). `fits` is what the
+check pass holds a component's arguments, the slots passed to it and a
+binding's declared type to, so it is the boundary half of T1: what it lets
+through, the component's parameter takes.
+
+```
+g.definite → fits g d → conforms v g → conforms v d
+```
+
+A *definite* type has no unknown in it and no number of unknown unit. Of
+the others `fits` lets through what could be right, by design, as every rule
+of the check pass does: an unknown fits anything, and a number of some unit
+fits any number. With every prop and slot declared, the types it compares
+are mostly definite.
+
 ## What it found
 
 Writing the model turned up three crashes in the Rust, each now fixed with
@@ -160,6 +176,15 @@ a regression test in `tests/documents.rs`; see [Issues](issues.md#the-check-pass
   twice reached an `.expect`. In the default, lenient load that is a panic
   from a document, against T3. Found by the differential tests once the
   generator named a field twice.
+
+Stating `fits_sound` found `fits` taking a finish for any record whose
+fields were named `albedo`, `emission` or `material`, whatever their types:
+a finish passed where `{ albedo: str }` was declared loaded, and its
+`albedo` was no string. The rule dated from when a prop was typed by its
+default, so that one defaulting to a record of a finish's fields could be
+given a finish; a prop says `finish` now, nothing relied on it, and it is
+gone (`a_finish_is_not_a_record_of_its_fields`). Put back, the proof fails
+at exactly that case.
 
 Transcribing the readers also showed the pair reader refusing a bare
 `auto`, which the check pass and the language reference both take; the
@@ -183,9 +208,9 @@ just test-formal               # and hold the Rust to it, 200 seeds
 just test-formal 1000 5000     # 5000 seeds from 1000
 ```
 
-`test-formal` asks 600 questions a seed, of six kinds: `satisfies`,
+`test-formal` asks 680 questions a seed, of seven kinds: `fits`, `satisfies`,
 `accepts`, `conforms`, `join`, `widened` and `of`. A thousand seeds take
-about ten seconds. The law tests run in `just test`:
+about twenty seconds. The law tests run in `just test`:
 
 ```text
 cargo test -p fairlightui-formal-tests --test law_tests
@@ -201,7 +226,7 @@ formal/.lake/build/bin/fairlight-oracle /tmp/q.jsonl
 
 ## Keeping it true
 
-A change to `check::Ty`, `Ty::join`, `Ty::widened`, `Ty::of`, `conforms`,
+A change to `check::Ty`, `fits`, `Ty::join`, `Ty::widened`, `Ty::of`, `conforms`,
 `satisfies` for a modelled want, or a reader in `props.rs` for one, changes
 the model too:
 

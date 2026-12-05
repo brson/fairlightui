@@ -3289,6 +3289,19 @@ fn an_index_is_a_whole_number_from_0() {
     assert_eq!(strictly("model { xs: [number] = [10, 20, 30] }\nscene { size = (40px, 40px); text { content = \"{model.xs[2]}\" } }"), "");
 }
 
+/// A finish is not a record, even of a finish's field names: the check took
+/// one for any such record, whatever its fields' types, so a finish passed
+/// where `{ albedo: str }` was declared loaded and its `albedo` was no string.
+#[test]
+fn a_finish_is_not_a_record_of_its_fields() {
+    let src = |decl: &str| format!(
+        "component bar {{\n  props {{ f: {decl} = {{ albedo = \"x\" }} }}\n  scene {{ size = (20px, 20px) }}\n}}\n\
+         scene {{ size = (40px, 40px); bar {{ f = theme.accent }} }}"
+    );
+    let said = strictly(&src("{ albedo: str }"));
+    assert!(said.contains("`bar`'s `f` is a record, and this is a finish"), "{said}");
+}
+
 /// Every prop and model slot says its type. One that does not is said, and
 /// taken as its default's meanwhile, widened, so a lenient load still draws
 /// and a slider still writes a fraction into a slot that started at `0`.

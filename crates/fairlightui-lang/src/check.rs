@@ -2234,7 +2234,7 @@ impl Uses<'_> {
 /// it anything that type allows. A record argument has at least the fields
 /// the default has, each of a type that fits; a finish has the fields a
 /// finish answers to.
-fn fits(got: &Ty, declared: &Ty) -> bool {
+pub(crate) fn fits(got: &Ty, declared: &Ty) -> bool {
     match (got, declared) {
         (Ty::Unknown, _) | (_, Ty::Unknown) => true,
         (Ty::Either(ts), _) => ts.iter().all(|t| fits(t, declared)),
@@ -2255,7 +2255,6 @@ fn fits(got: &Ty, declared: &Ty) -> bool {
         (Ty::Tagged(a, _), Ty::Tagged(b, _)) => a == b,
         (Ty::Finish | Ty::Record(_), Ty::Finish) => true,
         (Ty::Material, Ty::Material) => true,
-        (Ty::Finish, Ty::Record(fs)) => fs.iter().all(|(k, _)| matches!(k.as_str(), "albedo" | "emission" | "material")),
         (Ty::Record(a), Ty::Record(b)) => {
             b.iter().all(|(k, u)| a.iter().find(|(j, _)| j == k).is_some_and(|(_, t)| fits(t, u)))
         }

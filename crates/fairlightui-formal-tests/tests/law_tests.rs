@@ -70,6 +70,38 @@ fn a_join_has_every_value_of_either_side() {
     });
 }
 
+/// Whether a type is definite: no unknown in it, and no number of unknown
+/// unit, which is where `fits_sound` holds.
+fn definite(t: &Ty) -> bool {
+    use fairlightui_lang::check::UnitOf;
+    match t {
+        Ty::Unknown | Ty::Num(UnitOf::Unknown) => false,
+        Ty::List(t) => definite(t),
+        Ty::Record(fs) => fs.iter().all(|(_, t)| definite(t)),
+        Ty::Either(ts) => ts.iter().all(definite),
+        _ => true,
+    }
+}
+
+/// `fits_sound`: a value of a definite type that fits a declared one is of
+/// the declared one, which is what a component's argument checked by `fits`
+/// promises its parameter.
+#[test]
+fn what_fits_is_of_the_declared_type() {
+    failures("a fitting type with a value not of the declared one", |g, seed| {
+        let a = g.ty(DEPTH);
+        let b = match g.rng.random_range(0..3) {
+            0 => g.near(&a, DEPTH),
+            1 => a.clone(),
+            _ => g.ty(DEPTH),
+        };
+        let v = g.value_of(&a, DEPTH);
+        (definite(&a) && formal::fits(&a, &b) && check::conforms(&v, &a) && !check::conforms(&v, &b)).then(|| {
+            fmt!("seed {seed}: {} is of {}, which fits {}, but not of it", value_to_json(&v), ty_to_json(&a), ty_to_json(&b))
+        })
+    });
+}
+
 /// `conforms_widened`: widening a type keeps its values.
 #[test]
 fn widening_keeps_every_value() {

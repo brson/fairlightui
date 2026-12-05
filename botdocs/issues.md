@@ -7,6 +7,7 @@ rule is what it is.
 - [A component's root positioned its instances](#a-components-root-positioned-its-instances) -- fixed
 - [The check pass and the evaluator disagreed about types](#the-check-pass-and-the-evaluator-disagreed-about-types) -- fixed
 - [Numbers became counts and indexes by casting](#numbers-became-counts-and-indexes-by-casting) -- fixed
+- [A finish fitted any record of its field names](#a-finish-fitted-any-record-of-its-field-names) -- fixed
 
 ## A component's root positioned its instances
 
@@ -225,3 +226,30 @@ count, which is where these were.
 
 Regression tests are `an_index_is_a_whole_number_from_0` and
 `a_count_and_a_loop_are_bounded` in `tests/documents.rs`.
+
+## A finish fitted any record of its field names
+
+December 2026, stating that `check::fits` is sound in the Lean model.
+
+### What happened
+
+`fits` decides whether an argument's type fits its parameter's. It took a
+finish for any record type whose fields were named `albedo`, `emission` or
+`material`, without asking what types those fields were. A component
+declaring `f: { albedo: str }` loaded with `f = theme.accent`, and `f.albedo`
+was then a colour where the component had been checked to have a string.
+
+### Why
+
+The rule came in with argument checking, when a prop was typed by its
+default: a prop defaulting to a record of a finish's fields, such as
+`{ albedo = #303030 }`, could then be given a theme finish. It answered
+"could this be right" by the names alone. Types are declared now, and such
+a prop says `finish`.
+
+### What was done
+
+The rule is gone; nothing in the tree relied on it. A finish fits `finish`,
+and a record of a finish's fields fits `finish` as before. The regression
+test is `a_finish_is_not_a_record_of_its_fields`, and the model's
+`fits_sound` fails with the rule put back.

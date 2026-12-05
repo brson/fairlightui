@@ -16,6 +16,10 @@ pub fn join(a: Ty, b: Ty) -> Ty {
     a.join(b)
 }
 
+pub fn fits(got: &Ty, declared: &Ty) -> bool {
+    crate::check::fits(got, declared)
+}
+
 pub fn widened(t: &Ty) -> Ty {
     t.widened()
 }

@@ -13,6 +13,7 @@ line, and writes one answer per line to stdout, in order:
 {"join": [T, T]}       →  T       (Ty.join)
 {"widened": T}         →  T       (Ty.widened)
 {"of": V}              →  T       (Ty.of)
+{"fits": [T, T]}       →  bool    (fits)
 ```
 
 Terms are encoded as `Fairlight/Json.lean` says.
@@ -40,6 +41,9 @@ def answer (q : Json) : Except String Json := do
     return ((← Ty.fromJson a).join (← Ty.fromJson b)).toJson
   | "widened" => return (← Ty.fromJson v).widened.toJson
   | "of" => return (Ty.of (← Value.fromJson v)).toJson
+  | "fits" =>
+    let (a, b) ← pair v
+    return Json.bool (fits (← Ty.fromJson a) (← Ty.fromJson b))
   | k => throw s!"unknown query: {k}"
 
 def main (args : List String) : IO UInt32 := do
