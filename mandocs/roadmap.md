@@ -7,6 +7,7 @@
 ## On deck
 
 - move editing etc off window thread
+- fix out-of-window drags
 - prelude
 - uilib
 - slidedeck/streaming overlay
