@@ -11,6 +11,7 @@ rule is what it is.
 - [A comparison held only its outermost numbers to one quantity](#a-comparison-held-only-its-outermost-numbers-to-one-quantity) -- fixed
 - [A record type named only some of its values' fields](#a-record-type-named-only-some-of-its-values-fields) -- fixed
 - [A tagged type said nothing of its arguments](#a-tagged-type-said-nothing-of-its-arguments) -- fixed
+- [The check pass let through an id indexed, a range of anything and a field named twice](#the-check-pass-let-through-an-id-indexed-a-range-of-anything-and-a-field-named-twice) -- fixed
 
 ## A component's root positioned its instances
 
@@ -343,3 +344,35 @@ angle too, as the albedo's reader always did. The regression test is
 `a_tagged_type_says_what_its_arguments_are`. A profile's, a travel's and a
 motion's want still check a passed value by name, leaving its arguments to
 the reader when it draws.
+
+## The check pass let through an id indexed, a range of anything and a field named twice
+
+December 2026, extending the formal model's expressions to records, fields,
+indexes, ranges and tagged values.
+
+### What happened
+
+Three expressions the check pass said nothing of, and the evaluator refused
+or made a value not of the type the check pass gave it:
+
+- **`cfg[0][1]`.** A bare name indexed is an id, and the check pass took an
+  id indexed again for one too. The evaluator indexes a name and nothing
+  else, so it refused it.
+- **`"a" .. 2`.** The check pass typed a range without looking at its ends,
+  and the evaluator wants a number at each.
+- **`{ a = 1, a = "x" }`.** A record, or a record type, could name a field
+  twice. A record type is exact, and a field is read as its first of a
+  name, so the record above was typed `{ a: int, a: "x" }`, which its own
+  value is not of: its second `a` is read as the first. Written into a slot
+  of its type, it was a panic in a strict load.
+
+### What was done
+
+An id is not indexed again, at load as when it runs; a range's ends are
+held to be numbers, in the evaluator's sentence for one that is not; and
+the parser refuses a record or a record type that names a field twice. The
+regression tests are `an_id_is_not_indexed_again`,
+`a_ranges_ends_are_numbers` and `a_record_names_each_field_once`, which
+replaces a test of the edges reader given a record that named an edge
+twice: a document can no longer write one, and the differential tests
+still hand the reader such records from a host.

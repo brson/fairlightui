@@ -243,10 +243,10 @@ member's shape up is `src/parse.rs`, and every node carries a span.
 | bool | `true`, `false` | |
 | colour | `#3f3f3f` | a quantity of light and nothing else; it cannot paint on its own |
 | finish | `{ albedo = #3f3f3f, material = matte_plastic }` | one surface; see below |
-| range | `0.01 .. 200` | a value, so it can sit in a table; `.lo` and `.hi` read its ends |
+| range | `0.01 .. 200` | a value, so it can sit in a table; `.lo` and `.hi` read its ends; both ends are numbers |
 | list | `[1, 2, 3]`, `(40px, 40px)` | |
-| record | `{ label = "ATK", unit = "ms" }` | fields by name |
-| name | `dome`, `center`, `input`, `cfg[i]` | a bare identifier no binding claims |
+| record | `{ label = "ATK", unit = "ms" }` | fields by name, each named once |
+| name | `dome`, `center`, `input`, `cfg[i]` | a bare identifier no binding claims; indexed once, it is an id, which is not indexed again |
 
 **A whole number is a number**, and goes wherever a bare number does: `grow
 = 1` and `weight = 700` are whole numbers read as bare numbers. The other
@@ -1053,7 +1053,7 @@ takes it.
 | any other name | that word: `center` |
 | `"left"` | a string of that text |
 | `[T]` | a list of `T` |
-| `{ name: T, … }` | a record of exactly those fields |
+| `{ name: T, … }` | a record of exactly those fields, each named once |
 | `T \| U` | either: `start \| center \| end` is a setting's words |
 
 **A prop or slot that says no type is a mistake, and a recoverable one**:

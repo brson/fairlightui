@@ -3247,16 +3247,18 @@ fn a_slot_holds_the_list_it_starts_as() {
     assert!(said.iter().all(|w| w.contains("says no type")), "{}", said.join("\n"));
 }
 
-/// A record that names an edge twice is not edges, which a frame read
-/// leniently says rather than stopping on.
+/// A record names each field once: a second `left` left which one a read
+/// meant to guess, and the record no value of its own type, whose fields
+/// are its first. Once a frame read the edges of one and stopped.
 #[test]
-fn a_record_naming_an_edge_twice_is_not_edges() {
-    let doc = Document::parse("t.fui", "scene { size = (40px, 40px); row { padding = { left = 1px, left = 2px, top = 1px, right = 1px } } }")
-        .unwrap_or_else(|e| panic!("{e}"));
-    let mut m = FixedMetrics::default();
-    doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}"));
-    let said = doc.take_warnings().concat();
-    assert!(said.contains("a record of `left`, `top`, `right` and `bottom`"), "{said}");
+fn a_record_names_each_field_once() {
+    for src in [
+        "scene { size = (40px, 40px); row { padding = { left = 1px, left = 2px, top = 1px, right = 1px } } }",
+        "model { r: { a: int, a: str } = { a = 1 } }\nscene { size = (40px, 40px) }",
+    ] {
+        let said = Document::parse("t.fui", src).map(|_| ()).expect_err(src).to_string();
+        assert!(said.contains("is named twice in this record"), "{said}");
+    }
 }
 
 /// A bare `auto` where two lengths go leaves both to the layout, as the check
@@ -3752,4 +3754,25 @@ fn a_finish_answers_its_albedo_as_written() {
     assert_eq!(halved, Some((Color::hex(0x202020).scale(0.5), Color::hex(0x404040).scale(0.5))));
     let stop = completely(&src("stack { w = 4px; h = 4px; finish = { albedo = linear(0deg, knob.albedo, #000000) } }"));
     assert_ne!(stop, "", "a stop is a colour");
+}
+
+/// An id indexed again is refused by the evaluator, which indexes a bare
+/// name and nothing else, and so by the check pass, which took `cfg[0][1]`
+/// for an id.
+#[test]
+fn an_id_is_not_indexed_again() {
+    let src = |e: &str| format!("model {{ x: bool = false }}\nscene {{ size = (40px, 40px); if model.x {{ text {{ content = format({e}) }} }} }}\n");
+    let said = |e: &str| Document::parse("t.fui", src(e).as_str()).unwrap_or_else(|d| panic!("{d}")).take_warnings().join("\n");
+    assert_eq!(said("cfg[0]"), "");
+    assert!(said("cfg[0][1]").contains("cannot index a name"), "{}", said("cfg[0][1]"));
+}
+
+/// A range's ends are numbers, which the evaluator refused and the check
+/// pass did not look at.
+#[test]
+fn a_ranges_ends_are_numbers() {
+    let src = |e: &str| format!("model {{ x: bool = false }}\nscene {{ size = (40px, 40px); if model.x {{ text {{ content = format(({e}).lo) }} }} }}\n");
+    let said = |e: &str| Document::parse("t.fui", src(e).as_str()).unwrap_or_else(|d| panic!("{d}")).take_warnings().join("\n");
+    assert_eq!(said("0 .. 2px"), "");
+    assert!(said("\"a\" .. 2").contains("expected a number, found a string"), "{}", said("\"a\" .. 2"));
 }

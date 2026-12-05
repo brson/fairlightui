@@ -325,9 +325,12 @@ fn type_atom(s: &mut Stream<'_>) -> Result<TypeExpr, Diag> {
             let fspan = span_of(toks);
             let mut sub = Stream::new(s.db, toks, s.source, fspan);
             let bad = || Diag::new(fspan, "a record type's fields are `name: type`");
-            let (name, _) = sub.name().ok_or_else(bad)?;
+            let (name, nspan) = sub.name().ok_or_else(bad)?;
             if !sub.eat(Sigil::Colon) {
                 return Err(bad());
+            }
+            if fields.iter().any(|(k, _): &(String, TypeExpr)| *k == name) {
+                return Err(twice(&name, nspan));
             }
             fields.push((name, type_expr(&mut sub)?));
             sub.expect_end("a field's type")?;
@@ -798,6 +801,7 @@ fn primary(s: &mut Stream<'_>) -> Result<Expr, Diag> {
                 Member::Prop(Prop { ty: Some(ty), .. }) => {
                     return Err(Diag::new(ty.span, "a type is written on a model slot or a prop, and this is a record's field"));
                 }
+                Member::Prop(p) if fields.iter().any(|(k, _)| *k == p.name) => return Err(twice(&p.name, p.name_span)),
                 Member::Prop(p) => fields.push((p.name, p.value)),
                 Member::Element(e) | Member::Qualified(_, _, e) => {
                     return Err(Diag::new(e.span, format!("`{}` is a field here", e.name))
@@ -857,6 +861,12 @@ fn primary(s: &mut Stream<'_>) -> Result<Expr, Diag> {
     }
 
     Err(Diag::new(span, "expected a value"))
+}
+
+/// A record, or a record type, naming a field twice: which one a field read
+/// meant is nobody's guess, and the record is no value of its own type.
+fn twice(name: &str, span: Span) -> Diag {
+    Diag::new(span, format!("`{name}` is named twice in this record")).about("a second field of this name")
 }
 
 /// The comma- or line-separated values inside a bracket or a call.

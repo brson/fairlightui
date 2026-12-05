@@ -629,7 +629,7 @@ fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
                 Ty::List(t) => *t,
                 // A bare name subscripted is an id, `cfg[i]`, and no longer
                 // the word it was.
-                Ty::Ident(_) | Ty::Word | Ty::Indexed => Ty::Indexed,
+                Ty::Ident(_) | Ty::Word => Ty::Indexed,
                 Ty::Unknown | Ty::Either(_) => Ty::Unknown,
                 other => refused(scope, out, Diag::new(e.span, format!("cannot index {}", other.kind())).about(other.describe())),
             }
@@ -649,9 +649,16 @@ fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
             fs.iter().map(|(k, v)| (k.clone(), synth(scope, v, out))).collect(),
         ),
 
+        // Its ends are numbers, in the evaluator's sentence for one that is
+        // not.
         ExprKind::Range(a, b) => {
-            synth(scope, a, out);
-            synth(scope, b, out);
+            for x in [a, b] {
+                let t = synth(scope, x, out);
+                mixed(scope, out, x.span, &t);
+                if !(t.numeric() || matches!(t, Ty::Unknown | Ty::Either(_))) {
+                    out.push(Diag::new(x.span, format!("expected a number, found {}", t.kind())).about(t.describe()));
+                }
+            }
             Ty::Range
         }
 
