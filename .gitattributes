@@ -1,0 +1,4 @@
+# Text is checked out with LF everywhere. The snapshots, the prelude and the
+# documents are compared byte for byte by the tests, and a Windows checkout
+# with core.autocrlf would otherwise give them CRLF.
+* text=auto eol=lf
