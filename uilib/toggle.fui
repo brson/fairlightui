@@ -1,0 +1,35 @@
+// A toggle: a switch that flips a true-or-false slot, lit while it is true.
+//
+//     use "../uilib/toggle.fui" as lib_toggle
+//     lib_toggle { id = ao; slot = model.ao; label = "AO" }
+//
+// A switch selects a value; a toggle flips one, which is what a switch was
+// used for most, written `value = not model.ao; active = model.ao` at every
+// call. This is that, once. `active` is what lights it, the slot unless the
+// caller says otherwise: a slot a demo drives on its own lights the toggle
+// by what it drives, `active = open`.
+//
+// It is `switch.fui`, so it looks and moves as one does, and takes an
+// `icon` as one does. The control inside is `switch/hit`. Its box is 58x20
+// unless the caller places it otherwise.
+
+use "switch.fui" as lib_switch
+
+props {
+  label: str = "ON"
+  icon: str = ""
+  active: bool = model.slot
+}
+
+model {
+  slot: bool = false
+}
+
+scene {
+  size = (58px, 20px)
+
+  lib_switch {
+    id = switch; slot = model.slot; value = not model.slot; active = active
+    label = label; icon = icon
+  }
+}

@@ -7,7 +7,7 @@
 // this file does and each line is a place to start changing it.
 
 use "../uilib/button.fui" as lib_button
-use "../uilib/switch.fui" as lib_switch
+use "../uilib/toggle.fui" as lib_toggle
 
 model {
   tab = 0
@@ -45,9 +45,9 @@ scene {
     row {
       gap = 8px
 
-      lib_switch { id = a; slot = model.a; value = not model.a; active = model.a; label = "A" }
-      lib_switch { id = b; slot = model.b; value = not model.b; active = model.b; label = "B" }
-      lib_switch { id = c; slot = model.c; value = not model.c; active = model.c; label = "C" }
+      lib_toggle { id = a; slot = model.a; label = "A" }
+      lib_toggle { id = b; slot = model.b; label = "B" }
+      lib_toggle { id = c; slot = model.c; label = "C" }
     }
   }
 }

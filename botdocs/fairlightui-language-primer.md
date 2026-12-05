@@ -906,16 +906,16 @@ than jump: position, size, elevation, dim, corner radii and colour, of it and
 of everything inside it.
 
 ```fui
-use "../uilib/switch.fui" as lib_switch
+use "../uilib/toggle.fui" as lib_toggle
 
-model { open = false }
+model { open: bool = false }
 
 scene {
   size = (220px, 70px)
   finish = theme.bg_panel
   column {
     pin = 8px; gap = 8px
-    lib_switch { id = sw; slot = model.open; label = "OPEN" }
+    lib_toggle { id = sw; slot = model.open; label = "OPEN" }
     stack {
       h = 16px; radius = 4px
       w = if model.open { 200px } else { 40px }
@@ -1109,17 +1109,17 @@ scene {
 
 ```fui
 use "labelled.fui" as labelled
-use "../uilib/switch.fui" as lib_switch
+use "../uilib/toggle.fui" as lib_toggle
 
-model { a = false; b = false }
+model { a: bool = false; b: bool = false }
 
 scene {
   size = (240px, 40px)
   finish = theme.bg_panel
   labelled {
     pin = 8px; label = "MODE"
-    lib_switch { id = a; slot = model.a; label = "A" }
-    lib_switch { id = b; slot = model.b; label = "B" }
+    lib_toggle { id = a; slot = model.a; label = "A" }
+    lib_toggle { id = b; slot = model.b; label = "B" }
   }
 }
 ```
@@ -1234,6 +1234,7 @@ draws and announces.
 | --- | --- | --- | --- |
 | `button.fui` | `label = "OK"`, `value = 1`, `active = model.slot == value` | `slot = 0` | 60x28; a click writes `value`; lit at `theme.accent * 0.35` while `active`, and sunk while held |
 | `switch.fui` | `label = "ON"`, `value = true`, `active = model.slot == value`, `icon = ""` | `slot = false` | 58x20; a button's shape lit about a quarter as bright, for "this is on"; given a Lucide `icon`, draws that instead of its label |
+| `toggle.fui` | `label: str = "ON"`, `icon: str = ""`, `active: bool = model.slot` | `slot: bool = false` | a switch that flips its slot, lit while it is true; its control is `switch/hit` |
 | `float_switch.fui` | `label = "OPEN"`, `icon = "panel-right-open"`, `value = true`, `weight = 2`, `ring = 2.5` | `slot = false` | 18x18; a white icon on a ring of black and nothing else, for a switch floating over a scene, such as a folded panel's |
 | `knob.fui` | `label = "GAIN"`, `accent = theme.accent`, `diameter = 100px`, `range = 0 .. 1` | `slot = 0.5` | a dome with a pointer, a signed dB readout above, the label below; 200px of vertical travel; 1.28 times `diameter` wide |
 | `slider.fui` | `label = "ATK"`, `unit = ""`, `range = 0 .. 1`, `steps = 0` | `slot = 0.3` | label, track and readout in a row; fills its width, 18px tall |

@@ -96,6 +96,29 @@ fn the_switch_draws_what_the_widget_drew_on_and_off_held_and_not() {
     assert_ne!(drawn(&doc).snapshot(), up, "a held switch should sink");
 }
 
+/// A toggle is a switch that flips a true-or-false slot: what it writes is
+/// `not` the slot, and it is lit while the slot is true, or while what the
+/// caller says is.
+#[test]
+fn a_toggle_flips_its_slot_and_is_lit_while_it_is_true() {
+    let lit = |d: &DisplayList| said(d).join("\n");
+    for on in [false, true] {
+        let (_dir, doc) = using("toggle.fui", "lib_toggle", &format!("model {{ on: bool = {on} }}"), (100.0, 20.0), "row { w = 100px; lib_toggle { id = tg; slot = model.on; label = \"ON\"; w = 74px } }");
+        let d = drawn(&doc);
+        assert_eq!(bound(&doc, "tg/switch/hit"), ("on".to_string(), Some(Value::Bool(!on))));
+        let hit = d.semantics.iter().find(|e| e.id == Some(Id::new("tg/switch/hit"))).expect("drawn");
+        assert_eq!(hit.rect.w, 74.0, "placed by its caller");
+        // Drawn as the switch is, given the same.
+        let (_dir, switch) = using("switch.fui", "lib_switch", &format!("model {{ on: bool = {on} }}"), (100.0, 20.0), "row { w = 100px; lib_switch { id = tg; slot = model.on; value = not model.on; active = model.on; label = \"ON\"; w = 74px } }");
+        assert_eq!(d.snapshot(), drawn(&switch).snapshot(), "on = {on}");
+        let (inner, outer) = (format!("{:?}", Some(Id::new("tg/switch/hit"))), format!("{:?}", Some(Id::new("tg/hit"))));
+        assert_eq!(lit(&d).replace(&inner, &outer), lit(&drawn(&switch)), "on = {on}");
+    }
+    let (_dir, doc) = using("toggle.fui", "lib_toggle", "model { on: bool = false\n driven: bool = true }", (100.0, 20.0), "lib_toggle { id = tg; slot = model.on; active = model.driven }");
+    let (_dir, switch) = using("switch.fui", "lib_switch", "model { on: bool = true }", (100.0, 20.0), "lib_switch { id = tg; slot = model.on; value = not model.on; active = model.on }");
+    assert_eq!(drawn(&doc).snapshot(), drawn(&switch).snapshot(), "lit by what the caller says");
+}
+
 #[test]
 fn the_switch_placed_by_its_caller_draws_as_the_widget_did_in_that_box() {
     let dir = rmx::tempfile::tempdir().expect("a temporary directory");

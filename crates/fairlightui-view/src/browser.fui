@@ -13,6 +13,7 @@
 
 use "../../../uilib/panel.fui" as lib_panel
 use "../../../uilib/switch.fui" as lib_switch
+use "../../../uilib/toggle.fui" as lib_toggle
 use "../../../uilib/sash.fui" as lib_sash
 use "../../../uilib/scrollbar.fui" as lib_scrollbar
 use "../../../uilib/tree_row.fui" as lib_tree_row
@@ -126,10 +127,7 @@ scene {
             finish = { albedo = theme.text_label.albedo }
           }
           stack { grow = 1 }
-          lib_switch {
-            id = picking; w = row; h = row; slot = model.picking; value = not model.picking
-            active = model.picking; label = "PICK"; icon = "crosshair"
-          }
+          lib_toggle { id = picking; w = row; h = row; slot = model.picking; label = "PICK"; icon = "crosshair" }
         }
 
         // The tree.

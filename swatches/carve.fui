@@ -7,7 +7,7 @@
 // The edges themselves are `edges.fui`'s; this sheet is about what a cut
 // does as the thing it is cut by moves.
 
-use "../uilib/switch.fui" as lib_switch
+use "../uilib/toggle.fui" as lib_toggle
 
 model {
   auto = true
@@ -43,7 +43,7 @@ scene {
     row {
       gap = 8px; align = center
       text { content = "CARVE"; size = 9px; weight = 700; tracking = 1.5px; finish = theme.text_label; grow = 1 }
-      lib_switch { id = auto; slot = model.auto; value = not model.auto; active = model.auto; label = "AUTO" }
+      lib_toggle { id = auto; slot = model.auto; label = "AUTO" }
     }
 
     // A knob circling a slab. With an edge of its own the cut is a cove

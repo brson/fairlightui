@@ -182,7 +182,7 @@ variables anywhere else; that is all a selector needs.
 ### A toggle
 
 `uilib/toggle.fui` takes `slot: bool` and a `label`, flips the slot on a
-press, and is lit while it is true. The twenty `value = not model.a;
+press, and is lit while it is true. The sixteen `value = not model.a;
 active = model.a` call sites become `lib_toggle { slot = model.a }`. The
 switch and the button stay selectors.
 
@@ -200,7 +200,11 @@ Each step leaves the suite passing and is committed alone.
    generic groups taken from the variables where they are written. Done: a
    tagged type matches by name, which it did not before, since any tagged
    value fitted any.
-3. **`uilib/toggle.fui`**, and the toggles moved to it.
+3. **`uilib/toggle.fui`**, and the toggles moved to it. Done: it wraps the
+   switch rather than copying its look, so its control is `switch/hit`.
+   Sixteen swatch call sites and three in the viewer moved; the primer's
+   two examples were switches that could only ever be turned on, and are
+   toggles now.
 4. **Declarations made mandatory**, and every document, test source,
    example in the docs and the generator's output given its types.
 

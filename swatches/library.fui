@@ -18,7 +18,7 @@ use "../uilib/response_slider.fui" as lib_response_slider
 use "../uilib/slider.fui" as lib_slider
 use "../uilib/stacked_slider.fui" as lib_stacked_slider
 use "../uilib/stereo_meter.fui" as lib_stereo_meter
-use "../uilib/switch.fui" as lib_switch
+use "../uilib/toggle.fui" as lib_toggle
 
 model {
   tab = 0
@@ -86,8 +86,8 @@ scene {
         row {
           gap = 6px
 
-          lib_switch { id = a; slot = model.a; value = not model.a; active = model.a; label = "ON" }
-          lib_switch { id = b; slot = model.b; value = not model.b; active = model.b; label = "OFF" }
+          lib_toggle { id = a; slot = model.a; label = "ON" }
+          lib_toggle { id = b; slot = model.b; label = "OFF" }
         }
       }
       lib_cell {
@@ -133,8 +133,8 @@ scene {
         caption = "BAR"; w = 220px; justify = center
 
         lib_bar {
-          lib_switch { id = x; slot = model.a; value = not model.a; active = model.a; label = "X" }
-          lib_switch { id = y; slot = model.b; value = not model.b; active = model.b; label = "Y" }
+          lib_toggle { id = x; slot = model.a; label = "X" }
+          lib_toggle { id = y; slot = model.b; label = "Y" }
         }
       }
       lib_cell {

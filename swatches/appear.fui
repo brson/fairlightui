@@ -13,7 +13,7 @@
 // as it comes up.
 
 use "../uilib/button.fui" as lib_button
-use "../uilib/switch.fui" as lib_switch
+use "../uilib/toggle.fui" as lib_toggle
 
 model {
   auto = true
@@ -64,7 +64,7 @@ scene {
     row {
       gap = 8px; align = center
       text { content = "APPEAR"; size = 9px; weight = 700; tracking = 1.5px; finish = theme.text_label; grow = 1 }
-      lib_switch { id = auto; slot = model.auto; value = not model.auto; active = model.auto; label = "AUTO" }
+      lib_toggle { id = auto; slot = model.auto; label = "AUTO" }
     }
 
     row {
@@ -121,7 +121,7 @@ scene {
         row {
           gap = 6px; align = center
           text { content = "DISCLOSURE"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label; grow = 1 }
-          lib_switch { id = open_switch; slot = model.open; value = not model.open; active = open; label = "OPEN" }
+          lib_toggle { id = open_switch; slot = model.open; active = open; label = "OPEN" }
         }
         stack {
           grow = 1; radius = 6px; finish = theme.bg_panel; elevation = 1px; profile = bevel(1px)
@@ -187,7 +187,7 @@ scene {
         row {
           gap = 6px; align = center
           text { content = "CHANNELS"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label; grow = 1 }
-          lib_switch { id = swap_switch; slot = model.swapped; value = not model.swapped; active = swapped; label = "SWAP" }
+          lib_toggle { id = swap_switch; slot = model.swapped; active = swapped; label = "SWAP" }
         }
         stack {
           grow = 1; radius = 6px; finish = theme.bg_inset; elevation = -1px; profile = bevel(1px)
@@ -218,7 +218,7 @@ scene {
         row {
           gap = 6px; align = center
           text { content = "WARNING"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label; grow = 1 }
-          lib_switch { id = hot; slot = model.hot; value = not model.hot; active = model.hot; label = "HOT" }
+          lib_toggle { id = hot; slot = model.hot; label = "HOT" }
         }
         stack {
           grow = 1; radius = 6px; finish = theme.bg_inset; elevation = -1px; profile = bevel(1px)
@@ -252,7 +252,7 @@ scene {
         row {
           gap = 6px; align = center
           text { content = "DIALOG"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label; grow = 1 }
-          lib_switch { id = ask_switch; slot = model.dialog; value = not model.dialog; active = dialog; label = "ASK" }
+          lib_toggle { id = ask_switch; slot = model.dialog; active = dialog; label = "ASK" }
         }
         stack {
           grow = 1; radius = 6px; finish = theme.bg_inset; elevation = -1px; profile = bevel(1px)
@@ -293,7 +293,7 @@ scene {
         row {
           gap = 6px; align = center
           text { content = "EMPTY, THEN LOADED"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label; grow = 1 }
-          lib_switch { id = load_switch; slot = model.loaded; value = not model.loaded; active = loaded; label = "LOAD" }
+          lib_toggle { id = load_switch; slot = model.loaded; active = loaded; label = "LOAD" }
         }
         stack {
           grow = 1; radius = 6px; finish = theme.bg_inset; elevation = -1px; profile = bevel(1px)

@@ -18,6 +18,7 @@
 
 use "../../../uilib/panel.fui" as lib_panel
 use "../../../uilib/switch.fui" as lib_switch
+use "../../../uilib/toggle.fui" as lib_toggle
 use "../../../uilib/stacked_slider.fui" as lib_stacked_slider
 use "../../../uilib/sash.fui" as lib_sash
 use "../../../uilib/float_switch.fui" as lib_float_switch
@@ -259,10 +260,9 @@ scene {
                     h = row; gap = tight; align = stretch
 
                     for c in [0, 1, 2] {
-                      lib_switch {
+                      lib_toggle {
                         id = layer[r + c]; grow = 1; h = row
-                        slot = model.layers[r + c]; value = not model.layers[r + c]
-                        active = model.layers[r + c]; label = model.layer_names[r + c]
+                        slot = model.layers[r + c]; label = model.layer_names[r + c]
                       }
                     }
                   }
@@ -359,10 +359,7 @@ scene {
 
             lib_switch { id = fit; grow = 1; h = row; slot = model.act; value = "fit"; active = false; label = "FIT" }
             lib_switch { id = one; grow = 1; h = row; slot = model.act; value = "one"; active = false; label = "1:1" }
-            lib_switch {
-              id = pixels; grow = 1; h = row; slot = model.pixels; value = not model.pixels
-              active = model.pixels; label = "PIXELS"
-            }
+            lib_toggle { id = pixels; grow = 1; h = row; slot = model.pixels; label = "PIXELS" }
           }
           row {
             h = row; gap = tight; align = stretch
