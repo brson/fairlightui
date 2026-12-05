@@ -159,6 +159,7 @@ def accepts (w : Want) (v : Value) : Bool :=
   | .pair => match v with
     | .list [a, b] => dimOf a && dimOf b
     | .num _ => dimOf v
+    | .name "auto" => true
     | _ => false
   | .edges => match v with
     | .num _ => isPx v

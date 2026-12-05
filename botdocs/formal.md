@@ -157,6 +157,11 @@ a regression test in `tests/documents.rs`; see [Issues](issues.md#the-check-pass
   from a document, against T3. Found by the differential tests once the
   generator named a field twice.
 
+Transcribing the readers also showed the pair reader refusing a bare
+`auto`, which the check pass and the language reference both take; the
+model transcribed the Rust faithfully, refusal and all, and the reader now
+takes it.
+
 The tests also caught a transcription mistake in the model's own `join`
 (the record rule's key check, reversed), which held only while every
 record's names were distinct; the generator now names a field twice now and

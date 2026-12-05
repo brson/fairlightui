@@ -3256,6 +3256,19 @@ fn a_record_naming_an_edge_twice_is_not_edges() {
     assert!(said.contains("a record of `left`, `top`, `right` and `bottom`"), "{said}");
 }
 
+/// A bare `auto` where two lengths go leaves both to the layout, as the check
+/// pass and the language reference say; the reader refused it, which a
+/// strict load stopped on.
+#[test]
+fn a_pair_takes_a_bare_auto() {
+    let doc = |size: &str| format!("model {{ wide = true }}\nscene {{ size = (100px, 40px); row {{ w = 100px; stack {{ {size}grow = 1; finish = theme.bg_panel }} }} }}");
+    for size in ["size = auto; ", "size = if model.wide { auto } else { (20px, 20px) }; ", "at = auto; ", "pin_x = auto; "] {
+        assert_eq!(strictly(&doc(size)), "", "{size}");
+    }
+    let drawn = |src: &str| Document::parse_strict("t.fui", src).unwrap_or_else(|e| panic!("{e}")).scene(0.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("{e}")).display.cmds;
+    assert_eq!(drawn(&doc("size = auto; ")), drawn(&doc("")), "auto is what leaving it out means");
+}
+
 /// A name in a string's hole that names nothing is a misspelling, since it
 /// would show as the word itself; a binding holding a word is not.
 #[test]

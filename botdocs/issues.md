@@ -149,6 +149,14 @@ value the language itself made could crash the evaluator.
   1px }` passes the check and names no `bottom`. A strict load refuses it at
   the check pass, but the default, lenient load reads it, and the frame
   panicked.
+- **A bare `auto` was refused where two lengths go.** The language
+  reference says `size`, `at` and `pin_x` take `auto`, what leaving them
+  out means, and the check pass has a rule for it. The reader took a list
+  of two or one length and nothing else, so `size = auto` was a warning in
+  a lenient load and an error in a strict one, on a document the check pass
+  passed. Unlike the others this one is the reader's mistake, not the
+  check pass's, and it is the direction `no_false_alarm` does not cover:
+  passed by the check pass and refused at run time.
 
 ### Why
 
@@ -171,6 +179,7 @@ mixed, a record with a name twice.
   type, which no checked-in document or test relied on.
 - The edge reader checks that each of the four is named, which is what
   `check::is_edges` asks.
+- The pair reader takes a bare `auto` as `(auto, auto)`.
 
 Each has a regression test in `tests/documents.rs`. The model proves
 `conforms_of`, that every value whose records name their fields once is of

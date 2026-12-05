@@ -833,6 +833,9 @@ impl Props {
                 Some(d) => Ok(Some((d, d))),
                 None => Err(self.wrong_unit(name, e.span, *v, *u)),
             },
+            // Both left to the layout, which is what leaving it out means, so
+            // that an `if` can leave it out in one arm.
+            Value::Name(n) if &**n == "auto" => Ok(Some((Dim::Auto, Dim::Auto))),
             _ => Err(self.wrong(e, "two lengths")),
         }
     }

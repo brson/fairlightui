@@ -1376,8 +1376,7 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
             )),
             _ => no("a finish"),
         },
-        // A square written as one number is still a length, so the unit is
-        // held to the same rule it is inside a list.
+        // Both left to the layout, as the reader takes it.
         Want::Pair if matches!(ty, Ty::Ident(n) if n == "auto") => Ok(()),
         Want::Edges if matches!(ty, Ty::Record(_)) => match ty {
             Ty::Record(fields) if is_edges(fields) => Ok(()),
@@ -1385,7 +1384,9 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
         },
         // Each of them, whether one or a list, is what a list literal's
         // elements are held to above: a pair's may be a percentage of the
-        // parent, and an edge's or a corner's are pixels.
+        // parent, and an edge's or a corner's are pixels. A square written as
+        // one number is still a length, so the unit is held to the same rule
+        // it is inside a list.
         Want::Edges | Want::Pair | Want::Corners => {
             let each = if *want == Want::Pair { Want::Dim } else { Want::Length };
             match ty {
