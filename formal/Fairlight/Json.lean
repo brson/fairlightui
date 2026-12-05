@@ -17,7 +17,13 @@ How `Oracle.lean` reads and writes the model's terms, which
   `"nil"`, or one of `{"num": unit}`, `{"str": text}`, `{"list": [V, ...]}`,
   `{"record": [[name, V], ...]}`, `{"name": name}`, `{"indexed": name}` and
   `{"call": [name, [V, ...]]}`;
-- a want is its name in lower case, or `{"oneOf": [name, ...]}`.
+- a want is its name in lower case, or `{"oneOf": [name, ...]}`;
+- an expression is `"int"`, `"bool"` or `"hex"`, or one of `{"num": unit}`,
+  `{"str": text}`, `{"var": name}`, `{"list": [E, ...]}`,
+  `{"record": [[name, E], ...]}`, `{"field": [E, name]}`, `{"index": [E, E]}`,
+  `{"range": [E, E]}`, `{"tag": [name, [E, ...]]}`, `{"unary": [op, E]}`,
+  `{"binary": [op, E, E]}` and `{"cond": [E, E, E]}`. A tag naming a
+  function is refused: the model has no functions.
 -/
 
 namespace Fairlight
@@ -154,7 +160,7 @@ partial def Value.toJson : Value → Json
 partial def Expr.fromJson (j : Json) : Except String Expr := do
   if let .ok s := j.getStr? then
     return ← match s with
-      | "int" => pure .int | "bool" => pure .bool
+      | "int" => pure .int | "bool" => pure .bool | "hex" => pure .hex
       | s => throw s!"no expression `{s}`"
   let (k, v) ← single j
   match k with
@@ -162,6 +168,23 @@ partial def Expr.fromJson (j : Json) : Except String Expr := do
   | "str" => return .str (← v.getStr?)
   | "var" => return .var (← v.getStr?)
   | "list" => return .list (← (← v.getArr?).toList.mapM Expr.fromJson)
+  | "record" => return .record (← (← v.getArr?).toList.mapM fun f => do
+      let (k, e) ← pair f
+      return ((← k.getStr?), (← Expr.fromJson e)))
+  | "field" => do
+    let (e, k) ← pair v
+    return .field (← Expr.fromJson e) (← k.getStr?)
+  | "index" => do
+    let (e, i) ← pair v
+    return .index (← Expr.fromJson e) (← Expr.fromJson i)
+  | "range" => do
+    let (a, b) ← pair v
+    return .range (← Expr.fromJson a) (← Expr.fromJson b)
+  | "tag" => do
+    let (n, args) ← pair v
+    let n ← n.getStr?
+    if functions.contains n then throw s!"`{n}` is a function, which the model has not"
+    return .tag n (← (← args.getArr?).toList.mapM Expr.fromJson)
   | "unary" => do
     let (op, e) ← pair v
     return .unary (← op.getStr?) (← Expr.fromJson e)

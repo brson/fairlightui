@@ -12,7 +12,8 @@ abstracted: whether a boolean is true, and how big a number is. `and` and
 `or` evaluate their right side when the left does not decide them, so the
 model's evaluator is the run where it does not, which is the run in which
 either can fail; and whole-number arithmetic succeeds, where in the Rust it
-fails past an `i64`, the one way an operator fails that no type here says.
+fails past an `i64`, the one way an operator fails that no type here says,
+which `evalAll` adds.
 -/
 
 namespace Fairlight

@@ -132,6 +132,10 @@ pub fn want_to_json(w: Want) -> Json {
 /// The names and texts generated: a few of every kind a rule tells apart.
 pub const NAMES: &[&str] = &["a", "b", "auto", "none", "self", "left", "top", "right", "bottom", "own", "linear"];
 
+/// The fields an expression asks for: a record's, a range's and a
+/// finish's. Not a material's `name`, which only a document's table has.
+pub const FIELDS: &[&str] = &["left", "top", "a", "b", "albedo", "lo", "hi", "emission", "material"];
+
 /// The binary operators.
 pub const OPS: &[&str] = &["+", "-", "*", "/", "<", "<=", ">", ">=", "==", "!=", "and", "or"];
 
@@ -262,7 +266,7 @@ impl Gen {
     /// the model's `Expr` in JSON.
     pub fn expr(&mut self, depth: u32, vars: &[String]) -> (String, Json) {
         let leaf = depth == 0;
-        match self.rng.random_range(0..if leaf { 5 } else { 10 }) {
+        match self.rng.random_range(0..if leaf { 6 } else { 16 }) {
             0 => ("1".into(), json!("int")),
             1 => {
                 let u = self.pick(UNITS);
@@ -284,17 +288,51 @@ impl Gen {
                     (n.clone(), json!({ "var": n }))
                 }
             },
-            5 => {
+            5 => ("#102030".into(), json!("hex")),
+            6 => {
                 let n = self.rng.random_range(0..=2);
                 let (srcs, asts): (Vec<String>, Vec<Json>) = (0..n).map(|_| self.expr(depth - 1, vars)).unzip();
                 (fmt!("[{}]", srcs.join(", ")), json!({ "list": asts }))
             }
-            6 => {
+            7 => {
+                // A record names each field once, or it does not parse.
+                let keys: Vec<&str> = self.keys().into_iter().unique().take(3).collect();
+                let (srcs, asts): (Vec<String>, Vec<Json>) = keys
+                    .iter()
+                    .map(|k| {
+                        let (src, ast) = self.expr(depth - 1, vars);
+                        (fmt!("{k} = ({src})"), json!([k, ast]))
+                    })
+                    .unzip();
+                (fmt!("{{ {} }}", srcs.join(", ")), json!({ "record": asts }))
+            }
+            8 => {
+                let k = self.pick(FIELDS);
+                let (src, ast) = self.expr(depth - 1, vars);
+                (fmt!("({src}).{k}"), json!({ "field": [ast, k] }))
+            }
+            9 => {
+                let (e, ea) = self.expr(depth - 1, vars);
+                let (i, ia) = self.expr(depth - 1, vars);
+                (fmt!("({e})[{i}]"), json!({ "index": [ea, ia] }))
+            }
+            10 => {
+                let (a, aa) = self.expr(depth - 1, vars);
+                let (b, ba) = self.expr(depth - 1, vars);
+                (fmt!("(({a}) .. ({b}))"), json!({ "range": [aa, ba] }))
+            }
+            11 => {
+                let n = self.pick(&["bevel", "linear", "own"]);
+                let k = self.rng.random_range(0..=3);
+                let (srcs, asts): (Vec<String>, Vec<Json>) = (0..k).map(|_| self.expr(depth - 1, vars)).unzip();
+                (fmt!("{n}({})", srcs.join(", ")), json!({ "tag": [n, asts] }))
+            }
+            12 => {
                 let op = self.pick(&["-", "not"]);
                 let (src, ast) = self.expr(depth - 1, vars);
                 (fmt!("{op} ({src})"), json!({ "unary": [op, ast] }))
             }
-            7 | 8 => {
+            13 | 14 => {
                 let op = self.pick(OPS);
                 let written = match op {
                     "<" => ".<",

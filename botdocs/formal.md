@@ -76,8 +76,8 @@ Each Lean definition names the Rust it transcribes.
 | `Ty.of` | `Ty::of` | `Fairlight/Ty.lean` |
 | `fits` | `check::fits` | `Fairlight/Fits.lean` |
 | `binTy`, `Ty.mismatch` | `check::binary_ty`, `Ty::mismatch` | `Fairlight/Binary.lean` |
-| `Expr`, `synth`, `unaryTy` | `ast::Expr`'s literals, names, lists, `-`, `not`, operators and `if`; `check::synth` of them | `Fairlight/Expr.lean` |
-| `evalAll`, `unaryVal` | `env::eval` of them, every outcome a run could have | `Fairlight/Expr.lean` |
+| `Expr`, `synth`, `unaryTy`, `fieldTy`, `indexTy` | `ast::Expr`'s literals, names, lists, records, fields, indexes, ranges, tagged values, `-`, `not`, operators and `if`; `check::synth` of them | `Fairlight/Expr.lean` |
+| `evalAll`, `Outcome`, `fieldVal`, `indexVal`, `unaryVal` | `env::eval` of them, every outcome a run could have, `Value::field` and `Value::index` | `Fairlight/Expr.lean` |
 | `evalBin`, `Value.mismatched` | `env::binary_values` and `env::binary`'s `and` and `or`, `Value::mismatch` | `Fairlight/Binary.lean` |
 | `conforms` | `check::conforms` | `Fairlight/Ty.lean` |
 | `Want` | `schema::Want`, the wants below | `Fairlight/Want.lean` |
@@ -170,9 +170,10 @@ or whole, and every arithmetic and comparison operator:
 - where it says something, the plainest values of `x` and `y` are refused
   (`arith_no_false_alarm`), its T2.
 
-Whole-number arithmetic past an `i64` fails, which the model, having no
+Whole-number arithmetic past an `i64` fails, which `evalBin`, having no
 magnitudes, does not have: the one way an operator on numbers fails that no
-type says. The proofs split into the finitely many cases the units make and
+type says. The expression model has it, as an outcome of its own (below).
+The proofs split into the finitely many cases the units make and
 compute each: `binTy` and `evalBin` match on string literals, which leaves
 Lean without equations to rewrite them by, and a concrete case needs none.
 
@@ -187,22 +188,61 @@ refusal to the evaluator (see [Issues](issues.md#a-record-type-named-only-some-o
 and [Issues](issues.md#a-tagged-type-said-nothing-of-its-arguments)).
 
 **An expression evaluates to its type** (`expr_sound`, `Proofs/Expr.lean`),
-T1 for the expressions that compute numbers and truths. Where every part of
-an expression -- a literal, a name, `-`, `not`, an arithmetic or comparison
-operator, `and`, `or`, `if` -- is typed a number of a known unit, a whole
-number or true or false, the check pass says nothing of it, and each name
-holds a value of its type, every run of the evaluator gives a value of the
-type the check pass gave the whole. "Every run": the model does not know
-whether a boolean is true, so `evalAll` has both arms of every `if` and
-both ways of every `and` and `or`. It is the operators' proof composed with
-the join's laws, and it leaves out what that does, overflow, and the parts
-whose types are not plain.
+T1 of an expression. Where the check pass says nothing of a plain
+expression and each name holds a value of its type, every run of the
+evaluator gives a value of the type the check pass gave the whole, or is
+refused for a magnitude:
+
+```
+Holds tys vals → e.plain tys → (synth tys e).2 = false →
+  ∀ o ∈ evalAll vals e, o = .past ∨ ∃ v, o = .ok v ∧ conforms v (synth tys e).1
+```
+
+"Every run": the model does not know whether a boolean is true or how big
+a number is, so `evalAll` has both arms of every `if`, both ways of every
+`and` and `or`, every element of a list indexed, and a sum of whole numbers
+and its overflow. An outcome is a value, a refusal, or `past`: refused for
+a magnitude, which no type says, an index past the end or below zero or a
+whole number past an `i64`. That is the one exception T1 makes, and the
+model has it rather than leaving it out.
+
+The expressions are literals, names, lists, records, fields, indexes,
+ranges, tagged values, `-`, `not`, the operators and `if`. *Plain*
+(`Expr.plain`) is where the parts of each are of the types its rule is sure
+of:
+
+- an operand, of an operator, `-` or `not`, and a condition is a number of
+  a known unit, a whole number or true or false: the operators' proofs
+  cover these, and the others are the differential tests' (above);
+- what a field is asked of, what is indexed, an index and a range's ends
+  are *settled*: not unknown, not one of several, not a number of unknown
+  unit;
+- what a field is asked of is no finish, a value of which may be a record of
+  any fields. Where that happens in practice, a model slot typed `finish`,
+  the check pass already says a slot holds no finish;
+- an index is not a bare number, a value of which may be a whole number,
+  which indexes: the check pass refuses one at load, and a host that writes
+  a whole number into a `number` slot has it read;
+- a record names each field once, as the parser holds it to, and a record
+  type it is asked of names each once;
+- a list has an element: `[]` is a list of unknown elements.
+
+Where a part is said something of, the construct around it may be
+anything, since the part's refusal is the whole's. What is left out is
+the lenient: a part unknown, one of several types, or a number of unknown
+unit, of which the check pass lets through what could be right, by design.
 
 **Nor raises a false alarm** (`expr_no_false_alarm`), T2 of the same
-expressions: where the check pass says anything of one, some run is
-refused. Of these types a refused operator, `-`, `not` or condition is
-refused of every value of its operands' types, so the run that reaches the
-refused part is refused, whatever the parts around it make.
+expressions: where the check pass says anything of one, its names holding
+values of their types and every list in them an element, some run is
+refused for what a value is. The construct the check pass refuses is
+refused of every value of its parts' types, so the run that reaches it is
+refused, whatever the parts around it make: a field no record of the type
+has (records being exact, and naming each field once), an index that is
+not a whole number, what is not a list or a name indexed, a range of
+something not a number. The empty list is excluded since indexing one is
+refused for its size whatever its type, and a run that never reaches the
+refused part is no evidence of it.
 
 ## What it found
 
@@ -240,6 +280,14 @@ records or calls compared. `Ty::mismatch` does over types what
 `Value::mismatch` does over values
 (`a_comparison_of_lists_holds_their_numbers_to_one_quantity`).
 
+Extending the model to records, fields, indexes, ranges and tagged values
+found three more things the check pass let through and the evaluator
+refused or misread (see [Issues](issues.md#the-check-pass-let-through-an-id-indexed-a-range-of-anything-and-a-field-named-twice)):
+an id indexed again, `cfg[0][1]`; a range of anything, `"a" .. 2`; and a
+record naming a field twice, `{ a = 1, a = "x" }`, whose value is not of
+its own type. Each is now refused at load. Put back, the first two break
+T1's proof at their cases.
+
 Transcribing the readers also showed the pair reader refusing a bare
 `auto`, which the check pass and the language reference both take; the
 model transcribed the Rust faithfully, refusal and all, and the reader now
@@ -267,7 +315,8 @@ for every operator, `fits`, `satisfies`, `accepts`, `conforms`, `join`,
 `widened` and `of`. A second test, `expressions_agree`, writes ten expressions a seed over
 three names of generated types, has the Rust parse, type and evaluate each,
 and asks the model's `synth` and `evalAll`: the type and whether it is
-refused must be the model's, and the Rust's outcome one of the model's. A
+refused must be the model's, and the Rust's outcome one of the model's, a
+refusal for either reason being `null` to both. A
 thousand seeds of both take about twenty-five seconds. The law tests run in `just test`:
 
 ```text
@@ -307,10 +356,12 @@ behind the `formal` feature, which only the test crate turns on.
   them needs a model of those.
 - **Operators on all but numbers**, and expressions with a part not plain,
   are held to the model by the differential tests only; see above.
-- **The rest of the expressions**: records, fields, indexes, ranges,
-  strings with holes, calls to functions and tagged values, and `check`
-  against a property's want. The model has the part that computes from
-  values; these are the next of it.
+- **The rest of the expressions**: strings with holes, whose text the
+  model cannot compute without magnitudes; calls to functions; the names
+  the evaluator binds itself (`t`, `window`, `pressed`, `hovered`) or
+  resolves before evaluating (`theme.x`, `model.x`, `model[x]`); a
+  material's `name`, which only the table knows and the model gives as
+  empty text; and `check` against a property's want.
 - **The element-level checks**: an unsized `stack`, a slot written by its
   input's controller and the like. They are rules of thumb rather than
   rules of a type system.

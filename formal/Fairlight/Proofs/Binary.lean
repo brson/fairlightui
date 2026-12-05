@@ -14,9 +14,9 @@ comparison operator:
 - **no false alarm** (`arith_no_false_alarm`): where it says something,
   some values of `x` and `y` are refused by the evaluator.
 
-Whole-number arithmetic past an `i64` fails, which the model, having no
+Whole-number arithmetic past an `i64` fails, which `evalBin`, having no
 magnitudes, does not have; that is the one way an operator on numbers fails
-that no type says. The other operands -- strings, colours, lists, finishes,
+that no type says, and `evalAll` has it as an outcome of its own. The other operands -- strings, colours, lists, finishes,
 `and` and `or` -- the differential tests hold the Rust to the model on.
 
 The proofs split into the finitely many cases the units make, and compute

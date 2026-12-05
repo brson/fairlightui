@@ -154,8 +154,9 @@ fn expressions_agree() {
         let mut g = Gen::new(seed);
         for _ in 0..PER_SEED {
             let names: Vec<String> = (0..3).map(|i| fmt!("v{i}")).collect();
-            let types: Vec<Ty> = names.iter().map(|_| match g.rng.random_range(0..3) {
+            let types: Vec<Ty> = names.iter().map(|_| match g.rng.random_range(0..4) {
                 0 => Ty::Bool,
+                1 => g.ty(2),
                 _ => g.operand(1),
             }).collect();
             let values: Vec<Value> = types.iter().map(|t| g.value_of(t, 1)).collect();

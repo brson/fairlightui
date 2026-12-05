@@ -18,7 +18,8 @@ line, and writes one answer per line to stdout, in order:
 {"eval": [O, V, V]}    →  V | null   (evalBin)
 {"expr": [[[N, T, V], …], E]}  →  [T, bool, [V | null, …]]
                           (synth, of the names typed, and evalAll, of them
-                           holding the values: every outcome a run could have)
+                           holding the values: every outcome a run could have,
+                           a refusal, for its value or its size, null)
 ```
 
 Terms are encoded as `Fairlight/Json.lean` says.
@@ -63,8 +64,8 @@ def answer (q : Json) : Except String Json := do
     let e ← Expr.fromJson e
     let (t, refused) := synth types e
     let outcomes := (evalAll values e).map fun o => match o with
-      | some r => r.toJson
-      | none => Json.null
+      | .ok r => r.toJson
+      | .refused | .past => Json.null
     return Json.arr #[t.toJson, Json.bool refused, Json.arr outcomes.toArray]
   | "fits" =>
     let (a, b) ← pair v
