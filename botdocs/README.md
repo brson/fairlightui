@@ -24,6 +24,7 @@ Read in this order:
 - [The document generator](document-generator.md) -- `.fui` documents grown from a seed, for benchmarks and testing the language
 - [The core calculus](fairlightui-calculus.md) -- the check pass and the loading modes as a small type theory, and what is tested and what is open
 - [The formal model](formal.md) -- the check pass's types in Lean, what is proved of them, and how the Rust is held to it
+- [Declared types at the boundary](declared-types.md) -- a design note: every prop and slot typed, `int`, and generic selectors by declaration
 - [Finishes and materials](finishes-and-materials.md) -- a design note: finishes as a named type, materials as scoped references
 
 ## Running and building
