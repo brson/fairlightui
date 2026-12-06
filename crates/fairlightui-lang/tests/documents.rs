@@ -1773,6 +1773,32 @@ fn a_let_and_a_loop_variable_hold_a_bare_number_where_their_type_says_one() {
     assert_eq!(doc.take_warnings().concat(), "");
 }
 
+/// A form, a gradient and a record held in a binding are held to the want
+/// where they are read by their types, as where they are written: a form's
+/// arguments, a gradient's, a finish's fields and an edge's. Held in a
+/// binding, each was let through at load and refused at every frame.
+#[test]
+fn a_form_or_a_record_held_in_a_binding_is_checked_where_it_is_read() {
+    for (lets, written, wanted) in [
+        ("let b = bevel(\"x\")", "profile = b", "a profile's width is a length"),
+        ("let s = spring(2px)", "transition = s", "a spring's time is a time"),
+        ("let g = linear(1px, #808080, #808080)", "finish = { albedo = g }", "a gradient's angle is an angle"),
+        ("let f = { albedo = 2px }", "finish = f", "a finish's `albedo` is a colour"),
+        ("let f = { gloss = #808080 }", "finish = f", "a finish has no `gloss`"),
+        ("let f = { material = plastique }", "finish = f", "no material named `plastique`"),
+        ("let side = { cove = \"a\", round = 4px, meet = 30pct }", "profile = edge(side)", "an edge's `cove` is a length or a percentage"),
+        ("let side = { cove = 2px, round = 4px }", "profile = edge(side)", "an edge needs a `meet`"),
+    ] {
+        let src = format!(
+            "{lets}
+             scene {{ size = (60px, 60px)
+               stack {{ size = (40px, 40px); elevation = 4px; {written} }} }}"
+        );
+        let e = Document::parse_strict("t.fui", &src).err().unwrap_or_else(|| panic!("`{written}` should be refused at load"));
+        assert!(e.contains(wanted), "`{written}`: {e}");
+    }
+}
+
 /// An edge is written as one record for every side or four for top, right,
 /// bottom and left, `none` being a side with no edge.
 #[test]

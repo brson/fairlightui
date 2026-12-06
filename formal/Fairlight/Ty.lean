@@ -136,6 +136,10 @@ def allIdent : Tys → Bool
   | .cons (.ident _) ts => allIdent ts
   | .cons _ _ => false
 
+def length : Tys → Nat
+  | .nil => 0
+  | .cons _ ts => ts.length + 1
+
 def ofList : List Ty → Tys
   | [] => .nil
   | t :: ts => .cons t (ofList ts)

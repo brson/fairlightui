@@ -22,8 +22,12 @@ below a right angle -- which the model, having no magnitudes, does not:
 `reads` is whether the value is read for some magnitudes. A finish and a
 material are the table's, which the model has as `Value.finish` and
 `Value.material`. A name where a material goes is read as the default
-material, and said, as the check pass says it (`could_be`): what the reader
-says is a refusal here, as what the check pass says is.
+material, and said: what the reader says is a refusal here, as what the
+check pass says is, and `satisfies` refuses a name or a string there.
+
+A form's arguments, a gradient's and a finish's or an edge's fields are
+held to their places' wants by `satisfies`, of their types, as where they
+are written: the same table the readers read by (`tagWants`).
 
 A colour, an albedo and a side of an `edge` are modelled as what a form's
 argument or a finish's field is held to, and read as the whole's reader
@@ -99,7 +103,7 @@ def isEdges (fs : Fields) : Bool :=
 
 /-- `satisfies w .str`, which a string of known text otherwise is. -/
 def satisfiesStr : Want → Bool
-  | .ident | .str | .oneOf _ | .material => true
+  | .ident | .str | .oneOf _ => true
   | _ => false
 
 /-- The names and the tags of calls a motion is written as. -/
@@ -114,6 +118,32 @@ def carveWant (k : String) : Option Want :=
   else if k == "gap" || k == "fillet" then some .length
   else if k == "edge" then some .edge
   else none
+
+/-- `check::tagged`'s table, which the readers read by: the want of each
+argument of a form `g` where `w` is wanted, every one past the first
+optional. -/
+def tagWants (w : Want) (g : String) : Option (List Want) :=
+  match w with
+  | .profile =>
+    if g == "bevel" || g == "groove" then some [.length]
+    else if g == "dome" then some [.angle]
+    else if g == "cylinder" then some [.oneOf ["horizontal", "vertical"], .angle]
+    else if g == "edge" then some [.edge, .edge, .edge, .edge]
+    else none
+  | .motion => if g == "spring" then some [.duration, .ratio] else none
+  | .travel => if g == "vertical" || g == "horizontal" then some [.extent] else none
+  | _ => none
+
+/-- The want of a finish's field `k`, if a finish has one. -/
+def finishWant (k : String) : Option Want :=
+  if k == "albedo" then some .albedo
+  else if k == "emission" then some .colour
+  else if k == "material" then some .material
+  else none
+
+/-- Whether an edge's field `k` is one of its measures, a length or a
+percentage. -/
+def edgeMeasure (k : String) : Bool := k == "cove" || k == "round" || k == "meet"
 
 mutual
 
@@ -195,17 +225,25 @@ def satisfies (w : Want) (t : Ty) : Bool :=
       | .ident n => names.contains n
       | .str => true
       | _ => false
-    | .motion => isForm motionForms t
-    | .profile => isForm profileForms t
-    -- A record is a finish written out, whose fields were checked where it
-    -- was written.
-    | .finish => (t matches .finish | .record _)
-    | .material => (t matches .material | .ident _ | .str)
+    | .motion => satisfiesForm .motion motionForms t
+    | .profile => satisfiesForm .profile profileForms t
+    -- A record is a finish written out, each field held to its term.
+    | .finish => match t with
+      | .finish => true
+      | .record fs => satisfiesFinish fs
+      | _ => false
+    -- A material is a material: a name bound to none, or a string, names
+    -- none.
+    | .material => (t matches .material)
     | .colour => t == .colour
-    -- A gradient's arguments were checked where it was written.
-    | .albedo => t == .colour || isForm ([], ["linear"]) t
-    | .edge => (t matches .record _) || t == .ident "none"
-    | .travel => isForm ([], ["vertical", "horizontal"]) t
+    | .albedo => match t with
+      | .colour => true
+      | .tagged g args => g == "linear" && satisfiesGradient args
+      | _ => false
+    | .edge => match t with
+      | .record fs => satisfiesEdge fs && ["cove", "round", "meet"].all fs.hasKey
+      | t => t == .ident "none"
+    | .travel => satisfiesForm .travel ([], ["vertical", "horizontal"]) t
     | .extent => t == .ident "own" || isForm ([], ["own"]) t || numberIn [.px] t
     | .outline => match t with
       | .list e => outlineOk e
@@ -217,6 +255,67 @@ def satisfies (w : Want) (t : Ty) : Bool :=
       | .list e => carveMembers e
       | _ => false
 termination_by (sizeOf t, 1)
+
+/-- `satisfies` where a motion, a profile or a travel is wanted, of its
+names and tags: a form's arguments held to its table as where it is
+written, `form_args`. -/
+def satisfiesForm (w : Want) (forms : List String × List String) (t : Ty) : Bool :=
+  match t with
+  | .ident n => forms.1.contains n
+  | .tagged g args => forms.2.contains g && match tagWants w g with
+    | some ws => args.length != 0 && args.length ≤ ws.length && !(g == "edge" && (args.length == 2 || args.length == 3)) &&
+        satisfiesArgs ws args
+    | none => true
+  | _ => false
+termination_by (sizeOf t, 0)
+
+/-- Each argument's type held to its place's want. -/
+def satisfiesArgs (ws : List Want) (args : Tys) : Bool :=
+  match ws, args with
+  | w :: ws, .cons t ts => satisfies w t && satisfiesArgs ws ts
+  | _, _ => true
+termination_by (sizeOf args, 0)
+
+/-- A gradient's arguments: an angle and two colours. -/
+def satisfiesGradient (args : Tys) : Bool :=
+  match args with
+  | .cons a (.cons f (.cons t .nil)) => satisfies .angle a && satisfies .colour f && satisfies .colour t
+  | _ => false
+termination_by (sizeOf args, 0)
+
+/-- A finish's fields, each held to its term. -/
+def satisfiesFinish (fs : Fields) : Bool :=
+  match fs with
+  | .nil => true
+  | .cons k t fs => (match finishWant k with
+    | some w => satisfies w t
+    | none => false) && satisfiesFinish fs
+termination_by (sizeOf fs, 0)
+
+/-- An edge's fields, each held to what `edge_side` reads. -/
+def satisfiesEdge (fs : Fields) : Bool :=
+  match fs with
+  | .nil => true
+  | .cons k t fs => (if edgeMeasure k then satisfiesMeasure t
+    else if k == "angle" then satisfies .angle t
+    else if k == "plateau_radius" then satisfies .length t
+    else false) && satisfiesEdge fs
+termination_by (sizeOf fs, 0)
+
+/-- An edge's measure: a length or a percentage, an unknown being silence
+and one of several each of them. -/
+def satisfiesMeasure (t : Ty) : Bool :=
+  match t with
+  | .unknown => true
+  | .either ts => satisfiesMeasureAll ts
+  | t => numberIn [.px, .pct] t
+termination_by (sizeOf t, 0)
+
+def satisfiesMeasureAll (ts : Tys) : Bool :=
+  match ts with
+  | .nil => true
+  | .cons t ts => satisfiesMeasure t && satisfiesMeasureAll ts
+termination_by (sizeOf ts, 0)
 
 /-- A carve's fields, each held to its want. -/
 def satisfiesCarve (fs : Fields) : Bool :=
@@ -339,11 +438,16 @@ def Value.isTime : Value → Bool
   | .num u => u.isTime
   | _ => false
 
+/-- A length or a percentage, which an edge's measure is. -/
+def Value.isMeasure : Value → Bool
+  | .num .px | .num .pct => true
+  | _ => false
+
 /-- `edge_side`'s field `k`. -/
 def edgeField (k : String) (v : Value) : Bool :=
-  if k == "cove" || k == "round" || k == "meet" then (v matches .num .px | .num .pct)
+  if edgeMeasure k then v.isMeasure
   else if k == "angle" then v.isAngle
-  else if k == "plateau_radius" then (v matches .num .px)
+  else if k == "plateau_radius" then isPx v
   else false
 
 /-- `edge_side`: `none`, or a record of `cove`, `round` and `meet` and an
@@ -393,33 +497,11 @@ def partReads (w : Want) (v : Value) : Bool :=
   | .ident => (v matches .name _ | .str _ | .indexed _)
   | _ => false
 
-/-- `check::tagged`'s table, which the readers read by: the want of each
-argument of a form `g` where `w` is wanted, every one past the first
-optional. -/
-def tagWants (w : Want) (g : String) : Option (List Want) :=
-  match w with
-  | .profile =>
-    if g == "bevel" || g == "groove" then some [.length]
-    else if g == "dome" then some [.angle]
-    else if g == "cylinder" then some [.oneOf ["horizontal", "vertical"], .angle]
-    else if g == "edge" then some [.edge, .edge, .edge, .edge]
-    else none
-  | .motion => if g == "spring" then some [.duration, .ratio] else none
-  | .travel => if g == "vertical" || g == "horizontal" then some [.extent] else none
-  | _ => none
-
 /-- A form's arguments as its reader reads them: one at least, no more than
 it takes, an `edge` of one side or four, and each what its place wants. -/
 def formOk (g : String) (ws : List Want) (args : List Value) : Bool :=
   !args.isEmpty && args.length ≤ ws.length && !(g == "edge" && (args.length == 2 || args.length == 3)) &&
     (args.zip ws).all fun p => partReads p.2 p.1
-
-/-- The want of a finish's field `k`, if a finish has one. -/
-def finishWant (k : String) : Option Want :=
-  if k == "albedo" then some .albedo
-  else if k == "emission" then some .colour
-  else if k == "material" then some .material
-  else none
 
 /-- `finish_record`'s field `k`. -/
 def finishField (k : String) (v : Value) : Bool :=

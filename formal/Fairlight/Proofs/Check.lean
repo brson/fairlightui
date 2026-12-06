@@ -253,31 +253,8 @@ theorem sureAt_list (env : List (String × Ty)) (w : Want) (xs : List Expr) :
 
 /-! ## A place's want -/
 
-/-- The wants a part of a form or a finish is held to. -/
-def Want.part : Want → Bool
-  | .length | .angle | .duration | .ratio | .oneOf _ | .edge | .colour | .albedo | .material | .extent | .ident => true
-  | _ => false
-
-theorem partReads_eq {w : Want} (hw : w.part = true) (v : Value) : partReads w v = reads w v := by
-  cases w <;> simp [Want.part] at hw <;> cases v <;> rfl
-
-theorem accepts_part {w : Want} (hw : w.part = true) (v : Value) : accepts w v = partReads w v.widened := by
-  rw [partReads_eq hw]
-  cases w <;> simp_all [Want.part, accepts]
-
-theorem tagWants_part {w : Want} {g : String} {ws : List Want} (h : tagWants w g = some ws) :
-    ∀ aw ∈ ws, aw.part = true := by
-  unfold tagWants at h
-  repeat' split at h
-  all_goals first | (cases h; decide) | simp at h
-
-theorem finishWant_part {k : String} {fw : Want} (h : finishWant k = some fw) : fw.part = true := by
-  unfold finishWant at h
-  repeat' split at h
-  all_goals first | (cases h; rfl) | simp at h
-
 theorem typeSays_false {env : List (String × Ty)} {w : Want} {e : Expr} (h : typeSays env w e = false) :
-    (synth env e).2 = false ∧ satisfies w (synth env e).1 = true ∧ couldBe w (synth env e).1 = false := by
+    (synth env e).2 = false ∧ satisfies w (synth env e).1 = true := by
   unfold typeSays at h
   rcases hs : synth env e with ⟨t, r⟩
   simp_all
@@ -332,7 +309,7 @@ theorem bound_word {n : String} (h : (boundTy n matches .ident _) = true) : boun
 theorem type_sound {tys : List (String × Ty)} {vals : List (String × Value)} (henv : Holds tys vals) {w : Want}
     {e : Expr} (hp : e.plain tys = true) (hc : typeSays tys w e = false) (hu : (synth tys e).1.sure w = true) :
     ∀ o ∈ evalAll vals e, o = .past ∨ ∃ v, o = .ok v ∧ accepts w v = true := by
-  obtain ⟨h2, hs, -⟩ := typeSays_false hc
+  obtain ⟨h2, hs⟩ := typeSays_false hc
   exact prop_sound tys vals henv e hp h2 w hu hs
 
 /-- Of a form's arguments, each of a type its place's want is sure of and
@@ -453,7 +430,7 @@ theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) 
         refine .inr ⟨_, rfl, ?_⟩
         have hl : as.length = args.length := hb.length_eq
         have hread := form_reads (tagWants_part hwg)
-          (fun p hp' => ⟨(typeSays_false (hts p hp').1).2.1, (hts p hp').2⟩) hb
+          (fun p hp' => ⟨(typeSays_false (hts p hp').1).2, (hts p hp').2⟩) hb
         have hok : formOk g ws (as.map Value.widened) = true := by
           simp only [formOk, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, ne_eq,
             List.map_eq_nil_iff, List.length_map, decide_eq_true_eq, List.all_eq_true]
@@ -791,27 +768,6 @@ theorem finish_named {kvs : List (String × Value)} {x : Value} (hm : ("material
   refine ⟨_, ⟨_, hm, rfl⟩, ?_⟩
   rcases hx with ⟨n, rfl⟩ | ⟨s, rfl⟩ <;> simp [finishField, finishWant, partReads]
 
-/-- A record of a type whose `material` names none: the finish reader
-refuses it, the type having no union. -/
-theorem finish_unknown {t : Ty} {v : Value} (hn : t.simple = true) (hu : t.unknownMaterial = true)
-    (hc : conforms v t = true) : accepts .finish v = false := by
-  have h := simple_members hn _ hu
-  cases t <;> simp at h
-  rename_i fs
-  obtain ⟨m, hm, hnm⟩ := Fields.namesNoMaterial_mem fs h
-  simp only [Ty.simple, Bool.and_eq_true, decide_eq_true_eq] at hn
-  cases v <;> simp only [conforms, Bool.false_eq_true] at hc
-  rename_i kvs
-  simp only [Bool.and_eq_true, beq_iff_eq] at hc
-  have hfl : fs.lookup "material" = some m := by
-    rw [Fields.lookup_eq]; exact lookup_of_mem _ hn.1 _ hm
-  have hxl := allConform_lookup kvs "material" m fs hc.2 hfl
-  cases hx : kvs.lookup "material" with
-  | none => simp [hx] at hxl
-  | some x =>
-    simp only [hx, Option.any_some] at hxl
-    exact finish_named (mem_of_lookup hx) (notMaterial_value (Fields.simple_of_mem fs hn.2 hm) hnm hxl)
-
 /-- **T2 of an expression `check` types.** Where the check pass says
 something of a plain expression held to a want by its type, a type with no
 union, some run is refused or is refused by the reader. -/
@@ -822,18 +778,7 @@ theorem type_no_false_alarm {tys : List (String × Ty)} {vals : List (String × 
   rcases hs : synth tys e with ⟨t, r⟩
   rw [hs] at hn
   simp only [hs, Bool.or_eq_true, Bool.not_eq_true'] at hc
-  by_cases hrs : r = true ∨ satisfies w t = false
-  · exact prop_no_false_alarm tys vals henv hfull e hp w (by rw [hs]; exact hn) (by rw [hs]; exact hrs)
-  simp only [not_or, Bool.not_eq_true, Bool.not_eq_false] at hrs
-  obtain ⟨hr, hsat⟩ := hrs
-  have hcb : couldBe w t = true := by simp_all
-  obtain ⟨v, hv, -⟩ := expr_some tys vals henv hfull e hp (by simp [hs, hr])
-  have hcv := good_ok (expr_sound tys vals henv e hp (by simp [hs, hr]) _ hv)
-  rw [hs] at hcv
-  refine .inr ⟨v, hv, ?_⟩
-  cases w <;> simp only [couldBe, Bool.false_eq_true] at hcb
-  · exact finish_unknown hn hcb hcv
-  · rcases notMaterial_value hn hcb hcv with ⟨n, rfl⟩ | ⟨s, rfl⟩ <;> simp [accepts, reads]
+  exact prop_no_false_alarm tys vals henv hfull e hp w (by rw [hs]; exact hn) (by rw [hs]; exact hc)
 
 theorem Both.and {R S : β → α → Prop} {xs : List β} {as : List α} (hr : Both R xs as) (hs : Both S xs as) :
     Both (fun x a => R x a ∧ S x a) xs as := by

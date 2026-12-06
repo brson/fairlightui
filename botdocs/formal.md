@@ -107,9 +107,9 @@ below one, a rim angle between none and a right one, an edge's measures
 not negative -- which the model, having no magnitudes, does not: `reads` is
 whether the value is read for some magnitudes. A finish and a material are
 the table's, which the model has as `Value.finish` and `Value.material`. A
-name where a material goes is read as the default material and said, as
-the check pass says it in `could_be`: what the reader says of a value it
-reads anyway is a refusal in the model, and `formal::accepts` counts it one.
+name where a material goes is read as the default material and said, and
+`satisfies` refuses one: what the reader says of a value it reads anyway is
+a refusal in the model, and `formal::accepts` counts it one.
 Besides these, `Colour`, `Albedo` and `Edge` are modelled as the wants a
 form's argument or a finish's field is held to: no property is one, and
 `formal::accepts` reads one with the accessor the whole's reader uses.
@@ -132,8 +132,11 @@ models: each arm of an `if`; a bare word where a setting, a motion or a
 profile is wanted; a form, each argument to its place's want by the table
 the readers read by; `linear(…)` where an albedo is; a finish's record,
 field by field; a list where a pair, edges or corners are wanted, element by
-element and by how many; and what `could_be` says of a material named by a
-name or a string.
+element and by how many. `satisfies` holds a form's arguments, a
+gradient's, and a finish's or an edge's fields to the same wants, by their
+types, so a form or a record held in a binding is checked where it is read
+as where it is written; the written rules add only what a type does not
+say, such as which argument is which and how many a list has.
 
 `Ty`'s lists are their own inductives, `Tys` and `Fields`, mutual with
 `Ty`, so that `DecidableEq` derives for it (the deriving handler does not
@@ -339,11 +342,10 @@ t.sure w → satisfies w t → conforms v t → accepts w v
 It is not sure where it lets through what could be right, by design: an
 unknown, a number of unknown unit, some word, a string where a setting's
 words are wanted (its text is not known), and a list where a pair, edges or
-corners are wanted (its length is not known). Nor is it of what was checked
-where it was written rather than here: a call where a motion or a profile
-is wanted, of whose arguments `satisfies` asks nothing, and a record where
-a finish is, of whose fields it asks nothing; nor of a string or a name
-where a material goes, which `could_be` says and `satisfies` does not. With `expr_sound`, that gives
+corners are wanted (its length is not known), nor an outline's or a
+carve's list. A form, a gradient, and a finish's or an edge's record are
+sure where each argument's or field's type is sure of its place's want.
+With `expr_sound`, that gives
 `prop_sound`: where the check pass says nothing of a plain expression, nor
 of its type at the property, and is sure of it, every run is read, or is
 refused for a magnitude.
@@ -461,6 +463,15 @@ of the largest whole number was refused as past it. A prop and a slot held
 theirs as their type does; the two others now do too, by the type the
 check pass gave them (see
 [Issues](issues.md#a-let-and-a-loop-variable-held-a-whole-number-of-a-bare-numbers-type)).
+
+Counting where `Ty.sure` left `satisfies` unsure found it trusting what
+was "checked where it was written": a form's arguments and a finish's or an
+edge's fields went unchecked by type, so `let b = bevel("x"); profile = b`
+loaded clean and was refused at every frame, and a name or a string where
+a material goes was let through by `satisfies` and refused by `could_be`.
+`satisfies` now holds each to the same table the readers read by, and
+decides a material alone; `could_be` keeps only the complete check's words
+(see [Issues](issues.md#a-form-or-a-record-held-in-a-binding-was-not-checked)).
 
 Writing the model turned up three crashes in the Rust, each now fixed with
 a regression test in `tests/documents.rs`; see [Issues](issues.md#the-check-pass-and-the-evaluator-disagreed-about-types).
@@ -636,6 +647,10 @@ behind the `formal` feature, which only the test crate turns on.
 ## What is not covered
 
 - **A grain**, which a material's table reads.
+- **A form's argument of several types**, at a property, for the union
+  theorems: a call's arguments are no place (`Pick`), so `Ty.exact` asks a
+  form's arguments to have no union, and `prop_no_false_alarm_some` and
+  `_every` leave such a form out.
 - **A count written as a number**, `steps = 0`, whose bounds `check` holds
   by the property's name: a magnitude, which the model has not.
 - **Operators on all but numbers**, and expressions with a part not plain,

@@ -1136,23 +1136,10 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
         // A tagged call: the tag, the arity and each argument's own want all
         // come from the position.
         (ExprKind::Call(tag, args), Want::Profile) if !FUNCTIONS.contains(&tag.as_str()) => {
-            tagged(scope, tag, args, e.span, name, &[
-                ("bevel", &[(Want::Length, "a profile's width")]),
-                ("groove", &[(Want::Length, "a profile's width")]),
-                ("dome", &[(Want::Angle, "a dome's rim")]),
-                ("cylinder", &[(Want::OneOf(&["horizontal", "vertical"]), "a cylinder's axis"), (Want::Angle, "a cylinder's rim")]),
-                ("edge", &[
-                    (Want::Edge, "a side of an edge"),
-                    (Want::Edge, "a side of an edge"),
-                    (Want::Edge, "a side of an edge"),
-                    (Want::Edge, "a side of an edge"),
-                ]),
-            ], out);
+            tagged(scope, tag, args, e.span, name, PROFILE_FORMS, out);
         }
         (ExprKind::Call(tag, args), Want::Motion) if !FUNCTIONS.contains(&tag.as_str()) => {
-            tagged(scope, tag, args, e.span, name, &[
-                ("spring", &[(Want::Duration, "a spring's time"), (Want::Ratio, "a spring's bounce")]),
-            ], out);
+            tagged(scope, tag, args, e.span, name, MOTION_FORMS, out);
         }
         (ExprKind::Name(n), Want::Motion) if scope.get(n).is_none() => {
             if n != "none" {
@@ -1164,10 +1151,7 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
             }
         }
         (ExprKind::Call(tag, args), Want::Travel) if !FUNCTIONS.contains(&tag.as_str()) => {
-            tagged(scope, tag, args, e.span, name, &[
-                ("vertical", &[(Want::Extent, "a travel's distance")]),
-                ("horizontal", &[(Want::Extent, "a travel's distance")]),
-            ], out);
+            tagged(scope, tag, args, e.span, name, TRAVEL_FORMS, out);
         }
         (ExprKind::Name(n), Want::Profile) if scope.get(n).is_none() => {
             if n != "flat" && n != "dome" {
@@ -1254,11 +1238,17 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
         // nothing to disagree with.
         (ExprKind::List(xs), Want::List) if xs.is_empty() => {}
 
-        // Everything else: synthesize, and see whether it fits.
+        // Everything else: synthesize, and see whether it fits. A material
+        // named by a name or a string is said in the words that know what
+        // is in scope, which `satisfies` has not.
         _ => {
             let ty = synth(scope, e, out);
             match satisfies(want, &ty, &format!("`{name}`"), e.span) {
-                Err(d) => out.push(d),
+                Err(d) => out.push(match want {
+                    Want::Finish => unknown_material(scope, &ty, e.span).unwrap_or(d),
+                    Want::Material => not_material(scope, &ty, e.span).unwrap_or(d),
+                    _ => d,
+                }),
                 Ok(()) => out.extend(could_be(scope, want, &ty, name, e.span)),
             }
         }
@@ -1308,17 +1298,11 @@ fn not_material(scope: &Scope<'_>, ty: &Ty, span: Span) -> Option<Diag> {
     })
 }
 
-/// What is wrong with a value `satisfies` lets through because it could be
-/// right: a finish naming a material there is none of, and, to a complete
-/// check, a word or a string of unknown text where only some are taken.
+/// What a complete check says of a value `satisfies` lets through because
+/// it could be right: a word or a string of unknown text where only some
+/// are taken.
 fn could_be(scope: &Scope<'_>, want: &Want, ty: &Ty, name: &str, span: Span) -> Option<Diag> {
     let members = ty.members();
-    if *want == Want::Finish {
-        return unknown_material(scope, ty, span);
-    }
-    if *want == Want::Material {
-        return not_material(scope, ty, span);
-    }
     if !scope.complete {
         return None;
     }
@@ -1380,6 +1364,103 @@ pub fn profile_forms(name: &str) -> String {
 /// the reader so the two count as one complaint.
 pub fn motion_forms(name: &str) -> String {
     format!("`{name}` is none, spring(time) or spring(time, bounce)")
+}
+
+/// A form's arguments' wants and their names in a sentence, by the form's
+/// tag: what `tagged` holds a form written to, `satisfies` holds a form's
+/// type to, and the readers read by.
+type Forms = &'static [(&'static str, &'static [(Want, &'static str)])];
+
+const PROFILE_FORMS: Forms = &[
+    ("bevel", &[(Want::Length, "a profile's width")]),
+    ("groove", &[(Want::Length, "a profile's width")]),
+    ("dome", &[(Want::Angle, "a dome's rim")]),
+    ("cylinder", &[(Want::OneOf(&["horizontal", "vertical"]), "a cylinder's axis"), (Want::Angle, "a cylinder's rim")]),
+    ("edge", &[
+        (Want::Edge, "a side of an edge"),
+        (Want::Edge, "a side of an edge"),
+        (Want::Edge, "a side of an edge"),
+        (Want::Edge, "a side of an edge"),
+    ]),
+];
+
+const MOTION_FORMS: Forms = &[("spring", &[(Want::Duration, "a spring's time"), (Want::Ratio, "a spring's bounce")])];
+
+const TRAVEL_FORMS: Forms = &[
+    ("vertical", &[(Want::Extent, "a travel's distance")]),
+    ("horizontal", &[(Want::Extent, "a travel's distance")]),
+];
+
+/// The wants of form `tag`'s arguments where `want` is wanted, if `want`
+/// has forms and `tag` is one.
+fn form_wants(want: &Want, tag: &str) -> Option<&'static [(Want, &'static str)]> {
+    let forms = match want {
+        Want::Profile => PROFILE_FORMS,
+        Want::Motion => MOTION_FORMS,
+        Want::Travel => TRAVEL_FORMS,
+        _ => return None,
+    };
+    forms.iter().find(|(t, _)| *t == tag).map(|(_, wants)| *wants)
+}
+
+/// A form's arguments' types held to its wants, as `tagged` holds them
+/// where it is written: one at least, no more than it takes, an `edge` of
+/// one side or four, and each satisfying its place's want.
+fn form_args(tag: &str, args: &[Ty], wants: &[(Want, &str)], span: Span, none: impl Fn() -> Diag) -> Result<(), Diag> {
+    if args.is_empty() {
+        return Err(none().about("no arguments"));
+    }
+    if args.len() > wants.len() {
+        let most = match wants.len() {
+            1 => "one argument".to_string(),
+            n => format!("at most {n} arguments"),
+        };
+        return Err(Diag::new(span, format!("`{tag}` takes {most}, given {}", args.len())).about("too many arguments"));
+    }
+    if tag == "edge" && matches!(args.len(), 2 | 3) {
+        return Err(Diag::new(span, format!("`edge` takes one side or four, given {}", args.len()))
+            .about("neither one side nor four"));
+    }
+    args.iter().zip(wants).try_for_each(|(t, (w, subject))| satisfies(w, t, subject, span))
+}
+
+/// An edge's record type held to what `props::edge_side` reads: `cove`,
+/// `round` and `meet`, each a length or a percentage, and an optional
+/// `angle` and `plateau_radius`, in its sentences.
+fn edge_fields(fields: &[(String, Ty)], span: Span) -> Result<(), Diag> {
+    for (key, t) in fields {
+        match key.as_str() {
+            "cove" | "round" | "meet" => measure(key, t, span)?,
+            "angle" => satisfies(&Want::Angle, t, "an edge's `angle`", span)?,
+            "plateau_radius" => satisfies(&Want::Length, t, "an edge's `plateau_radius`", span)?,
+            other => {
+                return Err(Diag::new(span, format!("an edge has no `{other}`"))
+                    .did_you_mean(other, ["cove", "round", "meet", "angle", "plateau_radius"])
+                    .note("an edge is `cove`, `round`, `meet`, and an optional `angle` and `plateau_radius`"));
+            }
+        }
+    }
+    for key in ["cove", "round", "meet"] {
+        if !fields.iter().any(|(k, _)| k == key) {
+            return Err(Diag::new(span, format!("an edge needs a `{key}`"))
+                .note("an edge is `cove`, `round`, `meet`, and an optional `angle` and `plateau_radius`"));
+        }
+    }
+    Ok(())
+}
+
+/// An edge's measure: a length or a percentage; an unknown is silence, and
+/// one of several is each of them, as everywhere `satisfies` looks.
+fn measure(key: &str, t: &Ty, span: Span) -> Result<(), Diag> {
+    match t {
+        Ty::Unknown => Ok(()),
+        Ty::Either(ts) => ts.iter().try_for_each(|m| measure(key, m, span)),
+        _ => match t.quantity() {
+            Some(UnitOf::Unknown | UnitOf::Known(Unit::Px | Unit::Pct)) => Ok(()),
+            _ => Err(Diag::new(span, format!("an edge's `{key}` is a length or a percentage, and this is {}", t.describe()))
+                .about(t.describe())),
+        },
+    }
 }
 
 /// The complaint of a form given more arguments than it takes, which the
@@ -1554,18 +1635,33 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
             Ty::Colour => Ok(()),
             _ => no("a colour"),
         },
-        // A gradient held was checked where it was written.
+        // A gradient's arguments, wherever it came from.
         Want::Albedo => match ty {
             Ty::Colour => Ok(()),
-            Ty::Tagged(t, _) if t == "linear" => Ok(()),
+            Ty::Tagged(t, args) if t == "linear" => match &args[..] {
+                [angle, from, to] => {
+                    satisfies(&Want::Angle, angle, "a gradient's angle", span)?;
+                    satisfies(&Want::Colour, from, subject, span)?;
+                    satisfies(&Want::Colour, to, subject, span)
+                }
+                _ => Err(Diag::new(span, format!("`albedo` is a colour or `linear(angle, from, to)`, found `linear(…)` with {} arguments", args.len()))
+                    .about("the wrong number of arguments")),
+            },
             _ => no("a colour or `linear(angle, from, to)`"),
         },
         Want::Finish => match ty {
-            // A record *is* a finish written out. The literal case has a rule
-            // of its own above, which checks the fields; this is the one held
-            // in a `let` or read off a table, whose fields were checked where
-            // it was written.
-            Ty::Finish | Ty::Record(_) => Ok(()),
+            Ty::Finish => Ok(()),
+            // A record *is* a finish written out, each field held to the
+            // term it is, wherever the record came from.
+            Ty::Record(fields) => fields.iter().try_for_each(|(field, t)| {
+                match schema::FINISH.iter().find(|p| p.name.name() == field) {
+                    Some(p) => satisfies(&p.want, t, &format!("a finish's `{field}`"), span),
+                    None => Err(Diag::new(span, format!("a finish has no `{field}`"))
+                        .about("not a term of a surface")
+                        .did_you_mean(field, schema::FINISH.iter().map(|p| p.name.name()))
+                        .note("a finish is `albedo`, `emission` and `material`, in any order")),
+                }
+            }),
             Ty::Colour => Err(Diag::new(
                 span,
                 format!("{subject} takes a finish, and this is a bare colour"),
@@ -1603,10 +1699,13 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
             Ty::List(_) => Ok(()),
             _ => no("a list"),
         },
-        // A name bound to nothing, or a string, is not one, which `could_be`
-        // says in the reader's words.
+        // A material is a material: a name bound to none names none, and a
+        // string names nothing, as the reader says.
         Want::Material => match ty {
-            Ty::Material | Ty::Ident(_) | Ty::Lit(_) | Ty::Str => Ok(()),
+            Ty::Material => Ok(()),
+            Ty::Ident(n) => Err(crate::props::no_material(span, n)),
+            Ty::Lit(text) => Err(crate::props::material_string(span, text)),
+            Ty::Str => Err(crate::props::material_string(span, "name")),
             _ => no("a material"),
         },
         // `props::identifier` takes a string as readily as a name, and an
@@ -1661,12 +1760,12 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
             _ => number(&[Unit::Px], "a length, `own`, or `own` less a length"),
         },
         Want::Edge => match ty {
-            Ty::Record(_) => Ok(()),
+            Ty::Record(fields) => edge_fields(fields, span),
             Ty::Ident(n) if n == "none" => Ok(()),
             _ => no("a record or `none`"),
         },
-        // Which name or call is known where it was written, and held to the
-        // reader's here, wherever it came from.
+        // A name or a call of one of the forms, a call's arguments each held
+        // to its place's want, wherever it came from.
         Want::Profile | Want::Travel | Want::Grain | Want::Motion => {
             let (names, tags): (&[&str], &[&str]) = match want {
                 Want::Profile => (&["flat", "dome"], &["bevel", "groove", "dome", "cylinder", "edge"]),
@@ -1685,7 +1784,13 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
                 Ty::Tagged(t, _) if !tags.contains(&t.as_str()) => Err(Diag::new(span, format!("{subject} is {}, and this is `{t}(…)`", forms()))
                     .about("not one of its forms")
                     .did_you_mean(t, tags.iter().copied())),
-                Ty::Ident(_) | Ty::Tagged(..) => Ok(()),
+                // A form's arguments, held to its table as where it is
+                // written, wherever the form came from.
+                Ty::Tagged(t, args) => match form_wants(want, t) {
+                    Some(wants) => form_args(t, args, wants, span, || Diag::new(span, format!("{subject} is {}, and this is `{t}()`", forms()))),
+                    None => Ok(()),
+                },
+                Ty::Ident(_) => Ok(()),
                 _ => no("a name or a call"),
             }
         }

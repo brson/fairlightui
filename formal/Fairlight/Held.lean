@@ -33,9 +33,6 @@ decreasing_by
     cases p; simp_all; omega
   · have := List.sizeOf_lt_of_mem ‹x ∈ xs›; omega
 
-def Tys.length : Tys → Nat
-  | .nil => 0
-  | .cons _ ts => ts.length + 1
 
 mutual
 

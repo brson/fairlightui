@@ -72,6 +72,8 @@ def Ty.exact : Ty → Bool
   | .list t => t.exact
   | .record fs => decide (fs.toList.map Prod.fst).Nodup && fs.exact
   | .either ts => ts.exact
+  -- A call's arguments are no place, so one of several types is left out.
+  | .tagged _ ts => ts.simple
   | _ => true
 
 def Tys.exact : Tys → Bool
@@ -308,6 +310,39 @@ theorem not_record_of {m : Ty} {x : Value} (hr : ∀ fs, m ≠ .record fs) (he :
   | num u => cases u <;> cases x <;> simp_all [conforms, carveOne]
   | _ => cases x <;> simp_all [conforms, carveOne]
 
+/-- Of a type an edge's measure is not, a member, through unions in unions,
+that is not either, at a place reached by members only. -/
+theorem measure_path : (t : Ty) → satisfiesMeasure t = false →
+    ∃ q m, t.via q = some m ∧ q.all Pick.isMember = true ∧ (∀ ts, m ≠ .either ts) ∧ satisfiesMeasure m = false
+  | .either ts, h => by
+    rw [satisfiesMeasure] at h
+    obtain ⟨t, ht, h'⟩ := measure_bad.measure_all ts h
+    have := Tys.sizeOf_lt_of_mem ts ht
+    obtain ⟨q, m, hq, hm, hne, hp⟩ := measure_path t h'
+    exact ⟨.member t :: q, m, by simp [Ty.via, ht, hq], by simp [Pick.isMember, hm], hne, hp⟩
+  | .num _, h | .int, h | .str, h | .bool, h | .colour, h | .finish, h | .range, h | .list _, h | .record _, h
+  | .ident _, h | .word, h | .tagged _ _, h | .indexed, h | .material, h | .lit _, h | .unknown, h =>
+    ⟨[], _, rfl, rfl, by simp, h⟩
+termination_by t => sizeOf t
+decreasing_by simp_wf; omega
+
+/-- A value of a type that is no union and no edge's measure: no measure. -/
+theorem measure_leaf {m : Ty} {x : Value} (hne : ∀ ts, m ≠ .either ts) (h : satisfiesMeasure m = false)
+    (hx : conforms x m = true) : x.widened.isMeasure = false := by
+  cases m with
+  | either ts => exact absurd rfl (hne ts)
+  | unknown => simp [satisfiesMeasure] at h
+  | num u =>
+    have h' : numberIn [.px, .pct] (.num u) = false := by simpa [satisfiesMeasure] using h
+    cases u with
+    | unknown => simp [numberIn] at h'
+    | known u =>
+      cases x with
+      | num u' => cases u <;> cases u' <;> simp_all [numberIn, conforms, Unit.sameQuantity, Unit.quantity, Value.isMeasure]
+      | int => simp [Value.isMeasure]
+      | _ => simp [conforms] at hx
+  | _ => cases x <;> simp_all [conforms, Value.isMeasure]
+
 /-- A type with no step from it, but no union: every value of it is what
 `satisfies_strict` says of it. -/
 theorem leaf_bad (w : Want) (t : Ty) (hn : t.simple = true) (hl : ∀ e, t ≠ .list e) (hs : satisfies w t = false)
@@ -377,7 +412,99 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
           lookup_widened]
         refine .inr ⟨k, edge_of_isEdges he hm, ?_⟩
         simpa [hxl, accepts, reads] using ha
-    case finish | edge => simp [satisfies] at hs
+    case finish =>
+      simp only [satisfies] at hs
+      rw [satisfiesFinish_eq, List.all_eq_false] at hs
+      obtain ⟨⟨k, t⟩, hm, hsk⟩ := hs
+      have hfl : fs.lookup k = some t := by
+        rw [Fields.lookup_eq]; exact lookup_of_mem _ hx.1 _ hm
+      have hrec : ∀ xs : List (String × Value), ∀ x, xs.lookup k = some x → finishField k x.widened = false →
+          accepts .finish (.record xs) = false := fun xs x hxk hb => by
+        simp only [accepts, Value.widened_record, reads, finishReads, List.all_eq_false]
+        exact ⟨_, mem_widened hxk, by simpa using hb⟩
+      cases hk : finishWant k with
+      | none =>
+        refine ⟨[], _, rfl, fun v hv => ?_⟩
+        obtain ⟨xs, rfl, hl, ha⟩ := hleaf v hv
+        have hxl := allConform_lookup xs k t fs ha hfl
+        cases hxk : xs.lookup k with
+        | none => simp [hxk] at hxl
+        | some x => exact hrec xs x hxk (by simp [finishField, hk])
+      | some w =>
+        simp only [hk] at hsk
+        have := Fields.sizeOf_lt_of_mem fs hm
+        obtain ⟨q, b, hq, hb'⟩ := satisfies_bad w t (Fields.exact_of_mem fs hx.2 hm) (by simpa using hsk)
+        refine ⟨.field k :: q, b, by simp [Ty.via, hfl, hq], fun v hv => ?_⟩
+        obtain ⟨xs, x, rfl, hxl, hxv⟩ := hv
+        refine hrec xs x hxl ?_
+        have := hb' x hxv
+        rw [accepts_part (finishWant_part hk)] at this
+        simpa [finishField, hk] using this
+    case edge =>
+      simp only [satisfies, Bool.and_eq_false_iff] at hs
+      have hrec : ∀ xs : List (String × Value), ∀ k x, xs.lookup k = some x → edgeField k x.widened = false →
+          accepts .edge (.record xs) = false := fun xs k x hxk hb => by
+        simp only [accepts, Value.widened_record, reads, edgeSide, Bool.and_eq_false_iff, List.all_eq_false]
+        exact .inl ⟨_, mem_widened hxk, by simpa using hb⟩
+      rcases hs with hs | hs
+      · rw [satisfiesEdge_eq, List.all_eq_false] at hs
+        obtain ⟨⟨k, t⟩, hm, hsk⟩ := hs
+        have hfl : fs.lookup k = some t := by
+          rw [Fields.lookup_eq]; exact lookup_of_mem _ hx.1 _ hm
+        have := Fields.sizeOf_lt_of_mem fs hm
+        by_cases hme : edgeMeasure k = true
+        · simp only [hme, ite_true] at hsk
+          obtain ⟨q, m, hq, hqm, hne, hm'⟩ := measure_path t (by simpa using hsk)
+          refine ⟨.field k :: q, m, by simp [Ty.via, hfl, hq], fun v hv => ?_⟩
+          obtain ⟨xs, x, rfl, hxl, hxv⟩ := hv
+          rw [via_members hqm] at hxv
+          exact hrec xs k x hxl (by simp [edgeField, hme, measure_leaf hne hm' hxv.1])
+        · simp only [hme, Bool.false_eq_true, ite_false] at hsk
+          by_cases hka : k = "angle"
+          · subst hka
+            simp only [beq_self_eq_true, ite_true] at hsk
+            obtain ⟨q, b, hq, hb'⟩ := satisfies_bad .angle t (Fields.exact_of_mem fs hx.2 hm) (by simpa using hsk)
+            refine ⟨.field "angle" :: q, b, by simp [Ty.via, hfl, hq], fun v hv => ?_⟩
+            obtain ⟨xs, x, rfl, hxl, hxv⟩ := hv
+            have := hb' x hxv
+            simp only [accepts, reads] at this
+            refine hrec xs "angle" x hxl ?_
+            cases h : x.widened <;> simp_all [edgeField, edgeMeasure, Value.isAngle]
+          · by_cases hkr : k = "plateau_radius"
+            · subst hkr
+              simp only [beq_self_eq_true, ite_true, show ("plateau_radius" == "angle") = false from rfl,
+                Bool.false_eq_true, ite_false] at hsk
+              obtain ⟨q, b, hq, hb'⟩ := satisfies_bad .length t (Fields.exact_of_mem fs hx.2 hm) (by simpa using hsk)
+              refine ⟨.field "plateau_radius" :: q, b, by simp [Ty.via, hfl, hq], fun v hv => ?_⟩
+              obtain ⟨xs, x, rfl, hxl, hxv⟩ := hv
+              have := hb' x hxv
+              simp only [accepts, reads] at this
+              exact hrec xs "plateau_radius" x hxl (by simp [edgeField, edgeMeasure, this])
+            · refine ⟨[], _, rfl, fun v hv => ?_⟩
+              obtain ⟨xs, rfl, hl, ha⟩ := hleaf v hv
+              have hxl := allConform_lookup xs k t fs ha hfl
+              cases hxk : xs.lookup k with
+              | none => simp [hxk] at hxl
+              | some x => exact hrec xs k x hxk (by simp [edgeField, hme, hka, hkr])
+      · simp only [List.all_eq_false] at hs
+        obtain ⟨k, hk, hno⟩ := hs
+        refine ⟨[], _, rfl, fun v hv => ?_⟩
+        obtain ⟨xs, rfl, hl, ha⟩ := hleaf v hv
+        have hl' : fs.lookup k = none := by
+          cases h' : fs.lookup k with
+          | none => rfl
+          | some u =>
+            have h1 : fs.hasKey k = true := by
+              rw [Fields.hasKey_eq, List.any_eq_true]; exact ⟨_, Fields.mem_of_lookup fs h', by simp⟩
+            simp [h1] at hno
+        have hxk := lookup_none_of_exact hx.1 hl ha hl'
+        have hno' : ∀ p ∈ xs, p.1 ≠ k := fun p hp hk' => by
+          have := List.lookup_eq_none_iff.1 hxk p hp
+          simp_all
+        simp only [accepts, Value.widened_record, reads, edgeSide, Bool.and_eq_false_iff, List.all_eq_false]
+        right
+        refine ⟨k, hk, ?_⟩
+        simpa [List.any_map, Function.comp_def, List.any_eq_false] using fun x hx => hno' (k, x) hx rfl
     case carve =>
       simp only [satisfies] at hs
       cases hb : fs.hasKey "by"
@@ -548,7 +675,7 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
       refine ⟨[], _, rfl, fun v hv => ?_⟩
       obtain ⟨xs, rfl⟩ := hleaf v hv
       simp [accepts, reads, albedoOk, edgeSide, finishReads, extentOk, isPx, dimOf]
-  | _ => exact ⟨[], _, rfl, leaf_bad w _ (by simp [Ty.simple]) (by simp) hs⟩
+  | _ => exact ⟨[], _, rfl, leaf_bad w _ (by first | (simp [Ty.simple]; done) | simpa [Ty.simple, Ty.exact] using hx) (by simp) hs⟩
 termination_by sizeOf t
 decreasing_by all_goals (subst_vars; simp <;> omega)
 

@@ -20,14 +20,11 @@ how they are written:
 - a list where a pair, edges or corners are wanted is held element by
   element, and to how many it has, and one where an outline is to a width
   and a finish;
-- and what `satisfies` lets through, a finish naming a material by a name or
-  a string, or a name or a string where a material goes, `could_be` says.
 
 | Lean | Rust |
 |------|------|
 | `checkAt` | `check::check`, whether it says anything |
 | `condSays` | `check::condition` |
-| `couldBe` | `check::could_be`, outside a complete check |
 | `Ty.notMaterial` | `check::not_material` |
 | `Ty.unknownMaterial` | `check::unknown_material` |
 
@@ -58,14 +55,6 @@ def Ty.unknownMaterial (t : Ty) : Bool := t.membersAny fun m => match m with
   | .record fs => fs.namesNoMaterial
   | _ => false
 
-/-- `could_be` outside a complete check: what is said of a type `satisfies`
-lets through where it could be right. -/
-def couldBe (w : Want) (t : Ty) : Bool :=
-  match w with
-  | .finish => t.unknownMaterial
-  | .material => t.notMaterial
-  | _ => false
-
 /-- `condition`: a condition that is said something of, or is not true or
 false nor what may be. -/
 def condSays (env : List (String × Ty)) (c : Expr) : Bool :=
@@ -76,7 +65,7 @@ def condSays (env : List (String × Ty)) (c : Expr) : Bool :=
 want. -/
 def typeSays (env : List (String × Ty)) (w : Want) (e : Expr) : Bool :=
   let (t, r) := synth env e
-  r || !satisfies w t || couldBe w t
+  r || !satisfies w t
 
 /-- How many elements of a list where a pair, edges or corners are wanted
 are refused for how many there are. -/

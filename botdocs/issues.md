@@ -18,6 +18,7 @@ rule is what it is.
 - [A form's arguments were counted two ways](#a-forms-arguments-were-counted-two-ways) -- fixed
 - [`own` was let through as any form's argument](#own-was-let-through-as-any-forms-argument) -- fixed
 - [A `let` and a loop variable held a whole number of a bare number's type](#a-let-and-a-loop-variable-held-a-whole-number-of-a-bare-numbers-type) -- fixed
+- [A form or a record held in a binding was not checked](#a-form-or-a-record-held-in-a-binding-was-not-checked) -- fixed
 
 ## A component's root positioned its instances
 
@@ -598,3 +599,35 @@ number in it. The regression test is
 `a_let_and_a_loop_variable_hold_a_bare_number_where_their_type_says_one`,
 and `binding_tests` in `fairlightui-formal-tests` holds every binding of
 generated documents to its type.
+
+## A form or a record held in a binding was not checked
+
+December 2026, removing what the formal model's theorems left out.
+
+### What happened
+
+The check pass checked a form's arguments, `bevel(2px)`, and a finish's or
+an edge's fields where the form or the record was written, and `satisfies`
+let any of them through by type, "checked where it was written". Held in a
+binding they were not: `let b = bevel("x"); profile = b`, `let f =
+{ albedo = 2px }; finish = f` and `let side = { cove = "a", ... };
+profile = edge(side)` loaded clean and were refused at every frame. And a
+material was decided by two rules, `satisfies` letting a name or a string
+through and `could_be` then refusing it.
+
+### Why
+
+A tagged type said nothing of its arguments until types carried them, and
+the shortcut outlived that. The model counted the cost: `Ty.sure` had to
+leave out every form, gradient and finish or edge record, and a name or a
+string at a material.
+
+### What was done
+
+`satisfies` holds a form's arguments to the table `check::tagged` and the
+readers read by (`PROFILE_FORMS`, `MOTION_FORMS`, `TRAVEL_FORMS`), a
+gradient's to an angle and two colours, a finish's fields to their terms
+and an edge's to what `edge_side` reads, and takes a material alone.
+`could_be` keeps only what a complete check says; its material sentences,
+which know what is in scope, are the words of `satisfies`'s refusal. The
+regression test is `a_form_or_a_record_held_in_a_binding_is_checked_where_it_is_read`.
