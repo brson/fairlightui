@@ -25,8 +25,7 @@ The expressions are the plain ones (`Expr.plain`): where the parts of a
 construct are said nothing of, they are of the types its rule is sure of. An
 operand is a number of a known unit, a whole number or true or false; what
 is indexed, what an index is, what a field is asked of and a range's ends
-are neither unknown nor one of several; what a field is asked of is no
-finish, whose fields the model does not have; a record names each field
+are neither unknown nor one of several; a record names each field
 once, as the parser holds it to; and a list has an element, the empty one
 being unknown elements. A function's arguments, but `format`'s, are
 settled. Where a part
@@ -171,7 +170,7 @@ def Expr.plain (env : List (String × Ty)) : Expr → Bool
   | .record fs => decide (fs.map Prod.fst).Nodup && fs.attach.all fun ⟨p, _⟩ => p.2.plain env
   | .field e _ =>
     let (t, r) := synth env e
-    e.plain env && (r || t.settled && t != .finish && t.distinct)
+    e.plain env && (r || t.settled && t.distinct)
   | .index e i =>
     let (te, re) := synth env e
     let (ti, ri) := synth env i
@@ -267,7 +266,7 @@ theorem lookup_none_of_exact {kvs : List (String × Value)} {fs : Fields} {k : S
 
 /-- A field the check pass types, of a value of the type it is asked of, is
 of the type. -/
-theorem field_sound {t u : Ty} {k : String} {v : Value} (hs : t.settled = true) (hf : t ≠ .finish)
+theorem field_sound {t u : Ty} {k : String} {v : Value} (hs : t.settled = true)
     (hft : fieldTy t k = (u, false)) (hv : conforms v t = true) : ∀ o ∈ fieldVal v k, Good u o := by
   cases t with
   | record fs =>
@@ -291,7 +290,13 @@ theorem field_sound {t u : Ty} {k : String} {v : Value} (hs : t.settled = true) 
     cases v <;> simp only [conforms, Bool.false_eq_true] at hv
     simp only [fieldTy] at hft
     split at hft <;> cases hft <;> simp_all [fieldVal, Good, conforms, Unit.sameQuantity]
-  | finish => exact absurd rfl hf
+  | finish =>
+    cases v <;> simp only [conforms, Bool.false_eq_true] at hv
+    simp only [fieldTy] at hft
+    repeat' split at hft
+    all_goals cases hft
+    all_goals simp_all [fieldVal, Good, conforms, Ty.albedo, Ty.gradient, anyConforms, argsConform,
+      Unit.sameQuantity]
   | num u => cases u <;> simp_all [fieldTy, Ty.settled]
   | either ts => simp [Ty.settled] at hs
   | unknown => simp [Ty.settled] at hs
@@ -299,7 +304,7 @@ theorem field_sound {t u : Ty} {k : String} {v : Value} (hs : t.settled = true) 
 
 /-- A field the check pass refuses, of a value of the type it is asked of,
 is refused. -/
-theorem field_refuses {t : Ty} {k : String} {v : Value} (hs : t.settled = true) (hf : t ≠ .finish)
+theorem field_refuses {t : Ty} {k : String} {v : Value} (hs : t.settled = true)
     (hd : t.distinct = true) (hft : (fieldTy t k).2 = true) (hv : conforms v t = true) :
     .refused ∈ fieldVal v k := by
   cases t with
@@ -321,7 +326,11 @@ theorem field_refuses {t : Ty} {k : String} {v : Value} (hs : t.settled = true) 
     cases v <;> simp only [conforms, Bool.false_eq_true] at hv
     simp only [fieldTy] at hft
     split at hft <;> simp_all [fieldVal]
-  | finish => exact absurd rfl hf
+  | finish =>
+    cases v <;> simp only [conforms, Bool.false_eq_true] at hv
+    simp only [fieldTy] at hft
+    repeat' split at hft
+    all_goals simp_all [fieldVal]
   | num u => cases u <;> cases v <;> simp_all [fieldTy, Ty.settled, conforms, fieldVal]
   | either ts => simp [Ty.settled] at hs
   | unknown => simp [Ty.settled] at hs
@@ -1256,11 +1265,10 @@ theorem expr_sound (tys : List (String × Ty)) (vals : List (String × Value)) (
     simp only [synth, hse, hft, Bool.or_eq_false_iff] at hr ⊢
     obtain ⟨rfl, rfl⟩ := hr
     have hc := hp.2.resolve_left (by simp)
-    simp only [bne_iff_ne, ne_eq] at hc
     have ih := expr_sound tys vals henv e hp.1 (by simp [hse])
     rw [hse] at ih
     simp only [evalAll]
-    exact good_flatMap ih fun v hv => field_sound hc.1.1 hc.1.2 hft hv
+    exact good_flatMap ih fun v hv => field_sound hc.1 hft hv
   | .index e i, hp, hr => by
     rcases hse : synth tys e with ⟨te, re⟩
     rcases hsi : synth tys i with ⟨ti, ri⟩
@@ -1438,7 +1446,7 @@ theorem unaryVal_scalar {op : String} {v r : Value} (h : unaryVal op v = some r)
 
 /-- A field the check pass types, of a value of the type it is asked of
 with an element in every list, is a value of the same. -/
-theorem field_some {t u : Ty} {k : String} {v : Value} (hs : t.settled = true) (hf : t ≠ .finish)
+theorem field_some {t u : Ty} {k : String} {v : Value} (hs : t.settled = true)
     (hft : fieldTy t k = (u, false)) (hv : conforms v t = true) (hfull : v.Full) :
     ∃ w, .ok w ∈ fieldVal v k ∧ w.Full := by
   cases t with
@@ -1464,7 +1472,14 @@ theorem field_some {t u : Ty} {k : String} {v : Value} (hs : t.settled = true) (
     simp only [fieldTy] at hft
     split at hft <;> cases hft
     exact ⟨.num .none, by simp_all [fieldVal], .other rfl⟩
-  | finish => exact absurd rfl hf
+  | finish =>
+    cases v <;> simp only [conforms, Bool.false_eq_true] at hv
+    simp only [fieldTy] at hft
+    repeat' split at hft
+    all_goals cases hft
+    all_goals first
+      | (refine ⟨.colour, ?_, .other rfl⟩; simp_all [fieldVal]; done)
+      | (refine ⟨.material, ?_, .other rfl⟩; simp_all [fieldVal])
   | num u => cases u <;> simp_all [fieldTy]
   | either _ | unknown => simp [Ty.settled] at hs
   | _ => simp [fieldTy] at hft
@@ -1537,11 +1552,10 @@ theorem expr_some (tys : List (String × Ty)) (vals : List (String × Value)) (h
     simp only [synth, hse, hft, Bool.or_eq_false_iff] at hr
     obtain ⟨rfl, rfl⟩ := hr
     have hc := hp.2.resolve_left (by simp)
-    simp only [bne_iff_ne, ne_eq] at hc
     obtain ⟨v, hv, hf⟩ := expr_some tys vals henv hfull e hp.1 (by simp [hse])
     have hcv := good_ok (expr_sound tys vals henv e hp.1 (by simp [hse]) _ hv)
     rw [hse] at hcv
-    obtain ⟨w, hw, hwf⟩ := field_some hc.1.1 hc.1.2 hft hcv hf
+    obtain ⟨w, hw, hwf⟩ := field_some hc.1 hft hcv hf
     exact ⟨w, by simp only [evalAll, List.mem_flatMap]; exact ⟨_, hv, hw⟩, hwf⟩
   | .index e i, hp, hr => by
     rcases hse : synth tys e with ⟨te, re⟩

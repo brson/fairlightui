@@ -241,8 +241,6 @@ of:
 - what a field is asked of, what is indexed, an index and a range's ends
   are *settled*: not unknown, not one of several, not a number of unknown
   unit;
-- what a field is asked of is no finish, whose fields the model does not
-  have: its `Value.finish` holds nothing;
 - a record names each field once, as the parser holds it to, and a record
   type it is asked of names each once;
 - a list has an element: `[]` is a list of unknown elements;
@@ -368,7 +366,12 @@ binding left a record and nothing used. It is refused now, a finish's type
 holds only a finish, and a record given for a `finish` prop is checked as
 a finish property checks it, where `fits` had taken any record
 (`a_finish_is_a_props_whole_type`): a bad field was said at the frame that
-read it, inside the component, and is said at load, at the call.
+read it, inside the component, and is said at load, at the call. With a
+finish's type holding only finishes, `.albedo`, `.emission` and `.material`
+of one joined the expressions modelled: `fieldVal` had always given every
+outcome of each, `.albedo` a colour or a gradient, and the differential
+tests now make finishes of both; left out, the gradient fails the proofs
+and 28 of 650 expressions over 50 seeds.
 
 Stating `fits_sound` found `fits` taking a finish for any record whose
 fields were named `albedo`, `emission` or `material`, whatever their types:
@@ -441,7 +444,8 @@ just test-formal 1000 5000     # 5000 seeds from 1000
 for every operator, `fits`, `satisfies`, `accepts`, `holds`, `held`, `join`,
 `widened` and `of`. A second test, `expressions_agree`, writes ten expressions a seed over
 three names of generated types, each holding a value as a binding of its
-type does, has the Rust parse, type and evaluate each,
+type does, and asks each field of a finish, whose `albedo` is a colour or a
+gradient and which random expressions seldom reach; it has the Rust parse, type and evaluate each,
 and asks the model's `synth` and `evalAll`: the type and whether it is
 refused must be the model's, and the Rust's outcome one of the model's, a
 refusal for either reason being `null` to both. A call of `format`, `fixed` or
@@ -501,9 +505,6 @@ behind the `formal` feature, which only the test crate turns on.
   refused run, not all. An expression's own union, an `if` or a list of
   unlike things, needs no such choice; a theorem of every value that said
   so would have to tell a name's union from an expression's.
-- **A finish's fields.** `Value.finish` holds nothing, so `.albedo`,
-  `.emission` and `.material` of one are left out of the expressions
-  modelled.
 - **The element-level checks**: an unsized `stack`, a slot written by its
   input's controller and the like. They are rules of thumb rather than
   rules of a type system.

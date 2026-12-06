@@ -108,11 +108,10 @@ theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
     cases hre : re
     · have hft : (fieldTy te k).2 = true := by simpa [hre] using hr
       have hc := hp.2.resolve_left (by simp [hre])
-      simp only [bne_iff_ne, ne_eq] at hc
       obtain ⟨v, hv, _⟩ := expr_some tys vals henv hfull e hp.1 (by simp [hse, hre])
       have hcv := good_ok (expr_sound tys vals henv e hp.1 (by simp [hse, hre]) _ hv)
       rw [hse] at hcv
-      exact flatMap_ok hv (field_refuses hc.1.1 hc.1.2 hc.2 hft hcv)
+      exact flatMap_ok hv (field_refuses hc.1 hc.2 hft hcv)
     · exact refused_flatMap (expr_no_false_alarm tys vals henv hfull e hp.1 (by simp [hse, hre]))
   | .index e i, hp, hr => by
     rcases hse : synth tys e with ⟨te, re⟩

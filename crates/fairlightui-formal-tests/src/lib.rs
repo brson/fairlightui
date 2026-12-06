@@ -12,7 +12,7 @@ use rmx::serde_json::{self, Value as Json, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use fairlightui_core::color::Color;
+use fairlightui_core::color::{Brush, Color};
 use fairlightui_core::finish::Finish;
 use fairlightui_core::material::MaterialId;
 use fairlightui_lang::check::{Ty, UnitOf};
@@ -445,7 +445,7 @@ impl Gen {
             1 => Value::Str(self.name().into()),
             2 => Value::Bool(true),
             3 => Value::Colour(Color::BLACK, None),
-            4 => Value::Finish(Finish::default(), None),
+            4 => self.finish(),
             5 => Value::Material(MaterialId(0)),
             6 => Value::Range(0.0, 1.0),
             7 => Value::Name(self.name().into()),
@@ -465,6 +465,16 @@ impl Gen {
         }
     }
 
+    /// A finish, its albedo a colour or, now and then, a gradient: the two
+    /// a finish's `albedo` may be.
+    pub fn finish(&mut self) -> Value {
+        let albedo = match self.rng.random_range(0..2) {
+            0 => Brush::Solid(Color::BLACK),
+            _ => Brush::Linear { angle_deg: 90.0, from: Color::BLACK, to: Color::WHITE },
+        };
+        Value::Finish(Finish { albedo, ..Finish::default() }, None)
+    }
+
     /// A value of `t` where one is easy to make, else any: so that a type and
     /// a value asked about together often conform.
     pub fn value_of(&mut self, t: &Ty, depth: u32) -> Value {
@@ -474,7 +484,7 @@ impl Gen {
         match t {
             Ty::Num(UnitOf::Known(u)) => Value::Num(1.0, *u),
             Ty::Int => Value::Int(1),
-            Ty::Finish => Value::Finish(Finish::default(), None),
+            Ty::Finish => self.finish(),
             Ty::Lit(text) => Value::Str(text.clone().into()),
             Ty::Ident(n) => Value::Name(n.as_str().into()),
             // A gradient as one is written, now and then, so that scaling

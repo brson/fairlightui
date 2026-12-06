@@ -387,7 +387,6 @@ theorem expr_bare (tys : List (String × Ty)) (vals : List (String × Value)) (h
     simp only [synth, hse, hft, Bool.or_eq_false_iff] at hr h
     obtain ⟨rfl, rfl⟩ := hr
     have hc := hp.2.resolve_left (by simp)
-    simp only [bne_iff_ne, ne_eq] at hc
     cases te with
     | record fs =>
       simp only [fieldTy] at hft
@@ -419,7 +418,12 @@ theorem expr_bare (tys : List (String × Ty)) (vals : List (String × Value)) (h
       split at hft <;> simp only [Prod.mk.injEq] at hft <;> obtain ⟨rfl, _⟩ := hft
       · exact absurd (at_scalar (by simp) (by simp) h).2 (by simp)
       · simp at *
-    | finish => exact absurd rfl hc.1.2
+    | finish =>
+      simp only [fieldTy] at hft
+      repeat' split at hft
+      all_goals simp only [Prod.mk.injEq] at hft
+      all_goals obtain ⟨rfl, _⟩ := hft
+      all_goals (cases p <;> simp_all [Ty.at, Ty.albedo])
     | either _ | unknown => simp [Ty.settled] at hc
     | num w => cases w <;> simp_all [fieldTy, Ty.settled]
     | _ => simp_all [fieldTy]

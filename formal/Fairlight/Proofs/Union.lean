@@ -718,7 +718,6 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
     simp only [synth, hse, hft, Bool.or_eq_false_iff] at hr h
     obtain ⟨rfl, rfl⟩ := hr
     have hc := hp.2.resolve_left (by simp)
-    simp only [bne_iff_ne, ne_eq] at hc
     cases te with
     | record fs =>
       simp only [fieldTy] at hft
@@ -744,7 +743,50 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
       split at hft <;> simp only [Prod.mk.injEq] at hft <;> obtain ⟨rfl, _⟩ := hft
       · cases s <;> simp [Ty.via] at h
       · simp at *
-    | finish => exact absurd rfl hc.1.2
+    | finish =>
+      -- Of a finish's fields only `albedo` has a place but itself: a colour
+      -- or a gradient, each of which its field makes in some run.
+      obtain ⟨vals, henv, hfull⟩ := env_some tys htys
+      obtain ⟨v, hv, _⟩ := expr_some tys vals henv hfull e hp.1 (by simp [hse])
+      have hcv := good_ok (expr_sound tys vals henv e hp.1 (by simp [hse]) _ hv)
+      rw [hse] at hcv
+      cases v <;> simp only [conforms, Bool.false_eq_true] at hcv
+      have hrun : ∀ x, .ok x ∈ fieldVal .finish k → .ok x ∈ evalAll vals (.field e k) := fun x hx => by
+        simp only [evalAll, List.mem_flatMap]; exact ⟨_, hv, by simpa using hx⟩
+      simp only [fieldTy] at hft
+      split at hft
+      · rename_i hk
+        simp only [Prod.mk.injEq] at hft
+        obtain ⟨rfl, -⟩ := hft
+        have hk' : k = "albedo" := by simpa using hk
+        subst hk'
+        cases s with
+        | elem | field _ => simp [Ty.via, Ty.albedo] at h
+        | member m =>
+          simp only [Ty.via, Ty.albedo] at h
+          split at h
+          · rename_i hm
+            simp only [Tys.toList_cons, Tys.toList_nil, List.mem_cons, List.not_mem_nil, or_false] at hm
+            rcases hm with rfl | rfl
+            · cases q with
+              | cons s q => cases s <;> simp [Ty.via] at h
+              | nil =>
+                simp only [Ty.via_nil, Option.some.injEq] at h
+                subst h
+                exact ⟨vals, henv, hfull, .colour, hrun _ (by simp [fieldVal]),
+                  by simp [Value.Via, Faith, conforms]⟩
+            · cases q with
+              | cons s q => cases s <;> simp [Ty.via, Ty.gradient] at h
+              | nil =>
+                simp only [Ty.via_nil, Option.some.injEq] at h
+                subst h
+                exact ⟨vals, henv, hfull, .call "linear" [.num .deg, .colour, .colour], hrun _ (by simp [fieldVal]),
+                  by simp [Value.Via, Faith, conforms, Ty.gradient, argsConform, Unit.sameQuantity]⟩
+          · simp at h
+      · repeat' split at hft
+        all_goals simp only [Prod.mk.injEq] at hft
+        all_goals obtain ⟨rfl, _⟩ := hft
+        all_goals cases s <;> simp [Ty.via] at h
     | either _ | unknown => simp [Ty.settled] at hc
     | num w => cases w <;> simp_all [fieldTy, Ty.settled]
     | _ => simp_all [fieldTy]

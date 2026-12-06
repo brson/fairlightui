@@ -181,6 +181,18 @@ fn expressions_agree() {
             }
             asked.push((fmt!("seed {seed}: `{src}` with {}", Json::Array(env.clone())), json!({ "expr": [env, ast] }), rust));
         }
+        // A finish's fields, which random expressions seldom reach: its
+        // albedo is a colour or a gradient, and the model has both.
+        let f = g.finish();
+        let vars = vec![("f".to_string(), Ty::Finish)];
+        let vals = vec![("f".to_string(), f.clone())];
+        let env = vec![json!(["f", ty_to_json(&Ty::Finish), value_to_json(&f)])];
+        for k in ["albedo", "emission", "material"] {
+            let src = fmt!("f.{k}");
+            let rust = formal::expr(&src, &vars, &vals);
+            let ast = json!({ "field": [{ "var": "f" }, k] });
+            asked.push((fmt!("seed {seed}: `{src}` with {}", Json::Array(env.clone())), json!({ "expr": [env, ast] }), rust));
+        }
     }
     let answers = ask_oracle(&asked.iter().map(|(_, q, _)| q.clone()).collect::<Vec<_>>());
     let mut failures = Vec::new();
