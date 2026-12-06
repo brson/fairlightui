@@ -159,7 +159,9 @@ number is no bare number. What a binding holds, a run may make
 binding of the type holds (`heldAs_holds`), the type naming each record's
 fields once and having a member in each union. So each law above, said of
 a binding, is said of the value as it holds it, and the law tests hold the
-Rust to them so.
+Rust to them so. A binding's type is the one written on it: every prop and
+model slot says one, or the file does not parse, so no type the model takes
+a name at is inferred from a default.
 
 **`fits` is sound** (`fits_sound`, `Proofs/Fits.lean`). `fits` is what the
 check pass holds a component's arguments, the slots passed to it and a

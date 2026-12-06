@@ -64,12 +64,12 @@ pub struct Document {
     pub materials: Vec<(String, Vec<Prop>, Span)>,
     /// The state the document owns, with its initial value. Used as a
     /// component, these are the slots a caller may bind, and which way each
-    /// carries state. Each may say its type.
-    pub model: Vec<(String, Expr, Span, Flow, Option<TypeExpr>)>,
+    /// carries state. Each says its type.
+    pub model: Vec<(String, Expr, Span, Flow, TypeExpr)>,
     /// The values a caller may pass when this is used as a component, with
     /// what they are when it is not. Each is a `let` the caller may override,
-    /// and may say its type.
-    pub props: Vec<(String, Expr, Span, Option<TypeExpr>)>,
+    /// and says its type.
+    pub props: Vec<(String, Expr, Span, TypeExpr)>,
     /// The components this document uses.
     pub uses: Vec<Use>,
     /// The components and definitions written inside it, in order, since

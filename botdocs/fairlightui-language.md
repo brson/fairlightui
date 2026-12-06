@@ -1056,11 +1056,11 @@ takes it.
 | `{ name: T, … }` | a record of exactly those fields, each named once |
 | `T \| U` | either: `start \| center \| end` is a setting's words |
 
-**A prop or slot that says no type is a mistake, and a recoverable one**:
-said as a warning in a lenient load, refused in a strict or complete one,
-and meanwhile taken as its default's type, widened as a binding is, so
-`gain = 0` still takes a slider's `0.37`. Its help says which type the
-default would make it. A host writes a slot typed `int` with `Value::int`.
+**A prop or slot that says no type is refused**, in every load, as a file
+that will not parse is: `gain = 0` could be a level a slider writes `0.37`
+into or an index, and only its type says which. The error's help says which
+type the default would make it. A host writes a slot typed `int` with
+`Value::int`.
 
 **A slot holds plain data**, the state a document shares with its host, so
 it may not be typed `finish` or `material`, which are the document's own. A
@@ -1276,9 +1276,7 @@ passed one, it is the instance's own, starting at its default. A model slot is
 never passed a plain value.
 
 **An argument is typed by its parameter's type**: what is written on it,
-`align: start | center | end = center`, as on a model slot, or, where
-nothing is, its default's, less the text of a string and which word a word
-is, since a caller may give another. An argument is held to it: a
+`align: start | center | end = center`, as on a model slot. An argument is held to it: a
 number of the same quantity, a record of exactly its fields, each of a type
 that fits, and so on. The component's body was checked against that type, so this is
 what makes the check sound across the boundary.
@@ -1290,7 +1288,7 @@ Inside the component they are opaque: written by a control, compared or
 interpolated, and any other use of one is said there, at the use, rather
 than at every caller. A variable is scoped to its file's interface.
 
-**Undeclared, a parameter only written, compared or interpolated is generic.** There is
+**A generic parameter is opaque.** There is
 no trait system, so a generic parameter is opaque: the body may do with it
 only what every value supports. That is to write it into a slot through a
 control -- `bind = model.slot; value = value` on a `row`, `column` or `stack`
@@ -1298,10 +1296,7 @@ control -- `bind = model.slot; value = value` on a `row`, `column` or `stack`
 The first two say the parameters involved hold one type, so each instance is
 held to giving them one: `uilib/switch.fui` takes a bool slot and a bool
 `value` as readily as a number and a number, and refuses a number and a
-bool. A parameter not passed counts at its default's type. Any other use
-makes it, and every parameter it was grouped with, concrete, as does writing
-a type that is not a variable. This is how an undeclared interface is
-recovered; a declared one says `T`.
+bool. Any other use is said at the use, in the component.
 
 | an instance takes | |
 | --- | --- |
@@ -1772,7 +1767,6 @@ is not kept. It checks:
 - operations on the wrong kind, in the evaluator's words: a condition that is not true or false, a `for` over what is not a list or a range, `and`, `or` and `not` on what is not a boolean, arithmetic and orderings on what is not a number, a field of what has none, an index into what is not a list, a model slot named by what is not a string or a string naming no slot
 - what a bound control's slot holds: a bare number for one that is adjusted, a string for a `field`, the payload's type for a button
 - a name in a string's hole that names nothing: `"{lable}"` would show the word "lable"
-- a prop or a model slot that says no type
 - component arguments: one the component does not take, one not of its parameter's type, a generic group given two types, a slot passed a plain value, a write to an `in` slot, a slot of another type than the caller's in the direction its flow forbids
 - a palette name only one scheme gives
 - a name read before the file binds it: a file binds its theme, its definitions, its palette, its props and its `let`s in that order, each seeing those before it, so a palette entry reading a `let`, or the theme reading definitions, would otherwise evaluate the bare word and fail far from where it is written. A colour a palette is made from goes in `defs`. When such a mistake fails the load, what the check pass said comes first in the error

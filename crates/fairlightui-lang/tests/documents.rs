@@ -3003,18 +3003,18 @@ fn a_bound_slot_holds_what_its_control_writes() {
     }
     for (model, element, says) in [
         (
-            "x = false",
+            "x: bool = false",
             "stack { id = s; bind = model.x; role = slider }",
             "`bind` makes this a control adjusted from 0 to 1, so its slot holds a bare number, and this holds true or false",
         ),
         (
-            "x = 10px",
+            "x: px = 10px",
             "stack { id = s; bind = model.x; role = slider }",
             "so its slot holds a bare number, and this holds a number in px",
         ),
-        ("x = 0", "field { id = f; bind = model.x }", "a `field` writes text, and this slot holds a bare number"),
+        ("x: number = 0", "field { id = f; bind = model.x }", "a `field` writes text, and this slot holds a bare number"),
         (
-            "x = false",
+            "x: bool = false",
             "stack { id = b; bind = model.x; value = 2; role = button }",
             "here the slot holds true or false and `value` is a bare number",
         ),
@@ -3131,8 +3131,9 @@ fn a_slot_says_its_type() {
     // Typed, a misspelt field is found with nothing in the list.
     let said = strictly(&doc(typed, "it.nmae"));
     assert!(said.contains("no field `nmae` here"), "{said}");
-    // Untyped, a complete check asks.
-    assert!(completely(&doc("items = []", "it.name")).contains("an empty list holds nothing"));
+    // Untyped, it is refused, since nothing says what it holds.
+    let said = strictly(&doc("items = []", "it.name"));
+    assert!(said.contains("`items` says no type") && said.contains("`items: type = …`"), "{said}");
 
     // What it starts as is held to it, element by element.
     for (slot, says) in [
@@ -3233,14 +3234,12 @@ fn a_slot_started_as_an_indexed_id_takes_another() {
 
 /// A list of lists, one of them mixed, holds its own value: the mixed one's
 /// elements are of no one type, which is not the same as there being none.
-/// This is the type an undeclared slot is taken as, so the load is lenient.
 #[test]
 fn a_slot_holds_the_list_it_starts_as() {
-    let mut doc = Document::parse("t.fui", "model { xs = [[1px, \"a\"], [2px]] }\nscene { size = (40px, 40px) }").unwrap();
+    let mut doc = Document::parse_strict("t.fui", "model { xs: [[px | str]] = [[1px, \"a\"], [2px]] }\nscene { size = (40px, 40px) }").unwrap();
     let v = doc.model.get("xs").cloned().unwrap();
     doc.model.set("xs", v);
-    let said = doc.take_warnings();
-    assert!(said.iter().all(|w| w.contains("says no type")), "{}", said.join("\n"));
+    assert_eq!(doc.take_warnings(), Vec::<String>::new());
 }
 
 /// A record names each field once: a second `left` left which one a read
@@ -3353,23 +3352,22 @@ fn a_finish_is_not_a_record_of_its_fields() {
     assert!(said.contains("`bar`'s `f` is a record, and this is a finish"), "{said}");
 }
 
-/// Every prop and model slot says its type. One that does not is said, and
-/// taken as its default's meanwhile, widened, so a lenient load still draws
-/// and a slider still writes a fraction into a slot that started at `0`.
+/// Every prop and model slot says its type, since a default is not a
+/// declaration: `gain = 0` is a level or an index. One that does not is
+/// refused however the file is loaded, with help naming the type its default
+/// would make it.
 #[test]
-fn a_prop_or_slot_that_says_no_type_is_said_and_recovered() {
-    let src = "model { gain = 0; tab: int = 0 }\nprops { label = \"x\" }\nscene { size = (40px, 40px); stack { id = s; bind = model.gain; role = slider; size = (10px, 10px) } }";
-    let refused = Document::parse_strict("t.fui", src).err().expect("a strict load refuses it");
-    assert!(refused.contains("`gain` says no type"), "{refused}");
-    assert!(refused.contains("`gain: int` if it counts or selects, `gain: number` if it measures"), "{refused}");
-    assert!(refused.contains("`label` says no type"), "{refused}");
-    assert!(refused.contains("`label: str`"), "{refused}");
-    assert!(!refused.contains("`tab` says no type"), "{refused}");
-    let mut doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
-    doc.scene(0.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("{e}"));
-    doc.model.set("gain", Value::num(0.37));
-    let said = doc.take_warnings();
-    assert!(said.iter().all(|w| w.contains("says no type")), "{}", said.join("\n"));
+fn a_prop_or_slot_that_says_no_type_is_refused() {
+    for (decls, says) in [
+        ("model { gain = 0; tab: int = 0 }", "`gain: int` if it counts or selects, `gain: number` if it measures"),
+        ("props { label = \"x\" }", "`label: str`"),
+        ("props { gap = 4px * 2 }", "`gap: px`"),
+        ("model { xs = [] }", "`xs: type = …`"),
+    ] {
+        let src = format!("{decls}\nscene {{ size = (40px, 40px) }}");
+        let refused = Document::parse("t.fui", &src).err().expect("a lenient load refuses it too");
+        assert!(refused.contains("says no type") && refused.contains(says), "{decls}: {refused}");
+    }
 }
 
 /// Only a whole number indexes, and the check pass knows which are: a loop's
@@ -3597,7 +3595,7 @@ fn what_a_let_holds_is_held_to_where_it_lands() {
     }
 }
 
-/// A prop typed by its default holds whichever word its caller gives, which
+/// A prop typed `word` holds whichever word its caller gives, which
 /// a complete load cannot vouch for where only some words are taken; typed by
 /// the words it takes, it can.
 #[test]
@@ -3606,8 +3604,8 @@ fn a_complete_load_refuses_a_word_prop_where_only_some_words_go() {
         format!("component bar {{\n  props {{ {decl} }}\n  scene {{ size = (20px, 20px); {body} }}\n}}\nscene {{ size = (40px, 40px); bar {{ }} }}")
     };
     for (decl, body) in [
-        ("p = flat", "stack { w = 4px; h = 4px; profile = p }"),
-        ("d = auto", "stack { w = d; h = 4px }"),
+        ("p: word = flat", "stack { w = 4px; h = 4px; profile = p }"),
+        ("d: word = auto", "stack { w = d; h = 4px }"),
     ] {
         let said = completely(&src(decl, body));
         assert!(said.contains("takes only some, and this could be any word"), "`{decl}`: {said}");
@@ -3638,7 +3636,7 @@ fn a_component_is_given_its_callers_material() {
         "the caller's `felt` is what the component draws with"
     );
     // A word is not a material.
-    let said = completely(&src("m = wibble", ""));
+    let said = completely(&src("m: word = wibble", ""));
     assert!(said.contains("takes no word"), "{said}");
 }
 

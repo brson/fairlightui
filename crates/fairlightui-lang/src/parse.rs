@@ -526,12 +526,14 @@ fn document(db: &dyn Db, source: Source, members: Vec<Member>) -> Result<Documen
                 "model" => {
                     for p in block_props(e)? {
                         let flow = p.flow.map(|(f, _)| f).unwrap_or(Flow::Both);
-                        doc.model.push((p.name, p.value, p.name_span, flow, p.ty));
+                        let ty = typed(&p)?;
+                        doc.model.push((p.name, p.value, p.name_span, flow, ty));
                     }
                 }
                 "props" => {
                     for p in block_props(e)? {
-                        doc.props.push((p.name, p.value, p.name_span, p.ty));
+                        let ty = typed(&p)?;
+                        doc.props.push((p.name, p.value, p.name_span, ty));
                     }
                 }
                 "materials" => {
@@ -608,6 +610,13 @@ const TOP: &str = "available: use component defs lighting materials palette them
 
 /// A block whose members are all properties: `lighting`, `model`, `props`,
 /// `palette`, `materials`.
+/// The type a model slot or a prop says, which each must: a default is not
+/// a declaration, since `gain = 0` and `tab = 0` are the same text and mean
+/// a level and an index.
+fn typed(p: &Prop) -> Result<TypeExpr, Diag> {
+    p.ty.clone().ok_or_else(|| crate::check::untyped(&p.name, p.name_span, &p.value))
+}
+
 fn block_props(e: Element) -> Result<Vec<Prop>, Diag> {
     if let Some(item) = e.body.first() {
         let span = match item {

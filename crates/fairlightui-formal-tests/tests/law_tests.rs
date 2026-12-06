@@ -109,8 +109,8 @@ fn what_fits_is_of_the_declared_type() {
     });
 }
 
-/// `conforms_widened`: widening a type keeps its values, as a slot typed by
-/// its starting value holds them.
+/// `conforms_widened`: widening a type keeps its values, as a list's
+/// elements' type holds each of them.
 #[test]
 fn widening_keeps_every_value() {
     failures("a value lost to widening", |g, seed| {

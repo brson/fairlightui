@@ -37,8 +37,8 @@ pub struct Model {
     /// a document of many instances would otherwise walk thousands of names
     /// for every slot an element reads.
     index: FxHashMap<String, usize>,
-    /// The type each slot holds, written on it or worked out from what it
-    /// starts as, which every write is held to.
+    /// The type each slot holds, as written on it, which every write is held
+    /// to.
     types: Vec<(String, Ty)>,
     /// Whether a write of the wrong type panics, as it does for a document
     /// loaded strictly, or is said and stored, as it is for one loaded to be

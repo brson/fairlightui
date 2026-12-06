@@ -294,10 +294,9 @@ impl Ty {
     }
 
     /// The same, forgetting which text a string has, which word a word is
-    /// and that a number is whole: what a binding that may change holds,
-    /// typed by what it starts as. `gain = 0` is a level a slider writes
-    /// `0.37` into as readily as an index, and only a declared `int` says
-    /// which.
+    /// and that a number is whole: what a value says of the type of a list
+    /// or a record holding it, and of a binding that may change, where a
+    /// generic parameter takes its default's type.
     pub(crate) fn widened(&self) -> Ty {
         match self {
             Ty::Int => Ty::num(Unit::None),
@@ -1707,12 +1706,9 @@ pub fn document(
     // which is what makes everything downstream of `model.x` decidable.
     let empty: Vec<(String, Ty)> = Vec::new();
     let mut model: Vec<(String, Ty)> = Vec::new();
-    for (name, init, span, _, ty) in &ast.model {
+    for (name, init, _, _, ty) in &ast.model {
         let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme, complete, undecided: Cell::new(0) };
-        let t = slot_type(&scope, name, init, ty.as_ref(), &mut out);
-        if ty.is_none() {
-            out.push(untyped(name, *span, init, &t));
-        }
+        let t = slot_type(&scope, name, init, ty, &mut out);
         model.push((name.clone(), t));
     }
     let inputs: Vec<&str> =
@@ -1790,12 +1786,9 @@ pub fn document(
     }
     // A prop is a `let` its caller may override, typed by what is written on
     // it or by its default.
-    for (name, e, span, ty) in &ast.props {
+    for (name, e, _, ty) in &ast.props {
         unbound_yet(&scope, e, &later, &mut out);
-        let t = binding_type(&scope, name, e, ty.as_ref(), &mut out);
-        if ty.is_none() {
-            out.push(untyped(name, *span, e, &t));
-        }
+        let t = binding_type(&scope, name, e, ty, &mut out);
         scope.push(name, t);
     }
     for (name, e) in &ast.lets {
@@ -1996,31 +1989,37 @@ pub fn held_as(v: crate::value::Value, t: &Ty) -> crate::value::Value {
     }
 }
 
-/// What a prop or a model slot that says no type is told: every one says
-/// its type, since a default is not a declaration. `t` is what it is taken
-/// as meanwhile, its default's type, which the help offers.
-fn untyped(name: &str, span: Span, default: &Expr, t: &Ty) -> Diag {
+/// What a prop or a model slot that says no type is told, refusing the file:
+/// every one says its type, since a default is not a declaration. The help
+/// offers the type its default would make it, where that can be told from
+/// the default alone.
+pub(crate) fn untyped(name: &str, span: Span, default: &Expr) -> Diag {
     let d = Diag::new(span, format!("`{name}` says no type"))
         .about("no type")
-        .note(format!("taken as its default's, `{}`; a prop or a model slot says its type, since its default may not", t.written()));
-    match (&default.kind, t) {
-        (ExprKind::Int(_), _) => d.help(format!("`{name}: int` if it counts or selects, `{name}: number` if it measures")),
+        .note("a prop or a model slot says its type, since its default may not");
+    let t = default_type(default);
+    match &default.kind {
+        ExprKind::Int(_) => d.help(format!("`{name}: int` if it counts or selects, `{name}: number` if it measures")),
+        _ if t.undecided() || matches!(t, Ty::Either(_)) => d.help(format!("`{name}: type = …`")),
         _ => d.help(format!("`{name}: {}`", t.written())),
     }
 }
 
+/// The type a default makes a binding, as far as the default alone says:
+/// what it reads of anything else is anything. Less the text of a string,
+/// which word a word is and that a number is whole, since a binding may
+/// change.
+fn default_type(default: &Expr) -> Ty {
+    let scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], complete: false, undecided: Cell::new(0) };
+    synth(&scope, default, &mut Vec::new()).widened()
+}
+
 /// The type of a binding: what is written on it, against which its value is
-/// checked, or else its value's, forgetting the text of a string and which
-/// word a word is, since what the binding holds may change.
-fn binding_type(scope: &Scope<'_>, name: &str, value: &Expr, ty: Option<&ast::TypeExpr>, out: &mut Vec<Diag>) -> Ty {
-    match ty {
-        Some(t) => {
-            let want = declared(t);
-            against(scope, value, &want, name, out);
-            want
-        }
-        None => synth(scope, value, out).widened(),
-    }
+/// checked.
+fn binding_type(scope: &Scope<'_>, name: &str, value: &Expr, ty: &ast::TypeExpr, out: &mut Vec<Diag>) -> Ty {
+    let want = declared(ty);
+    against(scope, value, &want, name, out);
+    want
 }
 
 /// The type of a model slot, which holds plain data: the state a document
@@ -2028,18 +2027,17 @@ fn binding_type(scope: &Scope<'_>, name: &str, value: &Expr, ty: Option<&ast::Ty
 ///
 /// A finish and a material are the document's own, a material a reference
 /// into its table, so a slot may not be typed either; one written so is
-/// typed by its value instead, a record or a word, as an unwritten one is.
-fn slot_type(scope: &Scope<'_>, name: &str, value: &Expr, ty: Option<&ast::TypeExpr>, out: &mut Vec<Diag>) -> Ty {
-    let Some(t) = ty else { return binding_type(scope, name, value, None, out) };
-    match presentation(&declared(t)) {
+/// said, and taken as anything, so nothing built on it is said again.
+fn slot_type(scope: &Scope<'_>, name: &str, value: &Expr, ty: &ast::TypeExpr, out: &mut Vec<Diag>) -> Ty {
+    match presentation(&declared(ty)) {
         Some(what) => {
             out.push(
-                Diag::new(t.span, format!("`{name}` is a model slot, which holds plain data, and {what} is not"))
+                Diag::new(ty.span, format!("`{name}` is a model slot, which holds plain data, and {what} is not"))
                     .about(what)
                     .note(format!("{what} is the document's own, and a slot is shared with its host"))
                     .help("keep a word or a flag in the slot and choose the look in the document, or type it as the record it holds"),
             );
-            binding_type(scope, name, value, None, out)
+            Ty::Unknown
         }
         None => binding_type(scope, name, value, ty, out),
     }
@@ -2105,7 +2103,7 @@ pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Share
     let slots: Vec<(String, Ty)> = ast
         .model
         .iter()
-        .map(|(name, init, _, _, ty)| (name.clone(), slot_type(&unbound, name, init, ty.as_ref(), &mut quiet)))
+        .map(|(name, init, _, _, ty)| (name.clone(), slot_type(&unbound, name, init, ty, &mut quiet)))
         .collect();
     let mut props = Vec::new();
     {
@@ -2123,7 +2121,7 @@ pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Share
             scope.push(name, Ty::Finish);
         }
         for (name, e, _, ty) in &ast.props {
-            let t = binding_type(&scope, name, e, ty.as_ref(), &mut quiet);
+            let t = binding_type(&scope, name, e, ty, &mut quiet);
             scope.push(name, t.clone());
             props.push((name.clone(), t));
         }
@@ -2147,10 +2145,8 @@ pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Share
 /// The first two say that the parameters involved hold one type, and put them
 /// in one group. A parameter declared with a variable, `value: T`, is
 /// generic because it says so, with every other naming `T`, and any other
-/// use of it is a mistake. An undeclared one is generic where every use
-/// allows it; any other use -- arithmetic, a field, a property, an argument
-/// to another component -- makes it and its group concrete, typed by its
-/// default as any other.
+/// use of it -- arithmetic, a field, a property, an argument to another
+/// component -- is a mistake.
 fn generics(ast: &ast::Document) -> Generics {
     let mut u = Uses {
         ast,
@@ -2161,17 +2157,16 @@ fn generics(ast: &ast::Document) -> Generics {
     u.parent = (0..u.params.len()).collect();
     u.concrete = vec![None; u.params.len()];
     let written = |p: Param| match p {
-        Param::Prop(i) => ast.props[i].3.as_ref(),
-        Param::Slot(i) => ast.model[i].4.as_ref(),
+        Param::Prop(i) => &ast.props[i].3,
+        Param::Slot(i) => &ast.model[i].4,
     };
     // What a parameter says it is: a variable it shares with those naming
     // it, or a type of its own.
-    let var = |p: Param| match written(p).map(|t| &t.kind) {
-        Some(ast::TypeKind::Var(v)) => Some(v.clone()),
+    let var = |p: Param| match &written(p).kind {
+        ast::TypeKind::Var(v) => Some(v.clone()),
         _ => None,
     };
     let vars: Vec<Option<String>> = u.params.iter().map(|p| var(*p)).collect();
-    let typed: Vec<bool> = u.params.iter().zip(&vars).map(|(p, v)| written(*p).is_some() && v.is_none()).collect();
     for i in 0..u.params.len() {
         if let Some(j) = (0..i).find(|&j| vars[j].is_some() && vars[j] == vars[i]) {
             u.join(i, j);
@@ -2201,31 +2196,19 @@ fn generics(ast: &ast::Document) -> Generics {
 
     // A group a variable names is generic because it says so, and a use of
     // one of it at a type of its own is the component's mistake, said at
-    // the use. A group none names is generic where every use allows it,
-    // as it was before parameters said their types. A parameter typed
-    // otherwise is in no group.
+    // the use. A parameter typed otherwise is in no group.
     let n = u.params.len();
     let roots: Vec<usize> = (0..n).map(|i| u.find(i)).collect();
     let mut out = Generics::default();
     let mut groups: Vec<(usize, Vec<Param>)> = Vec::new();
-    let (roots, typed) = (&roots, &typed);
-    for i in (0..n).filter(|&i| !typed[i]) {
-        let root = roots[i];
-        let members = || (0..n).filter(move |&j| roots[j] == root && !typed[j]);
-        let named = members().find_map(|j| vars[j].clone());
-        match &named {
-            Some(v) => {
-                if let Some(at) = u.concrete[i] {
-                    out.misused.push((u.params[i], v.clone(), at));
-                }
-            }
-            // One used at a type, or joined to one typed, is that type.
-            None if (0..n).any(|j| roots[j] == root && (typed[j] || u.concrete[j].is_some())) => continue,
-            None => {}
+    for i in 0..n {
+        let Some(v) = &vars[i] else { continue };
+        if let Some(at) = u.concrete[i] {
+            out.misused.push((u.params[i], v.clone(), at));
         }
-        match groups.iter_mut().find(|(r, _)| *r == root) {
+        match groups.iter_mut().find(|(r, _)| *r == roots[i]) {
             Some((_, g)) => g.push(u.params[i]),
-            None => groups.push((root, vec![u.params[i]])),
+            None => groups.push((roots[i], vec![u.params[i]])),
         }
     }
     out.groups = groups.into_iter().map(|(_, g)| g).collect();
@@ -2640,14 +2623,14 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &Component<'_>, out: &mut
     }
 
     // A generic group holds one type, which is whatever its first member is
-    // given here, or its default.
+    // given here, or its default makes it.
     let name = |p: Param| match p {
         Param::Prop(i) => &comp.props[i].0,
         Param::Slot(i) => &comp.slots[i].0,
     };
     let default = |p: Param| match p {
-        Param::Prop(i) => comp.props[i].1.clone(),
-        Param::Slot(i) => comp.slots[i].1.clone(),
+        Param::Prop(i) => default_type(&comp.ast.props[i].1),
+        Param::Slot(i) => default_type(&comp.ast.model[i].1),
     };
     for group in &comp.generic {
         let at: Vec<(Param, Ty, Option<Span>)> = group

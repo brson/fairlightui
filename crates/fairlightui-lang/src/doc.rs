@@ -941,8 +941,8 @@ impl Document {
             }
         }
 
-        // Every slot holds the type the check pass took it to, written or
-        // not, so what a host or a controller writes is held to that.
+        // Every slot holds the type written on it, so what a host or a
+        // controller writes is held to that.
         let slot_types: Vec<Vec<crate::check::Ty>> =
             components.iter().map(|c| c.slots.iter().map(|(_, t)| t.clone()).collect()).collect();
         let prop_types: Vec<Vec<crate::check::Ty>> =

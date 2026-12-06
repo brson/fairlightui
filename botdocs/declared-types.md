@@ -96,7 +96,8 @@ model {
 }
 ```
 
-**Mandatory, and recoverable.** A prop or slot with no type is a mistake at
+**Mandatory, and recoverable** (until step 5 below made it a parse error in
+every load). A prop or slot with no type is a mistake at
 *value* scope: said as a warning in a lenient load, refused in a strict or
 complete one. Recovery is what happens today: the type is the default's,
 widened -- an `int` default to `number`, so `gain = 0` still takes a
@@ -212,6 +213,13 @@ Each step leaves the suite passing and is committed alone.
    holding `cell[i]`. The highlighter and the emacs mode show a
    declaration's name as a property and leave its type alone, where they
    took the type's last word for the property.
+5. **No recovery.** A prop or slot with no type is a parse error, in every
+   load, and the AST holds its type rather than an optional one. Gone with
+   the recovery: a binding typed by its default, and a group of undeclared
+   parameters inferred generic from their uses. A generic parameter an
+   instance does not pass still takes its default's type, worked out from
+   the default alone. Done, after the formal model's proofs showed
+   inferred types to be where most of what they leave out came from.
 
 ## What it does for the formal model
 

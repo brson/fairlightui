@@ -1179,13 +1179,12 @@ fn a_name_read_before_the_file_binds_it_is_said_where_it_is_read() {
     assert!(s.contains("`hue` is not bound yet here") && s.contains("cannot read them"), "{s}");
 }
 
-/// A toggle as uilib wrote one before types were declared: what it writes
-/// into its slot and compares with it is inferred generic, so either may be
-/// any type, as long as both are the same. Every parameter says no type,
-/// which a strict load reports beside whatever else it finds.
+/// A selector as uilib writes one: what it writes into its slot and compares
+/// with it are generic, `value: T` and `slot: T`, so either may be any type,
+/// as long as both are the same.
 const TOGGLE: &str = r#"
-props { label = "ON"; value = true; active = model.slot == value }
-model { slot = false }
+props { label: str = "ON"; value: T = true; active: bool = model.slot == value }
+model { slot: T = false }
 scene {
   size = (40px, 20px)
   stack {
@@ -1210,7 +1209,7 @@ fn using(model: &str, instance: &str) -> String {
 
 #[test]
 fn an_argument_is_held_to_its_parameters_type() {
-    let said = said(&using("x = false", "toggle { id = tg; slot = model.x; label = 5px }"), TOGGLE);
+    let said = said(&using("x: bool = false", "toggle { id = tg; slot = model.x; label = 5px }"), TOGGLE);
     assert!(said.contains("`toggle`'s `label` is a string, and this is a number in px"), "{said}");
 
     // A slot the component uses at a type of its own is held to it.
@@ -1223,66 +1222,34 @@ fn an_argument_is_held_to_its_parameters_type() {
     assert!(e.contains("`counter`'s `n` holds a bare number, and this slot holds true or false"), "{e}");
 }
 
-/// Whether everything `said` says is that a parameter or slot says no type,
-/// which is all an untyped document should hear when nothing else is wrong.
-fn only_untyped(said: &str) -> bool {
-    said.split(['\n']).filter(|l| l.starts_with("Warning: ") || l.starts_with("Error: ")).all(|l| l.ends_with("says no type"))
-}
-
-/// Undeclared, a pair only written and compared is inferred generic: how an
-/// interface without types is recovered.
-#[test]
-fn a_generic_pair_may_be_any_type_but_one_type() {
-    for (model, instance) in [
-        ("x = false", "toggle { id = tg; slot = model.x; value = true }"),
-        ("x = 0", "toggle { id = tg; slot = model.x; value = 2 }"),
-        ("x = \"a\"", "toggle { id = tg; slot = model.x; value = \"b\" }"),
-        ("xs = [false, true]", "toggle { id = tg; slot = model.xs[1]; value = false }"),
-    ] {
-        let said = said(&using(model, instance), TOGGLE);
-        assert!(only_untyped(&said), "{instance}: {said}");
-    }
-
-    let said = self::said(&using("x = 0", "toggle { id = tg; slot = model.x; value = true }"), TOGGLE);
-    assert!(
-        said.contains("`toggle`'s `value` and `slot` hold one type, and here `value` is true or false and `slot` holds a bare number"),
-        "{said}"
-    );
-    // A slot not passed is the instance's own, and holds its initial value's type.
-    let said = self::said(&using("x = 0", "toggle { id = tg; value = 2 }"), TOGGLE);
-    assert!(said.contains("`value` is a bare number and `slot` holds true or false"), "{said}");
-}
-
-/// The toggle with its types declared, its pair generic: `value: T` and
-/// `slot: T`.
-fn declared_toggle() -> String {
-    TOGGLE
-        .replace("label = \"ON\";", "label: str = \"ON\";")
-        .replace("value = true;", "value: T = true;")
-        .replace("active = model.slot", "active: bool = model.slot")
-        .replace("slot = false", "slot: T = false")
-}
-
+/// A variable makes a pair generic: any type, but one type.
 #[test]
 fn a_declared_variable_makes_a_pair_generic() {
     for (model, instance) in [
         ("x: bool = false", "toggle { id = tg; slot = model.x; value = true }"),
         ("x: int = 0", "toggle { id = tg; slot = model.x; value = 2 }"),
         ("x: str = \"a\"", "toggle { id = tg; slot = model.x; value = \"b\" }"),
+        ("xs: [bool] = [false, true]", "toggle { id = tg; slot = model.xs[1]; value = false }"),
     ] {
-        let said = said(&using(model, instance), &declared_toggle());
+        let said = said(&using(model, instance), TOGGLE);
         assert_eq!(said, "", "{instance}");
     }
-    let said = self::said(&using("x: int = 0", "toggle { id = tg; slot = model.x; value = true }"), &declared_toggle());
-    assert!(said.contains("`toggle`'s `value` and `slot` hold one type"), "{said}");
+    let said = self::said(&using("x: int = 0", "toggle { id = tg; slot = model.x; value = true }"), TOGGLE);
+    assert!(
+        said.contains("`toggle`'s `value` and `slot` hold one type, and here `value` is true or false and `slot` holds a bare number"),
+        "{said}"
+    );
+    // A slot not passed is the instance's own, and holds its default's type.
+    let said = self::said(&using("x: int = 0", "toggle { id = tg; value = 2 }"), TOGGLE);
+    assert!(said.contains("`value` is a bare number and `slot` holds true or false"), "{said}");
 }
 
 /// Inside its component a variable's parameter is opaque, and a use of it at
 /// a type is said there, in the component, rather than at its callers.
 #[test]
 fn a_variable_is_opaque_inside_its_component() {
-    let misused = declared_toggle().replace("content = \"{value}\"", "content = \"{value + 1}\"");
-    let said = said(&using("x = false", "toggle { id = tg; slot = model.x; value = true }"), &misused);
+    let misused = TOGGLE.replace("content = \"{value}\"", "content = \"{value + 1}\"");
+    let said = said(&using("x: bool = false", "toggle { id = tg; slot = model.x; value = true }"), &misused);
     assert!(said.contains("`value` is `T`, which is whatever its caller gives, and this uses it as one type"), "{said}");
     assert!(said.contains("toggle.fui"), "said at the component: {said}");
 }
@@ -1305,19 +1272,6 @@ fn a_prop_may_be_any_word_or_a_tagged_value() {
     assert!(s.contains("`bar`'s `side` is a word, and this is a string"), "{s}");
     let s = said("edge = groove(1px)");
     assert!(s.contains("`bar`'s `edge` is `bevel(…)`, and this is `groove(…)`"), "{s}");
-}
-
-#[test]
-fn a_parameter_used_at_a_type_is_not_generic() {
-    // The same toggle, but writing one more than it was given: `value` is a
-    // number now, and so is the slot it is written to.
-    let counting = TOGGLE
-        .replace("value = value;", "value = value + 1;")
-        .replace("value = true;", "value = 1;")
-        .replace("slot = false", "slot = 0");
-    let said = said(&using("x = false", "toggle { id = tg; slot = model.x; value = true }"), &counting);
-    assert!(said.contains("`toggle`'s `value` is a bare number, and this is true or false"), "{said}");
-    assert!(said.contains("`toggle`'s `slot` holds a bare number, and this slot holds true or false"), "{said}");
 }
 
 /// A record argument has exactly its parameter's fields: one missing is
@@ -1360,15 +1314,15 @@ fn a_typed_prop_holds_its_callers_to_its_words() {
     assert_eq!(said("end"), "");
     let typo = said("cneter");
     assert!(typo.contains("`bar`'s `align` is one of `start`, `center`, `end`, and this is `cneter`"), "{typo}");
-    // Untyped, a word prop could be any word, and a complete check says so
-    // where the component uses it as a setting.
-    let (_dir, main) = files(&[("main.fui", main("end").as_str()), ("bar.fui", &bar.replace("align: start | center | end = center", "align = center"))]);
+    // A word prop could be any word, and a complete check says so where the
+    // component uses it as a setting.
+    let (_dir, main) = files(&[("main.fui", main("end").as_str()), ("bar.fui", &bar.replace("align: start | center | end = center", "align: word = center"))]);
     let e = Document::open_complete(&main).err().expect("refused");
     assert!(e.contains("`align` is one of its settings, and this could be any word"), "{e}");
 
-    // A typed toggle's value is its type, not generic.
-    let typed = TOGGLE.replace("value = true;", "value: bool = true;");
-    let said = self::said(&using("x = 0", "toggle { id = tg; slot = model.x; value = true }"), &typed);
+    // A typed toggle's pair is its type, not generic.
+    let typed = TOGGLE.replace("value: T = true;", "value: bool = true;").replace("slot: T = false", "slot: bool = false");
+    let said = self::said(&using("x: int = 0", "toggle { id = tg; slot = model.x; value = true }"), &typed);
     assert!(said.contains("`toggle`'s `slot` holds true or false, and this slot holds a bare number"), "{said}");
 }
 
@@ -1448,7 +1402,7 @@ fn a_lenient_controller_that_panics_is_stopped_until_a_reload() {
             scope.set("shown", Value::num(n + 1.0));
         }
     }
-    let leaf = |n: &str| format!("model {{ {n} = 1; shown: number = 0 }}\nscene {{ size = (40px, 20px); text {{ content = \"{{model.shown}}\" }} }}\n");
+    let leaf = |n: &str| format!("model {{ {n}: number = 1; shown: number = 0 }}\nscene {{ size = (40px, 20px); text {{ content = \"{{model.shown}}\" }} }}\n");
     let (dir, main) = files(&[
         ("main.fui", "use \"c.fui\" as c\nscene { size = (100px, 100px); column { c { id = a }\n text { content = \"still\" } } }\n"),
         ("c.fui", leaf("count").as_str()),
