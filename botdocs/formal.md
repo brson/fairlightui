@@ -231,7 +231,13 @@ model has it rather than leaving it out.
 
 The expressions are literals, names, lists, records, fields, indexes,
 ranges, tagged values, calls of the fourteen functions, `-`, `not`, the
-operators and `if`. *Plain*
+operators, `if`, strings with holes, and `theme.x`, `model.x` and
+`model[i]`. A name no binding has is one the evaluator binds itself, `t`,
+`window`, `pressed` or `hovered`, or else a bare word. The theme's entries
+and the model's slots are among the names, as `theme.x` and `model.x`,
+which no binding can be called since no name the parser takes has a dot;
+`model[i]` is the slot `model.s` of the text `s` that `i` makes. A string
+with holes is any text, given as the empty one, as `format`'s is. *Plain*
 (`Expr.plain`) is where the parts of each are of the types its rule is sure
 of:
 
@@ -244,7 +250,14 @@ of:
 - a record names each field once, as the parser holds it to, and a record
   type it is asked of names each once;
 - a list has an element: `[]` is a list of unknown elements;
-- a function's arguments, but `format`'s, are settled.
+- a function's arguments, but `format`'s, are settled;
+- a slot is named by a string of one known text, or by what is no string:
+  `model[s]` of a string of unknown text is refused by design, since which
+  slot it names is not known, though the one it names when it runs may be
+  there, and of a union of texts a name may hold the one whose slot is not
+  of the type at the place (see the union below);
+- no hole of a string is a word no binding has, which the check pass says
+  as a likely misspelling though it shows as itself.
 
 A function's rules are the most of any construct's -- which arguments are
 numbers, which are one quantity, which is a bare fraction, which are whole,
@@ -444,13 +457,15 @@ just test-formal 1000 5000     # 5000 seeds from 1000
 for every operator, `fits`, `satisfies`, `accepts`, `holds`, `held`, `join`,
 `widened` and `of`. A second test, `expressions_agree`, writes ten expressions a seed over
 three names of generated types, each holding a value as a binding of its
-type does, and asks each field of a finish, whose `albedo` is a colour or a
+type does, over a model of two slots of generated types and a theme of one
+entry, with `t`, `window`, `pressed`, `hovered` and a bare word among the
+names, and asks each field of a finish, whose `albedo` is a colour or a
 gradient and which random expressions seldom reach; it has the Rust parse, type and evaluate each,
 and asks the model's `synth` and `evalAll`: the type and whether it is
 refused must be the model's, and the Rust's outcome one of the model's, a
 refusal for either reason being `null` to both. A call of `format`, `fixed` or
-`signed` is written only as a whole expression, whose text is then not
-compared, and `fill` only with a count written out, `0`, `1` or one no
+`signed` is written only as a whole expression; where one is, or a string
+with holes, no string's text in the outcome is compared; and `fill` only with a count written out, `0`, `1` or one no
 whole number: the model knows neither the text nor the length. A
 thousand seeds of both take about twenty-five seconds. The law tests run in `just test`:
 
@@ -491,14 +506,18 @@ behind the `formal` feature, which only the test crate turns on.
   them needs a model of those.
 - **Operators on all but numbers**, and expressions with a part not plain,
   are held to the model by the differential tests only; see above.
-- **The rest of the expressions**: strings with holes, whose text the
-  model cannot compute without magnitudes; the names
-  the evaluator binds itself (`t`, `window`, `pressed`, `hovered`) or
-  resolves before evaluating (`theme.x`, `model.x`, `model[x]`, the last
-  named by text the file writes, so one of the slots it names); a
-  material's `name`, which only the table knows and the model gives as
-  empty text, as it does the text of `format`, `fixed` and `signed`; and
-  `check` against a property's want.
+- **A string's text where the model has none**: of a string with holes,
+  of `format`, `fixed` and `signed`, and of a material's `name`, which only
+  the table knows. The model gives each as the empty text, which is of the
+  type the check pass gives it, `str`; no rule of the model reads a
+  string's text but `model[i]`, which the plain expressions hold to a
+  string of known text, and `==`, whose answer the model has as either.
+- **A slot named by one of several texts**, `model[p.slot]` over a table
+  of slot names: the name `p` holds one of them, and T2 of every value of
+  the names fails where it holds the one whose slot is not of the type the
+  check pass joined. The union below is the same question.
+- **`check` against a property's want**, of which `satisfies` is the part
+  the model has.
 - **A union at a property, for every value of the names.** A name of a
   union type holds one value, which need not be the refused member's, so
   `prop_no_false_alarm_some` says that some values of the names make a

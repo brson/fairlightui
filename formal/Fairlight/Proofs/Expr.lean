@@ -28,7 +28,9 @@ is indexed, what an index is, what a field is asked of and a range's ends
 are neither unknown nor one of several; a record names each field
 once, as the parser holds it to; and a list has an element, the empty one
 being unknown elements. A function's arguments, but `format`'s, are
-settled. Where a part
+settled. A slot is named by a string of one known text, or by what is no
+string; and no hole of a string is a word no binding has, which the check
+pass says as a likely misspelling though it runs. Where a part
 is said something of, the construct around it may be anything: the part's
 refusal is the whole's.
 
@@ -194,11 +196,17 @@ def Expr.plain (env : List (String × Ty)) : Expr → Bool
   | .cond c a b =>
     let (tc, rc) := synth env c
     c.plain env && a.plain env && b.plain env && (rc || tc.ab)
+  | .entry _ _ => true
+  | .slotAt i =>
+    let (ti, ri) := synth env i
+    i.plain env && (ri || (ti matches .lit _) || ti.settled && !ti.isText)
+  | .text hs => (hs.attach.all fun ⟨e, _⟩ => e.plain env) && !hs.any (·.stray env)
 decreasing_by
   all_goals simp_wf
   all_goals first
     | (have := List.sizeOf_lt_of_mem ‹_ ∈ es›; omega)
     | (have := List.sizeOf_lt_of_mem ‹_ ∈ args›; omega)
+    | (have := List.sizeOf_lt_of_mem ‹_ ∈ hs›; omega)
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ fs›; generalize ‹String × Expr› = p at *; cases p; simp_all; omega)
     | omega
 
@@ -1203,6 +1211,112 @@ theorem unseen_of_arity {f : String} {n : Nat} (h : arityWrong f n = false) : re
   by_cases h1 : f = "format" <;> by_cases h2 : f = "fixed" <;> by_cases h3 : f = "signed" <;>
     by_cases h4 : f = "fill" <;> simp_all <;> omega
 
+/-! ## Names the evaluator resolves -/
+
+theorem bound_holds (n : String) : holds (boundVal n) (boundTy n) = true := by
+  unfold boundVal boundTy
+  split
+  · simp [holds, Unit.sameQuantity]
+  · split
+    · decide +kernel
+    · split <;> simp [holds]
+
+theorem bound_full (n : String) : (boundVal n).Full := by
+  unfold boundVal
+  split
+  · exact .other rfl
+  · split
+    · refine .record fun p hp => ?_
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+      rcases hp with rfl | rfl | rfl
+      · exact .other rfl
+      · exact .other rfl
+      · refine .record fun p hp => ?_
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+        rcases hp with rfl | rfl | rfl | rfl <;> exact .other rfl
+    · split <;> exact .other rfl
+
+/-- A settled type a string is of is one of strings. -/
+theorem str_text {t : Ty} {s : String} (hs : t.settled = true) (h : conforms (.str s) t = true) :
+    t.isText = true := by
+  cases t with
+  | num u => cases u <;> simp_all [Ty.settled, conforms]
+  | _ => simp_all [Ty.settled, conforms, Ty.isText]
+
+theorem lit_value {s : String} {v : Value} (h : conforms v (.lit s) = true) : v = .str s := by
+  cases v <;> simp_all [conforms]
+
+theorem slotAt_plain {env : List (String × Ty)} {i : Expr} (hp : (Expr.slotAt i).plain env = true) :
+    i.plain env = true ∧ ((synth env i).2 = true ∨ (∃ s, (synth env i).1 = .lit s) ∨
+      ((synth env i).1.settled = true ∧ (synth env i).1.isText = false)) := by
+  rcases hsi : synth env i with ⟨ti, ri⟩
+  simp only [Expr.plain, hsi, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hp
+  refine ⟨hp.1, ?_⟩
+  rcases hp.2 with (h | h) | h
+  · exact .inl h
+  · cases ti <;> simp_all
+  · exact .inr (.inr h)
+
+/-- A slot named by a string of known text: the slot's type. -/
+theorem synth_slotAt_lit {env : List (String × Ty)} {i : Expr} {s : String} {r : Bool}
+    (h : synth env i = (.lit s, r)) :
+    synth env (.slotAt i) = match env.lookup (entryName "model" s) with
+      | some t => (t, r)
+      | none => (.unknown, true) := by
+  rw [synth.eq_def]
+  simp only [h]
+  cases hl : env.lookup (entryName "model" s) <;> simp [Ty.isText, Ty.lits, hl]
+
+/-- A slot named by what is no string: refused. -/
+theorem synth_slotAt_unnamed {env : List (String × Ty)} {i : Expr} {t : Ty} {r : Bool}
+    (h : synth env i = (t, r)) (hs : t.settled = true) (ht : t.isText = false) :
+    synth env (.slotAt i) = (.unknown, true) := by
+  rw [synth.eq_def]
+  simp only [h]
+  cases t <;> simp_all [Ty.settled]
+
+theorem slotAt_snd {env : List (String × Ty)} {i : Expr} (h : (synth env i).2 = true) :
+    (synth env (.slotAt i)).2 = true := by
+  rcases hsi : synth env i with ⟨ti, ri⟩
+  rw [hsi] at h
+  simp only at h
+  subst h
+  rw [synth.eq_def]
+  simp only [hsi]
+  repeat' split
+  all_goals simp
+
+/-- What `synth` says of a string with holes, none a stray word. -/
+theorem synth_text {env : List (String × Ty)} {hs : List Expr} (h : hs.any (·.stray env) = false) :
+    synth env (.text hs) = (.str, hs.attach.any fun x => (synth env x.1).2) := by
+  rw [synth.eq_def]
+  simp [h, List.any_map, Function.comp_def]
+
+/-- A slot the check pass says nothing of, in a plain expression, is named
+by a string of known text, which names a slot. -/
+theorem slotAt_quiet {env : List (String × Ty)} {i : Expr} (hp : (Expr.slotAt i).plain env = true)
+    (hr : (synth env (.slotAt i)).2 = false) :
+    ∃ s t, synth env i = (.lit s, false) ∧ env.lookup (entryName "model" s) = some t ∧
+      synth env (.slotAt i) = (t, false) := by
+  obtain ⟨-, hc⟩ := slotAt_plain hp
+  rcases hsi : synth env i with ⟨ti, ri⟩
+  rw [hsi] at hc
+  cases ri with
+  | true =>
+    have := slotAt_snd (env := env) (i := i) (by simp [hsi])
+    simp [hr] at this
+  | false =>
+    rcases hc with h | ⟨s, h⟩ | ⟨h1, h2⟩
+    · simp at h
+    · simp only at h
+      subst h
+      rw [synth_slotAt_lit hsi] at hr ⊢
+      cases ht : env.lookup (entryName "model" s) with
+      | none => simp [ht] at hr
+      | some t => exact ⟨s, t, rfl, ht, by simp⟩
+    · rw [synth_slotAt_unnamed hsi h1 h2] at hr
+      simp at hr
+
 /-! ## T1 -/
 
 /-- **T1 of an expression.** Every run of a plain expression the check pass
@@ -1220,7 +1334,7 @@ theorem expr_sound (tys : List (String × Ty)) (vals : List (String × Value)) (
     have h := henv n
     simp only [evalAll, synth, List.mem_singleton, forall_eq]
     cases ht : tys.lookup n <;> cases hv : vals.lookup n <;> simp only [ht, hv] at h <;>
-      first | simp [Good, holds_conforms _ _ h] | simp [Good, conforms]
+      first | simp [Good, holds_conforms _ _ h] | simp [Good, holds_conforms _ _ (bound_holds n)]
   | .list es, hp, hr => by
     simp only [Expr.plain, Bool.and_eq_true, List.all_eq_true, List.mem_attach, forall_const,
       Subtype.forall] at hp
@@ -1423,6 +1537,45 @@ theorem expr_sound (tys : List (String × Ty)) (vals : List (String × Value)) (
     · rcases ihb o ho with rfl | ⟨v, rfl, hv⟩
       · exact .inl rfl
       · exact .inr ⟨v, rfl, conforms_join_right v ta tb hv⟩
+  | .entry root k, _, hr => by
+    have h := henv (entryName root k)
+    simp only [evalAll, synth, List.mem_singleton, forall_eq] at hr ⊢
+    cases ht : tys.lookup (entryName root k) <;> cases hv : vals.lookup (entryName root k) <;>
+      simp only [ht, hv] at h hr ⊢
+    · simp at hr
+    · simp [Good, holds_conforms _ _ h]
+  | .slotAt i, hp, hr => by
+    obtain ⟨s, t, hsi, ht, hst⟩ := slotAt_quiet hp hr
+    have ih := expr_sound tys vals henv i (slotAt_plain hp).1 (by simp [hsi])
+    rw [hsi] at ih
+    rw [hst]
+    simp only [evalAll]
+    refine good_flatMap ih fun v hv => ?_
+    obtain rfl := lit_value hv
+    have h := henv (entryName "model" s)
+    rw [ht] at h
+    cases hw : vals.lookup (entryName "model" s) with
+    | none => simp [hw] at h
+    | some w =>
+      simp only [hw] at h
+      simp [hw, Good, holds_conforms _ _ h]
+  | .text hs, hp, hr => by
+    simp only [Expr.plain, Bool.and_eq_true, List.all_eq_true, List.mem_attach, forall_const, Subtype.forall,
+      Bool.not_eq_true'] at hp
+    rw [synth_text hp.2] at hr ⊢
+    simp only [List.any_eq_false, List.mem_attach, forall_const, Subtype.forall] at hr
+    intro o ho
+    simp only [evalAll, List.mem_map] at ho
+    obtain ⟨o', ho', rfl⟩ := ho
+    rcases outcomesOfList_good (R := fun (_ : {e // e ∈ hs}) (_ : Value) => True)
+      (fun x => evalAll vals x.1) hs.attach
+      (fun ⟨e, he⟩ _ o ho => by
+        rcases expr_sound tys vals henv e (hp.1 e he) (by simpa using hr e he) o ho with rfl | ⟨v, rfl, _⟩
+        · exact .inl rfl
+        · exact .inr ⟨v, rfl, trivial⟩)
+      o' ho' with rfl | ⟨as, rfl, _⟩
+    · exact .inl rfl
+    · exact .inr ⟨_, rfl, by simp [conforms]⟩
 termination_by e => sizeOf e
 decreasing_by
   all_goals simp_wf
@@ -1430,6 +1583,7 @@ decreasing_by
     | omega
     | (have := List.sizeOf_lt_of_mem ‹_ ∈ es›; omega)
     | (have := List.sizeOf_lt_of_mem ‹_ ∈ args›; omega)
+    | (have := List.sizeOf_lt_of_mem ‹_ ∈ hs›; omega)
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ fs›; generalize ‹String × Expr› = p at *; cases p; simp_all; omega)
 
 /-! ## No false alarm -/
@@ -1511,10 +1665,10 @@ theorem expr_some (tys : List (String × Ty)) (vals : List (String × Value)) (h
   | .bool, _, _ => ⟨.bool, by simp [evalAll], .other rfl⟩
   | .hex, _, _ => ⟨.colour, by simp [evalAll], .other rfl⟩
   | .var n, _, _ => by
-    refine ⟨(vals.lookup n).getD (.name n), by simp [evalAll], ?_⟩
+    refine ⟨(vals.lookup n).getD (boundVal n), by simp [evalAll], ?_⟩
     cases hv : vals.lookup n with
     | some v => exact hfull n v hv
-    | none => exact .other rfl
+    | none => exact bound_full n
   | .list es, hp, hr => by
     simp only [Expr.plain, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true,
       List.mem_attach, forall_const, Subtype.forall] at hp
@@ -1687,6 +1841,39 @@ theorem expr_some (tys : List (String × Ty)) (vals : List (String × Value)) (h
     obtain ⟨rfl, rfl⟩ := boolish_ab htc hbool hcc
     obtain ⟨v, hv, hf⟩ := expr_some tys vals henv hfull a hpa (by simp [hsa])
     exact ⟨v, by simp only [evalAll, List.mem_flatMap]; exact ⟨_, hvc, by simp [hv]⟩, hf⟩
+  | .entry root k, _, hr => by
+    have h := henv (entryName root k)
+    simp only [synth] at hr
+    cases ht : tys.lookup (entryName root k) with
+    | none => simp [ht] at hr
+    | some t =>
+      cases hv : vals.lookup (entryName root k) with
+      | none => simp [ht, hv] at h
+      | some v => exact ⟨v, by simp [evalAll, hv], hfull _ v hv⟩
+  | .slotAt i, hp, hr => by
+    obtain ⟨s, t, hsi, ht, -⟩ := slotAt_quiet hp hr
+    have hpi := (slotAt_plain hp).1
+    obtain ⟨v, hv, -⟩ := expr_some tys vals henv hfull i hpi (by simp [hsi])
+    have hc := good_ok (expr_sound tys vals henv i hpi (by simp [hsi]) _ hv)
+    rw [hsi] at hc
+    obtain rfl := lit_value hc
+    have h := henv (entryName "model" s)
+    rw [ht] at h
+    cases hw : vals.lookup (entryName "model" s) with
+    | none => simp [hw] at h
+    | some w =>
+      exact ⟨w, by simp only [evalAll, List.mem_flatMap]; exact ⟨_, hv, by simp [hw]⟩, hfull _ w hw⟩
+  | .text hs, hp, hr => by
+    simp only [Expr.plain, Bool.and_eq_true, List.all_eq_true, List.mem_attach, forall_const, Subtype.forall,
+      Bool.not_eq_true'] at hp
+    rw [synth_text hp.2] at hr
+    simp only [List.any_eq_false, List.mem_attach, forall_const, Subtype.forall] at hr
+    obtain ⟨as, has, -⟩ := outcomesOfList_some (R := fun (_ : {e // e ∈ hs}) (_ : Value) => True)
+      (fun x => evalAll vals x.1) hs.attach
+      (fun ⟨e, he⟩ _ => by
+        obtain ⟨v, hv, _⟩ := expr_some tys vals henv hfull e (hp.1 e he) (by simpa using hr e he)
+        exact ⟨v, hv, trivial⟩)
+    exact ⟨.str "", by simp only [evalAll, List.mem_map]; exact ⟨_, has, rfl⟩, .other rfl⟩
 termination_by e => sizeOf e
 decreasing_by
   all_goals simp_wf
@@ -1694,6 +1881,7 @@ decreasing_by
     | omega
     | (have := List.sizeOf_lt_of_mem ‹_ ∈ es›; omega)
     | (have := List.sizeOf_lt_of_mem ‹_ ∈ args›; omega)
+    | (have := List.sizeOf_lt_of_mem ‹_ ∈ hs›; omega)
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ fs›; generalize ‹String × Expr› = p at *; cases p; simp_all; omega)
 
 end Fairlight

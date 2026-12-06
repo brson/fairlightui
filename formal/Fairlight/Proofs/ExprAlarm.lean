@@ -281,6 +281,58 @@ theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
         · exact .inl (expr_no_false_alarm tys vals henv hfull a hpa (by simp [hsa, hra]))
       · cases vc <;> simp_all
     · exact refused_flatMap (expr_no_false_alarm tys vals henv hfull c hpc (by simp [hsc, hrc]))
+  | .entry root k, _, hr => by
+    have he := henv (entryName root k)
+    simp only [synth] at hr
+    cases ht : tys.lookup (entryName root k) with
+    | some t => simp [ht] at hr
+    | none =>
+      cases hv : vals.lookup (entryName root k) with
+      | some v => simp [ht, hv] at he
+      | none => simp [evalAll, hv]
+  | .slotAt i, hp, hr => by
+    obtain ⟨hpi, hc⟩ := slotAt_plain hp
+    rcases hsi : synth tys i with ⟨ti, ri⟩
+    rw [hsi] at hc
+    simp only [evalAll]
+    cases ri with
+    | true => exact refused_flatMap (expr_no_false_alarm tys vals henv hfull i hpi (by simp [hsi]))
+    | false =>
+      rcases expr_either tys vals henv hfull i hpi (fun h => by simp [hsi] at h) with ⟨v, hv, hcv, -⟩ | hi
+      · rw [hsi] at hcv
+        refine flatMap_ok hv ?_
+        rcases hc with h | ⟨s, h⟩ | ⟨h1, h2⟩
+        · simp at h
+        · simp only at h
+          subst h
+          obtain rfl := lit_value hcv
+          rw [synth_slotAt_lit hsi] at hr
+          cases ht : tys.lookup (entryName "model" s) with
+          | some t => simp [ht] at hr
+          | none =>
+            have he := henv (entryName "model" s)
+            cases hw : vals.lookup (entryName "model" s) with
+            | some w => simp [ht, hw] at he
+            | none => simp [hw]
+        · simp only at h1 h2
+          cases v with
+          | str s => exact absurd (str_text h1 hcv) (by simp [h2])
+          | _ => simp
+      · exact refused_flatMap hi
+  | .text hs, hp, hr => by
+    simp only [Expr.plain, Bool.and_eq_true, List.all_eq_true, List.mem_attach, forall_const, Subtype.forall,
+      Bool.not_eq_true'] at hp
+    rw [synth_text hp.2] at hr
+    simp only [List.any_eq_true, List.mem_attach, true_and, Subtype.exists] at hr
+    obtain ⟨e, he, hre⟩ := hr
+    simp only [evalAll, List.mem_map]
+    refine ⟨.refused, outcomesOfList_refused (fun x => evalAll vals x.1) hs.attach ?_
+      ⟨⟨e, he⟩, List.mem_attach _ _, expr_no_false_alarm tys vals henv hfull e (hp.1 e he) hre⟩, rfl⟩
+    rintro ⟨x, hx⟩ _
+    rcases expr_either tys vals henv hfull x (hp.1 x hx)
+      (expr_no_false_alarm tys vals henv hfull x (hp.1 x hx)) with ⟨v, hv, _⟩ | h
+    · exact .inl ⟨v, hv⟩
+    · exact .inr h
 termination_by e => sizeOf e
 decreasing_by
   all_goals simp_wf
@@ -288,6 +340,7 @@ decreasing_by
     | omega
     | (have := List.sizeOf_lt_of_mem ‹_ ∈ es›; omega)
     | (have := List.sizeOf_lt_of_mem ‹_ ∈ args›; omega)
+    | (have := List.sizeOf_lt_of_mem ‹_ ∈ hs›; omega)
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ fs›; generalize ‹String × Expr› = p at *; cases p; simp_all; omega)
 
 end Fairlight

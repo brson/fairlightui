@@ -311,7 +311,9 @@ theorem expr_bare (tys : List (String × Ty)) (vals : List (String × Value)) (h
     cases ht : tys.lookup n with
     | none =>
       simp only [ht, Option.getD_none] at h
-      exact absurd (at_scalar (by simp) (by simp) h).2 (by simp)
+      cases hv : vals.lookup n with
+      | some v => simp [ht, hv] at he
+      | none => exact ⟨boundVal n, by simp [evalAll, hv], holds_bareAt p (bound_holds n) (bound_full n) h⟩
     | some t =>
       simp only [ht, Option.getD_some] at h
       cases hv : vals.lookup n with
@@ -630,6 +632,38 @@ theorem expr_bare (tys : List (String × Ty)) (vals : List (String × Value)) (h
       exact ⟨v, by simp only [evalAll, List.mem_flatMap]; exact ⟨_, hvc, by simp [hv]⟩, hvb⟩
     · obtain ⟨v, hv, hvb⟩ := expr_bare tys vals henv hfull b hpb (by simp [hsb]) p (by simp [hsb, h])
       exact ⟨v, by simp only [evalAll, List.mem_flatMap]; exact ⟨_, hvc, by simp [hv]⟩, hvb⟩
+  | .entry root k, _, hr, p, h => by
+    have he := henv (entryName root k)
+    simp only [synth] at hr h
+    cases ht : tys.lookup (entryName root k) with
+    | none => simp [ht] at hr
+    | some t =>
+      simp only [ht] at h
+      cases hv : vals.lookup (entryName root k) with
+      | none => simp [ht, hv] at he
+      | some v =>
+        simp only [ht, hv] at he
+        exact ⟨v, by simp [evalAll, hv], holds_bareAt p he (hfull _ v hv) h⟩
+  | .slotAt i, hp, hr, p, h => by
+    obtain ⟨s, t, hsi, ht, hst⟩ := slotAt_quiet hp hr
+    rw [hst] at h
+    have hpi := (slotAt_plain hp).1
+    obtain ⟨v, hv, -⟩ := expr_some tys vals henv hfull i hpi (by simp [hsi])
+    have hc := good_ok (expr_sound tys vals henv i hpi (by simp [hsi]) _ hv)
+    rw [hsi] at hc
+    obtain rfl := lit_value hc
+    have he := henv (entryName "model" s)
+    rw [ht] at he
+    cases hw : vals.lookup (entryName "model" s) with
+    | none => simp [hw] at he
+    | some w =>
+      simp only [hw] at he
+      exact ⟨w, by simp only [evalAll, List.mem_flatMap]; exact ⟨_, hv, by simp [hw]⟩,
+        holds_bareAt p he (hfull _ w hw) h⟩
+  | .text hs, hp, _, p, h => by
+    simp only [Expr.plain, Bool.and_eq_true, Bool.not_eq_true'] at hp
+    rw [synth_text hp.2] at h
+    exact absurd (at_scalar (by simp) (by simp) h).2 (by simp)
 termination_by e => sizeOf e
 decreasing_by
   all_goals simp_wf
@@ -637,6 +671,7 @@ decreasing_by
     | omega
     | (have := List.sizeOf_lt_of_mem ‹_ ∈ es›; omega)
     | (have := List.sizeOf_lt_of_mem ‹_ ∈ args›; omega)
+    | (have := List.sizeOf_lt_of_mem ‹_ ∈ hs›; omega)
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ fs›; generalize ‹String × Expr› = p at *; cases p; simp_all; omega)
     | simp_all; omega
 

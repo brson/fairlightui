@@ -893,11 +893,12 @@ fn binary(
     binary_ty(scope, op, x, y, span, a.span, b.span, out)
 }
 
-/// `synth` in a normal check with only `vars` in scope: the type of `e`,
-/// and whether the pass says anything is wrong in it.
+/// `synth` in a normal check with only `vars` in scope, and a document of
+/// these model slots and theme entries: the type of `e`, and whether the
+/// pass says anything is wrong in it.
 #[cfg(feature = "formal")]
-pub(crate) fn synth_alone(vars: &[(String, Ty)], e: &Expr) -> (Ty, bool) {
-    let mut scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], complete: false, undecided: Cell::new(0) };
+pub(crate) fn synth_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], e: &Expr) -> (Ty, bool) {
+    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete: false, undecided: Cell::new(0) };
     for (n, t) in vars {
         scope.push(n, t.clone());
     }

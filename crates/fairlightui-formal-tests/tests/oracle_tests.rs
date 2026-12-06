@@ -159,13 +159,22 @@ fn expressions_agree() {
         let mut g = Gen::new(seed);
         for _ in 0..PER_SEED {
             let names: Vec<String> = (0..3).map(|i| fmt!("v{i}")).collect();
-            let types: Vec<Ty> = names.iter().map(|_| match g.rng.random_range(0..4) {
+            let ty = |g: &mut Gen| match g.rng.random_range(0..4) {
                 0 => Ty::Bool,
                 1 => g.ty(2),
                 _ => g.operand(1),
-            }).collect();
-            // Each as a binding of its type holds it, as every name does.
+            };
+            let types: Vec<Ty> = names.iter().map(|_| ty(&mut g)).collect();
+            // Each as a binding of its type holds it, as every name does, and
+            // each slot as the model holds it.
             let values: Vec<Value> = types.iter().map(|t| check::held_as(g.value_of(t, 1), t)).collect();
+            let mut globals = formal::Globals::default();
+            for &k in &SLOTS[..2] {
+                let t = ty(&mut g);
+                let v = check::held_as(g.value_of(&t, 1), &t);
+                globals.slots.push((k.to_string(), t, v));
+            }
+            globals.theme.push((THEME[0].to_string(), g.finish()));
             let textual = g.rng.random_range(0..10) == 0;
             let (src, ast) = match textual {
                 true => g.text_call(2, &names),
@@ -173,13 +182,20 @@ fn expressions_agree() {
             };
             let vars: Vec<(String, Ty)> = names.iter().cloned().zip(types.iter().cloned()).collect();
             let vals: Vec<(String, Value)> = names.iter().cloned().zip(values.iter().cloned()).collect();
-            let env: Vec<Json> = names.iter().zip(&types).zip(&values).map(|((n, t), v)| json!([n, ty_to_json(t), value_to_json(v)])).collect();
-            let mut rust = formal::expr(&src, &vars, &vals);
-            // The model's text of a number written out is any text, the empty.
-            if textual && let Some(Value::Str(_)) = rust.2 {
-                rust.2 = Some(Value::Str("".into()));
+            let mut env: Vec<Json> = names.iter().zip(&types).zip(&values).map(|((n, t), v)| json!([n, ty_to_json(t), value_to_json(v)])).collect();
+            // The model has the slots and the theme's entries among the
+            // names, by names no binding can have.
+            for (k, t, v) in &globals.slots {
+                env.push(json!([fmt!("model.{k}"), ty_to_json(t), value_to_json(v)]));
             }
-            asked.push((fmt!("seed {seed}: `{src}` with {}", Json::Array(env.clone())), json!({ "expr": [env, ast] }), rust));
+            for (k, v) in &globals.theme {
+                env.push(json!([fmt!("theme.{k}"), ty_to_json(&Ty::Finish), value_to_json(v)]));
+            }
+            let rust = formal::expr(&src, &vars, &vals, &globals);
+            // The model's text of a number written out, or of a string with
+            // holes, is any text, the empty.
+            let textual = textual || mentions(&ast, "text");
+            asked.push((fmt!("seed {seed}: `{src}` with {}", Json::Array(env.clone())), json!({ "expr": [env, ast] }), rust, textual));
         }
         // A finish's fields, which random expressions seldom reach: its
         // albedo is a colour or a gradient, and the model has both.
@@ -189,21 +205,42 @@ fn expressions_agree() {
         let env = vec![json!(["f", ty_to_json(&Ty::Finish), value_to_json(&f)])];
         for k in ["albedo", "emission", "material"] {
             let src = fmt!("f.{k}");
-            let rust = formal::expr(&src, &vars, &vals);
+            let rust = formal::expr(&src, &vars, &vals, &formal::Globals::default());
             let ast = json!({ "field": [{ "var": "f" }, k] });
-            asked.push((fmt!("seed {seed}: `{src}` with {}", Json::Array(env.clone())), json!({ "expr": [env, ast] }), rust));
+            asked.push((fmt!("seed {seed}: `{src}` with {}", Json::Array(env.clone())), json!({ "expr": [env, ast] }), rust, false));
         }
     }
-    let answers = ask_oracle(&asked.iter().map(|(_, q, _)| q.clone()).collect::<Vec<_>>());
+    let answers = ask_oracle(&asked.iter().map(|(_, q, _, _)| q.clone()).collect::<Vec<_>>());
     let mut failures = Vec::new();
-    for ((what, _, (t, refused, outcome)), model) in asked.iter().zip(&answers) {
-        let outcome = outcome.as_ref().map_or(Json::Null, value_to_json);
+    for ((what, _, (t, refused, outcome), textual), model) in asked.iter().zip(&answers) {
+        let text = |j: Json| if *textual { blank_text(j) } else { j };
+        let outcome = text(outcome.as_ref().map_or(Json::Null, value_to_json));
         let typed = json!([ty_to_json(t), refused]);
-        let outcomes = model[2].as_array().expect("outcomes");
+        let outcomes: Vec<Json> = model[2].as_array().expect("outcomes").iter().cloned().map(text).collect();
         if json!([model[0], model[1]]) != typed || !outcomes.contains(&outcome) {
             failures.push(fmt!("{what}\n  rust:  {typed} {outcome}\n  model: {model}"));
         }
     }
     println!("{} expressions asked", asked.len());
     assert!(failures.is_empty(), "{} of {} disagree:\n{}", failures.len(), asked.len(), failures.iter().take(20).join("\n"));
+}
+
+/// Whether the expression's JSON has a node of kind `k` anywhere in it.
+fn mentions(j: &Json, k: &str) -> bool {
+    match j {
+        Json::Object(o) => o.contains_key(k) || o.values().any(|v| mentions(v, k)),
+        Json::Array(xs) => xs.iter().any(|v| mentions(v, k)),
+        _ => false,
+    }
+}
+
+/// A value's JSON with every string's text left out, as the model leaves
+/// out what a number written out or a string with holes says.
+fn blank_text(j: Json) -> Json {
+    match j {
+        Json::Object(o) if o.contains_key("str") && o.len() == 1 => json!({ "str": "" }),
+        Json::Object(o) => Json::Object(o.into_iter().map(|(k, v)| (k, blank_text(v))).collect()),
+        Json::Array(xs) => Json::Array(xs.into_iter().map(blank_text).collect()),
+        j => j,
+    }
 }

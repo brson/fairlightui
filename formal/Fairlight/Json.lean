@@ -23,8 +23,9 @@ How `Oracle.lean` reads and writes the model's terms, which
   `{"record": [[name, E], ...]}`, `{"field": [E, name]}`, `{"index": [E, E]}`,
   `{"range": [E, E]}`, `{"tag": [name, [E, ...]]}`, `{"call": [name, [E, ...]]}`,
   `{"unary": [op, E]}`,
-  `{"binary": [op, E, E]}` and `{"cond": [E, E, E]}`. A tag names no
-  function, and a call names one.
+  `{"binary": [op, E, E]}`, `{"cond": [E, E, E]}`, `{"entry": [root, name]}`,
+  `{"slotAt": E}` and `{"text": [E, ...]}`. A tag names no function, and a
+  call names one.
 -/
 
 namespace Fairlight
@@ -200,6 +201,11 @@ partial def Expr.fromJson (j : Json) : Except String Expr := do
   | "cond" => do
     let (c, a, b) ← triple v
     return .cond (← Expr.fromJson c) (← Expr.fromJson a) (← Expr.fromJson b)
+  | "entry" => do
+    let (root, k) ← pair v
+    return .entry (← root.getStr?) (← k.getStr?)
+  | "slotAt" => return .slotAt (← Expr.fromJson v)
+  | "text" => return .text (← (← v.getArr?).toList.mapM Expr.fromJson)
   | k => throw s!"no expression `{k}`"
 
 def Want.fromJson (j : Json) : Except String Want := do

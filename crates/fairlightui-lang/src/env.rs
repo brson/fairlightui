@@ -1630,12 +1630,16 @@ fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Val
     binary_values(op, a, b, span)
 }
 
-/// `e` evaluated with only `vars` bound, or `None` where the evaluator
-/// refuses it.
+/// `e` evaluated with only `vars` bound, the model holding `slots` and the
+/// theme `theme`, or `None` where the evaluator refuses it.
 #[cfg(feature = "formal")]
-pub(crate) fn eval_alone(vars: &[(String, Value)], e: &Expr) -> Option<Value> {
-    let m = Model::default();
+pub(crate) fn eval_alone(vars: &[(String, Value)], slots: &[(String, Value)], theme: &[(String, Value)], e: &Expr) -> Option<Value> {
+    let mut m = Model::default();
+    for (n, v) in slots {
+        m.store(n, v.clone());
+    }
     let mut env = Env::new(Inputs::at(&m, 0.0));
+    env.set_theme(Rc::new(theme.to_vec()));
     for (n, v) in vars {
         env.push(n, v.clone());
     }

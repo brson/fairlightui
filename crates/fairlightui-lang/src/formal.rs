@@ -32,13 +32,24 @@ pub fn binary_values(op: &str, a: &Value, b: &Value) -> Option<Value> {
     }
 }
 
+/// What an expression reads besides its variables: the document's model
+/// slots, each of a type and holding a value of it, and the theme's entries.
+#[derive(Default)]
+pub struct Globals {
+    pub slots: Vec<(String, Ty, Value)>,
+    pub theme: Vec<(String, Value)>,
+}
+
 /// The type the check pass gives the expression written `src`, with `vars`
 /// in scope, and whether it says anything is wrong in it; and what the
 /// evaluator makes of it with them holding `values`, `None` for a refusal.
-pub fn expr(src: &str, vars: &[(String, Ty)], values: &[(String, Value)]) -> (Ty, bool, Option<Value>) {
+pub fn expr(src: &str, vars: &[(String, Ty)], values: &[(String, Value)], globals: &Globals) -> (Ty, bool, Option<Value>) {
     let e = crate::parse::parse_expr(src).unwrap_or_else(|d| panic!("`{src}` does not parse: {}", d.message));
-    let (t, refused) = crate::check::synth_alone(vars, &e);
-    (t, refused, crate::env::eval_alone(values, &e))
+    let slots: Vec<(String, Ty)> = globals.slots.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect();
+    let held: Vec<(String, Value)> = globals.slots.iter().map(|(n, _, v)| (n.clone(), v.clone())).collect();
+    let theme: Vec<String> = globals.theme.iter().map(|(n, _)| n.clone()).collect();
+    let (t, refused) = crate::check::synth_alone(vars, &slots, &theme, &e);
+    (t, refused, crate::env::eval_alone(values, &held, &globals.theme, &e))
 }
 
 pub fn fits(got: &Ty, declared: &Ty) -> bool {

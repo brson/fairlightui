@@ -20,9 +20,13 @@ makes a list: it is empty, of one, or too long. An outcome is
 a value, a refusal, or `past`: a refusal for a magnitude, which no type
 says.
 
-What it leaves out: a name the evaluator binds itself (`t`, `window`,
-`pressed`, `hovered`) or resolves before evaluating (`theme.x`, `model.x`,
-`model[x]`), and a string with holes.
+The names the evaluator binds itself, `t`, `window`, `pressed` and
+`hovered`, are those names where no binding has them (`boundTy`,
+`boundVal`). `theme.x` and `model.x`, where no binding is called `theme` or
+`model`, are entries the names have as `theme.x` and `model.x`, which no
+binding can be called (`entryName`); `model[i]` is the slot `model.s` of the
+text `s` that `i` makes. A string with holes is any text, given as the empty
+one, as `format`'s is.
 -/
 
 namespace Fairlight
@@ -51,7 +55,60 @@ inductive Expr where
   | unary (op : String) (e : Expr)
   | binary (op : String) (a b : Expr)
   | cond (c a b : Expr)
+  /-- `root.k` of `theme` or `model` where no binding has the name: an entry
+  of the theme or a slot of the model, which the names have as `root.k`. -/
+  | entry (root k : String)
+  /-- `model[i]` where no binding is called `model`: the slot `i`'s text
+  names. -/
+  | slotAt (i : Expr)
+  /-- A string with holes, whose text the model leaves out. -/
+  | text (holes : List Expr)
   deriving Repr, Inhabited
+
+/-- The name an entry of the theme or a slot of the model has among the
+names. No binding has one, since no name the parser takes has a dot. -/
+def entryName (root k : String) : String := root ++ "." ++ k
+
+/-- The viewport's fields: its size, and how much of it the system draws
+over at each edge, in pixels. -/
+def windowFields : Fields :=
+  .cons "w" (.num (.known .px)) (.cons "h" (.num (.known .px)) (.cons "inset" (.record
+    (.cons "left" (.num (.known .px)) (.cons "top" (.num (.known .px)) (.cons "right" (.num (.known .px))
+      (.cons "bottom" (.num (.known .px)) .nil))))) .nil))
+
+/-- The type of a name no binding has: the time, the viewport, whether what
+is around is pressed or hovered, or a bare word. -/
+def boundTy (n : String) : Ty :=
+  if n == "t" then .num (.known .none)
+  else if n == "window" then .record windowFields
+  else if n == "pressed" || n == "hovered" then .bool
+  else .ident n
+
+/-- What the evaluator makes of a name no binding has. -/
+def boundVal (n : String) : Value :=
+  if n == "t" then .num .none
+  else if n == "window" then .record [("w", .num .px), ("h", .num .px), ("inset", .record
+    [("left", .num .px), ("top", .num .px), ("right", .num .px), ("bottom", .num .px)])]
+  else if n == "pressed" || n == "hovered" then .bool
+  else .name n
+
+/-- A name in a string's hole that names nothing, and would show as itself:
+which the check pass says, as a likely misspelling. -/
+def Expr.stray (env : List (String × Ty)) : Expr → Bool
+  | .var n => (env.lookup n).isNone && (boundTy n matches .ident _)
+  | _ => false
+
+/-- The texts of the members of a union, if each is a string of known text. -/
+def Tys.lits : Tys → Option (List String)
+  | .nil => some []
+  | .cons (.lit s) ts => (Tys.lits ts).map (s :: ·)
+  | .cons _ _ => none
+
+/-- The texts a type of known text may be, if it is one: one, or several. -/
+def Ty.lits : Ty → Option (List String)
+  | .lit s => some [s]
+  | .either ts => ts.lits
+  | _ => none
 
 /-! ## Types -/
 
@@ -198,7 +255,7 @@ def synth (env : List (String × Ty)) : Expr → Ty × Bool
   | .str s => (.lit s, false)
   | .bool => (.bool, false)
   | .hex => (.colour, false)
-  | .var n => ((env.lookup n).getD (.ident n), false)
+  | .var n => ((env.lookup n).getD (boundTy n), false)
   | .list es =>
     let rs := es.attach.map fun ⟨e, _⟩ => synth env e
     (.list (Ty.joinAll (rs.map (·.1))), rs.any (·.2))
@@ -239,11 +296,26 @@ def synth (env : List (String × Ty)) : Expr → Ty × Bool
     let (ta, ra) := synth env a
     let (tb, rb) := synth env b
     (ta.join tb, rc || ra || rb || !tc.boolish)
+  | .entry root k => match env.lookup (entryName root k) with
+    | some t => (t, false)
+    | none => (.unknown, true)
+  | .slotAt i =>
+    let (ti, ri) := synth env i
+    if !(ti.isText || ti matches .unknown | .either _) then (.unknown, true)
+    else match ti.lits with
+      | some (n :: ns) => match (n :: ns).mapM fun m => env.lookup (entryName "model" m) with
+        | some (t :: ts) => (ts.foldl Ty.join t, ri)
+        | _ => (.unknown, true)
+      | _ => (.unknown, ri || ti != .unknown)
+  | .text hs =>
+    let rs := hs.attach.map fun ⟨e, _⟩ => synth env e
+    (.str, rs.any (·.2) || hs.any (·.stray env))
 decreasing_by
   all_goals simp_wf
   all_goals first
     | (have := List.sizeOf_lt_of_mem ‹_ ∈ es›; omega)
     | (have := List.sizeOf_lt_of_mem ‹_ ∈ args›; omega)
+    | (have := List.sizeOf_lt_of_mem ‹_ ∈ hs›; omega)
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ fs›; generalize ‹String × Expr› = p at *; cases p; simp_all; omega)
     | omega
 
@@ -379,7 +451,7 @@ def evalAll (env : List (String × Value)) : Expr → List (Outcome Value)
   | .str s => [.ok (.str s)]
   | .bool => [.ok .bool]
   | .hex => [.ok .colour]
-  | .var n => [.ok ((env.lookup n).getD (.name n))]
+  | .var n => [.ok ((env.lookup n).getD (boundVal n))]
   | .list es =>
     (outcomesOfList (es.attach.map fun ⟨e, _⟩ => evalAll env e)).map (·.map .list)
   | .record fs =>
@@ -411,11 +483,17 @@ def evalAll (env : List (String × Value)) : Expr → List (Outcome Value)
         .ofOption (evalBin op va vb) :: if overflows op va vb then [.past] else []))
   | .cond c a b =>
     (evalAll env c).flatMap (·.bind fun vc => if vc matches .bool then evalAll env a ++ evalAll env b else [.refused])
+  | .entry root k => [.ofOption (env.lookup (entryName root k))]
+  | .slotAt i => (evalAll env i).flatMap (·.bind fun v => match v with
+    | .str s => [.ofOption (env.lookup (entryName "model" s))]
+    | _ => [.refused])
+  | .text hs => (outcomesOfList (hs.attach.map fun ⟨e, _⟩ => evalAll env e)).map (·.map fun _ => .str "")
 decreasing_by
   all_goals simp_wf
   all_goals first
     | (have := List.sizeOf_lt_of_mem ‹_ ∈ es›; omega)
     | (have := List.sizeOf_lt_of_mem ‹_ ∈ args›; omega)
+    | (have := List.sizeOf_lt_of_mem ‹_ ∈ hs›; omega)
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ fs›; generalize ‹String × Expr› = p at *; cases p; simp_all; omega)
     | omega
 

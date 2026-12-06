@@ -572,6 +572,87 @@ theorem env_some (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n = som
       simp only [h, Option.map_some, Option.some.injEq] at hx
       subst hx; exact (holds_full u (htys m u h)).2
 
+/-! ## A value of a type without unions -/
+
+mutual
+
+/-- Whether a type has no union at any place in it: every value of it has a
+value of each place's type there. -/
+def Ty.unionless : Ty → Bool
+  | .either _ => false
+  | .list t => t.unionless
+  | .record fs => fs.unionless
+  | _ => true
+
+def Fields.unionless : Fields → Bool
+  | .nil => true
+  | .cons _ t fs => t.unionless && fs.unionless
+
+end
+
+theorem Fields.unionless_of_lookup {k : String} {u : Ty} : (fs : Fields) → fs.unionless = true →
+    fs.lookup k = some u → u.unionless = true
+  | .nil, _, h => by simp [Fields.lookup] at h
+  | .cons j t fs, hu, h => by
+    simp only [Fields.unionless, Bool.and_eq_true] at hu
+    simp only [Fields.lookup] at h
+    split at h
+    · cases h; exact hu.1
+    · exact Fields.unionless_of_lookup fs hu.2 h
+
+theorem holds_faith {v : Value} {t : Ty} (hv : holds v t = true) (hf : v.Full) : Faith t v :=
+  ⟨holds_conforms _ _ hv, fun hb => by subst hb; exact holds_bareAt [] hv hf (by simp)⟩
+
+/-- **A held value has every place of a type without unions.** -/
+theorem holds_via : (q : List Pick) → {v : Value} → {t b : Ty} → t.unionless = true → holds v t = true →
+    v.Full → t.via q = some b → v.Via q (Faith b)
+  | [], v, t, b, _, hv, hf, h => by
+    simp only [Ty.via_nil, Option.some.injEq] at h
+    subst h
+    exact holds_faith hv hf
+  | .elem :: q, v, t, b, hu, hv, hf, h => by
+    cases t <;> simp only [Ty.via, reduceCtorEq] at h
+    rename_i e
+    cases v <;> simp only [holds, Bool.false_eq_true] at hv
+    rename_i xs
+    simp only [List.all_eq_true] at hv
+    cases hf with
+    | list hne hall =>
+      obtain ⟨x, hx⟩ := List.exists_mem_of_ne_nil xs hne
+      exact ⟨xs, rfl, x, hx, holds_via q (by simpa [Ty.unionless] using hu) (hv x hx) (hall x hx) h⟩
+    | other h => simp [Value.isCompound] at h
+  | .field k :: q, v, t, b, hu, hv, hf, h => by
+    cases t <;> simp only [Ty.via, reduceCtorEq] at h
+    rename_i fs
+    cases hl : fs.lookup k with
+    | none => simp [hl] at h
+    | some u =>
+      simp only [hl] at h
+      cases v <;> simp only [holds, Bool.false_eq_true] at hv
+      rename_i ys
+      simp only [Bool.and_eq_true, allHold_eq, List.all_eq_true] at hv
+      have := hv.2 _ (Fields.mem_of_lookup fs hl)
+      cases hy : ys.lookup k with
+      | none => simp [hy] at this
+      | some y =>
+        simp only [hy, Option.any_some] at this
+        have hyf : y.Full := by
+          cases hf with
+          | record hall => exact hall _ (mem_of_lookup hy)
+          | other h => simp [Value.isCompound] at h
+        exact ⟨ys, y, rfl, hy,
+          holds_via q (Fields.unionless_of_lookup fs (by simpa [Ty.unionless] using hu) hl) this hyf h⟩
+  | .member _ :: q, v, t, b, hu, _, _, h => by
+    cases t <;> simp_all [Ty.via, Ty.unionless]
+
+theorem bound_unionless (n : String) : (boundTy n).unionless = true := by
+  unfold boundTy
+  split
+  · rfl
+  · split
+    · decide +kernel
+    · split <;> rfl
+
 /-! ## A place reached -/
 
 /-- What `expr_reaches` says of an expression and a place: some values of
@@ -646,7 +727,13 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
     cases ht : tys.lookup n with
     | none =>
       simp only [ht, Option.getD_none] at h
-      cases s <;> simp [Ty.via] at h
+      obtain ⟨vals, henv, hfull⟩ := env_some tys htys
+      have hv : vals.lookup n = none := by
+        have := henv n
+        rw [ht] at this
+        cases hv : vals.lookup n <;> simp_all
+      exact ⟨vals, henv, hfull, boundVal n, by simp [evalAll, hv],
+        holds_via _ (bound_unionless n) (bound_holds n) (bound_full n) h⟩
     | some t =>
       simp only [ht, Option.getD_some] at h
       obtain ⟨v, hv, hf, hvia⟩ := held_via _ t b (htys n t ht) h
@@ -909,6 +996,30 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
       obtain ⟨rfl, rfl⟩ := boolish_ab htc hbool hcc
       exact ⟨vals, henv, hfull, v, by simp only [evalAll, List.mem_flatMap]; exact ⟨_, hvc, by simp [hv]⟩,
         hcar v hvb⟩
+  | .entry root k, _, hr, s :: q, b, h => by
+    simp only [synth] at hr h
+    cases ht : tys.lookup (entryName root k) with
+    | none => simp [ht] at hr
+    | some t =>
+      simp only [ht] at h
+      obtain ⟨v, hv, hf, hvia⟩ := held_via _ t b (htys _ t ht) h
+      obtain ⟨vals, henv, hfull, hn⟩ := env_with tys htys _ t ht v hv hf
+      exact ⟨vals, henv, hfull, v, by simp [evalAll, hn], hvia⟩
+  | .slotAt i, hp, hr, s :: q, b, h => by
+    obtain ⟨str, t, hsi, ht, hst⟩ := slotAt_quiet hp hr
+    rw [hst] at h
+    have hpi := (slotAt_plain hp).1
+    obtain ⟨v, hv, hf, hvia⟩ := held_via _ t b (htys _ t ht) h
+    obtain ⟨vals, henv, hfull, hn⟩ := env_with tys htys _ t ht v hv hf
+    obtain ⟨x, hx, -⟩ := expr_some tys vals henv hfull i hpi (by simp [hsi])
+    have hc := good_ok (expr_sound tys vals henv i hpi (by simp [hsi]) _ hx)
+    rw [hsi] at hc
+    obtain rfl := lit_value hc
+    exact ⟨vals, henv, hfull, v, by simp only [evalAll, List.mem_flatMap]; exact ⟨_, hx, by simp [hn]⟩, hvia⟩
+  | .text hs, hp, _, s :: q, b, h => by
+    simp only [Expr.plain, Bool.and_eq_true, Bool.not_eq_true'] at hp
+    rw [synth_text hp.2] at h
+    cases s <;> simp [Ty.via] at h
 termination_by e => sizeOf e
 decreasing_by
   all_goals simp_wf
@@ -916,6 +1027,7 @@ decreasing_by
     | omega
     | (have := List.sizeOf_lt_of_mem ‹_ ∈ es›; omega)
     | (have := List.sizeOf_lt_of_mem ‹_ ∈ args›; omega)
+    | (have := List.sizeOf_lt_of_mem ‹_ ∈ hs›; omega)
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ fs›; generalize ‹String × Expr› = p at *; cases p; simp_all; omega)
     | simp_all; omega
 

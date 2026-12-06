@@ -143,7 +143,12 @@ fn fixed_arity(f: &str) -> usize {
 
 /// The fields an expression asks for: a record's, a range's and a
 /// finish's. Not a material's `name`, which only a document's table has.
-pub const FIELDS: &[&str] = &["left", "top", "a", "b", "albedo", "lo", "hi", "emission", "material"];
+pub const FIELDS: &[&str] = &["left", "top", "a", "b", "albedo", "lo", "hi", "emission", "material", "w", "inset"];
+
+/// The model slots and theme entries an expression is generated over, and
+/// a name of each that the document does not have.
+pub const SLOTS: &[&str] = &["s0", "s1", "zz"];
+pub const THEME: &[&str] = &["accent", "zz"];
 
 /// The binary operators.
 pub const OPS: &[&str] = &["+", "-", "*", "/", "<", "<=", ">", ">=", "==", "!=", "and", "or"];
@@ -274,8 +279,11 @@ impl Gen {
     /// An expression over the names in `vars`, as `.fui` writes it and as
     /// the model's `Expr` in JSON.
     pub fn expr(&mut self, depth: u32, vars: &[String]) -> (String, Json) {
-        let leaf = depth == 0;
-        match self.rng.random_range(0..if leaf { 6 } else { 18 }) {
+        let which = match depth == 0 {
+            true => self.pick(&[0, 1, 2, 3, 4, 5, 18, 19]),
+            false => self.rng.random_range(0..22),
+        };
+        match which {
             0 => ("1".into(), json!("int")),
             1 => {
                 let u = self.pick(UNITS);
@@ -380,13 +388,54 @@ impl Gen {
                 let (b, ba) = self.expr(depth - 1, vars);
                 (fmt!("({a} {written} {b})"), json!({ "binary": [op, aa, ba] }))
             }
-            _ => {
+            17 => {
                 let (c, ca) = self.expr(depth - 1, vars);
                 let (a, aa) = self.expr(depth - 1, vars);
                 let (b, ba) = self.expr(depth - 1, vars);
                 (fmt!("(if {c} {{ {a} }} else {{ {b} }})"), json!({ "cond": [ca, aa, ba] }))
             }
+            // A name the evaluator binds itself, or a word no binding has.
+            18 => {
+                let n = self.pick(&["t", "window", "pressed", "hovered", "dome"]);
+                (n.to_string(), json!({ "var": n }))
+            }
+            19 => {
+                let (root, k) = match self.rng.random_range(0..2) {
+                    0 => ("model", self.pick(SLOTS)),
+                    _ => ("theme", self.pick(THEME)),
+                };
+                (fmt!("{root}.{k}"), json!({ "entry": [root, k] }))
+            }
+            // A slot named by a string, mostly one the file writes.
+            20 => {
+                let (i, ia) = match self.rng.random_range(0..3) {
+                    0 => self.expr(depth - 1, vars),
+                    _ => {
+                        let k = self.pick(SLOTS);
+                        (fmt!("\"{k}\""), json!({ "str": k }))
+                    }
+                };
+                (fmt!("model[{i}]"), json!({ "slotAt": ia }))
+            }
+            _ => {
+                let n = self.rng.random_range(1..=2);
+                let (srcs, asts): (Vec<String>, Vec<Json>) = (0..n).map(|_| self.hole(depth - 1, vars)).unzip();
+                let body: String = srcs.iter().map(|h| fmt!("x{{{h}}}")).collect();
+                (fmt!("\"{body}y\""), json!({ "text": asts }))
+            }
         }
+    }
+
+    /// An expression to put in a string's hole: one with no string in it,
+    /// whose quotes would end the string around it.
+    fn hole(&mut self, depth: u32, vars: &[String]) -> (String, Json) {
+        for _ in 0..8 {
+            let (src, ast) = self.expr(depth, vars);
+            if !src.contains('"') {
+                return (src, ast);
+            }
+        }
+        ("1".into(), json!("int"))
     }
 
     /// A number written: whole, or of some unit.
