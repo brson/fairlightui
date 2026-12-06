@@ -130,6 +130,10 @@ pub fn want_to_json(w: Want) -> Json {
         Want::Colour => json!("colour"),
         Want::Albedo => json!("albedo"),
         Want::Edge => json!("edge"),
+        Want::Travel => json!("travel"),
+        Want::Extent => json!("extent"),
+        Want::Outline => json!("outline"),
+        Want::Carve => json!("carve"),
         other => panic!("{other:?} is not a want the model has"),
     }
 }
@@ -195,6 +199,10 @@ pub fn wants() -> Vec<Want> {
         Want::Colour,
         Want::Albedo,
         Want::Edge,
+        Want::Travel,
+        Want::Extent,
+        Want::Outline,
+        Want::Carve,
     ];
     all.extend(SETTINGS.iter().map(|s| Want::OneOf(s)));
     all
@@ -451,7 +459,7 @@ impl Gen {
     pub fn written(&mut self, depth: u32, vars: &[String]) -> (String, Json) {
         let which = match depth == 0 {
             true => self.pick(&[0, 1, 6]),
-            false => self.rng.random_range(0..9),
+            false => self.rng.random_range(0..10),
         };
         match which {
             // A word, or a name the scope has, which is how a finish or a
@@ -465,7 +473,7 @@ impl Gen {
             }
             1 => self.measure(),
             2 | 3 => {
-                let tag = self.pick(&["bevel", "groove", "dome", "cylinder", "edge", "spring", "linear", "a"]);
+                let tag = self.pick(&["bevel", "groove", "dome", "cylinder", "edge", "spring", "linear", "vertical", "horizontal", "a"]);
                 let n = self.pick(&[0, 1, 1, 2, 3, 4]);
                 // An edge's arguments are mostly sides, so that how many there
                 // are is what is wrong with it.
@@ -478,10 +486,20 @@ impl Gen {
                 (fmt!("{tag}({})", srcs.join(", ")), json!({ "tag": [tag, asts] }))
             }
             4 => {
+                // A finish's fields or a carve's, as either is written.
+                let keys = match self.rng.random_range(0..2) {
+                    0 => ["albedo", "emission", "material", "a"],
+                    _ => ["by", "gap", "edge", "fillet"],
+                };
                 let mut fields = Vec::new();
-                for k in ["albedo", "emission", "material", "a"] {
-                    if self.rng.random_range(0..3) == 0 {
-                        fields.push((k, self.written(depth - 1, vars)));
+                for k in keys {
+                    if self.rng.random_range(0..3) == 0 || (k == "by" && self.rng.random_range(0..4) != 0) {
+                        let v = match k {
+                            "by" => ("knob".to_string(), json!({ "var": "knob" })),
+                            "edge" => self.side(),
+                            _ => self.written(depth - 1, vars),
+                        };
+                        fields.push((k, v));
                     }
                 }
                 let srcs: Vec<String> = fields.iter().map(|(k, (src, _))| fmt!("{k} = ({src})")).collect();
@@ -494,6 +512,18 @@ impl Gen {
                 (fmt!("[{}]", srcs.join(", ")), json!({ "list": asts }))
             }
             6 => ("#808080".into(), json!("hex")),
+            // A width and a finish, as an outline is written, now and then of
+            // one or three.
+            9 => {
+                let n = self.pick(&[2, 2, 1, 3]);
+                let (srcs, asts): (Vec<String>, Vec<Json>) = (0..n)
+                    .map(|i| match i {
+                        0 => self.argument(depth - 1, vars),
+                        _ => self.written(depth - 1, vars),
+                    })
+                    .unzip();
+                (fmt!("[{}]", srcs.join(", ")), json!({ "list": asts }))
+            }
             7 => {
                 let (c, ca) = match self.rng.random_range(0..2) {
                     0 => ("true".to_string(), json!("bool")),
@@ -663,9 +693,11 @@ impl Gen {
         let n = |s: &str| Value::Name(s.into());
         let call = |s: &str, args: Vec<Value>| Value::Call(s.into(), args.into());
         let num = |u: Unit| Value::Num(0.5, u);
-        let any = [num(Unit::Px), num(Unit::Pct), num(Unit::Deg), num(Unit::Ms), num(Unit::None), Value::Int(1), n("none")];
+        // Each magnitude one a reader takes where the kind is right: a whole
+        // number of 0, since one of 1 is a bounce past its bound.
+        let any = [num(Unit::Px), num(Unit::Pct), num(Unit::Deg), num(Unit::Ms), num(Unit::None), Value::Int(0), n("none")];
         let arg = |g: &mut Gen| g.pick(&any);
-        match self.rng.random_range(0..14) {
+        match self.rng.random_range(0..20) {
             0 => n(self.pick(&["none", "flat", "dome", "horizontal", "a"])),
             1 => {
                 let k = self.rng.random_range(0..=3);
@@ -715,10 +747,73 @@ impl Gen {
                 Value::Record(fs.into())
             }
             8 => self.finish(),
+            14 => {
+                let k = self.pick(&[1, 1, 0, 2]);
+                let args = (0..k).map(|_| self.extent()).collect();
+                call(self.pick(&["vertical", "horizontal", "a"]), args)
+            }
+            15 => {
+                let width = self.pick(&[num(Unit::Px), num(Unit::Pct), Value::Int(1), Value::Colour(GREY, None)]);
+                let finish = match self.rng.random_range(0..4) {
+                    0 => self.finish(),
+                    1 => Value::Record(vec![("albedo".to_string(), Value::Colour(GREY, None))].into()),
+                    2 => Value::Colour(GREY, None),
+                    _ => num(Unit::Px),
+                };
+                let mut xs = vec![width, finish];
+                match self.rng.random_range(0..5) {
+                    0 => xs.reverse(),
+                    1 => {
+                        xs.pop();
+                    }
+                    2 => xs.push(num(Unit::Px)),
+                    _ => {}
+                }
+                Value::List(xs.into())
+            }
+            16 | 17 => self.carve(),
+            18 => match self.pick(&[0, 1, 2, 8, 9]) {
+                // As many good carves as there may be, and one more, so that
+                // how many is what is wrong with it.
+                k @ (8 | 9) => {
+                    let one = Value::Record(vec![("by".to_string(), Value::Name("knob".into()))].into());
+                    Value::List(vec![one; k].into())
+                }
+                k => Value::List((0..k).map(|_| self.carve()).collect::<Vec<_>>().into()),
+            },
+            19 => self.extent(),
             9 => Value::Material(MaterialId(0)),
             10 => Value::Str("a".into()),
             _ => Value::Colour(GREY, None),
         }
+    }
+
+    /// A travel's distance as it evaluates, or what is not one.
+    fn extent(&mut self) -> Value {
+        let own = |u: Unit| Value::Call("own".into(), vec![Value::Num(0.5, u)].into());
+        self.pick(&[Value::Num(0.5, Unit::Px), Value::Name("own".into()), own(Unit::Px), own(Unit::Pct), Value::Num(0.5, Unit::Pct)])
+    }
+
+    /// A carve as it evaluates: a record of a carve's fields, now and then
+    /// without its `by`, with one it has not, or one of the wrong kind.
+    fn carve(&mut self) -> Value {
+        let mut fs: Vec<(String, Value)> = Vec::new();
+        if self.rng.random_range(0..5) != 0 {
+            let by = self.pick(&[Value::Name("knob".into()), Value::Str("knob".into()), Value::Indexed("dot".into(), 1), Value::Num(0.5, Unit::Px)]);
+            fs.push(("by".into(), by));
+        }
+        for k in ["gap", "fillet", "edge", "a"] {
+            if self.rng.random_range(0..3) != 0 {
+                continue;
+            }
+            let v = match k {
+                "edge" => self.edge_side(),
+                "a" => Value::Num(0.5, Unit::Px),
+                _ => self.pick(&[Value::Num(0.5, Unit::Px), Value::Num(0.5, Unit::Pct)]),
+            };
+            fs.push((k.to_string(), v));
+        }
+        Value::Record(fs.into())
     }
 
     /// One side of an `edge` profile, or what is not one.

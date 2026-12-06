@@ -112,9 +112,19 @@ the check pass says it in `could_be`: what the reader says of a value it
 reads anyway is a refusal in the model, and `formal::accepts` counts it one.
 Besides these, `Colour`, `Albedo` and `Edge` are modelled as the wants a
 form's argument or a finish's field is held to: no property is one, and
-`formal::accepts` reads one with the accessor the whole's reader uses. The
-rest -- an outline, a carve, a travel and a grain -- are read through
-accessors that need the properties beside them.
+`formal::accepts` reads one with the accessor the whole's reader uses.
+`Travel`, `Outline` and `Carve`, which `Props::read` does not read, are
+modelled too, and `formal::accepts` reads each with its accessor:
+`Props::control`, `build::outline_of` and `Props::carves`; `Extent` is a
+travel's argument, a length, `own` or `own` less a length. A carve list's
+length is held to `relief::MAX_CARVES`, which the model has. Left out is
+a grain, which a material's table reads.
+
+A list's element type that is a union is read member by member where an
+outline or a carve is wanted; the model reads a union in a union the same
+way, which the check pass never makes, so that the two agree on every type
+the check pass makes and the model's theorems need no rule against unions
+in unions.
 
 `check::check` holds most expressions to a want by their type, which
 `satisfies` models, and some by how they are written, which `checkAt`
@@ -340,7 +350,8 @@ refused for a magnitude.
 
 Where it refuses a *simple* type (`Ty.simple`), the reader refuses every
 value of it (`satisfies_strict`), not only the witness `no_false_alarm`
-gives. Simple is no union, since a union is refused for a member some run
+gives, but an empty list where a carve is wanted, which the carve reader
+takes as no carves and a run of the faithful kind does not make. Simple is no union, since a union is refused for a member some run
 need not make; a
 whole number of a bare number's type, which a count reads, is left out too.
 A faithful run (`expr_faithful`) of an expression of a bare number's type
@@ -431,6 +442,17 @@ was refused at a frame. Each half now refuses what the other does (see
 [Issues](issues.md#a-forms-arguments-were-counted-two-ways)), and with any of
 the three put back in the model, `check_sound` or `check_no_false_alarm`
 fails.
+
+Modelling the remaining wants found three more of the kind. `own` and
+`own - 48px` were let through as any form's argument by how they were
+written, so `profile = bevel(own)` loaded clean and was refused at every
+frame; `travel = vertical(20px, 3px)` was refused at load and drawn
+without its second argument; and a carve record held in a binding without
+its `by` loaded clean and was refused at every frame. `own - 48px` is now
+typed as what it evaluates to and a travel's argument held to a want of
+its own, the travel reader refuses a second argument, and `satisfies`
+refuses a carve without its `by` (see
+[Issues](issues.md#own-was-let-through-as-any-forms-argument)).
 
 Writing the model turned up three crashes in the Rust, each now fixed with
 a regression test in `tests/documents.rs`; see [Issues](issues.md#the-check-pass-and-the-evaluator-disagreed-about-types).
@@ -551,8 +573,9 @@ with holes, no string's text in the outcome is compared; and `fill` only with a 
 whole number: the model knows neither the text nor the length. A
 thousand seeds of both take about twenty-five seconds. A third,
 `checks_agree`, writes ten expressions a seed as a want's forms are written
--- words, forms of arguments right and wrong, sides of an edge, gradients,
-finish records, lists of measures, `if`s of them, and expressions at random
+-- words, forms of arguments right and wrong, `own` and `own` less a
+length, sides of an edge, gradients, finish and carve records, lists of
+measures, widths and finishes, `if`s of them, and expressions at random
 -- over names of generated types, some a finish record held, and asks the
 check pass and `checkAt` of each at every want. The law tests run in `just test`:
 
@@ -588,9 +611,7 @@ behind the `formal` feature, which only the test crate turns on.
 
 ## What is not covered
 
-- **The wants read by accessors of their own**: an outline, a carve, a
-  travel and a grain, which `Props::read` does not read, and so `check`'s
-  rule for an outline's list.
+- **A grain**, which a material's table reads.
 - **A count written as a number**, `steps = 0`, whose bounds `check` holds
   by the property's name: a magnitude, which the model has not.
 - **Operators on all but numbers**, and expressions with a part not plain,

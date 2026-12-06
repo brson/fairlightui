@@ -28,9 +28,11 @@ says is a refusal here, as what the check pass says is.
 A colour, an albedo and a side of an `edge` are modelled as what a form's
 argument or a finish's field is held to, and read as the whole's reader
 reads them (`partReads`); a form's arguments are read by the table
-`check::tagged` keeps (`tagWants`, `formOk`). Left out are the wants read
-by accessors of their own, which need more than one property: an outline,
-a carve, a travel and a grain.
+`check::tagged` keeps (`tagWants`, `formOk`). A travel, its distance (an
+extent), an outline and a carve are read by accessors of their own,
+`Props::control`, `build::outline_of` and `Props::carves`, which the model
+transcribes as it does `Props::read`. Left out is a grain, which a
+material's table reads.
 
 An `Ident` is read as `scoped_id` reads one in a document, outside any
 instance, where `self` names something.
@@ -48,6 +50,16 @@ inductive Want where
   one side of an `edge` profile. No property is one; `check` holds a part to
   one, and the reader reads the part as the whole's reader does. -/
   | colour | albedo | edge
+  /-- `vertical(d)` or `horizontal(d)`, a control's travel. -/
+  | travel
+  /-- A travel's distance: a length, `own`, or `own` less a length. No
+  property is one; a travel's argument is. -/
+  | extent
+  /-- A width and a finish, `(1px, theme.bg_panel)`. -/
+  | outline
+  /-- Another node's outline to cut out: a record of `by` and an optional
+  `gap`, `fillet` and `edge`, or a list of them. -/
+  | carve
   deriving DecidableEq, Repr, Inhabited
 
 namespace Want
@@ -55,7 +67,7 @@ namespace Want
 /-- The wants a position that takes some word, not known which, may be
 satisfied by: `satisfies`'s rule for `Ty::Word`. -/
 def takesWord : Want → Bool
-  | .oneOf _ | .ident | .dim | .pair | .motion | .profile | .edge => true
+  | .oneOf _ | .ident | .dim | .pair | .motion | .profile | .edge | .travel | .extent => true
   | _ => false
 
 /-- The want each of a list's elements is held to, where the list is one of
@@ -95,6 +107,50 @@ def motionForms : List String × List String := (["none"], ["spring"])
 
 /-- The names and the tags of calls a profile is written as. -/
 def profileForms : List String × List String := (["flat", "dome"], ["bevel", "groove", "dome", "cylinder", "edge"])
+
+/-- A carve's field `k`'s want, if a carve has the field. -/
+def carveWant (k : String) : Option Want :=
+  if k == "by" then some .ident
+  else if k == "gap" || k == "fillet" then some .length
+  else if k == "edge" then some .edge
+  else none
+
+mutual
+
+/-- Whether `p` holds of each member of a type, a member of a union in a
+union too, which the check pass never makes: of a type not a union, of it. -/
+def Ty.leavesAll (p : Ty → Bool) : Ty → Bool
+  | .either ts => Tys.leavesAll p ts
+  | t => p t
+
+def Tys.leavesAll (p : Ty → Bool) : Tys → Bool
+  | .nil => true
+  | .cons t ts => t.leavesAll p && Tys.leavesAll p ts
+
+end
+
+mutual
+
+/-- Whether `p` holds of some member of a type, as `leavesAll` has them. -/
+def Ty.leavesAny (p : Ty → Bool) : Ty → Bool
+  | .either ts => Tys.leavesAny p ts
+  | t => p t
+
+def Tys.leavesAny (p : Ty → Bool) : Tys → Bool
+  | .nil => false
+  | .cons t ts => t.leavesAny p || Tys.leavesAny p ts
+
+end
+
+def outlineWidth (m : Ty) : Bool := m matches .num (.known .px) | .num .unknown
+def outlineFinish (m : Ty) : Bool := m matches .finish | .record _
+
+/-- An outline's rule of its list's element type, by its members: each a
+width or a finish, and of both one at least, an unknown being either. -/
+def outlineOk (e : Ty) : Bool :=
+  let unknown := e.leavesAny (· == .unknown)
+  e.leavesAll (fun m => outlineWidth m || outlineFinish m || m == .unknown) &&
+    (unknown || e.leavesAny outlineWidth) && (unknown || e.leavesAny outlineFinish)
 
 /-- Whether a type is one of the forms: a name among the names, or a call
 among the tags, whatever its arguments, which were checked where it was
@@ -149,7 +205,44 @@ def satisfies (w : Want) (t : Ty) : Bool :=
     -- A gradient's arguments were checked where it was written.
     | .albedo => t == .colour || isForm ([], ["linear"]) t
     | .edge => (t matches .record _) || t == .ident "none"
+    | .travel => isForm ([], ["vertical", "horizontal"]) t
+    | .extent => t == .ident "own" || isForm ([], ["own"]) t || numberIn [.px] t
+    | .outline => match t with
+      | .list e => outlineOk e
+      | _ => false
+    -- A record type names every field its values have, so a field a carve
+    -- has not, or a carve without its `by`, is refused of every value.
+    | .carve => match t with
+      | .record fs => fs.hasKey "by" && satisfiesCarve fs
+      | .list e => carveMembers e
+      | _ => false
 termination_by (sizeOf t, 1)
+
+/-- A carve's fields, each held to its want. -/
+def satisfiesCarve (fs : Fields) : Bool :=
+  match fs with
+  | .nil => true
+  | .cons k t fs => (match carveWant k with
+    | some w => satisfies w t
+    | none => false) && satisfiesCarve fs
+termination_by (sizeOf fs, 0)
+
+/-- A carve's list's element type: each member a carve record, or unknown. -/
+def carveMembers (e : Ty) : Bool :=
+  match e with
+  | .either ts => carveMemberAll ts
+  | .record fs => fs.hasKey "by" && satisfiesCarve fs
+  | .unknown => true
+  | _ => false
+termination_by (sizeOf e, 0)
+
+/-- `carveMembers` of each of a union's members. A union in a union, which
+the check pass never makes, is each of its members too. -/
+def carveMemberAll (ts : Tys) : Bool :=
+  match ts with
+  | .nil => true
+  | .cons t ts => carveMembers t && carveMemberAll ts
+termination_by (sizeOf ts, 0)
 
 /-- `satisfies w` of each of a union's members. -/
 def satisfiesAll (w : Want) (ts : Tys) : Bool :=
@@ -271,6 +364,15 @@ where
     | [a, f, t] => a.isAngle && (f matches .colour) && (t matches .colour)
     | _ => false
 
+/-- `extent_of`: a length, `own`, or `own` less a length as it evaluates. -/
+def extentOk : Value → Bool
+  | .name n => n == "own"
+  | .num .px => true
+  | .call f args => f == "own" && match args with
+    | [.num .px] => true
+    | _ => false
+  | _ => false
+
 /-- What the reader makes of a part of a form or a finish where `w` is
 wanted: `reads` of the wants a part is held to, which `partReads_eq` says. -/
 def partReads (w : Want) (v : Value) : Bool :=
@@ -287,6 +389,8 @@ def partReads (w : Want) (v : Value) : Bool :=
   | .colour => (v matches .colour)
   | .albedo => albedoOk v
   | .material => (v matches .material)
+  | .extent => extentOk v
+  | .ident => (v matches .name _ | .str _ | .indexed _)
   | _ => false
 
 /-- `check::tagged`'s table, which the readers read by: the want of each
@@ -301,6 +405,7 @@ def tagWants (w : Want) (g : String) : Option (List Want) :=
     else if g == "edge" then some [.edge, .edge, .edge, .edge]
     else none
   | .motion => if g == "spring" then some [.duration, .ratio] else none
+  | .travel => if g == "vertical" || g == "horizontal" then some [.extent] else none
   | _ => none
 
 /-- A form's arguments as its reader reads them: one at least, no more than
@@ -321,6 +426,26 @@ def finishField (k : String) (v : Value) : Bool :=
   match finishWant k with
   | some w => partReads w v
   | none => false
+
+/-- `finish_value`: a finish, or a record of a finish's fields. -/
+def finishReads : Value → Bool
+  | .finish => true
+  | .record fs => fs.all fun p => finishField p.1 p.2
+  | _ => false
+
+/-- A carve's field `k`, as `carves` reads it. -/
+def carveField (k : String) (v : Value) : Bool :=
+  match carveWant k with
+  | some w => partReads w v
+  | none => false
+
+/-- One carve: a record of the fields a carve has, with a `by`. -/
+def carveOne : Value → Bool
+  | .record fs => fs.all (fun p => carveField p.1 p.2) && fs.any (·.1 == "by")
+  | _ => false
+
+/-- How many carves a box has at most: `relief::MAX_CARVES`. -/
+def maxCarves : Nat := 8
 
 /-- Whether a reader takes a value, once it reaches the reader. -/
 def reads (w : Want) (v : Value) : Bool :=
@@ -367,14 +492,21 @@ def reads (w : Want) (v : Value) : Bool :=
     | .name n => n == "flat" || n == "dome"
     | .call n args => (tagWants .profile n).any (formOk n · args)
     | _ => false
-  | .finish => match v with
-    | .finish => true
-    | .record fs => fs.all fun p => finishField p.1 p.2
-    | _ => false
+  | .finish => finishReads v
   | .material => (v matches .material)
   | .colour => (v matches .colour)
   | .albedo => albedoOk v
   | .edge => edgeSide v
+  | .extent => extentOk v
+  | .travel => match v with
+    | .call n args => (tagWants .travel n).any (formOk n · args)
+    | _ => false
+  | .outline => match v with
+    | .list [w, f] => isPx w && finishReads f
+    | _ => false
+  | .carve => match v with
+    | .list xs => xs.length ≤ maxCarves && xs.all carveOne
+    | v => carveOne v
 
 /-- Whether the reader takes a value where `w` is wanted: `Props::read`, of
 the value `Props::new` keeps, whole numbers widened for all but a count. -/

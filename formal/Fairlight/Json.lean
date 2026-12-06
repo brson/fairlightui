@@ -217,7 +217,8 @@ def Want.fromJson (j : Json) : Except String Want := do
       | "pair" => pure .pair | "edges" => pure .edges | "corners" => pure .corners
       | "motion" => pure .motion | "profile" => pure .profile | "finish" => pure .finish
       | "material" => pure .material | "colour" => pure .colour | "albedo" => pure .albedo
-      | "edge" => pure .edge
+      | "edge" => pure .edge | "travel" => pure .travel | "extent" => pure .extent
+      | "outline" => pure .outline | "carve" => pure .carve
       | s => throw s!"no want `{s}`"
   let (k, v) ← single j
   match k with

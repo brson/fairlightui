@@ -12,13 +12,14 @@ how they are written:
   false;
 - a bare word no binding has, where a setting, a motion or a profile is
   wanted, is held to its words;
-- a form, `bevel(2px)` or `spring(150ms)`, is held to the forms the want
-  has (`tagWants`), each argument to its place's want, and `linear(…)`
-  where an albedo is to an angle and two colours;
+- a form, `bevel(2px)`, `spring(150ms)` or `vertical(own)`, is held to the
+  forms the want has (`tagWants`), each argument to its place's want, and
+  `linear(…)` where an albedo is to an angle and two colours;
 - a record where a finish is wanted is held field by field, to the want of
   each (`finishWant`);
 - a list where a pair, edges or corners are wanted is held element by
-  element, and to how many it has;
+  element, and to how many it has, and one where an outline is to a width
+  and a finish;
 - and what `satisfies` lets through, a finish naming a material by a name or
   a string, or a name or a string where a material goes, `could_be` says.
 
@@ -96,7 +97,7 @@ def checkAt (env : List (String × Ty)) (w : Want) : Expr → Bool
     | .profile, none => !(n == "flat" || n == "dome")
     | _, _ => typeSays env w (.var n)
   | .tag g args =>
-    if w == .profile || w == .motion then
+    if w == .profile || w == .motion || w == .travel then
       match tagWants w g with
       | none => true
       | some ws =>
@@ -116,6 +117,10 @@ def checkAt (env : List (String × Ty)) (w : Want) : Expr → Bool
     else typeSays env w (.record fs)
   | .list xs =>
     if w.isListed then (xs.attach.any fun ⟨x, _⟩ => checkAt env w.each x) || countWrong w xs.length
+    else if w == .outline then
+      match _hxs : xs with
+      | [width, finish] => checkAt env .length width || checkAt env .finish finish
+      | _ => true
     else if w == .list && xs.isEmpty then false
     else typeSays env w (.list xs)
   | e => typeSays env w e
@@ -127,5 +132,6 @@ decreasing_by
     | (have := List.sizeOf_lt_of_mem ‹_ ∈ xs›; omega)
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ fs›; generalize ‹String × Expr› = p at *; cases p; simp_all; omega)
     | (subst _hargs; simp; omega)
+    | (subst _hxs; simp; omega)
 
 end Fairlight

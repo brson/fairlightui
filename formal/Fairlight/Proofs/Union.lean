@@ -103,16 +103,226 @@ theorem Fields.exact_of_mem {k : String} {t : Ty} : (fs : Fields) → fs.exact =
     · exact hs.1
     · exact Fields.exact_of_mem us hs.2 hm
 
+/-! ### Places among a union's members -/
+
+def Pick.isMember : Pick → Bool
+  | .member _ => true
+  | _ => false
+
+/-- A place reached by members only: a value has it as it is. -/
+theorem via_members {q : List Pick} (hq : q.all Pick.isMember = true) (v : Value) (P : Value → Prop) :
+    v.Via q P ↔ P v := by
+  induction q with
+  | nil => exact Iff.rfl
+  | cons s q ih =>
+    cases s <;> simp_all [Pick.isMember, Value.Via]
+
+theorem via_append (r : List Pick) : (q : List Pick) → (t : Ty) → t.via (q ++ r) = (t.via q).bind (·.via r)
+  | [], t => by simp
+  | s :: q, t => by
+    cases s with
+    | elem => cases t <;> simp [Ty.via, via_append r q]
+    | field k =>
+      cases t <;> simp only [List.cons_append, Ty.via, Option.bind_none]
+      rename_i fs
+      cases fs.lookup k with
+      | none => rfl
+      | some u => exact via_append r q u
+    | member m =>
+      cases t <;> simp only [List.cons_append, Ty.via, Option.bind_none]
+      split
+      · exact via_append r q m
+      · rfl
+
+theorem Value.Via_append {q : List Pick} (hq : q.all Pick.isMember = true) (r : List Pick) (v : Value)
+    (P : Value → Prop) : v.Via (q ++ r) P ↔ v.Via r P := by
+  induction q with
+  | nil => exact Iff.rfl
+  | cons s q ih =>
+    cases s <;> simp_all [Pick.isMember, Value.Via]
+
+/-- Of a type's members, through unions in unions, one `carveMembers`
+refuses, at a place reached by members only. -/
+theorem carve_leaf : (e : Ty) → carveMembers e = false →
+    ∃ q m, e.via q = some m ∧ q.all Pick.isMember = true ∧ (∀ ts, m ≠ .either ts) ∧ carveMembers m = false ∧
+      (e.exact = true → m.exact = true)
+  | .either ts, h => by
+    rw [carveMembers] at h
+    obtain ⟨t, ht, h'⟩ := carveMemberAll_false ts h
+    have := Tys.sizeOf_lt_of_mem ts ht
+    obtain ⟨q, m, hq, hm, hne, hc, hx⟩ := carve_leaf t h'
+    refine ⟨.member t :: q, m, by simp [Ty.via, ht, hq], by simp [Pick.isMember, hm], hne, hc, fun he => ?_⟩
+    exact hx (Tys.exact_of_mem ts (by simpa [Ty.exact] using he) ht)
+  | .num _, h | .int, h | .str, h | .bool, h | .colour, h | .finish, h | .range, h | .list _, h | .record _, h
+  | .ident _, h | .word, h | .tagged _ _, h | .indexed, h | .material, h | .lit _, h | .unknown, h => ⟨[], _, by simp, rfl, by simp, h, id⟩
+termination_by e => sizeOf e
+decreasing_by simp_wf; omega
+
+/-- Of a type's members, through unions in unions, one of which `p` fails,
+at a place reached by members only. -/
+theorem leaf_of_leavesAll {p : Ty → Bool} : (e : Ty) → e.leavesAll p = false →
+    ∃ q m, e.via q = some m ∧ q.all Pick.isMember = true ∧ (∀ ts, m ≠ .either ts) ∧ p m = false
+  | .either ts, h => by
+    rw [Ty.leavesAll] at h
+    obtain ⟨t, ht, h'⟩ := tys_leaf ts h
+    have := Tys.sizeOf_lt_of_mem ts ht
+    obtain ⟨q, m, hq, hm, hne, hp⟩ := leaf_of_leavesAll t h'
+    exact ⟨.member t :: q, m, by simp [Ty.via, ht, hq], by simp [Pick.isMember, hm], hne, hp⟩
+  | .num _, h | .int, h | .str, h | .bool, h | .colour, h | .finish, h | .range, h | .list _, h | .record _, h
+  | .ident _, h | .word, h | .tagged _ _, h | .indexed, h | .material, h | .lit _, h | .unknown, h => ⟨[], _, rfl, rfl, by simp, by simpa [Ty.leavesAll] using h⟩
+termination_by e => sizeOf e
+decreasing_by simp_wf; omega
+where
+  tys_leaf : (ts : Tys) → Tys.leavesAll p ts = false → ∃ t ∈ ts.toList, t.leavesAll p = false
+    | .nil, h => by simp [Tys.leavesAll] at h
+    | .cons t ts, h => by
+      rw [Tys.leavesAll] at h
+      simp only [Bool.and_eq_false_iff] at h
+      rcases h with h | h
+      · exact ⟨t, by simp, h⟩
+      · obtain ⟨u, hu, h'⟩ := tys_leaf ts h
+        exact ⟨u, by simp [hu], h'⟩
+
+/-- A length in pixels is of a type with a width or an unknown among its
+members. -/
+theorem conforms_px : (e : Ty) → conforms (.num .px) e = true →
+    e.leavesAny (fun m => outlineWidth m || m == .unknown) = true
+  | .either ts, h => by
+    rw [Ty.leavesAny]
+    rw [conforms, anyConforms_eq, List.any_eq_true] at h
+    obtain ⟨m, hm, hc⟩ := h
+    have := Tys.sizeOf_lt_of_mem ts hm
+    exact tys_any ts m hm (conforms_px m hc)
+  | .num (.known u), h => by cases u <;> simp_all [conforms, Unit.sameQuantity, Unit.quantity, Ty.leavesAny, outlineWidth]
+  | .num .unknown, _ | .unknown, _ => by simp [Ty.leavesAny, outlineWidth]
+  | .int, h | .str, h | .bool, h | .colour, h | .finish, h | .range, h | .list _, h | .record _, h | .ident _, h
+  | .word, h | .tagged _ _, h | .indexed, h | .material, h | .lit _, h => by simp [conforms] at h
+termination_by e => sizeOf e
+decreasing_by simp_wf; omega
+where
+  tys_any {p : Ty → Bool} : (ts : Tys) → (m : Ty) → m ∈ ts.toList → m.leavesAny p = true → Tys.leavesAny p ts = true
+    | .nil, _, hm, _ => by simp at hm
+    | .cons t ts, m, hm, h => by
+      rw [Tys.leavesAny]
+      simp only [Tys.toList_cons, List.mem_cons] at hm
+      rcases hm with rfl | hm
+      · simp [h]
+      · simp [tys_any ts m hm h]
+
+/-- A finish, or a record, is of a type with a finish or an unknown among
+its members. -/
+theorem conforms_finishy {x : Value} (hx : x = .finish ∨ ∃ fs, x = .record fs) : (e : Ty) → conforms x e = true →
+    e.leavesAny (fun m => outlineFinish m || m == .unknown) = true
+  | .either ts, h => by
+    rw [Ty.leavesAny]
+    rw [conforms, anyConforms_eq, List.any_eq_true] at h
+    obtain ⟨m, hm, hc⟩ := h
+    have := Tys.sizeOf_lt_of_mem ts hm
+    exact conforms_px.tys_any ts m hm (conforms_finishy hx m hc)
+  | .num u, h => by rcases hx with rfl | ⟨_, rfl⟩ <;> cases u <;> simp [conforms] at h
+  | .unknown, _ | .finish, _ | .record _, _ => by simp [Ty.leavesAny, outlineFinish]
+  | .int, h | .str, h | .bool, h | .colour, h | .range, h | .list _, h | .ident _, h
+  | .word, h | .tagged _ _, h | .indexed, h | .material, h | .lit _, h => by
+    rcases hx with rfl | ⟨_, rfl⟩ <;> simp [conforms] at h
+termination_by e => sizeOf e
+decreasing_by simp_wf; omega
+
+theorem leavesAny_or (p r : Ty → Bool) : (e : Ty) → e.leavesAny (fun m => p m || r m) = (e.leavesAny p || e.leavesAny r)
+  | .either ts => by rw [Ty.leavesAny, Ty.leavesAny, Ty.leavesAny]; exact tys ts
+  | .num _ | .int | .str | .bool | .colour | .finish | .range | .list _ | .record _ | .ident _
+  | .word | .tagged _ _ | .indexed | .material | .lit _ | .unknown => by simp [Ty.leavesAny]
+where
+  tys : (ts : Tys) → Tys.leavesAny (fun m => p m || r m) ts = (Tys.leavesAny p ts || Tys.leavesAny r ts)
+    | .nil => by simp [Tys.leavesAny]
+    | .cons t ts => by
+      rw [Tys.leavesAny, Tys.leavesAny, Tys.leavesAny, leavesAny_or p r t, tys ts]
+      cases t.leavesAny p <;> cases t.leavesAny r <;> simp
+
+theorem isPx_widened {a : Value} (h : isPx a.widened = true) : a = .num .px := by
+  cases a with
+  | num u => cases u <;> simp_all [isPx]
+  | _ => simp_all [isPx]
+
+theorem finishReads_widened {b : Value} (h : finishReads b.widened = true) : b = .finish ∨ ∃ fs, b = .record fs := by
+  cases b <;> simp_all [finishReads]
+
+/-- A carve read where its `by` is not: no carve. -/
+theorem carveOne_no_by {xs : List (String × Value)} (h : xs.lookup "by" = none) :
+    carveOne (.record (xs.map fun p => (p.1, p.2.widened))) = false := by
+  simp only [carveOne, Bool.and_eq_false_iff, List.any_map, Function.comp_def]
+  right
+  simp only [List.any_eq_false]
+  intro p hp hk
+  simp only [beq_iff_eq] at hk
+  have := List.lookup_eq_none_iff.1 h p hp
+  simp_all
+
+theorem carveOne_of_accepts {x : Value} (h : accepts .carve x = false) : carveOne x.widened = false := by
+  cases x with
+  | list xs => simp [carveOne]
+  | _ => simpa [accepts, reads] using h
+
+theorem mem_widened {xs : List (String × Value)} {k : String} {x : Value} (h : xs.lookup k = some x) :
+    (k, x.widened) ∈ xs.map fun p => (p.1, p.2.widened) := by
+  obtain ⟨l₁, l₂, he, _⟩ := List.lookup_eq_some_iff.1 h
+  rw [he]; simp
+
+/-- A place in a type is no bigger than the type. -/
+theorem via_sizeOf : (q : List Pick) → (t m : Ty) → t.via q = some m → sizeOf m ≤ sizeOf t
+  | [], t, m, h => by simp at h; subst h; omega
+  | s :: q, t, m, h => by
+    cases s with
+    | elem =>
+      cases t <;> simp only [Ty.via, reduceCtorEq] at h
+      rename_i e
+      have := via_sizeOf q e m h
+      simp; omega
+    | field k =>
+      cases t <;> simp only [Ty.via, reduceCtorEq] at h
+      rename_i fs
+      cases hl : fs.lookup k with
+      | none => simp [hl] at h
+      | some u =>
+        simp only [hl] at h
+        have := via_sizeOf q u m h
+        have := Fields.sizeOf_lt_of_mem fs (Fields.mem_of_lookup fs hl)
+        simp; omega
+    | member m' =>
+      cases t <;> simp only [Ty.via, reduceCtorEq] at h
+      rename_i ts
+      split at h
+      · rename_i hm
+        have := via_sizeOf q m' m h
+        have := Tys.sizeOf_lt_of_mem ts hm
+        simp; omega
+      · simp at h
+
+/-- A value of a type that is no record, no union and no unknown is no
+record. -/
+theorem not_record_of {m : Ty} {x : Value} (hr : ∀ fs, m ≠ .record fs) (he : ∀ ts, m ≠ .either ts)
+    (hu : m ≠ .unknown) (hx : conforms x m = true) : carveOne x.widened = false := by
+  cases m with
+  | record fs => exact absurd rfl (hr fs)
+  | either ts => exact absurd rfl (he ts)
+  | unknown => exact absurd rfl hu
+  | num u => cases u <;> cases x <;> simp_all [conforms, carveOne]
+  | _ => cases x <;> simp_all [conforms, carveOne]
+
 /-- A type with no step from it, but no union: every value of it is what
 `satisfies_strict` says of it. -/
-theorem leaf_bad (w : Want) (t : Ty) (hn : t.simple = true) (hs : satisfies w t = false) (v : Value)
-    (hv : Faith t v) : accepts w v = false := by
+theorem leaf_bad (w : Want) (t : Ty) (hn : t.simple = true) (hl : ∀ e, t ≠ .list e) (hs : satisfies w t = false)
+    (v : Value) (hv : Faith t v) : accepts w v = false := by
   obtain ⟨hc, hf⟩ := hv
   by_cases hw : w = .int ∧ t = .num (.known .none)
   · obtain ⟨rfl, rfl⟩ := hw
     rw [hf rfl]
     rfl
-  · exact satisfies_strict w t hn (fun h1 h2 => hw ⟨h1, h2⟩) hs v hc
+  · refine satisfies_strict w t hn (fun h1 h2 => hw ⟨h1, h2⟩) hs v hc fun _ hv => ?_
+    subst hv
+    cases t with
+    | list e => exact absurd rfl (hl e)
+    | num u => cases u <;> simp_all [conforms]
+    | _ => simp_all [conforms, Ty.simple, satisfies]
 
 /-- **Where `satisfies` refuses, a place the reader refuses.** Of a type
 `satisfies` refuses, there is a place in it such that the reader refuses
@@ -168,10 +378,48 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
         refine .inr ⟨k, edge_of_isEdges he hm, ?_⟩
         simpa [hxl, accepts, reads] using ha
     case finish | edge => simp [satisfies] at hs
+    case carve =>
+      simp only [satisfies] at hs
+      cases hb : fs.hasKey "by"
+      · refine ⟨[], _, rfl, fun v hv => ?_⟩
+        obtain ⟨xs, rfl, hl, ha⟩ := hleaf v hv
+        have hl' : fs.lookup "by" = none := by
+          cases h' : fs.lookup "by" with
+          | none => rfl
+          | some u =>
+            rw [Fields.hasKey_eq] at hb
+            have h1 : (fs.toList.any fun x : String × Ty => x.1 == "by") = true :=
+              List.any_eq_true.2 ⟨_, Fields.mem_of_lookup fs h', beq_self_eq_true "by"⟩
+            rw [hb] at h1
+            exact absurd h1 (by simp)
+        simp only [accepts, Value.widened_record, reads]
+        exact carveOne_no_by (lookup_none_of_exact hx.1 hl ha hl')
+      · simp only [hb, Bool.true_and, satisfiesCarve_eq, List.all_eq_false] at hs
+        obtain ⟨⟨k, t⟩, hm, hsk⟩ := hs
+        have hfl : fs.lookup k = some t := by
+          rw [Fields.lookup_eq]; exact lookup_of_mem _ hx.1 _ hm
+        cases hk : carveWant k with
+        | none =>
+          refine ⟨[], _, rfl, fun v hv => ?_⟩
+          obtain ⟨xs, rfl, hl, ha⟩ := hleaf v hv
+          have hxl := allConform_lookup xs k t fs ha hfl
+          cases hxk : xs.lookup k with
+          | none => simp [hxk] at hxl
+          | some x =>
+            simp only [accepts, Value.widened_record, reads]
+            exact carveOne_bad (mem_widened hxk) (by simp [carveField, hk])
+        | some w =>
+          simp only [hk] at hsk
+          have := Fields.sizeOf_lt_of_mem fs hm
+          obtain ⟨q, b, hq, hb'⟩ := satisfies_bad w t (Fields.exact_of_mem fs hx.2 hm) (by simpa using hsk)
+          refine ⟨.field k :: q, b, by simp [Ty.via, hfl, hq], fun v hv => ?_⟩
+          obtain ⟨xs, x, rfl, hxl, hxv⟩ := hv
+          simp only [accepts, Value.widened_record, reads]
+          exact carveOne_bad (mem_widened hxl) (by rw [carveField_accepts hk]; exact hb' x hxv)
     all_goals
       refine ⟨[], _, rfl, fun v hv => ?_⟩
       obtain ⟨xs, rfl, -, -⟩ := hleaf v hv
-      simp [accepts, reads, albedoOk, isPx, dimOf]
+      simp [accepts, reads, albedoOk, extentOk, isPx, dimOf]
   | list e =>
     have he : e.exact = true := by simpa [Ty.exact] using hx
     have hleaf : ∀ v, Faith (.list e) v → ∃ xs, v = .list xs := by
@@ -210,11 +458,97 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
       simp only [accepts, reads] at ha
       simp only [accepts, Value.widened_list, reads, Bool.and_eq_false_iff, List.all_eq_false, List.mem_map]
       exact .inr ⟨_, ⟨x, hx, rfl⟩, by simpa using ha⟩
+    case carve =>
+      simp only [satisfies] at hs
+      obtain ⟨q, m, hq, hqm, hne, hcm, hxm⟩ := carve_leaf e hs
+      have hsz := via_sizeOf q e m hq
+      -- The list with an element no carve, at a place in it, or as it is.
+      have hlist : ∀ xs : List Value, ∀ x ∈ xs, carveOne x.widened = false →
+          accepts .carve (.list xs) = false := fun xs x hx hb => by
+        simp only [accepts, Value.widened_list, reads, Bool.and_eq_false_iff, List.all_eq_false, List.mem_map]
+        exact .inr ⟨_, ⟨x, hx, rfl⟩, by simp [hb]⟩
+      by_cases hrec : ∃ fs, m = .record fs
+      · obtain ⟨fs, rfl⟩ := hrec
+        have hsm : satisfies .carve (.record fs) = false := by simpa [satisfies, carveMembers] using hcm
+        have : 1 + sizeOf fs ≤ sizeOf e := by simpa using hsz
+        obtain ⟨q', b, hq', hb⟩ := satisfies_bad .carve (.record fs) (hxm he) hsm
+        refine ⟨.elem :: (q ++ q'), b, by simp [Ty.via, via_append, hq, hq'], fun v hv => ?_⟩
+        obtain ⟨xs, rfl, x, hx, hxv⟩ := hv
+        rw [Value.Via_append hqm] at hxv
+        exact hlist xs x hx (carveOne_of_accepts (hb x hxv))
+      · have hu : m ≠ .unknown := by rintro rfl; simp [carveMembers] at hcm
+        refine ⟨.elem :: q, m, by simp [Ty.via, hq], fun v hv => ?_⟩
+        obtain ⟨xs, rfl, x, hx, hxv⟩ := hv
+        rw [via_members hqm] at hxv
+        exact hlist xs x hx (not_record_of (fun fs h => hrec ⟨fs, h⟩) hne hu hxv.1)
+    case outline =>
+      simp only [satisfies, outlineOk, Bool.and_eq_false_iff, Bool.or_eq_false_iff] at hs
+      -- Of two, the first no width or the second no finish, or of other than two.
+      have hread : ∀ a c : Value, (isPx a.widened = false ∨ finishReads c.widened = false) →
+          ∀ xs : List Value, (xs = [a, c] ∨ xs.length ≠ 2) → accepts .outline (.list xs) = false := by
+        intro a c h xs hxs
+        rcases hxs with rfl | hl
+        · rcases h with h | h <;> simp [accepts, reads, h]
+        · match xs, hl with
+          | [], _ | [_], _ | _ :: _ :: _ :: _, _ => simp [accepts, reads]
+      rcases hs with (hall | ⟨hu, hw⟩) | ⟨hu, hf⟩
+      · obtain ⟨q, m, hq, hqm, hne, hp⟩ := leaf_of_leavesAll e hall
+        simp only [Bool.or_eq_false_iff] at hp
+        have hleafAny : ∀ (p : Ty → Bool), m.leavesAny p = p m := fun p => by
+          cases m <;> simp_all [Ty.leavesAny]
+        refine ⟨.elem :: q, m, by simp [Ty.via, hq], fun v hv => ?_⟩
+        obtain ⟨xs, rfl, x, hx, hxv⟩ := hv
+        rw [via_members hqm] at hxv
+        have hpx : isPx x.widened = false := by
+          cases h : isPx x.widened
+          · rfl
+          · have := conforms_px m (isPx_widened h ▸ hxv.1)
+            simp_all
+        have hfin : finishReads x.widened = false := by
+          cases h : finishReads x.widened
+          · rfl
+          · have := conforms_finishy (finishReads_widened h) m hxv.1
+            simp_all
+        match xs, hx with
+        | [a, c], hx =>
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+          rcases hx with rfl | rfl
+          · exact hread x c (.inl hpx) _ (.inl rfl)
+          · exact hread a x (.inr hfin) _ (.inl rfl)
+        | [], _ | [_], _ | _ :: _ :: _ :: _, _ => exact hread x x (.inl hpx) _ (.inr (by simp))
+      · refine ⟨[], _, rfl, fun v hv => ?_⟩
+        obtain ⟨xs, rfl⟩ := hleaf v hv
+        have hc := hv.1
+        match xs, hc with
+        | [a, c], hc =>
+          simp only [conforms, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hc
+          refine hread a c (.inl ?_) _ (.inl rfl)
+          cases h : isPx a.widened
+          · rfl
+          · have := conforms_px e (isPx_widened h ▸ hc.1)
+            rw [leavesAny_or] at this
+            simp_all
+        | [], _ | [_], _ | _ :: _ :: _ :: _, _ =>
+          exact hread .nil .nil (.inl (by simp [isPx])) _ (.inr (by simp))
+      · refine ⟨[], _, rfl, fun v hv => ?_⟩
+        obtain ⟨xs, rfl⟩ := hleaf v hv
+        have hc := hv.1
+        match xs, hc with
+        | [a, c], hc =>
+          simp only [conforms, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hc
+          refine hread a c (.inr ?_) _ (.inl rfl)
+          cases h : finishReads c.widened
+          · rfl
+          · have := conforms_finishy (finishReads_widened h) e hc.2
+            rw [leavesAny_or] at this
+            simp_all
+        | [], _ | [_], _ | _ :: _ :: _ :: _, _ =>
+          exact hread .nil .nil (.inl (by simp [isPx])) _ (.inr (by simp))
     all_goals
       refine ⟨[], _, rfl, fun v hv => ?_⟩
       obtain ⟨xs, rfl⟩ := hleaf v hv
-      simp [accepts, reads, albedoOk, edgeSide, isPx, dimOf]
-  | _ => exact ⟨[], _, rfl, leaf_bad w _ (by simp [Ty.simple]) hs⟩
+      simp [accepts, reads, albedoOk, edgeSide, finishReads, extentOk, isPx, dimOf]
+  | _ => exact ⟨[], _, rfl, leaf_bad w _ (by simp [Ty.simple]) (by simp) hs⟩
 termination_by sizeOf t
 decreasing_by all_goals (subst_vars; simp <;> omega)
 
