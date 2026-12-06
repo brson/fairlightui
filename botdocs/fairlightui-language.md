@@ -1750,7 +1750,7 @@ Warning: `finish` takes a finish, and this is a bare colour
    |                                                                                 `----- a colour
 ```
 
-What it knows comes from the document: a slot is typed by its initial value,
+What it knows comes from the document: a slot or a prop is typed as it says,
 `theme` is a closed table, `let`s are inferred in order, and a `for` over a
 literal table of records types its binding, so `p.rnage` is caught without the
 loop running. A table of unlike things is one of them: `[sans, mono]` is one

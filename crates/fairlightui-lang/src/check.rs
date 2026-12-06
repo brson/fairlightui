@@ -380,7 +380,7 @@ pub struct Component<'a> {
     pub ast: &'a ast::Document,
     /// Each prop, typed by its default.
     pub props: Vec<(String, Ty)>,
-    /// Each model slot, typed by its initial value.
+    /// Each model slot, typed as it says.
     pub slots: Vec<(String, Ty)>,
     /// The props and slots that are generic, in the groups that share a
     /// type; see [`generics`].
@@ -1702,8 +1702,8 @@ pub fn document(
 ) -> Vec<Diag> {
     let mut out = Vec::new();
 
-    // The model's slots are typed by the literals they are declared with,
-    // which is what makes everything downstream of `model.x` decidable.
+    // The model's slots are typed as they say, which is what makes
+    // everything downstream of `model.x` decidable.
     let empty: Vec<(String, Ty)> = Vec::new();
     let mut model: Vec<(String, Ty)> = Vec::new();
     for (name, init, _, _, ty) in &ast.model {
