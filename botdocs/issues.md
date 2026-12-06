@@ -16,6 +16,7 @@ rule is what it is.
 - [A slot typed a number held a whole number](#a-slot-typed-a-number-held-a-whole-number) -- fixed
 - [A join of different units was a number of some unit](#a-join-of-different-units-was-a-number-of-some-unit) -- fixed
 - [A form's arguments were counted two ways](#a-forms-arguments-were-counted-two-ways) -- fixed
+- [`own` was let through as any form's argument](#own-was-let-through-as-any-forms-argument) -- fixed
 
 ## A component's root positioned its instances
 
@@ -531,3 +532,35 @@ sentence, and takes an axis written as a string, as every setting's reader
 does. The check pass refuses a form of no arguments and an `edge` of two or
 three sides, in the reader's sentences. The regression test is
 `a_form_has_the_arguments_both_halves_say`.
+
+## `own` was let through as any form's argument
+
+December 2026, after modelling the check pass's rules for a form.
+
+### What happened
+
+`own` is a travel's distance, the control's own size, and `own - 48px` is
+that less a thumb's. The check pass let either through as the argument of
+any form, by how it was written, so `profile = bevel(own)` loaded clean
+and was refused at every frame. The reading that found it also found two
+more of the kind fixed above: `travel = vertical(20px, 3px)` was refused at
+load and drawn without its second argument, and a carve held in a binding
+without the `by` it needs, `let c = { gap = 2px }`, loaded clean and was
+refused at every frame.
+
+### Why
+
+`own` was special-cased in `check::tagged` by its syntax, since `own - 48px`
+had no type: the check pass typed it unknown. A travel's reader took its
+first argument and looked at no other. `satisfies` held a carve's fields to
+their wants and asked nothing of the one it needs.
+
+### What was done
+
+`own - 48px` is typed as what it evaluates to, `own(48px)`, and a travel's
+argument is held to a want of its own, `Want::Extent`, which a length,
+`own` and `own` less a length satisfy; the syntactic case is gone, so `own`
+anywhere else is checked as any other argument is. A travel's reader
+refuses a second argument in the check pass's sentence, and `satisfies`
+refuses a carve record without a `by` in the reader's. The regression test
+is `own_is_a_travels_distance_and_a_carve_needs_its_by`.

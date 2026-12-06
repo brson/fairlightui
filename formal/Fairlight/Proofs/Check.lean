@@ -35,25 +35,13 @@ theorem checkAt_other (env : List (String × Ty)) (w : Want) (e : Expr) (h : e.f
     checkAt env w e = typeSays env w e := by
   cases e <;> simp [Expr.formed] at h <;> (rw [checkAt] <;> simp)
 
-theorem any_attach_zip {α β} (F : α → β → Bool) : (l : List α) → (ws : List β) →
-    (l.attach.zip ws).any (fun x => F x.1.1 x.2) = (l.zip ws).any (fun p => F p.1 p.2)
-  | [], _ => by simp
-  | _ :: _, [] => by simp
-  | a :: l, w :: ws => by
-    simp only [List.attach_cons, List.zip_cons_cons, List.any_cons]
-    congr 1
-    rw [← any_attach_zip F l ws, List.zip_map_left, List.any_map]
-    rfl
-
 theorem any_attach_val {α} (l : List α) (p : α → Bool) : (l.attach.any fun x => p x.1) = l.any p := by
   simp
 
 /-- `checkAt` of a form where a profile or a motion is wanted. -/
 def formSays (env : List (String × Ty)) (g : String) (ws : List Want) (args : List Expr) : Bool :=
   args.isEmpty || ws.length < args.length || (g == "edge" && (args.length == 2 || args.length == 3)) ||
-    (args.zip ws).any fun p => match p.1.lessOwn with
-      | some less => checkAt env p.2 less
-      | none => !p.1.isOwn && typeSays env p.2 p.1
+    (args.zip ws).any fun p => typeSays env p.2 p.1
 
 theorem checkAt_form (env : List (String × Ty)) (w : Want) (hw : w = .profile ∨ w = .motion) (g : String)
     (args : List Expr) :
@@ -64,18 +52,7 @@ theorem checkAt_form (env : List (String × Ty)) (w : Want) (hw : w = .profile �
   simp only
   have : (w == .profile || w == .motion) = true := by rcases hw with rfl | rfl <;> rfl
   simp only [this, ite_true]
-  cases hwg : tagWants w g with
-  | none => rfl
-  | some ws =>
-    simp only
-    unfold formSays
-    congr 1
-    refine Eq.trans ?_ (any_attach_zip (fun (a : Expr) (aw : Want) => match a.lessOwn with
-      | some less => checkAt env aw less
-      | none => !a.isOwn && typeSays env aw a) args ws)
-    congr 1
-    funext x
-    split <;> simp_all
+  rfl
 
 theorem checkAt_gradient (env : List (String × Ty)) (args : List Expr) :
     checkAt env .albedo (.tag "linear" args) = match args with
@@ -141,7 +118,7 @@ theorem checkAt_var (env : List (String × Ty)) (w : Want) (n : String) :
 /-- Whether the check pass is sure of each type it holds to a want, where
 `check` holds `e` to `w` (`Ty.sure`); and that a word where a setting, a
 motion or a profile is wanted is a bare word, not a name the evaluator
-binds. A form's argument is no `own`, which only a travel's reader reads. -/
+binds. -/
 def Expr.sureAt (env : List (String × Ty)) (w : Want) : Expr → Bool
   | .cond _ a b => a.sureAt env w && b.sureAt env w
   | .var n =>
@@ -152,7 +129,7 @@ def Expr.sureAt (env : List (String × Ty)) (w : Want) : Expr → Bool
     if w == .profile || w == .motion then
       match tagWants w g with
       | none => true
-      | some ws => (args.zip ws).all fun p => p.1.lessOwn.isNone && !p.1.isOwn && (synth env p.1).1.sure p.2
+      | some ws => (args.zip ws).all fun p => (synth env p.1).1.sure p.2
     else if w == .albedo && g == "linear" then
       match _h : args with
       | [a, f, t] => a.sureAt env .angle && f.sureAt env .colour && t.sureAt env .colour
@@ -196,7 +173,7 @@ theorem sureAt_form (env : List (String × Ty)) (w : Want) (hw : w = .profile �
     (args : List Expr) :
     (Expr.tag g args).sureAt env w = match tagWants w g with
       | none => true
-      | some ws => (args.zip ws).all fun p => p.1.lessOwn.isNone && !p.1.isOwn && (synth env p.1).1.sure p.2 := by
+      | some ws => (args.zip ws).all fun p => (synth env p.1).1.sure p.2 := by
   rw [Expr.sureAt.eq_def]
   have : (w == .profile || w == .motion) = true := by rcases hw with rfl | rfl <;> rfl
   simp only [this, ite_true]
@@ -439,13 +416,7 @@ theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) 
         obtain ⟨⟨⟨hne, hlen⟩, hedge⟩, hargs⟩ := hc
         have hts : ∀ p ∈ args.zip ws, typeSays tys p.2 p.1 = false ∧ (synth tys p.1).1.sure p.2 = true := by
           intro p hp'
-          have h1 := hargs p hp'
-          have h2 := hu p hp'
-          simp only [Bool.and_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none] at h2
-          obtain ⟨⟨hl, ho⟩, hs⟩ := h2
-          rw [hl] at h1
-          simp only [ho, Bool.not_false, Bool.true_and, Bool.not_eq_true] at h1
-          exact ⟨h1, hs⟩
+          exact ⟨by simpa using hargs p hp', hu p hp'⟩
         have h2 : ∀ a ∈ args, (synth tys a).2 = false := by
           intro a ha
           obtain ⟨aw, haw⟩ := mem_zip_left hlen ha
@@ -615,7 +586,7 @@ decreasing_by
 /-! ## Where each type is one -/
 
 /-- Whether each type `check` holds to a want, where it holds `e` to `w`,
-has no union in it (`Ty.simple`), and a form's arguments are no `own`. -/
+has no union in it (`Ty.simple`). -/
 def Expr.simpleAt (env : List (String × Ty)) (w : Want) : Expr → Bool
   | .cond _ a b => a.simpleAt env w && b.simpleAt env w
   | .var n =>
@@ -626,7 +597,7 @@ def Expr.simpleAt (env : List (String × Ty)) (w : Want) : Expr → Bool
     if w == .profile || w == .motion then
       match tagWants w g with
       | none => true
-      | some _ => args.all fun a => a.lessOwn.isNone && !a.isOwn && (synth env a).1.simple
+      | some _ => args.all fun a => (synth env a).1.simple
     else if w == .albedo && g == "linear" then
       match _h : args with
       | [a, f, t] => a.simpleAt env .angle && f.simpleAt env .colour && t.simpleAt env .colour
@@ -669,7 +640,7 @@ theorem simpleAt_form (env : List (String × Ty)) (w : Want) (hw : w = .profile 
     (args : List Expr) :
     (Expr.tag g args).simpleAt env w = match tagWants w g with
       | none => true
-      | some _ => args.all fun a => a.lessOwn.isNone && !a.isOwn && (synth env a).1.simple := by
+      | some _ => args.all fun a => (synth env a).1.simple := by
   rw [Expr.simpleAt.eq_def]
   have : (w == .profile || w == .motion) = true := by rcases hw with rfl | rfl <;> rfl
   simp only [this, ite_true]
@@ -1062,12 +1033,9 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
                simp_all
              · exact .inl hr)
           | skip
-        -- An argument is said something of: its type's, there being no `own`.
+        -- An argument is said something of, by its type.
         have ha0 := (List.of_mem_zip hm).1
-        have h0 := hn a0 ha0
-        simp only [Bool.and_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none] at h0
-        obtain ⟨⟨hl0, ho0⟩, hs0⟩ := h0
-        simp only [hl0, ho0, Bool.not_false, Bool.true_and] at hsay
+        have hs0 := hn a0 ha0
         rcases type_no_false_alarm henv hfull (hpa a0 ha0) hs0 hsay with hr | ⟨x, hx, hxb⟩
         · rcases hbad a0 ha0 (fun _ => False) (.inr hr) with ⟨as, -, hb⟩ | hr'
           · obtain ⟨a, -, ha⟩ := hb.left ha0

@@ -76,8 +76,9 @@ pub fn of(v: &Value) -> Ty {
 /// Whether the reader takes `v` where `want` is wanted, written on an
 /// element in a document's own scope, and says nothing of it.
 ///
-/// Only for the wants `Props::read` reads, and the parts of a form or a
-/// finish, which are the ones the model has; the others panic there.
+/// Only for the wants the model has: those `Props::read` reads, the parts of
+/// a form or a finish, and a travel, an outline and a carve, read by the
+/// accessors that read them. The others panic in `Props::read`.
 ///
 /// What the reader says of a value it reads anyway is a refusal here, as it
 /// is in the model: a name where a material goes, read as the default. It
@@ -88,7 +89,12 @@ pub fn of(v: &Value) -> Ty {
 /// widens a whole number for every property but a count's: a `seed` for
 /// `Int`, and `w` for the rest.
 pub fn accepts(want: Want, v: &Value) -> bool {
-    let prop = if want == Want::Int { Prop::Seed } else { Prop::W };
+    let prop = match want {
+        Want::Int => Prop::Seed,
+        // A travel is read by `Props::control`, which finds it by its name.
+        Want::Travel => Prop::Travel,
+        _ => Prop::W,
+    };
     let entry = Entry { prop, value: v.clone(), span: Span::default() };
     let props = Props::new("stack", Span::default(), vec![entry], Rc::new(MaterialTable::new()));
     let read = match want {
@@ -102,6 +108,10 @@ pub fn accepts(want: Want, v: &Value) -> bool {
                 _ => crate::props::edge_side(Span::default(), v).is_ok(),
             }
         }
+        Want::Extent => crate::props::extent_of(props.raw(prop).expect("the value was written"), Span::default()).is_ok(),
+        Want::Travel => props.control().is_ok(),
+        Want::Outline => crate::build::outline_of(&props, props.raw(prop).expect("the value was written"), Span::default(), prop).is_ok(),
+        Want::Carve => props.carves(prop).is_ok(),
         _ => props.read(want, prop).is_ok(),
     };
     read && props.take_warnings().is_empty()

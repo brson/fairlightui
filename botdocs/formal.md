@@ -418,9 +418,7 @@ are sure where `satisfies` is not of their types: a call's arguments and a
 record's fields are held where they are written. A form's argument, a
 gradient's and a finish's field are read by their place's want, which
 `partReads_eq` says `reads` of; and how many arguments a form has is what
-its reader refuses (`formOk`). A form's argument that is `own`, or `own`
-less a length, which only a travel's reader reads and `check` lets through
-everywhere, is left out of both.
+its reader refuses (`formOk`).
 
 ## What it found
 
@@ -592,8 +590,7 @@ behind the `formal` feature, which only the test crate turns on.
 
 - **The wants read by accessors of their own**: an outline, a carve, a
   travel and a grain, which `Props::read` does not read, and so `check`'s
-  rule for an outline's list. `own` and `own` less a length, which only a
-  travel reads, are left out of the theorems where a form's argument is.
+  rule for an outline's list.
 - **A count written as a number**, `steps = 0`, whose bounds `check` holds
   by the property's name: a magnitude, which the model has not.
 - **Operators on all but numbers**, and expressions with a part not plain,

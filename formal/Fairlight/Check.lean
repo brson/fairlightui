@@ -85,24 +85,6 @@ def countWrong : Want → Nat → Bool
   | .corners, n => n != 4
   | _, _ => false
 
-/-- `own` less something, which is what a travel's distance may be and an
-argument of any form is let be: the something. -/
-def Expr.lessOwn : Expr → Option Expr
-  | .binary op (.var n) b => if op == "-" && n == "own" then some b else none
-  | _ => none
-
-theorem Expr.lessOwn_size {e b : Expr} (h : e.lessOwn = some b) : sizeOf b < sizeOf e := by
-  unfold Expr.lessOwn at h
-  split at h
-  · split at h
-    · cases h; simp; omega
-    · cases h
-  · cases h
-
-def Expr.isOwn : Expr → Bool
-  | .var n => n == "own"
-  | _ => false
-
 /-- Whether the check pass says something of an expression written where
 `w` is wanted. -/
 def checkAt (env : List (String × Ty)) (w : Want) : Expr → Bool
@@ -119,10 +101,7 @@ def checkAt (env : List (String × Ty)) (w : Want) : Expr → Bool
       | none => true
       | some ws =>
         args.isEmpty || ws.length < args.length || (g == "edge" && (args.length == 2 || args.length == 3)) ||
-          (args.attach.zip ws).any fun ⟨⟨a, _⟩, aw⟩ =>
-            match _hl : a.lessOwn with
-            | some less => checkAt env aw less
-            | none => !a.isOwn && typeSays env aw a
+          (args.zip ws).any fun p => typeSays env p.2 p.1
     else if w == .albedo && g == "linear" then
       match _hargs : args with
       | [a, f, t] => checkAt env .angle a || checkAt env .colour f || checkAt env .colour t
@@ -147,7 +126,6 @@ decreasing_by
     | omega
     | (have := List.sizeOf_lt_of_mem ‹_ ∈ xs›; omega)
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ fs›; generalize ‹String × Expr› = p at *; cases p; simp_all; omega)
-    | (have := List.sizeOf_lt_of_mem ‹_ ∈ args›; have := Expr.lessOwn_size _hl; omega)
     | (subst _hargs; simp; omega)
 
 end Fairlight

@@ -536,7 +536,7 @@ impl Props {
             },
             // Read by something that needs more than one property, or more
             // than the value, and reached through its own accessor.
-            Want::Colour | Want::Albedo | Want::Grain | Want::Outline | Want::Travel | Want::Carve => {
+            Want::Colour | Want::Albedo | Want::Grain | Want::Outline | Want::Travel | Want::Carve | Want::Extent => {
                 panic!("`{name}` is {want:?}, which is read by its own accessor")
             }
             // The document's, not the element's.
@@ -1266,17 +1266,13 @@ impl Props {
                     .note("the distance is a length, or `own` for the control's own size, or `own` less a length")
                 };
                 let Value::Call(axis, args) = &e.value else { return Err(bad()) };
+                // More than the one argument a travel takes is refused as the
+                // check pass refuses it, rather than left unread.
+                if args.len() > 1 {
+                    return Err(crate::check::too_many(axis, args.len(), 1, e.span, "travel"));
+                }
                 let extent = match args.first() {
-                    Some(Value::Name(n)) if &**n == "own" => Extent::Own,
-                    // What `own - 48px` evaluates to.
-                    Some(Value::Call(f, less)) if &**f == "own" && let [Value::Num(v, Unit::Px)] = &**less => {
-                        Extent::OwnLess(*v)
-                    }
-                    Some(Value::Num(v, Unit::Px)) => Extent::Px(*v),
-                    Some(other) => {
-                        return Err(argument(e.span, "a travel's distance", "a length", other)
-                            .help("`travel = vertical(120px)`, or `vertical(own)` for the control's own size"));
-                    }
+                    Some(v) => extent_of(v, e.span)?,
                     None => return Err(bad()),
                 };
                 match &**axis {
@@ -1459,6 +1455,18 @@ fn profile_arity(form: &str) -> usize {
         "cylinder" => 2,
         "edge" => 4,
         _ => usize::MAX,
+    }
+}
+
+/// A travel's distance: a length, `own`, or what `own - 48px` evaluates
+/// to.
+pub(crate) fn extent_of(v: &Value, span: Span) -> Result<Extent, Diag> {
+    match v {
+        Value::Name(n) if &**n == "own" => Ok(Extent::Own),
+        Value::Call(f, less) if &**f == "own" && let [Value::Num(v, Unit::Px)] = &**less => Ok(Extent::OwnLess(*v)),
+        Value::Num(v, Unit::Px) => Ok(Extent::Px(*v)),
+        other => Err(argument(span, "a travel's distance", "a length", other)
+            .help("`travel = vertical(120px)`, or `vertical(own)` for the control's own size")),
     }
 }
 

@@ -228,6 +228,10 @@ pub enum Want {
     Carve,
     /// `vertical(len | own)` or `horizontal(len | own)`.
     Travel,
+    /// A travel's distance: a length, `own` for the control's own size, or
+    /// `own` less a length, `own - 48px`. No property is one; a travel's
+    /// argument is.
+    Extent,
     /// A list of anything; what of is the element's business.
     List,
     /// The slot a control reads and writes. Resolved from the AST rather than
@@ -826,6 +830,7 @@ mod tests {
             // The first of the children `document_for` gives a container.
             Want::Carve => "{ by = kid }",
             Want::Travel => "vertical(20px)",
+            Want::Extent => "own",
             Want::List => "[0.5]",
             Want::Slot | Want::Refused(_) => "model.x",
         }

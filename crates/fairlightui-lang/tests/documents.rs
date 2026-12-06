@@ -1710,6 +1710,52 @@ fn a_form_has_the_arguments_both_halves_say() {
     assert!(read.is_empty(), "{read}");
 }
 
+/// `own`, and `own` less a length, are a travel's distance and nothing
+/// else's: the check pass holds them to a travel's own want, by their type,
+/// as the reader does by their value, rather than letting any form's
+/// argument be one by how it is written. And a carve is checked for the
+/// one field it needs at load, as the reader holds it at a frame.
+#[test]
+fn own_is_a_travels_distance_and_a_carve_needs_its_by() {
+    let load = |written: &str| {
+        let src = format!(
+            "let less = own - 48px
+             let gapped = {{ gap = 2px }}
+             scene {{ size = (100px, 100px)
+               stack {{ size = (60px, 60px); elevation = 4px; {written} }}
+               stack {{ id = knob; size = (20px, 20px) }} }}"
+        );
+        let checked = Document::parse_strict("t.fui", &src).err();
+        let doc = Document::parse("t.fui", &src).unwrap_or_else(|e| panic!("{written}: {e}"));
+        let mut m = FixedMetrics::default();
+        doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{written}: {e}"));
+        (checked, doc.take_warnings().concat())
+    };
+    // `own` where a profile's width goes was let through at load and refused
+    // at every frame; both refuse it now.
+    for written in ["profile = bevel(own)", "profile = bevel(own - 2px)", "profile = groove(less)"] {
+        let (checked, read) = load(written);
+        assert!(checked.is_some_and(|e| e.contains("a profile's width is a length")), "`{written}` at load");
+        assert!(read.contains("a profile's width is a length"), "`{written}` at a frame: {read}");
+    }
+    // `own` less a length is typed as what it evaluates to, which a travel
+    // takes held in a binding as it takes it written.
+    for written in ["travel = vertical(less)", "travel = vertical(own - 48px)", "travel = horizontal(own)"] {
+        let (checked, read) = load(written);
+        assert!(checked.is_none(), "`{written}`: {checked:?}");
+        assert!(read.is_empty(), "`{written}`: {read}");
+    }
+    // A second distance the check pass refused and the reader left unread;
+    // both refuse it now.
+    let (checked, read) = load("travel = vertical(20px, 3px)");
+    assert!(checked.is_some_and(|e| e.contains("takes one argument, given 2")));
+    assert!(read.contains("takes one argument, given 2"), "{read}");
+    // A carve held in a binding without its `by` was let through at load.
+    let (checked, read) = load("carve = gapped");
+    assert!(checked.is_some_and(|e| e.contains("a carve needs a `by`")));
+    assert!(read.contains("a carve needs a `by`"), "{read}");
+}
+
 /// An edge is written as one record for every side or four for top, right,
 /// bottom and left, `none` being a side with no edge.
 #[test]

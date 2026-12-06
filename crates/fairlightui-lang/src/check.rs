@@ -981,7 +981,7 @@ pub(crate) fn binary_ty(scope: &Scope<'_>, op: &str, x: Ty, y: Ty, span: Span, a
         // `vertical(own - 48px)`: a travel of the control's own length less a
         // thumb's, the one sum a name is in.
         "-" if x == Ty::Ident("own".into()) && matches!(y, Ty::Num(UnitOf::Known(Unit::Px)) | Ty::Unknown) => {
-            return Ty::Unknown;
+            return Ty::Tagged("own".into(), vec![y]);
         }
         _ => {}
     }
@@ -1161,8 +1161,8 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
         }
         (ExprKind::Call(tag, args), Want::Travel) if !FUNCTIONS.contains(&tag.as_str()) => {
             tagged(scope, tag, args, e.span, name, &[
-                ("vertical", &[(Want::Length, "a travel's distance")]),
-                ("horizontal", &[(Want::Length, "a travel's distance")]),
+                ("vertical", &[(Want::Extent, "a travel's distance")]),
+                ("horizontal", &[(Want::Extent, "a travel's distance")]),
             ], out);
         }
         (ExprKind::Name(n), Want::Profile) if scope.get(n).is_none() => {
@@ -1325,6 +1325,7 @@ fn could_be(scope: &Scope<'_>, want: &Want, ty: &Ty, name: &str, span: Span) -> 
         Want::OneOf(_)
             | Want::Profile
             | Want::Travel
+            | Want::Extent
             | Want::Grain
             | Want::Motion
             | Want::Dim
@@ -1431,19 +1432,6 @@ fn tagged(
     // complains of an argument at the call. This does too, in its words, so
     // the two count as one complaint; the argument is pointed at beside it.
     for (a, (arg_want, subject)) in args.iter().zip(wants.iter()) {
-        // `own` is the one length only the layout knows, and a travel may be
-        // it less a length.
-        if let ExprKind::Name(n) = &a.kind
-            && n == "own"
-        {
-            continue;
-        }
-        if let ExprKind::Binary("-", own, less) = &a.kind
-            && matches!(&own.kind, ExprKind::Name(n) if n == "own")
-        {
-            check(scope, less, arg_want, subject, out);
-            continue;
-        }
         let ty = synth(scope, a, out);
         if let Err(d) = satisfies(arg_want, &ty, subject, a.span) {
             let mut d = Diag::new(span, d.message).and(a.span, ty.describe());
@@ -1495,6 +1483,7 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
             | Want::Ident
             | Want::Profile
             | Want::Travel
+            | Want::Extent
             | Want::Grain
             | Want::Motion
             | Want::Dim
@@ -1635,6 +1624,11 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
         // carve does not take is certain to be refused; one it needs and the
         // type lacks, the reader says.
         Want::Carve => match ty {
+            // The reader's sentence for a record without the one field it
+            // needs, which every value of the type is without too.
+            Ty::Record(fields) if !fields.iter().any(|(k, _)| k == "by") => Err(Diag::new(span, "a carve needs a `by`")
+                .about(ty.describe())
+                .note("`by` is the id of the node whose outline is cut out")),
             Ty::Record(fields) => fields.iter().try_for_each(|(field, t)| {
                 let want = match field.as_str() {
                     "by" => Want::Ident,
@@ -1655,6 +1649,12 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
                 m => Err(Diag::new(span, format!("a carve is a record, and this is {}", m.describe())).about(m.describe())),
             }),
             _ => no("a record, or a list of them"),
+        },
+        // `own`, and `own` less a length, which only a travel's reader reads.
+        Want::Extent => match ty {
+            Ty::Ident(n) if n == "own" => Ok(()),
+            Ty::Tagged(t, _) if t == "own" => Ok(()),
+            _ => number(&[Unit::Px], "a length, `own`, or `own` less a length"),
         },
         Want::Edge => match ty {
             Ty::Record(_) => Ok(()),

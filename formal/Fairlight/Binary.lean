@@ -135,7 +135,7 @@ def binTy (op : String) (x y : Ty) : Ty × Bool :=
   else if op == "*" && (x.isGradient && y.scalar || x.scalar && y.isGradient) then (.gradient, false)
   else if op == "*" && (x == .albedo && y.scalar || y == .albedo && x.scalar) then (.albedo, false)
   else if op == "+" && x.isText && y.isText then (.str, false)
-  else if op == "-" && x == .ident "own" && (y matches .num (.known .px) | .unknown) then (.unknown, false)
+  else if op == "-" && x == .ident "own" && (y matches .num (.known .px) | .unknown) then (.tagged "own" (.cons y .nil), false)
   else match x.quantity, y.quantity with
     | some ux, some uy => numericTy op x y ux uy
     | _, _ =>

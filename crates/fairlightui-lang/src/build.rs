@@ -394,7 +394,7 @@ fn corners(p: &Props) -> Result<Corners, Diag> {
 /// one value: everything else about the band -- what it reflects, what it is
 /// made of, what light it makes -- is the finish, exactly as it is for the
 /// face the band rims.
-fn outline_of(p: &Props, v: &Value, span: Span, name: Prop) -> Result<(f32, Finish), Diag> {
+pub(crate) fn outline_of(p: &Props, v: &Value, span: Span, name: Prop) -> Result<(f32, Finish), Diag> {
     let bad = || {
         Diag::new(span, format!("`{name}` is a width and a finish, as `(1px, theme.bg_panel)`"))
             .note("written out, a finish is `{ albedo = #4a4a4a, emission = #4fc3f7, material = lens }`")
