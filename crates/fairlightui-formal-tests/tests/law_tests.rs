@@ -42,20 +42,27 @@ fn failures(what: &str, mut law: impl FnMut(&mut Gen, u64) -> Option<String>) {
     assert!(failed.is_empty(), "{what}: {} failures\n{}", failed.len(), failed.iter().take(10).join("\n"));
 }
 
-/// `conforms_of`: a value is of its own type, which is what lets a host
-/// write back a slot's value into a slot typed by it.
+/// Whether a binding of type `t` holds `v`, as it holds it: `check::held_as`,
+/// then `check::conforms`. Each law says a binding takes a value, so each
+/// asks this.
+fn takes(v: &Value, t: &Ty) -> bool {
+    check::conforms(&check::held_as(v.clone(), t), t)
+}
+
+/// `conforms_of` and `heldAs_holds`: a value is of its own type, which is
+/// what lets a host write back a slot's value into a slot typed by it.
 #[test]
 fn a_value_is_of_its_own_type() {
     failures("a value not of its own type", |g, seed| {
         let v = g.value(DEPTH);
         let t = formal::of(&v);
-        (distinct(&v) && !check::conforms(&v, &t))
+        (distinct(&v) && !takes(&v, &t))
             .then(|| fmt!("seed {seed}: {} is not {}", value_to_json(&v), ty_to_json(&t)))
     });
 }
 
 /// `conforms_join_left` and `conforms_join_right`: a join has every value
-/// of either side.
+/// of either side, as a binding of it holds them.
 #[test]
 fn a_join_has_every_value_of_either_side() {
     failures("a join without a value of a side", |g, seed| {
@@ -64,7 +71,7 @@ fn a_join_has_every_value_of_either_side() {
         let side = if g.rng.random_range(0..2) == 0 { a.clone() } else { b.clone() };
         let v = g.value_of(&side, DEPTH);
         let j = formal::join(a.clone(), b.clone());
-        ((check::conforms(&v, &a) || check::conforms(&v, &b)) && !check::conforms(&v, &j)).then(|| {
+        ((check::conforms(&v, &a) || check::conforms(&v, &b)) && !takes(&v, &j)).then(|| {
             fmt!("seed {seed}: {} is of {} or {} but not of their join {}", value_to_json(&v), ty_to_json(&a), ty_to_json(&b), ty_to_json(&j))
         })
     });
@@ -84,8 +91,8 @@ fn definite(t: &Ty) -> bool {
 }
 
 /// `fits_sound`: a value of a definite type that fits a declared one is of
-/// the declared one, which is what a component's argument checked by `fits`
-/// promises its parameter.
+/// the declared one, as the parameter holds it, which is what a component's
+/// argument checked by `fits` promises its parameter.
 #[test]
 fn what_fits_is_of_the_declared_type() {
     failures("a fitting type with a value not of the declared one", |g, seed| {
@@ -96,20 +103,21 @@ fn what_fits_is_of_the_declared_type() {
             _ => g.ty(DEPTH),
         };
         let v = g.value_of(&a, DEPTH);
-        (definite(&a) && formal::fits(&a, &b) && check::conforms(&v, &a) && !check::conforms(&v, &b)).then(|| {
+        (definite(&a) && formal::fits(&a, &b) && check::conforms(&v, &a) && !takes(&v, &b)).then(|| {
             fmt!("seed {seed}: {} is of {}, which fits {}, but not of it", value_to_json(&v), ty_to_json(&a), ty_to_json(&b))
         })
     });
 }
 
-/// `conforms_widened`: widening a type keeps its values.
+/// `conforms_widened`: widening a type keeps its values, as a slot typed by
+/// its starting value holds them.
 #[test]
 fn widening_keeps_every_value() {
     failures("a value lost to widening", |g, seed| {
         let t = g.ty(DEPTH);
         let v = g.value_of(&t, DEPTH);
         let w = formal::widened(&t);
-        (check::conforms(&v, &t) && !check::conforms(&v, &w))
+        (check::conforms(&v, &t) && !takes(&v, &w))
             .then(|| fmt!("seed {seed}: {} is of {} but not of {}", value_to_json(&v), ty_to_json(&t), ty_to_json(&w)))
     });
 }

@@ -3792,3 +3792,23 @@ fn an_edges_records_fields_are_lengths() {
     }
     assert_eq!(strictly("scene { size = (40px, 40px); row { padding = { left = 1px, top = 1px, right = 1px, bottom = 1px } } }"), "");
 }
+
+/// A slot typed a bare number holds no whole number: what starts or is
+/// written as one is held as the bare number it widens to. The check pass
+/// says a bare number is no index and no count, which was not so of a slot
+/// a host wrote `3` into: it held the whole number, and indexed.
+#[test]
+fn a_number_slot_holds_no_whole_number() {
+    let src = "model { n: number = 2; k: int = 2; xs: [number] = [1, 2]; r: { a: number } = { a = 1 } }\nscene { size = (40px, 40px) }";
+    let mut doc = Document::parse("t.fui", src).unwrap();
+    let bare = |v: Option<&Value>| matches!(v, Some(Value::Num(_, u)) if *u == fairlightui_lang::unit::Unit::None);
+    assert!(bare(doc.model.get("n")), "{:?}", doc.model.get("n"));
+    assert!(matches!(doc.model.get("k"), Some(Value::Int(2))));
+    assert!(matches!(doc.model.get("xs"), Some(Value::List(xs)) if xs.iter().all(|x| bare(Some(x)))));
+    assert!(matches!(doc.model.get("r"), Some(Value::Record(fs)) if bare(Some(&fs[0].1))));
+    doc.model.set("n", Value::Int(3));
+    assert!(matches!(doc.model.get("n"), Some(Value::Num(n, _)) if *n == 3.0));
+    doc.model.set("k", Value::Int(3));
+    assert!(matches!(doc.model.get("k"), Some(Value::Int(3))));
+    assert!(doc.take_warnings().is_empty());
+}

@@ -1043,7 +1043,7 @@ takes it.
 | `str`, `bool`, `colour`, `finish`, `material`, `range` | those kinds |
 | `gradient` | `linear(angle, from, to)`, an albedo that is not one colour |
 | `albedo` | `colour \| gradient`, what a finish paints |
-| `number` | a bare number, whole or not |
+| `number` | a bare number, whole or not; a whole number bound to one is held as a bare number, so it is no index or count |
 | `int` | a whole number |
 | `px`, `pct`, `db`, `deg`, `rad`, `ms`, `s` | a number in that unit; `deg` and `rad` are one quantity, as are `ms` and `s` |
 | `word` | any word, which one not fixed: a setting its caller chooses |

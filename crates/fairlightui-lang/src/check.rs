@@ -1932,8 +1932,9 @@ pub fn conforms(v: &crate::value::Value, t: &Ty) -> bool {
         (_, Ty::Either(ts)) => ts.iter().any(|t| conforms(v, t)),
         (Value::Num(_, u), Ty::Num(UnitOf::Known(w))) => u.same_quantity(*w),
         (Value::Num(..), Ty::Num(UnitOf::Unknown)) => true,
-        // A whole number is a bare number too, and never the other way.
-        (Value::Int(_), Ty::Int | Ty::Num(UnitOf::Known(Unit::None) | UnitOf::Unknown)) => true,
+        // A binding typed a bare number holds a whole number widened; see
+        // `held_as`.
+        (Value::Int(_), Ty::Int) => true,
         (Value::Str(_), Ty::Str) => true,
         (Value::Str(s), Ty::Lit(text)) => s.as_str() == text,
         (Value::Bool(_), Ty::Bool) => true,
@@ -1955,6 +1956,41 @@ pub fn conforms(v: &crate::value::Value, t: &Ty) -> bool {
             **f == **g && xs.len() == ts.len() && xs.iter().zip(ts).all(|(x, t)| conforms(x, t))
         }
         _ => false,
+    }
+}
+
+/// A value as a binding of type `t` holds it: each whole number where the
+/// type says a bare number widened to one, as `Value::widened` widens it, and
+/// nothing else changed.
+///
+/// Every place a value is bound to a type -- a model slot, written or
+/// starting, and a component's prop -- holds it so. A name typed `number`
+/// then holds no whole number, and what the check pass says of one, that it
+/// is no index and no count, is so of every value it can hold. A value of no
+/// member of a union is left as it is, for its binding to say so.
+pub fn held_as(v: crate::value::Value, t: &Ty) -> crate::value::Value {
+    use crate::value::Value;
+    if !v.holds_int() {
+        return v;
+    }
+    match (&v, t) {
+        (Value::Int(_), Ty::Num(UnitOf::Known(Unit::None) | UnitOf::Unknown)) => v.widened(),
+        (_, Ty::Either(ts)) if !ts.iter().any(|m| conforms(&v, m)) => {
+            ts.iter().map(|m| held_as(v.clone(), m)).find(|w| conforms(w, t)).unwrap_or(v)
+        }
+        (Value::List(xs), Ty::List(each)) => Value::List(xs.iter().map(|x| held_as(x.clone(), each)).collect()),
+        (Value::Record(fs), Ty::Record(wanted)) => Value::Record(
+            fs.iter()
+                .map(|(k, x)| match wanted.iter().find(|(j, _)| j == k) {
+                    Some((_, t)) => (k.clone(), held_as(x.clone(), t)),
+                    None => (k.clone(), x.clone()),
+                })
+                .collect(),
+        ),
+        (Value::Call(f, xs), Ty::Tagged(g, ts)) if **f == **g && xs.len() == ts.len() => {
+            Value::Call(f.clone(), xs.iter().zip(ts).map(|(x, t)| held_as(x.clone(), t)).collect())
+        }
+        _ => v,
     }
 }
 

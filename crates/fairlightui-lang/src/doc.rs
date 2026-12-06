@@ -85,10 +85,11 @@ struct Module {
     /// Each slot's name, initial value, flow, and the type the check pass
     /// took it to hold, once it has.
     defaults: Vec<(String, Value, ast::Flow, Option<crate::check::Ty>)>,
-    /// Which of its props the check pass typed a finish, each of which is
-    /// made one where it is bound, as a theme role and a palette entry are,
-    /// so that a record given for it answers as any finish does.
-    finishes: Vec<bool>,
+    /// The type the check pass took each of its props to have. One typed a
+    /// finish is made one where it is bound, as a theme role and a palette
+    /// entry are, so that a record given for it answers as any finish does;
+    /// any other holds its value as its type holds it.
+    prop_types: Vec<crate::check::Ty>,
     /// The materials it can name, each bound to its entry in the table: a
     /// component written inside a document's, then its own, a later one of
     /// a name shadowing an earlier. The prelude's are beneath every module,
@@ -944,14 +945,15 @@ impl Document {
         // not, so what a host or a controller writes is held to that.
         let slot_types: Vec<Vec<crate::check::Ty>> =
             components.iter().map(|c| c.slots.iter().map(|(_, t)| t.clone()).collect()).collect();
-        let finishes: Vec<Vec<bool>> =
-            components.iter().map(|c| c.props.iter().map(|(_, t)| *t == crate::check::Ty::Finish).collect()).collect();
+        let prop_types: Vec<Vec<crate::check::Ty>> =
+            components.iter().map(|c| c.props.iter().map(|(_, t)| t.clone()).collect()).collect();
         drop(components);
-        for (m, finishes) in self.prog.modules.iter_mut().zip(finishes) {
-            m.finishes = finishes;
+        for (m, prop_types) in self.prog.modules.iter_mut().zip(prop_types) {
+            m.prop_types = prop_types;
         }
         for (m, types) in self.prog.modules.iter_mut().zip(slot_types) {
             for (d, t) in m.defaults.iter_mut().zip(types) {
+                d.1 = crate::check::held_as(std::mem::replace(&mut d.1, Value::Nil), &t);
                 d.3 = Some(t);
             }
         }
@@ -1630,14 +1632,14 @@ impl<'p> Pass<'p> {
                 Some((_, v)) => v.clone(),
                 None => eval(e, env)?,
             };
-            let v = match self.prog.modules[module].finishes[i] {
-                true => {
+            let v = match &self.prog.modules[module].prop_types[i] {
+                crate::check::Ty::Finish => {
                     let props = Props::bare("prop", e.span, self.prog.materials.clone());
                     let f = props.finish_value(&v, e.span, name)?;
                     self.drain(&props);
                     Value::Finish(f, FinishLits::of(&v))
                 }
-                false => v,
+                t => crate::check::held_as(v, t),
             };
             env.push(name, v);
         }
@@ -2970,7 +2972,7 @@ fn add_module(
         defs,
         uses: Vec::new(),
         defaults: Vec::new(),
-        finishes: Vec::new(),
+        prop_types: Vec::new(),
         materials: Vec::new(),
         views,
     });
@@ -3218,6 +3220,10 @@ impl<'m> Scope<'m> {
                 "dropping the write, since an input is its caller's to write",
             );
         }
+        let v = match &s.ty {
+            Some(t) => crate::check::held_as(v, t),
+            None => v,
+        };
         if let Some(t) = &s.ty
             && !crate::check::conforms(&v, t)
         {

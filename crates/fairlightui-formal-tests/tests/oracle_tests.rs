@@ -3,8 +3,8 @@
 //!
 //! Generates types, values and wants from seeds, and asks the Rust and the
 //! oracle the same questions: whether a type satisfies a want, whether the
-//! reader accepts a value, whether a value conforms to a type, and what two
-//! types join to, a type widens to and a value's type is.
+//! reader accepts a value, whether a binding of a type holds a value and as
+//! what, and what two types join to, a type widens to and a value's type is.
 //!
 //! Needs the oracle built (`just formal-build`), so it runs only when asked:
 //!
@@ -62,9 +62,14 @@ fn cases(seed: u64) -> Vec<Case> {
         }
         for (vj, v) in [(&vj, &v), (&xj, &x)] {
             out.push(Case {
-                query: json!({ "conforms": [vj, ta] }),
+                query: json!({ "holds": [vj, ta] }),
                 rust: json!(check::conforms(v, &a)),
-                what: fmt!("seed {seed}: conforms {vj} {ta}"),
+                what: fmt!("seed {seed}: holds {vj} {ta}"),
+            });
+            out.push(Case {
+                query: json!({ "held": [vj, ta] }),
+                rust: value_to_json(&check::held_as(v.clone(), &a)),
+                what: fmt!("seed {seed}: held {vj} {ta}"),
             });
             out.push(Case {
                 query: json!({ "of": vj }),
@@ -159,7 +164,8 @@ fn expressions_agree() {
                 1 => g.ty(2),
                 _ => g.operand(1),
             }).collect();
-            let values: Vec<Value> = types.iter().map(|t| g.value_of(t, 1)).collect();
+            // Each as a binding of its type holds it, as every name does.
+            let values: Vec<Value> = types.iter().map(|t| check::held_as(g.value_of(t, 1), t)).collect();
             let textual = g.rng.random_range(0..10) == 0;
             let (src, ast) = match textual {
                 true => g.text_call(2, &names),

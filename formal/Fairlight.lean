@@ -3,6 +3,7 @@ import Fairlight.Want
 import Fairlight.Fits
 import Fairlight.Binary
 import Fairlight.Expr
+import Fairlight.Held
 import Fairlight.Json
 import Fairlight.Proofs.Lists
 import Fairlight.Proofs.Laws
@@ -10,4 +11,7 @@ import Fairlight.Proofs.NoFalseAlarm
 import Fairlight.Proofs.Fits
 import Fairlight.Proofs.Binary
 import Fairlight.Proofs.Expr
+import Fairlight.Proofs.Held
+import Fairlight.Proofs.Bare
+import Fairlight.Proofs.ExprAlarm
 import Fairlight.Proofs.Property

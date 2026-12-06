@@ -1,4 +1,4 @@
-import Fairlight.Proofs.Expr
+import Fairlight.Proofs.ExprAlarm
 import Fairlight.Proofs.NoFalseAlarm
 import Fairlight.Proofs.Fits
 
@@ -300,14 +300,18 @@ expression, or of its type at the property, some run is refused, or makes
 a value the property's reader refuses. -/
 theorem prop_no_false_alarm (tys : List (String × Ty)) (vals : List (String × Value)) (henv : Holds tys vals)
     (hfull : ∀ n v, vals.lookup n = some v → v.Full) (e : Expr) (hp : e.plain tys = true) (w : Want)
-    (hn : (synth tys e).1.simple = true) (hi : w = .int → (synth tys e).1 ≠ .num (.known .none))
+    (hn : (synth tys e).1.simple = true)
     (h : (synth tys e).2 = true ∨ satisfies w (synth tys e).1 = false) :
     .refused ∈ evalAll vals e ∨ ∃ v, .ok v ∈ evalAll vals e ∧ accepts w v = false := by
   cases h2 : (synth tys e).2
   · simp only [h2, Bool.false_eq_true, false_or] at h
-    rcases expr_either tys vals henv hfull e hp (fun h => by simp [h2] at h) with ⟨v, hv, hc, _⟩ | hr
-    · exact .inr ⟨v, hv, satisfies_strict w _ hn hi h v hc⟩
-    · exact .inl hr
+    obtain ⟨v, hv, ⟨hc, hf⟩, _⟩ := expr_faithful tys vals henv hfull e hp h2
+    refine .inr ⟨v, hv, ?_⟩
+    by_cases hw : w = .int ∧ (synth tys e).1 = .num (.known .none)
+    · obtain ⟨rfl, ht⟩ := hw
+      rw [hf ht]
+      rfl
+    · exact satisfies_strict w _ hn (fun h1 h2 => hw ⟨h1, h2⟩) h v hc
   · exact .inl (expr_no_false_alarm tys vals henv hfull e hp h2)
 
 end Fairlight

@@ -78,6 +78,7 @@ impl Model {
     /// once, as any other repair is: whatever reads it then reads a value of
     /// the wrong type, and repairs that where it is read.
     pub fn set(&mut self, name: &str, v: Value) {
+        let v = self.held_value(name, v);
         if let Some((_, t)) = self.types.iter().find(|(k, _)| k == name)
             && !conforms(&v, t)
         {
@@ -96,6 +97,7 @@ impl Model {
     /// document's own declarations, and an instance's slot on its first
     /// write.
     pub(crate) fn store(&mut self, name: &str, v: Value) {
+        let v = self.held_value(name, v);
         match self.slot_mut(name) {
             Some(slot) => *slot = v,
             None => {
@@ -136,10 +138,23 @@ impl Model {
         self.types.iter().find(|(k, _)| k == name).map(|(_, t)| t)
     }
 
-    /// Hold a slot to a type: what the check pass took it to hold.
+    /// Hold a slot to a type: what the check pass took it to hold. What it
+    /// holds already is held as that type holds it.
     pub(crate) fn hold(&mut self, name: &str, ty: Ty) {
+        if let Some(slot) = self.slot_mut(name) {
+            *slot = crate::check::held_as(std::mem::replace(slot, Value::Nil), &ty);
+        }
         self.types.retain(|(k, _)| k != name);
         self.types.push((name.to_string(), ty));
+    }
+
+    /// A value as slot `name` holds it, by its type; see
+    /// [`crate::check::held_as`].
+    fn held_value(&self, name: &str, v: Value) -> Value {
+        match self.held(name) {
+            Some(t) => crate::check::held_as(v, t),
+            None => v,
+        }
     }
 
     /// Take the value of every slot `old` has that this model also has.
@@ -149,9 +164,10 @@ impl Model {
     /// whose declared type the edit changed to one the old value is not of.
     pub fn carry(&mut self, old: &Model) {
         for (k, v) in &old.slots {
-            let fits = self.types.iter().find(|(n, _)| n == k).is_none_or(|(_, t)| conforms(v, t));
+            let v = self.held_value(k, v.clone());
+            let fits = self.types.iter().find(|(n, _)| n == k).is_none_or(|(_, t)| conforms(&v, t));
             if fits && let Some(slot) = self.slot_mut(k) {
-                *slot = v.clone();
+                *slot = v;
             }
         }
     }
@@ -710,6 +726,10 @@ impl Slot {
             (Some(t), None) => Some(t),
             (Some(Ty::List(t)), Some(_)) => Some(&**t),
             _ => None,
+        };
+        let v = match held {
+            Some(t) => crate::check::held_as(v, t),
+            None => v,
         };
         if let Some(t) = held
             && !conforms(&v, t)

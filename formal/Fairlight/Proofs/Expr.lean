@@ -1,17 +1,21 @@
 import Fairlight.Expr
 import Fairlight.Proofs.Binary
+import Fairlight.Proofs.Held
 
 /-!
 # An expression the check pass types, the evaluator evaluates to its type
 
-T1 and T2 of an expression, its names holding values of their types:
+T1 and T2 of an expression, its names holding values as bindings of their
+types do (`Holds`, by `holds`), so that none typed a bare number holds a
+whole number:
 
 - where the check pass says nothing, every run of the evaluator gives a
   value of the type the check pass gave the whole, or is refused for a
   magnitude, which no type says: an index past the end, a whole number past
   an `i64` (`expr_sound`);
 - where it says something, some run is refused for what a value is
-  (`expr_no_false_alarm`), every list the names hold having an element.
+  (`expr_no_false_alarm`, in `Proofs/ExprAlarm.lean`), every list the names
+  hold having an element.
 
 "Every run": the model does not know whether a boolean is true or how big
 a number is, so `evalAll` has both arms of every `if`, both ways of every
@@ -22,11 +26,10 @@ construct are said nothing of, they are of the types its rule is sure of. An
 operand is a number of a known unit, a whole number or true or false; what
 is indexed, what an index is, what a field is asked of and a range's ends
 are neither unknown nor one of several; what a field is asked of is no
-finish, whose value may be a record of any fields; an index is not a bare
-number, which a whole number of that type is too; a record names each field
+finish, whose value may be a record of any fields; a record names each field
 once, as the parser holds it to; and a list has an element, the empty one
 being unknown elements. A function's arguments, but `format`'s, are
-settled, and a count or a number of places is no bare number. Where a part
+settled. Where a part
 is said something of, the construct around it may be anything: the part's
 refusal is the whole's.
 
@@ -156,15 +159,10 @@ def Ty.distinct : Ty → Bool
   | .record fs => decide (fs.toList.map Prod.fst).Nodup
   | _ => true
 
-/-- Every type at a count's place of `f` from `i` is a bare number. -/
-def bareCount (f : String) : Nat → List Ty → Bool
-  | _, [] => false
-  | i, t :: ts => (wholeArg f i && t == .num (.known .none)) || bareCount f (i + 1) ts
-
 /-- What the theorems ask of a call's arguments: of `format`, anything; of
 the rest, settled, and no count a bare number. -/
 def callOk (f : String) (tys : List Ty) : Bool :=
-  f == "format" || (tys.all Ty.settled && !bareCount f 0 tys)
+  f == "format" || tys.all Ty.settled
 
 /-- The expressions the theorems are of: see the module's doc. -/
 def Expr.plain (env : List (String × Ty)) : Expr → Bool
@@ -177,7 +175,7 @@ def Expr.plain (env : List (String × Ty)) : Expr → Bool
   | .index e i =>
     let (te, re) := synth env e
     let (ti, ri) := synth env i
-    e.plain env && i.plain env && (re || ri || te.settled && ti.settled && ti != .num (.known .none))
+    e.plain env && i.plain env && (re || ri || te.settled && ti.settled)
   | .range a b =>
     let (ta, ra) := synth env a
     let (tb, rb) := synth env b
@@ -205,11 +203,12 @@ decreasing_by
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ fs›; generalize ‹String × Expr› = p at *; cases p; simp_all; omega)
     | omega
 
-/-- The names typed in `tys` are those holding values in `vals`, each of
-its type. -/
+/-- The names typed in `tys` are those holding values in `vals`, each as a
+binding of its type holds it: so no name typed a bare number holds a whole
+number. -/
 def Holds (tys : List (String × Ty)) (vals : List (String × Value)) : Prop :=
   ∀ n, match tys.lookup n, vals.lookup n with
-    | some t, some v => conforms v t = true
+    | some t, some v => holds v t = true
     | none, none => True
     | _, _ => False
 
@@ -219,6 +218,11 @@ inductive Value.Full : Value → Prop
   | record {fs : List (String × Value)} : (∀ p ∈ fs, Full p.2) → Full (.record fs)
   | call {n : String} {xs : List Value} : (∀ x ∈ xs, Full x) → Full (.call n xs)
   | other {v : Value} : v.isCompound = false → Full v
+
+/-- A value of a type that is a bare number where the type says one: what
+the run T2 takes of a part is, so that a count or an index the check pass
+refuses for being a bare number is one. -/
+def Faith (t : Ty) (v : Value) : Prop := conforms v t = true ∧ (t = .num (.known .none) → v = .num .none)
 
 /-- An outcome of the type: a value of it, or a refusal for a magnitude. -/
 def Good (t : Ty) (o : Outcome Value) : Prop := o = .past ∨ ∃ v, o = .ok v ∧ conforms v t = true
@@ -235,15 +239,6 @@ theorem good_flatMap {t u : Ty} {os : List (Outcome Value)} {f : Value → List 
   · exact hf v hv o h
 
 /-! ## Fields -/
-
-theorem mem_of_lookup {fs : List (String × Value)} {k : String} {x : Value} (h : fs.lookup k = some x) :
-    (k, x) ∈ fs := by
-  obtain ⟨l₁, l₂, rfl, _⟩ := List.lookup_eq_some_iff.1 h
-  simp
-
-theorem key_of_lookup {fs : List (String × Value)} {k : String} {x : Value} (h : fs.lookup k = some x) :
-    k ∈ fs.map Prod.fst :=
-  List.mem_map.2 ⟨(k, x), mem_of_lookup h, rfl⟩
 
 /-- A record exactly of a type naming each field once has no field the type
 does not name. -/
@@ -353,6 +348,20 @@ theorem index_whole {ti : Ty} {vi : Value} (hs : ti.settled = true) (hn : ti ≠
     | known w =>
       cases vi <;> (try simp only [conforms, Bool.false_eq_true] at hv) <;>
         simp_all [Ty.measured]
+  | either _ | unknown => simp [Ty.settled] at hs
+  | _ =>
+    cases vi <;> (try simp only [conforms, Bool.false_eq_true] at hv) <;>
+      simp_all [Ty.numberish, Ty.numeric, Ty.quantity, Ty.measured]
+
+/-- An index the check pass says nothing of, of a settled type, is a whole
+number. -/
+theorem index_int {ti : Ty} {vi : Value} (hs : ti.settled = true) (h : (!ti.numberish || ti.measured) = false)
+    (hv : conforms vi ti = true) : vi = .int := by
+  cases ti with
+  | num u =>
+    cases u with
+    | unknown => simp [Ty.settled] at hs
+    | known w => simp [Ty.measured] at h
   | either _ | unknown => simp [Ty.settled] at hs
   | _ =>
     cases vi <;> (try simp only [conforms, Bool.false_eq_true] at hv) <;>
@@ -606,7 +615,7 @@ theorem wholes_refused : (vs : List Value) → (∃ v ∈ vs, v ≠ .int) → .r
 /-- A count the check pass lets through, of a settled type and no bare
 number, is whole, and only that. -/
 theorem count_int {t : Ty} {v : Value} (hs : t.settled = true) (hn : t.numberish = true)
-    (hm : t.measured = false) (hb : t ≠ .num (.known .none)) (hv : conforms v t = true) : t = .int ∧ v = .int := by
+    (hm : t.measured = false) (hv : conforms v t = true) : t = .int ∧ v = .int := by
   cases t with
   | num u =>
     cases u with
@@ -620,20 +629,19 @@ theorem count_int {t : Ty} {v : Value} (hs : t.settled = true) (hn : t.numberish
 are whole. -/
 theorem counts_int {f : String} : (i : Nat) → {tys : List Ty} → {vs : List Value} →
     (∀ j < tys.length, wholeArg f (i + j) = true ∧ numericArg f (i + j) = true) →
-    argsWrong f i tys = false → bareCount f i tys = false → (∀ t ∈ tys, t.settled = true) →
+    argsWrong f i tys = false → (∀ t ∈ tys, t.settled = true) →
     Both (fun t v => conforms v t = true) tys vs → ∀ v ∈ vs, v = .int
-  | _, _, _, _, _, _, _, .nil => by simp
-  | i, t :: ts, v :: vs, hw, ha, hb, hs, .cons hc b => by
+  | _, _, _, _, _, _, .nil => by simp
+  | i, t :: ts, v :: vs, hw, ha, hs, .cons hc b => by
     have h0 := hw 0 (by simp)
     simp only [Nat.add_zero] at h0
     simp only [argsWrong, h0, Bool.true_and, Bool.or_eq_false_iff, Bool.not_eq_false'] at ha
-    simp only [bareCount, h0, Bool.true_and, Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq] at hb
-    have hv := (count_int (hs t List.mem_cons_self) ha.1.1 ha.1.2 hb.1 hc).2
+    have hv := (count_int (hs t List.mem_cons_self) ha.1.1 ha.1.2 hc).2
     intro w hw'
     simp only [List.mem_cons] at hw'
     rcases hw' with rfl | hw'
     · exact hv
-    · refine counts_int (i + 1) (fun j hj => ?_) ha.2 hb.2 (fun u hu => hs u (List.mem_cons_of_mem _ hu)) b w hw'
+    · refine counts_int (i + 1) (fun j hj => ?_) ha.2 (fun u hu => hs u (List.mem_cons_of_mem _ hu)) b w hw'
       have := hw (j + 1) (by simp; omega)
       rwa [show i + (j + 1) = i + 1 + j by omega] at this
 
@@ -854,9 +862,8 @@ theorem fun_sound {f : String} {tys : List Ty} {vs : List Value} (hok : callOk f
     ∀ o ∈ funVal f vs, Good (funTy f tys).1 o := by
   by_cases hfo : f = "format"
   · subst hfo; simp [funVal, funTy, Good, conforms]
-  simp only [callOk, Bool.or_eq_true, beq_iff_eq, hfo, false_or, Bool.and_eq_true, List.all_eq_true,
-    Bool.not_eq_true'] at hok
-  obtain ⟨hs, hbare⟩ := hok
+  simp only [callOk, Bool.or_eq_true, beq_iff_eq, hfo, false_or, List.all_eq_true] at hok
+  have hs := hok
   obtain ⟨hw, ha⟩ := funTy_said hn
   by_cases hfx : f = "fixed" ∨ f = "signed"
   · have hty : (funTy f tys).1 = .str := by rcases hfx with rfl | rfl <;> simp [funTy]
@@ -872,7 +879,6 @@ theorem fun_sound {f : String} {tys : List Ty} {vs : List Value} (hok : callOk f
       have hints := counts_int (f := f) 1 (fun j hj => by
           rcases hfx with rfl | rfl <;> simp [wholeArg, numericArg] <;> omega)
         (by rcases hfx with rfl | rfl <;> simp_all [argsWrong])
-        (by rcases hfx with rfl | rfl <;> simp_all [bareCount, wholeArg])
         (fun t ht => hs t (List.mem_cons_of_mem _ ht)) b
       intro o ho
       have hfx' : (f == "fixed" || f == "signed") = true := by rcases hfx with rfl | rfl <;> rfl
@@ -888,7 +894,7 @@ theorem fun_sound {f : String} {tys : List Ty} {vs : List Value} (hok : callOk f
     match tys, vs, hb with
     | [t0, t1], [v0, v1], .cons h0 (.cons h1 .nil) =>
       have hv1 := (count_int (hs t1 (by simp)) (by simp_all [argsWrong, numericArg])
-        (by simp_all [argsWrong, numericArg, wholeArg]) (by simpa [bareCount, wholeArg] using hbare) h1).2
+        (by simp_all [argsWrong, numericArg, wholeArg]) h1).2
       subst hv1
       simp only [funVal, funTy]
       simp [Good, conforms, h0]
@@ -911,18 +917,17 @@ theorem argsWrong_free {f : String} (hn : ∀ i, numericArg f i = false) (hw : �
   | _, [] => rfl
   | i, _ :: ts => by simp [argsWrong, hn, hw, argsWrong_free hn hw (i + 1) ts]
 
-/-- A count the check pass refuses, of a settled type and no bare number,
-holds no whole number. -/
+/-- A count the check pass refuses, of a settled type, of a value faithful
+to it, is no whole number. -/
 theorem counts_refused {f : String} : (i : Nat) → {tys : List Ty} → {vs : List Value} →
     (∀ j < tys.length, wholeArg f (i + j) = true ∧ numericArg f (i + j) = true) →
-    argsWrong f i tys = true → bareCount f i tys = false → (∀ t ∈ tys, t.settled = true) →
-    Both (fun t v => conforms v t = true) tys vs → ∃ v ∈ vs, v ≠ .int
-  | _, _, _, _, ha, _, _, .nil => by simp [argsWrong] at ha
-  | i, t :: ts, v :: vs, hw, ha, hb, hs, .cons hc b => by
+    argsWrong f i tys = true → (∀ t ∈ tys, t.settled = true) →
+    Both Faith tys vs → ∃ v ∈ vs, v ≠ .int
+  | _, _, _, _, ha, _, .nil => by simp [argsWrong] at ha
+  | i, t :: ts, v :: vs, hw, ha, hs, .cons ⟨hc, hf⟩ b => by
     have h0 := hw 0 (by simp)
     simp only [Nat.add_zero] at h0
     simp only [argsWrong, h0, Bool.true_and, Bool.or_eq_true, Bool.not_eq_true'] at ha
-    simp only [bareCount, h0, Bool.true_and, Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq] at hb
     rcases ha with ha | ha
     · refine ⟨v, List.mem_cons_self, ?_⟩
       rintro rfl
@@ -936,12 +941,13 @@ theorem counts_refused {f : String} : (i : Nat) → {tys : List Ty} → {vs : Li
           cases w with
           | known u =>
             simp only [conforms, beq_iff_eq] at hc
-            exact hb.1 (by rw [hc])
+            subst hc
+            cases hf rfl
           | unknown => simp [Ty.measured] at ha
         | _ => simp [Ty.measured] at ha
     · obtain ⟨w, hw', hne⟩ := counts_refused (i + 1) (fun j hj => by
           have := hw (j + 1) (by simp; omega)
-          rwa [show i + (j + 1) = i + 1 + j by omega] at this) ha hb.2
+          rwa [show i + (j + 1) = i + 1 + j by omega] at this) ha
         (fun u hu => hs u (List.mem_cons_of_mem _ hu)) b
       exact ⟨w, List.mem_cons_of_mem _ hw', hne⟩
 
@@ -1023,24 +1029,25 @@ theorem generic_refuses {f : String} {tys : List Ty} {vs : List Value} (hg : gen
 /-- **A function the check pass refuses**, of arguments it is sure of
 holding values of their types, is refused. -/
 theorem fun_refuses {f : String} {tys : List Ty} {vs : List Value} (hok : callOk f tys = true)
-    (hr : (funTy f tys).2 = true) (hb : Both (fun t v => conforms v t = true) tys vs)
+    (hr : (funTy f tys).2 = true) (hf : Both Faith tys vs)
     (hu : refusedUnseen f vs.length = false) : .refused ∈ funVal f vs := by
   by_cases hfo : f = "format"
   · subst hfo
     simp [funTy, arityWrong, argsWrong_free (f := "format") (fun i => by simp [numericArg])
       (fun i => by simp [wholeArg])] at hr
-  simp only [callOk, Bool.or_eq_true, beq_iff_eq, hfo, false_or, Bool.and_eq_true, List.all_eq_true,
-    Bool.not_eq_true'] at hok
-  obtain ⟨hs, hbare⟩ := hok
+  simp only [callOk, Bool.or_eq_true, beq_iff_eq, hfo, false_or, List.all_eq_true] at hok
+  have hs := hok
   have hfo' : (f == "format") = false := by simpa using hfo
+  have hb : Both (fun t v => conforms v t = true) tys vs := hf.imp fun _ _ h => h.1
   have hlen := hb.length_eq'
   by_cases hfx : f = "fixed" ∨ f = "signed"
   · have hfx' : (f == "fixed" || f == "signed") = true := by rcases hfx with rfl | rfl <;> rfl
     have hn : vs.length = 2 ∨ vs.length = 3 := by
       rcases hfx with rfl | rfl <;> simp [refusedUnseen] at hu <;> omega
-    cases hb with
+    cases hf with
     | nil => simp at hn
     | @cons t0 v0 ts vs' h0 b =>
+      have h0 := h0.1
       simp only [funVal, hfo', hfx', Bool.false_eq_true, ite_false, ite_true]
       cases hq : v0.quantity.isSome
       · simp
@@ -1057,19 +1064,19 @@ theorem fun_refuses {f : String} {tys : List Ty} {vs : List Value} (hok : callOk
         rcases hfx with rfl | rfl <;> simpa [har, argsWrong, hnum, numericArg, wholeArg, Ty.measured] using hr'
       obtain ⟨w, hw', hne⟩ := counts_refused (f := f) 1 (fun j hj => by
           rcases hfx with rfl | rfl <;> simp [wholeArg, numericArg] <;> omega)
-        hw (by rcases hfx with rfl | rfl <;> simp_all [bareCount, wholeArg])
-        (fun t ht => hs t (List.mem_cons_of_mem _ ht)) b
+        hw (fun t ht => hs t (List.mem_cons_of_mem _ ht)) b
       exact ⟨.refused, wholes_refused vs' ⟨w, hw', hne⟩, rfl⟩
   have hfx' : (f == "fixed" || f == "signed") = false := by simp_all
   by_cases hfi : f = "fill"
   · subst hfi
     have hn : vs.length = 2 := by simpa [refusedUnseen] using hu
-    cases hb with
+    cases hf with
     | nil => simp at hn
     | @cons t0 v0 _ _ h0 b =>
     cases b with
     | nil => simp at hn
     | @cons t1 v1 _ _ h1 b =>
+    obtain ⟨h1, hf1⟩ := h1
     cases b with
     | cons _ _ => simp at hn
     | nil =>
@@ -1086,7 +1093,7 @@ theorem fun_refuses {f : String} {tys : List Ty} {vs : List Value} (hok : callOk
           | known u =>
             simp only [conforms, beq_iff_eq] at h1
             subst h1
-            simp [bareCount, wholeArg] at hbare
+            cases hf1 rfl
           | unknown => simp [Ty.settled] at hs1
         | either _ | unknown => simp [Ty.settled] at hs1
         | _ => simp [conforms] at h1
@@ -1204,7 +1211,7 @@ theorem expr_sound (tys : List (String × Ty)) (vals : List (String × Value)) (
     have h := henv n
     simp only [evalAll, synth, List.mem_singleton, forall_eq]
     cases ht : tys.lookup n <;> cases hv : vals.lookup n <;> simp only [ht, hv] at h <;>
-      simp [Good, conforms, h]
+      first | simp [Good, holds_conforms _ _ h] | simp [Good, conforms]
   | .list es, hp, hr => by
     simp only [Expr.plain, Bool.and_eq_true, List.all_eq_true, List.mem_attach, forall_const,
       Subtype.forall] at hp
@@ -1262,7 +1269,6 @@ theorem expr_sound (tys : List (String × Ty)) (vals : List (String × Value)) (
     simp only [synth, hse, hsi, hit, Bool.or_eq_false_iff] at hr ⊢
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hr
     have hc := hp.2.resolve_left (by simp)
-    simp only [bne_iff_ne, ne_eq] at hc
     have hsnd := indexTy_snd te ti
     rw [hit] at hsnd
     simp only [Bool.false_eq, Bool.or_eq_false_iff, Bool.not_eq_false'] at hsnd
@@ -1273,13 +1279,13 @@ theorem expr_sound (tys : List (String × Ty)) (vals : List (String × Value)) (
     simp only [evalAll]
     apply good_flatMap ihi
     intro vi hvi
-    rw [(index_whole hc.1.2 hc.2 hvi).1 (by simpa using hsnd.1)]
+    rw [index_int hc.2 (by simpa using hsnd.1) hvi]
     intro o ho
     simp only [List.mem_cons] at ho
     rcases ho with rfl | ho
     · exact .inl rfl
     · refine good_flatMap ihe (fun v hv => ?_) o ho
-      have := index_sound (i := ti) hc.1.1 hsnd.2 hv
+      have := index_sound (i := ti) hc.1 hsnd.2 hv
       rwa [hit] at this
   | .range a b, hp, hr => by
     rcases hsa : synth tys a with ⟨ta, ra⟩
@@ -1545,19 +1551,18 @@ theorem expr_some (tys : List (String × Ty)) (vals : List (String × Value)) (h
     simp only [synth, hse, hsi, hit, Bool.or_eq_false_iff] at hr
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hr
     have hc := hp.2.resolve_left (by simp)
-    simp only [bne_iff_ne, ne_eq] at hc
     have hsnd := indexTy_snd te ti
     rw [hit] at hsnd
     simp only [Bool.false_eq, Bool.or_eq_false_iff, Bool.not_eq_false'] at hsnd
     obtain ⟨vi, hvi, _⟩ := expr_some tys vals henv hfull i hp.1.2 (by simp [hsi])
     have hci := good_ok (expr_sound tys vals henv i hp.1.2 (by simp [hsi]) _ hvi)
     rw [hsi] at hci
-    have hint := (index_whole hc.1.2 hc.2 hci).1 (by simpa using hsnd.1)
+    have hint := index_int hc.2 (by simpa using hsnd.1) hci
     subst hint
     obtain ⟨v, hv, hf⟩ := expr_some tys vals henv hfull e hp.1.1 (by simp [hse])
     have hcv := good_ok (expr_sound tys vals henv e hp.1.1 (by simp [hse]) _ hv)
     rw [hse] at hcv
-    obtain ⟨w, hw, hwf⟩ := index_some hc.1.1 hsnd.2 hcv hf
+    obtain ⟨w, hw, hwf⟩ := index_some hc.1 hsnd.2 hcv hf
     refine ⟨w, ?_, hwf⟩
     simp only [evalAll, List.mem_flatMap]
     exact ⟨_, hvi, by simp only [Outcome.bind_ok, List.mem_cons, List.mem_flatMap]; exact .inr ⟨_, hv, hw⟩⟩
@@ -1668,286 +1673,6 @@ theorem expr_some (tys : List (String × Ty)) (vals : List (String × Value)) (h
     obtain ⟨rfl, rfl⟩ := boolish_ab htc hbool hcc
     obtain ⟨v, hv, hf⟩ := expr_some tys vals henv hfull a hpa (by simp [hsa])
     exact ⟨v, by simp only [evalAll, List.mem_flatMap]; exact ⟨_, hvc, by simp [hv]⟩, hf⟩
-termination_by e => sizeOf e
-decreasing_by
-  all_goals simp_wf
-  all_goals first
-    | omega
-    | (have := List.sizeOf_lt_of_mem ‹_ ∈ es›; omega)
-    | (have := List.sizeOf_lt_of_mem ‹_ ∈ args›; omega)
-    | (have h := List.sizeOf_lt_of_mem ‹_ ∈ fs›; generalize ‹String × Expr› = p at *; cases p; simp_all; omega)
-
-/-- A refusal, of one case, computed: where the check pass says something
-of two numbers or booleans, the evaluator refuses these. -/
-def refusesAt (op : String) (x y : Ty) (a b : Value) : Bool :=
-  !(binTy op x y).2 || (evalBin op a b).isNone
-
-/-- Of numbers and booleans, an operator the check pass refuses is refused
-of every value of its operands' types, not only of some. -/
-theorem ab_binary_refuses (op : String) (hop : op ∈ arithOps) (x y : Ty) (a b : Value)
-    (hx : x.ab = true) (hy : y.ab = true) (hb : (binTy op x y).2 = true)
-    (ha : conforms a x = true) (hb' : conforms b y = true) : evalBin op a b = none := by
-  have h : refusesAt op x y a b = true := by
-    simp only [arithOps, List.mem_cons, List.not_mem_nil, or_false] at hop
-    rcases ab_value hx ha with ⟨p, u, rfl, rfl, hu⟩ | ⟨p, rfl, rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
-    (try (cases p <;> cases u <;> (first | exact absurd hu (by decide) | skip))) <;>
-    rcases ab_value hy hb' with ⟨q, v, rfl, rfl, hv⟩ | ⟨q, rfl, rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
-    (try (cases q <;> cases v <;> (first | exact absurd hv (by decide) | skip))) <;>
-    rcases hop with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-    decide +kernel
-  simpa [refusesAt, hb] using h
-
-/-- A plain part has a value of its type, or a refusal, among its outcomes. -/
-theorem expr_either (tys : List (String × Ty)) (vals : List (String × Value)) (henv : Holds tys vals)
-    (hfull : ∀ n v, vals.lookup n = some v → v.Full) (e : Expr) (hp : e.plain tys = true)
-    (h2 : (synth tys e).2 = true → .refused ∈ evalAll vals e) :
-    (∃ v, .ok v ∈ evalAll vals e ∧ conforms v (synth tys e).1 = true ∧ v.Full) ∨ .refused ∈ evalAll vals e := by
-  cases hr : (synth tys e).2
-  · obtain ⟨v, hv, hf⟩ := expr_some tys vals henv hfull e hp hr
-    exact .inl ⟨v, hv, good_ok (expr_sound tys vals henv e hp hr _ hv), hf⟩
-  · exact .inr (h2 hr)
-
-theorem refused_flatMap {os : List (Outcome α)} {f : α → List (Outcome β)} (h : .refused ∈ os) :
-    .refused ∈ os.flatMap (·.bind f) :=
-  List.mem_flatMap.2 ⟨_, h, by simp⟩
-
-theorem flatMap_ok {os : List (Outcome α)} {f : α → List (Outcome β)} {a : α} {o : Outcome β}
-    (h : .ok a ∈ os) (ho : o ∈ f a) : o ∈ os.flatMap (·.bind f) :=
-  List.mem_flatMap.2 ⟨_, h, by simpa using ho⟩
-
-/-- **T2 of an expression.** Where the check pass says something of a plain
-expression, its names holding values of their types and every list in them
-an element, some run of the evaluator is refused for what a value is. -/
-theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × Value)) (henv : Holds tys vals)
-    (hfull : ∀ n v, vals.lookup n = some v → v.Full) :
-    (e : Expr) → e.plain tys = true → (synth tys e).2 = true → .refused ∈ evalAll vals e
-  | .int, _, hr | .num _, _, hr | .str _, _, hr | .bool, _, hr | .hex, _, hr | .var _, _, hr => by
-    simp [synth] at hr
-  | .list es, hp, hr => by
-    simp only [Expr.plain, Bool.and_eq_true, List.all_eq_true, List.mem_attach, forall_const,
-      Subtype.forall] at hp
-    simp only [synth, List.any_map, List.any_eq_true, List.mem_attach, true_and, Subtype.exists,
-      Function.comp_apply] at hr
-    obtain ⟨e, he, hre⟩ := hr
-    simp only [evalAll, List.mem_map]
-    refine ⟨.refused, outcomesOfList_refused (fun x => evalAll vals x.1) es.attach ?_
-      ⟨⟨e, he⟩, List.mem_attach _ _, expr_no_false_alarm tys vals henv hfull e (hp.2 e he) hre⟩, rfl⟩
-    rintro ⟨x, hx⟩ _
-    rcases expr_either tys vals henv hfull x (hp.2 x hx)
-      (expr_no_false_alarm tys vals henv hfull x (hp.2 x hx)) with ⟨v, hv, _⟩ | h
-    · exact .inl ⟨v, hv⟩
-    · exact .inr h
-  | .record fs, hp, hr => by
-    simp only [Expr.plain, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_attach,
-      forall_const, Subtype.forall] at hp
-    simp only [synth, List.any_map, List.any_eq_true, List.mem_attach, true_and, Subtype.exists,
-      Function.comp_apply] at hr
-    obtain ⟨p, hpm, hre⟩ := hr
-    simp only [evalAll, List.mem_map]
-    refine ⟨.refused, outcomesOfList_refused (fun x => (evalAll vals x.1.2).map (·.map (x.1.1, ·))) fs.attach ?_
-      ⟨⟨p, hpm⟩, List.mem_attach _ _,
-        List.mem_map.2 ⟨_, expr_no_false_alarm tys vals henv hfull p.2 (hp.2 p hpm) hre, rfl⟩⟩, rfl⟩
-    rintro ⟨q, hq⟩ _
-    rcases expr_either tys vals henv hfull q.2 (hp.2 q hq)
-      (expr_no_false_alarm tys vals henv hfull q.2 (hp.2 q hq)) with ⟨v, hv, _⟩ | h
-    · exact .inl ⟨(q.1, v), List.mem_map.2 ⟨_, hv, rfl⟩⟩
-    · exact .inr (List.mem_map.2 ⟨_, h, rfl⟩)
-  | .tag n args, hp, hr => by
-    simp only [Expr.plain, List.all_eq_true, List.mem_attach, forall_const, Subtype.forall] at hp
-    simp only [synth, List.any_map, List.any_eq_true, List.mem_attach, true_and, Subtype.exists,
-      Function.comp_apply] at hr
-    obtain ⟨e, he, hre⟩ := hr
-    simp only [evalAll, List.mem_map]
-    refine ⟨.refused, outcomesOfList_refused (fun x => evalAll vals x.1) args.attach ?_
-      ⟨⟨e, he⟩, List.mem_attach _ _, expr_no_false_alarm tys vals henv hfull e (hp e he) hre⟩, rfl⟩
-    rintro ⟨x, hx⟩ _
-    rcases expr_either tys vals henv hfull x (hp x hx)
-      (expr_no_false_alarm tys vals henv hfull x (hp x hx)) with ⟨v, hv, _⟩ | h
-    · exact .inl ⟨v, hv⟩
-    · exact .inr h
-  | .field e k, hp, hr => by
-    rcases hse : synth tys e with ⟨te, re⟩
-    simp only [Expr.plain, hse, Bool.and_eq_true, Bool.or_eq_true] at hp
-    simp only [synth, hse, Bool.or_eq_true] at hr
-    simp only [evalAll]
-    cases hre : re
-    · have hft : (fieldTy te k).2 = true := by simpa [hre] using hr
-      have hc := hp.2.resolve_left (by simp [hre])
-      simp only [bne_iff_ne, ne_eq] at hc
-      obtain ⟨v, hv, _⟩ := expr_some tys vals henv hfull e hp.1 (by simp [hse, hre])
-      have hcv := good_ok (expr_sound tys vals henv e hp.1 (by simp [hse, hre]) _ hv)
-      rw [hse] at hcv
-      exact flatMap_ok hv (field_refuses hc.1.1 hc.1.2 hc.2 hft hcv)
-    · exact refused_flatMap (expr_no_false_alarm tys vals henv hfull e hp.1 (by simp [hse, hre]))
-  | .index e i, hp, hr => by
-    rcases hse : synth tys e with ⟨te, re⟩
-    rcases hsi : synth tys i with ⟨ti, ri⟩
-    simp only [Expr.plain, hse, hsi, Bool.and_eq_true, Bool.or_eq_true] at hp
-    simp only [synth, hse, hsi, Bool.or_eq_true] at hr
-    simp only [evalAll]
-    cases hri : ri
-    · obtain ⟨vi, hvi, _⟩ := expr_some tys vals henv hfull i hp.1.2 (by simp [hsi, hri])
-      have hci := good_ok (expr_sound tys vals henv i hp.1.2 (by simp [hsi, hri]) _ hvi)
-      rw [hsi] at hci
-      refine flatMap_ok hvi ?_
-      cases vi
-      case int =>
-        simp only [List.mem_cons, reduceCtorEq, false_or]
-        cases hre : re
-        · have hc := (hp.2.resolve_left (by simp [hre, hri]))
-          simp only [bne_iff_ne, ne_eq] at hc
-          have hit : (indexTy te ti).2 = true := by simpa [hre, hri] using hr
-          rw [indexTy_snd, (index_whole hc.1.2 hc.2 hci).2 rfl, Bool.false_or, Bool.not_eq_true'] at hit
-          obtain ⟨v, hv, _⟩ := expr_some tys vals henv hfull e hp.1.1 (by simp [hse, hre])
-          have hcv := good_ok (expr_sound tys vals henv e hp.1.1 (by simp [hse, hre]) _ hv)
-          rw [hse] at hcv
-          exact flatMap_ok hv (index_refuses hit hcv)
-        · exact refused_flatMap (expr_no_false_alarm tys vals henv hfull e hp.1.1 (by simp [hse, hre]))
-      all_goals simp
-    · exact refused_flatMap (expr_no_false_alarm tys vals henv hfull i hp.1.2 (by simp [hsi, hri]))
-  | .range a b, hp, hr => by
-    rcases hsa : synth tys a with ⟨ta, ra⟩
-    rcases hsb : synth tys b with ⟨tb, rb⟩
-    simp only [Expr.plain, hsa, hsb, Bool.and_eq_true, Bool.or_eq_true] at hp
-    simp only [synth, hsa, hsb, Bool.or_eq_true] at hr
-    simp only [evalAll]
-    cases hra : ra
-    · obtain ⟨va, hva, _⟩ := expr_some tys vals henv hfull a hp.1.1 (by simp [hsa, hra])
-      refine flatMap_ok hva ?_
-      cases hqa : va.quantity.isSome
-      · simp
-      · rw [ite_eq_left rfl]
-        cases hrb : rb
-        · obtain ⟨vb, hvb, _⟩ := expr_some tys vals henv hfull b hp.1.2 (by simp [hsb, hrb])
-          refine flatMap_ok hvb ?_
-          cases hqb : vb.quantity.isSome
-          · simp
-          · exfalso
-            have hc := hp.2.resolve_left (by simp [hra, hrb])
-            have hca := good_ok (expr_sound tys vals henv a hp.1.1 (by simp [hsa, hra]) _ hva)
-            have hcb := good_ok (expr_sound tys vals henv b hp.1.2 (by simp [hsb, hrb]) _ hvb)
-            rw [hsa] at hca
-            rw [hsb] at hcb
-            rw [quantity_numberish hc.1 hca] at hqa
-            rw [quantity_numberish hc.2 hcb] at hqb
-            simp [hra, hrb, hqa, hqb] at hr
-        · exact refused_flatMap (expr_no_false_alarm tys vals henv hfull b hp.1.2 (by simp [hsb, hrb]))
-    · exact refused_flatMap (expr_no_false_alarm tys vals henv hfull a hp.1.1 (by simp [hsa, hra]))
-  | .call f args, hp, hr => by
-    rw [plain_call] at hp
-    rw [synth_call] at hr
-    simp only [Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true, List.any_eq_true] at hp hr
-    rw [evalAll_call]
-    split
-    · simp
-    rename_i hu
-    by_cases hc : ∃ e ∈ args, (synth tys e).2 = true
-    · obtain ⟨e, he, hre⟩ := hc
-      refine refused_flatMap (outcomesOfList_refused (evalAll vals) args (fun x hx => ?_)
-        ⟨e, he, expr_no_false_alarm tys vals henv hfull e (hp.1 e he) hre⟩)
-      rcases expr_either tys vals henv hfull x (hp.1 x hx)
-        (expr_no_false_alarm tys vals henv hfull x (hp.1 x hx)) with ⟨v, hv, _⟩ | h
-      · exact .inl ⟨v, hv⟩
-      · exact .inr h
-    · have hok := hp.2.resolve_left hc
-      have hrf := hr.resolve_left hc
-      simp only [not_exists, not_and, Bool.not_eq_true] at hc
-      obtain ⟨vs, hvs, hb⟩ := outcomesOfList_some
-        (R := fun e a => conforms a (synth tys e).1 = true) (evalAll vals) args
-        (fun e he => by
-          obtain ⟨v, hv, _⟩ := expr_some tys vals henv hfull e (hp.1 e he) (hc e he)
-          exact ⟨v, hv, good_ok (expr_sound tys vals henv e (hp.1 e he) (hc e he) _ hv)⟩)
-      refine flatMap_ok hvs (fun_refuses hok hrf (Both.map_left (g := fun e => (synth tys e).1) hb) ?_)
-      rw [hb.length_eq]
-      simpa using hu
-  | .unary op e, hp, hr => by
-    rcases hse : synth tys e with ⟨te, re⟩
-    simp only [Expr.plain, hse, Bool.and_eq_true, Bool.or_eq_true] at hp
-    simp only [synth, hse, Bool.or_eq_true] at hr
-    simp only [evalAll]
-    cases hre : re
-    · have hab := hp.2.resolve_left (by simp [hre])
-      have hru : (unaryTy op te).2 = true := by simpa [hre] using hr
-      obtain ⟨v, hv, _⟩ := expr_some tys vals henv hfull e hp.1 (by simp [hse, hre])
-      have hcv := good_ok (expr_sound tys vals henv e hp.1 (by simp [hse, hre]) _ hv)
-      rw [hse] at hcv
-      exact flatMap_ok hv (by simp [unary_refuses hab hcv hru])
-    · exact refused_flatMap (expr_no_false_alarm tys vals henv hfull e hp.1 (by simp [hse, hre]))
-  | .binary op a b, hp, hr => by
-    rcases hsa : synth tys a with ⟨ta, ra⟩
-    rcases hsb : synth tys b with ⟨tb, rb⟩
-    simp only [Expr.plain, hsa, hsb, Bool.and_eq_true, Bool.or_eq_true] at hp
-    simp only [synth, hsa, hsb, Bool.or_eq_true] at hr
-    obtain ⟨⟨hpa, hpb⟩, hc⟩ := hp
-    simp only [evalAll]
-    cases hra : ra
-    · obtain ⟨va, hva, _⟩ := expr_some tys vals henv hfull a hpa (by simp [hsa, hra])
-      have hca := good_ok (expr_sound tys vals henv a hpa (by simp [hsa, hra]) _ hva)
-      rw [hsa] at hca
-      refine flatMap_ok hva ?_
-      cases hrb : rb
-      · obtain ⟨vb, hvb, _⟩ := expr_some tys vals henv hfull b hpb (by simp [hsb, hrb])
-        have hcb := good_ok (expr_sound tys vals henv b hpb (by simp [hsb, hrb]) _ hvb)
-        rw [hsb] at hcb
-        obtain ⟨⟨hop, hta⟩, htb⟩ := hc.resolve_left (by simp [hra, hrb])
-        have hrt : (binTy op ta tb).2 = true := by simpa [hra, hrb] using hr
-        by_cases hl : (op == "and" || op == "or") = true
-        · have hb' : binTy op ta tb = (.bool, !ta.boolish || !tb.boolish) := by
-            delta binTy; rw [ite_eq_left hl]
-          rw [hb'] at hrt
-          rw [ite_eq_left hl]
-          by_cases hv : va = .bool
-          · subst hv
-            have hta' : ta = .bool := by
-              rcases ab_value hta hca with ⟨_, _, rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ <;> simp_all
-            subst hta'
-            have hnb : tb.boolish = false := by simpa [Ty.boolish] using hrt
-            have : vb ≠ .bool := by
-              rintro rfl
-              rcases ab_value htb hcb with ⟨_, _, rfl, h⟩ | ⟨_, rfl, h⟩ | ⟨rfl, h⟩ | ⟨rfl, h⟩ <;>
-                simp_all [Ty.boolish]
-            simp only [ite_true, List.mem_cons, reduceCtorEq, false_or]
-            exact flatMap_ok hvb (by cases vb <;> simp_all)
-          · cases va <;> simp_all
-        · rw [ite_eq_right hl]
-          exact flatMap_ok hvb (by simp [ab_binary_refuses op (op_of_plain hop hl) ta tb va vb hta htb hrt hca hcb])
-      · have hnb := expr_no_false_alarm tys vals henv hfull b hpb (by simp [hsb, hrb])
-        by_cases hl : (op == "and" || op == "or") = true
-        · rw [ite_eq_left hl]
-          by_cases hv : va = .bool
-          · subst hv
-            simp only [ite_true, List.mem_cons, reduceCtorEq, false_or]
-            exact refused_flatMap hnb
-          · cases va <;> simp_all
-        · rw [ite_eq_right hl]
-          exact refused_flatMap hnb
-    · exact refused_flatMap (expr_no_false_alarm tys vals henv hfull a hpa (by simp [hsa, hra]))
-  | .cond c a b, hp, hr => by
-    rcases hsc : synth tys c with ⟨tc, rc⟩
-    rcases hsa : synth tys a with ⟨ta, ra⟩
-    rcases hsb : synth tys b with ⟨tb, rb⟩
-    simp only [Expr.plain, hsc, Bool.and_eq_true, Bool.or_eq_true] at hp
-    simp only [synth, hsc, hsa, hsb, Bool.or_eq_true] at hr
-    obtain ⟨⟨⟨hpc, hpa⟩, hpb⟩, hc⟩ := hp
-    simp only [evalAll]
-    cases hrc : rc
-    · obtain ⟨vc, hvc, _⟩ := expr_some tys vals henv hfull c hpc (by simp [hsc, hrc])
-      have hcc := good_ok (expr_sound tys vals henv c hpc (by simp [hsc, hrc]) _ hvc)
-      rw [hsc] at hcc
-      refine flatMap_ok hvc ?_
-      by_cases hbool : vc = .bool
-      · subst hbool
-        have htc' : tc = .bool := by
-          rcases ab_value (hc.resolve_left (by simp [hrc])) hcc with
-            ⟨_, _, rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ <;> simp_all
-        subst htc'
-        simp only [ite_true, List.mem_append]
-        cases hra : ra
-        · have hrb : rb = true := by simpa [hrc, hra, Ty.boolish] using hr
-          exact .inr (expr_no_false_alarm tys vals henv hfull b hpb (by simp [hsb, hrb]))
-        · exact .inl (expr_no_false_alarm tys vals henv hfull a hpa (by simp [hsa, hra]))
-      · cases vc <;> simp_all
-    · exact refused_flatMap (expr_no_false_alarm tys vals henv hfull c hpc (by simp [hsc, hrc]))
 termination_by e => sizeOf e
 decreasing_by
   all_goals simp_wf

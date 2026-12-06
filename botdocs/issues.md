@@ -13,6 +13,7 @@ rule is what it is.
 - [A tagged type said nothing of its arguments](#a-tagged-type-said-nothing-of-its-arguments) -- fixed
 - [The check pass let through an id indexed, a range of anything and a field named twice](#the-check-pass-let-through-an-id-indexed-a-range-of-anything-and-a-field-named-twice) -- fixed
 - [An edges record's edges were not held to be lengths](#an-edges-records-edges-were-not-held-to-be-lengths) -- fixed
+- [A slot typed a number held a whole number](#a-slot-typed-a-number-held-a-whole-number) -- fixed
 
 ## A component's root positioned its instances
 
@@ -410,3 +411,43 @@ the refusal it adds. The regression test is
 `an_edges_records_fields_are_lengths`. With the old rule put back in the
 Rust, the differential tests disagree with the model 16 times in 184000
 questions.
+
+## A slot typed a number held a whole number
+
+December 2026, after the formal model's T2 left out a count and an index
+of a bare number's type.
+
+### What happened
+
+A whole number was a bare number to `conforms`, so a slot typed `number`
+held one as it was written: `model { i: number = 0 }`, or a host's
+`set("i", Value::Int(3))`. The check pass says a bare number is no index
+and no count, and refuses `xs[model.i]` at load; but every run indexed,
+since the value was whole. That is a false alarm, against T2, which the
+proofs could only leave out: an index, a count or a number of places of a
+bare number's type, and a whole number at a property where one of a bare
+number's type was read.
+
+### Why
+
+A whole number goes wherever a bare number goes, and is converted there;
+`Props::new` widens one bound for any property but a count. Bindings had
+no such step, so a name typed `number` could hold either.
+
+### What was done
+
+Every place a value is bound to a type holds it as `check::held_as`
+makes it: each whole number where the type says a bare number, in a list,
+a record's field or a call's argument as well, widened to one. That is a
+model slot as it starts, as a host or a controller writes it, and as a
+reload carries it over, and a component's prop. `conforms` takes a whole
+number for `int` alone. A name typed `number` then holds no whole number,
+and the check pass's refusal of one as an index or a count is so of every
+value it holds; the only whole numbers of a bare number's type are those a
+join lets in, `if c { 1 } else { 1.5 }`, whose other run is refused.
+
+The model has `holds` and `heldAs` beside its `conforms`, which stays the
+judgment of what a run makes, and the proofs drop the three exclusions:
+`expr_bare` shows a run of an expression of a bare number's type makes a
+bare number. The regression test is `a_number_slot_holds_no_whole_number`.
+The law tests now ask whether a binding takes a value as it holds it.
