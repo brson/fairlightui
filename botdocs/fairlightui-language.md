@@ -419,9 +419,12 @@ gradient's stop,
 `.emission` its light, black if none was written, and `.material`
 what it is made of, which is how one colour is worn by several materials.
 A material answers `.name` with the name it was defined by. A record is made a finish where it is bound to a name that is
-one: a theme role, a palette entry, or a prop declared `finish` or defaulted
-to one, so a record passed for such a prop answers as any finish does. A
-record a `let` holds stays a record until it lands where a finish goes. **Scaling a finish scales its light and
+one: a theme role, a palette entry, or a prop declared `finish`, so a
+record passed for such a prop is checked as a finish property checks it and
+answers as any finish does. A finish is a prop's whole type or no part of
+it: `[finish]` or `{ face: finish }` is refused, since a record inside one
+would stay a record. A record a `let` holds stays a record until it lands
+where a finish goes. **Scaling a finish scales its light and
 leaves its paint**, so `theme.accent * 0.35` is the same lamp turned down
 behind the same window. A finish naming a material none in scope is called is
 shaded as though it named none, with a warning.

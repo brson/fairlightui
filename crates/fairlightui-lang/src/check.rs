@@ -1933,7 +1933,9 @@ pub fn conforms(v: &crate::value::Value, t: &Ty) -> bool {
         (Value::Str(s), Ty::Lit(text)) => s.as_str() == text,
         (Value::Bool(_), Ty::Bool) => true,
         (Value::Colour(..), Ty::Colour) => true,
-        (Value::Finish(..) | Value::Record(_), Ty::Finish) => true,
+        // A record bound to a finish is made one there, so a value of a
+        // finish's type is a finish.
+        (Value::Finish(..), Ty::Finish) => true,
         (Value::Material(_), Ty::Material) => true,
         (Value::Range(..), Ty::Range) => true,
         (Value::List(xs), Ty::List(each)) => xs.iter().all(|x| conforms(x, each)),
@@ -2015,10 +2017,35 @@ fn default_type(default: &Expr) -> Ty {
 
 /// The type of a binding: what is written on it, against which its value is
 /// checked.
+///
+/// A finish is a prop's whole type or no part of it: a record given for a
+/// `finish` prop is made a finish where it is bound, and one inside a list or
+/// a record would stay a record, so that a value of a type saying `finish`
+/// would be no finish. One written so is said, and taken as anything.
 fn binding_type(scope: &Scope<'_>, name: &str, value: &Expr, ty: &ast::TypeExpr, out: &mut Vec<Diag>) -> Ty {
     let want = declared(ty);
+    if want != Ty::Finish && has_finish(&want) {
+        out.push(
+            Diag::new(ty.span, format!("`{name}`'s type has a finish inside it, and a finish is only a prop's whole type"))
+                .about("a finish inside a type")
+                .note("a record given for a `finish` prop is made a finish where it is bound, and one inside a list or a record is not")
+                .help("type the prop `finish`, or keep the parts of the look in a record and make the finish where it is used"),
+        );
+        return Ty::Unknown;
+    }
     against(scope, value, &want, name, out);
     want
+}
+
+/// Whether a finish is any part of a type.
+fn has_finish(t: &Ty) -> bool {
+    match t {
+        Ty::Finish => true,
+        Ty::List(each) => has_finish(each),
+        Ty::Record(fs) => fs.iter().any(|(_, t)| has_finish(t)),
+        Ty::Either(ts) => ts.iter().any(has_finish),
+        _ => false,
+    }
 }
 
 /// The type of a model slot, which holds plain data: the state a document
@@ -2078,6 +2105,9 @@ fn against(scope: &Scope<'_>, e: &Expr, want: &Ty, name: &str, out: &mut Vec<Dia
                 );
             }
         }
+        // Made a finish where it is bound, so held to what a finish property
+        // takes.
+        _ if *want == Ty::Finish => check(scope, e, &Want::Finish, name, out),
         _ => {
             let got = synth(scope, e, out);
             if !fits(&got, want) {
@@ -2380,7 +2410,9 @@ pub(crate) fn fits(got: &Ty, declared: &Ty) -> bool {
         // A tagged value of the name declared, of as many arguments, each
         // fitting.
         (Ty::Tagged(a, xs), Ty::Tagged(b, ys)) => a == b && xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| fits(x, y)),
-        (Ty::Finish | Ty::Record(_), Ty::Finish) => true,
+        // A record given for a finish is made one where it is bound, which
+        // `instance` and `against` check as a finish property is checked.
+        (Ty::Finish, Ty::Finish) => true,
         (Ty::Material, Ty::Material) => true,
         (Ty::Record(a), Ty::Record(b)) => {
             a.len() == b.len() && b.iter().all(|(k, u)| a.iter().find(|(j, _)| j == k).is_some_and(|(_, t)| fits(t, u)))
@@ -2551,6 +2583,12 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &Component<'_>, out: &mut
     for p in &e.props {
         if p.name == "id" {
             synth(scope, &p.value, out);
+        } else if let Some(i) = index(&comp.props, &p.name)
+            && comp.props[i].1 == Ty::Finish
+        {
+            // Made a finish where it is bound, so held to what a finish
+            // property takes: a finish, or a record of a finish's fields.
+            check(scope, &p.value, &Want::Finish, &format!("{}'s `{}`", e.name, p.name), out);
         } else if let Some(i) = index(&comp.props, &p.name) {
             let declared = &comp.props[i].1;
             let got = synth(scope, &p.value, out);

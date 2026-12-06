@@ -3859,3 +3859,23 @@ fn a_join_of_different_types_is_a_union() {
         assert_eq!(strictly(&doc(lets, body)), "", "{lets}");
     }
 }
+
+/// A finish is a prop's whole type: a record given for it is made a finish
+/// where it is bound, and is held to what a finish property takes. Inside a
+/// list or a record a finish would stay the record it was given as, so a
+/// type saying one there is refused.
+#[test]
+fn a_finish_is_a_props_whole_type() {
+    let src = |decl: &str, arg: &str| {
+        format!(
+            "component bar {{\n  props {{ {decl} }}\n  scene {{ size = (20px, 20px); stack {{ w = 4px; h = 4px; finish = f }} }}\n}}\n\
+             scene {{ size = (40px, 40px); bar {{ {arg} }} }}"
+        )
+    };
+    assert_eq!(completely(&src("f: finish = theme.accent", "f = { albedo = #202020 }")), "");
+    let said = strictly(&src("f: finish = theme.accent", "f = { albedo = \"x\" }"));
+    assert!(said.contains("`albedo` is a colour or `linear(angle, from, to)`, and this is a string"), "{said}");
+    let src = "props { looks: [finish] = [theme.accent] }\nscene { size = (40px, 40px) }";
+    let said = strictly(src);
+    assert!(said.contains("`looks`'s type has a finish inside it, and a finish is only a prop's whole type"), "{said}");
+}

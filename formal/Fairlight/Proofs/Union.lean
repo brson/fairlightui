@@ -66,11 +66,9 @@ theorem Value.Via.mono {P Q : Value → Prop} (hpq : ∀ v, P v → Q v) : (p : 
 
 mutual
 
-/-- Whether every value of a type is what the type says: no finish, a value
-of which may be a record of any fields, and each record type naming its
-fields once. `Ty.simple`, but that a union is allowed. -/
+/-- Whether every value of a type is what the type says: each record type
+in it naming its fields once. `Ty.simple`, but that a union is allowed. -/
 def Ty.exact : Ty → Bool
-  | .finish => false
   | .list t => t.exact
   | .record fs => decide (fs.toList.map Prod.fst).Nodup && fs.exact
   | .either ts => ts.exact
@@ -215,7 +213,6 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
       refine ⟨[], _, rfl, fun v hv => ?_⟩
       obtain ⟨xs, rfl⟩ := hleaf v hv
       simp [accepts, reads, isPx, dimOf]
-  | finish => simp [Ty.exact] at hx
   | _ => exact ⟨[], _, rfl, leaf_bad w _ (by simp [Ty.simple]) hs⟩
 termination_by sizeOf t
 decreasing_by all_goals (subst_vars; simp <;> omega)

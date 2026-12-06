@@ -289,7 +289,7 @@ def conforms (v : Value) : Ty → Bool
     | _ => false
   | .bool => (v matches .bool)
   | .colour => (v matches .colour)
-  | .finish => (v matches .finish | .record _)
+  | .finish => (v matches .finish)
   | .material => (v matches .material)
   | .range => (v matches .range)
   | .list t => match v with

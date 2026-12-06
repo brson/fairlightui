@@ -241,9 +241,8 @@ of:
 - what a field is asked of, what is indexed, an index and a range's ends
   are *settled*: not unknown, not one of several, not a number of unknown
   unit;
-- what a field is asked of is no finish, a value of which may be a record of
-  any fields. Where that happens in practice, a model slot typed `finish`,
-  the check pass already says a slot holds no finish;
+- what a field is asked of is no finish, whose fields the model does not
+  have: its `Value.finish` holds nothing;
 - a record names each field once, as the parser holds it to, and a record
   type it is asked of names each once;
 - a list has an element: `[]` is a list of unknown elements;
@@ -304,7 +303,7 @@ refused for a magnitude.
 Where it refuses a *simple* type (`Ty.simple`), the reader refuses every
 value of it (`satisfies_strict`), not only the witness `no_false_alarm`
 gives. Simple is no union, since a union is refused for a member some run
-need not make, and no finish, whose value may be a record of any fields; a
+need not make; a
 whole number of a bare number's type, which a count reads, is left out too.
 A faithful run (`expr_faithful`) of an expression of a bare number's type
 makes a bare number, which a count does not read, so with it that gives
@@ -320,8 +319,8 @@ name of `px | str` refused at a length may hold a length in every run. What
 holds is that some values of the names' types do make a refused run, which
 is what a false alarm would deny: a component's caller, or a host writing a
 slot, may give a name any value of its type. That is
-`prop_no_false_alarm_some`, of a type with no finish in it and each record
-type naming its fields once (`Ty.exact`), the names' types being
+`prop_no_false_alarm_some`, of a type each record type in which names its
+fields once (`Ty.exact`), the names' types being
 well-formed:
 
 ```
@@ -360,6 +359,16 @@ a regression test in `tests/documents.rs`; see [Issues](issues.md#the-check-pass
   twice reached an `.expect`. In the default, lenient load that is a panic
   from a document, against T3. Found by the differential tests once the
   generator named a field twice.
+
+A value of a finish's type was a finish or a record, which kept finishes
+out of both theorems at a property. A record given for a `finish` prop is
+made a finish where it is bound, and that was the only place one met a
+finish's type, but for a finish inside a declared type, `[finish]`, which
+binding left a record and nothing used. It is refused now, a finish's type
+holds only a finish, and a record given for a `finish` prop is checked as
+a finish property checks it, where `fits` had taken any record
+(`a_finish_is_a_props_whole_type`): a bad field was said at the frame that
+read it, inside the component, and is said at load, at the call.
 
 Stating `fits_sound` found `fits` taking a finish for any record whose
 fields were named `albedo`, `emission` or `material`, whatever their types:
@@ -492,8 +501,9 @@ behind the `formal` feature, which only the test crate turns on.
   refused run, not all. An expression's own union, an `if` or a list of
   unlike things, needs no such choice; a theorem of every value that said
   so would have to tell a name's union from an expression's.
-- **A finish at a property**, a value of which may be a record of any
-  fields, and so is left out of both theorems at a property.
+- **A finish's fields.** `Value.finish` holds nothing, so `.albedo`,
+  `.emission` and `.material` of one are left out of the expressions
+  modelled.
 - **The element-level checks**: an unsized `stack`, a slot written by its
   input's controller and the like. They are rules of thumb rather than
   rules of a type system.

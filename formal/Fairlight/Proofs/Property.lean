@@ -162,12 +162,11 @@ decreasing_by all_goals (subst_vars; simp <;> omega)
 
 mutual
 
-/-- Whether a type has no union in it, no finish, and each record type in it
-names its fields once. Of such a type, every value is what the type says,
-so a value the reader refuses is refused for the type. A finish is not: a
-value of one may be a record of any fields, the four edges among them. -/
+/-- Whether a type has no union in it, and each record type in it names its
+fields once. Of such a type, every value is what the type says, so a value
+the reader refuses is refused for the type. -/
 def Ty.simple : Ty → Bool
-  | .either _ | .finish => false
+  | .either _ => false
   | .list t => t.simple
   | .record fs => decide (fs.toList.map Prod.fst).Nodup && fs.simple
   | _ => true

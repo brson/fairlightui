@@ -26,7 +26,7 @@ construct are said nothing of, they are of the types its rule is sure of. An
 operand is a number of a known unit, a whole number or true or false; what
 is indexed, what an index is, what a field is asked of and a range's ends
 are neither unknown nor one of several; what a field is asked of is no
-finish, whose value may be a record of any fields; a record names each field
+finish, whose fields the model does not have; a record names each field
 once, as the parser holds it to; and a list has an element, the empty one
 being unknown elements. A function's arguments, but `format`'s, are
 settled. Where a part

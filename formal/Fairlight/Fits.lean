@@ -40,7 +40,6 @@ def fits (got decl : Ty) : Bool :=
   | .word, .word => true
   | .tagged a xs, .tagged b ys => a == b && fitsArgs xs ys
   | .finish, .finish => true
-  | .record _, .finish => true
   | .material, .material => true
   | .record a, .record b => a.length == b.length && fieldsFit a b
   | .list a, .list b => fits a b
