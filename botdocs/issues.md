@@ -15,6 +15,7 @@ rule is what it is.
 - [An edges record's edges were not held to be lengths](#an-edges-records-edges-were-not-held-to-be-lengths) -- fixed
 - [A slot typed a number held a whole number](#a-slot-typed-a-number-held-a-whole-number) -- fixed
 - [A join of different units was a number of some unit](#a-join-of-different-units-was-a-number-of-some-unit) -- fixed
+- [A form's arguments were counted two ways](#a-forms-arguments-were-counted-two-ways) -- fixed
 
 ## A component's root positioned its instances
 
@@ -494,3 +495,39 @@ regression test is `a_join_of_different_types_is_a_union`. Later, a slot
 named by a string of unknown text was refused outright (`a_slot_is_named_by_text_the_file_writes`):
 every use in the checked-in documents names its slots in a table the file
 writes, which types it as just those slots.
+
+## A form's arguments were counted two ways
+
+December 2026, modelling the check pass's rules for a form written where a
+profile or a motion is wanted.
+
+### What happened
+
+A profile and a motion are written as forms, `bevel(2px)` or
+`spring(150ms, 0.3)`, which the check pass checks where they are written and
+the reader reads at a frame. The two disagreed about the arguments in three
+ways:
+
+- More arguments than a form takes, `bevel(2px, 3px)`, the check pass
+  refused, and the reader drew without the extra one: a complaint about a
+  document that draws, which is what the check pass promises never to make.
+- A form of no arguments, `bevel()` or `spring()`, and an `edge` of two or
+  three sides, the check pass let through, and the reader refused.
+- A cylinder's axis written as a string, `cylinder("horizontal")`, the check
+  pass took, as it takes a string of a setting's text, and the reader
+  refused, wanting the name.
+
+### Why
+
+Each half counted from its own table. The check pass's said what each
+argument is and that every argument past the first is optional, and so said
+nothing of the first; the reader's looked at the arguments a form reads and
+no further.
+
+### What was done
+
+The reader refuses more arguments than a form takes, in the check pass's
+sentence, and takes an axis written as a string, as every setting's reader
+does. The check pass refuses a form of no arguments and an `edge` of two or
+three sides, in the reader's sentences. The regression test is
+`a_form_has_the_arguments_both_halves_say`.

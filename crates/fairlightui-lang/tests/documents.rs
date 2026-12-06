@@ -1667,6 +1667,49 @@ fn a_cylinder_is_written_with_its_axis() {
     }
 }
 
+/// The check pass and the reader agree on how many arguments a form takes:
+/// what one refuses at load the other refuses at a frame, and what one takes
+/// the other does. They disagreed in three ways, which the Lean model's
+/// rules for a written form found (see `botdocs/formal.md`).
+#[test]
+fn a_form_has_the_arguments_both_halves_say() {
+    let load = |prop: &str, written: &str| {
+        let src = format!(
+            "scene {{ size = (60px, 60px)
+               stack {{ size = (40px, 40px); elevation = 4px; {prop} = {written} }} }}"
+        );
+        // What the check pass says, and what a frame says once it is past.
+        let checked = Document::parse_strict("t.fui", &src).err();
+        let doc = Document::parse("t.fui", &src).unwrap_or_else(|e| panic!("{written}: {e}"));
+        let mut m = FixedMetrics::default();
+        doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{written}: {e}"));
+        (checked, doc.take_warnings().concat())
+    };
+    // An argument past the ones a form reads was refused at load and drawn
+    // without at a frame; both refuse it now.
+    for written in ["bevel(2px, 3px)", "dome(25deg, 1px)", "cylinder(vertical, 20deg, 2)"] {
+        let (checked, read) = load("profile", written);
+        assert!(checked.is_some_and(|e| e.contains("takes")), "`{written}` at load");
+        assert!(read.contains("takes"), "`{written}` at a frame: {read}");
+    }
+    // A form of no arguments, and an edge of two or three sides, the reader
+    // refused and the check pass let through; both refuse them now.
+    for (prop, written, wanted) in [
+        ("profile", "bevel()", "is flat, dome"),
+        ("transition", "spring()", "is none, spring(time)"),
+        ("profile", "edge(none, none)", "takes one side or four, given 2"),
+    ] {
+        let (checked, read) = load(prop, written);
+        assert!(checked.is_some_and(|e| e.contains(wanted)), "`{written}` at load");
+        assert!(read.contains(wanted), "`{written}` at a frame: {read}");
+    }
+    // An axis is a setting, which a string of its text is too: the check
+    // pass took one, and now the reader does.
+    let (checked, read) = load("profile", "cylinder(\"horizontal\")");
+    assert!(checked.is_none(), "{checked:?}");
+    assert!(read.is_empty(), "{read}");
+}
+
 /// An edge is written as one record for every side or four for top, right,
 /// bottom and left, `none` being a side with no edge.
 #[test]

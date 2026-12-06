@@ -1128,15 +1128,22 @@ impl Props {
                 _ => Err(bad()),
             },
             Value::Call(_, args) if args.is_empty() => Err(bad()),
+            // More arguments than a form takes are refused as the check pass
+            // refuses them, in its words, rather than left unread.
+            Value::Call(n, args) if args.len() > profile_arity(n) => Err(crate::check::too_many(n, args.len(), profile_arity(n), e.span, name.name())),
             // A dome's argument is an angle and everything else's is a length,
             // which is the one place two profiles want different units. The
             // name is read first so each is told about its own.
             Value::Call(n, args) => match &**n {
                 "dome" => Ok(Some(Profile::Dome(Some(rim_angle(e.span, "dome", "dome(25deg)", &args[0])?)))),
                 "cylinder" => {
+                    // A setting, which a string of its text is as well as its
+                    // name, as every setting's reader takes it.
                     let axis = match &args[0] {
                         Value::Name(a) if &**a == "horizontal" => Axis::Horizontal,
                         Value::Name(a) if &**a == "vertical" => Axis::Vertical,
+                        Value::Str(a) if a.as_str() == "horizontal" => Axis::Horizontal,
+                        Value::Str(a) if a.as_str() == "vertical" => Axis::Vertical,
                         other => {
                             return Err(argument(e.span, "a cylinder's axis", "one of horizontal, vertical", other)
                                 .help("`cylinder(horizontal)` or `cylinder(vertical, 25deg)`"));
@@ -1442,6 +1449,17 @@ fn seconds(subject: &str, v: &Value, span: Span) -> Result<f32, Diag> {
 /// two count as one.
 fn argument(span: Span, subject: &str, wanted: &str, v: &Value) -> Diag {
     Diag::new(span, format!("{subject} is {wanted}, and this is {}", v.described())).about(v.described())
+}
+
+/// How many arguments a profile's form takes at most; any for a name that
+/// is no form, which is refused for that.
+fn profile_arity(form: &str) -> usize {
+    match form {
+        "bevel" | "groove" | "dome" => 1,
+        "cylinder" => 2,
+        "edge" => 4,
+        _ => usize::MAX,
+    }
 }
 
 fn rim_angle(span: Span, what: &str, example: &str, v: &Value) -> Result<f32, Diag> {

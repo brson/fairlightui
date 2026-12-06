@@ -1364,6 +1364,18 @@ pub fn motion_forms(name: &str) -> String {
     format!("`{name}` is none, spring(time) or spring(time, bounce)")
 }
 
+/// The complaint of a form given more arguments than it takes, which the
+/// check pass and the reader both make.
+pub(crate) fn too_many(tag: &str, given: usize, most: usize, span: Span, name: &str) -> Diag {
+    let most = match most {
+        1 => "one argument".to_string(),
+        n => format!("at most {n} arguments"),
+    };
+    Diag::new(span, format!("`{tag}` takes {most}, given {given}"))
+        .about("too many arguments")
+        .note(format!("`{name} = {tag}(…)` is a name and one measurement"))
+}
+
 fn tagged(
     scope: &Scope<'_>,
     tag: &str,
@@ -1385,16 +1397,21 @@ fn tagged(
         );
         return;
     };
-    // Every argument past the first is optional.
+    // Every argument past the first is optional, and the first is not. A
+    // form with none is the reader's sentence for a form it has not, so the
+    // two are one complaint.
+    if args.is_empty() {
+        out.push(Diag::new(span, forms(name, tags)).about("no arguments"));
+    }
     if args.len() > wants.len() {
-        let most = match wants.len() {
-            1 => "one argument".to_string(),
-            n => format!("at most {n} arguments"),
-        };
+        out.push(too_many(tag, args.len(), wants.len(), span, name));
+    }
+    // An edge is of one side, or of all four; the reader's sentence.
+    if tag == "edge" && matches!(args.len(), 2 | 3) {
         out.push(
-            Diag::new(span, format!("`{tag}` takes {most}, given {}", args.len()))
-                .about("too many arguments")
-                .note(format!("`{name} = {tag}(…)` is a name and one measurement")),
+            Diag::new(span, format!("`edge` takes one side or four, given {}", args.len()))
+                .about("neither one side nor four")
+                .note("four are top, right, bottom and left; one is all four"),
         );
     }
     // The reader has the call's value and not its arguments' spans, so it
