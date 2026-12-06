@@ -490,4 +490,7 @@ One consequence: `model[k]`, a slot named by a computed string, is every
 slot's type joined, which with a number slot among them was unknown and is
 now their union, so `visible = model[model.k]` beside a `number` slot is
 refused for the number. It already was beside a `str` slot alone. The
-regression test is `a_join_of_different_types_is_a_union`.
+regression test is `a_join_of_different_types_is_a_union`. Later, a slot
+named by a string of unknown text was refused outright (`a_slot_is_named_by_text_the_file_writes`):
+every use in the checked-in documents names its slots in a table the file
+writes, which types it as just those slots.

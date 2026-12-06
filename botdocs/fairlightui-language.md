@@ -1074,7 +1074,11 @@ look keeps a word or a flag in a slot, and the document chooses the finish.
 A document with a `model` is self-contained: the viewer loads it and gestures
 work with no Rust. One without is a picture, still laid out and hit-tested.
 A slot is read as `model.x`, or by a computed name as `model[p.slot]`; a slot
-the model does not have is an error with a suggestion. Used as a component,
+the model does not have is an error with a suggestion. The name is a string
+the file writes, such as a table's `{ slot = "atk" }`, so the check pass knows
+which slots it may be; one whose text is not known, a `str` slot's or one
+built by `format`, is refused, and a family of like values is a list slot,
+`model.cells[i]`, instead. Used as a component,
 the model is the interface, and `in` and `out` mark which way a slot carries
 state.
 
@@ -1757,7 +1761,7 @@ loop running. A table of unlike things is one of them: `[sans, mono]` is one
 of two words, and `{ e = ogee }, { e = none }` a record whose `e` is one of a
 record and a word, each checked where it lands. A string's text is known where
 it is written and cannot change, so `model[p.slot]` over a table of slot names
-is typed as those slots; a slot's or a prop's string can change, so its text
+is typed as those slots, and named otherwise is refused; a slot's or a prop's string can change, so its text
 is not kept. It checks:
 
 - every element's properties against the schema; a required one missing; one written twice

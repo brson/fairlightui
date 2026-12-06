@@ -2271,15 +2271,15 @@ fn a_stroke_repeats_the_first_write_on_cells_that_held_what_the_first_did() {
     // cell fills the empty ones and passes over the mark; a stroke from a
     // filled cell then empties the filled ones and still leaves the mark.
     let src = r#"
-model { c0: number = 0; c1: number = 0; c2: number = 2; c3: number = 0 }
+model { cells: [number] = [0, 0, 2, 0] }
 scene {
   size = (200px, 100px)
   row {
     for i in 0 .. 4 {
-      let s = model[format("c", i)]
+      let s = model.cells[i]
       stack {
         size = (40px, 40px); finish = theme.bg_panel
-        id = cell[i]; bind = model[format("c", i)]; role = button; strokable
+        id = cell[i]; bind = model.cells[i]; role = button; strokable
         value = if s == 1 { 0 } else { 1 }
         alt_value = if s == 2 { 0 } else { 2 }
       }
@@ -2288,7 +2288,10 @@ scene {
 }
 "#;
     let mut doc = Document::parse_strict("stroke.fui", src).unwrap_or_else(|e| panic!("{e}"));
-    let cells = |doc: &Document| (0..4).map(|i| slot(doc, &format!("c{i}"))).collect::<Vec<_>>();
+    let cells = |doc: &Document| match doc.model.get("cells") {
+        Some(Value::List(xs)) => xs.iter().map(|x| x.as_num().expect("a number")).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
     let mut ui = Ui::new();
     let from = centre_of(&doc, Id::new("cell").indexed(0));
     let to = centre_of(&doc, Id::new("cell").indexed(3));
@@ -3021,6 +3024,27 @@ fn a_bound_slot_holds_what_its_control_writes() {
     ] {
         let said = strictly(&doc(model, element));
         assert!(said.contains(says), "{element}\n{said}");
+    }
+}
+
+/// A model slot is named by text the file writes, so which slots it may be,
+/// and what they hold, is known at load. Named by a string whose text is not
+/// known, it could be any slot, of any of their types, and is refused.
+#[test]
+fn a_slot_is_named_by_text_the_file_writes() {
+    for body in [
+        "stack { visible = model[model.k] }",
+        "for i in 0 .. 2 { stack { visible = model[format(\"o\", i)] } }",
+    ] {
+        let src = in_scene("", body);
+        let e = Document::parse_strict("t.fui", &src).map(|_| ()).expect_err(&src);
+        assert!(e.contains("a model slot is named by a string the file writes, and this one's text is not known"), "{body}\n{e}");
+    }
+    for (lets, body) in [
+        ("let k = \"on\"", "stack { visible = model[k] }"),
+        ("let rows = [{ s = \"on\" }, { s = \"on\" }]", "for r in rows { stack { visible = model[r.s] } }"),
+    ] {
+        assert_eq!(strictly(&in_scene(lets, body)), "", "{body}");
     }
 }
 
@@ -3827,11 +3851,6 @@ fn a_join_of_different_types_is_a_union() {
         let e = Document::parse_strict("t.fui", &src).map(|_| ()).expect_err(&src);
         assert!(e.contains(said), "{src}\n{e}");
     }
-    // A slot named by a computed string is any slot, and so of any of their
-    // types: here a number, which `visible` does not take.
-    let src = in_scene("", "stack { visible = model[model.k] }");
-    let e = Document::parse_strict("t.fui", &src).map(|_| ()).expect_err(&src);
-    assert!(e.contains("`visible` is true or false, and this is a bare number"), "{e}");
     // Where every member will do, nothing is said.
     for (lets, body) in [
         ("let x = if model.on { 1px } else { 2pct }", "stack { w = x }"),

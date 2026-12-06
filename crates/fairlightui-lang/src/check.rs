@@ -424,15 +424,6 @@ impl<'a> Scope<'a> {
     fn truncate(&mut self, n: usize) {
         self.locals.truncate(n);
     }
-
-    /// Every model slot's type joined, for `model[computed]`.
-    fn any_slot(&self) -> Ty {
-        let mut it = self.model.iter().map(|(_, t)| t.clone());
-        match it.next() {
-            None => Ty::Unknown,
-            Some(first) => it.fold(first, Ty::join),
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -620,7 +611,15 @@ fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
                     }
                     return held.expect("named one at least");
                 }
-                return scope.any_slot();
+                // Anything is silence, and a parameter of a variable's type
+                // used as a name is said where `generics` finds the use.
+                if i == Ty::Unknown {
+                    return Ty::Unknown;
+                }
+                return refused(scope, out, Diag::new(idx.span, "a model slot is named by a string the file writes, and this one's text is not known")
+                    .about(i.describe())
+                    .note("so which slot it is, and what it holds, is not known either")
+                    .help("name the slots in a table, `{ slot = \"atk\" }`, and read `model[p.slot]` over it, or keep the values in a list slot and read `model.cells[i]`"));
             }
             if !(i.numeric() || matches!(i, Ty::Unknown | Ty::Either(_))) {
                 out.push(Diag::new(idx.span, format!("expected an index, found {}", i.kind())).about(i.describe()));

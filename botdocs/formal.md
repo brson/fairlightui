@@ -454,7 +454,8 @@ behind the `formal` feature, which only the test crate turns on.
 - **The rest of the expressions**: strings with holes, whose text the
   model cannot compute without magnitudes; the names
   the evaluator binds itself (`t`, `window`, `pressed`, `hovered`) or
-  resolves before evaluating (`theme.x`, `model.x`, `model[x]`); a
+  resolves before evaluating (`theme.x`, `model.x`, `model[x]`, the last
+  named by text the file writes, so one of the slots it names); a
   material's `name`, which only the table knows and the model gives as
   empty text, as it does the text of `format`, `fixed` and `signed`; and
   `check` against a property's want.
