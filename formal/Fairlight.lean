@@ -15,3 +15,4 @@ import Fairlight.Proofs.Held
 import Fairlight.Proofs.Bare
 import Fairlight.Proofs.ExprAlarm
 import Fairlight.Proofs.Property
+import Fairlight.Proofs.Union

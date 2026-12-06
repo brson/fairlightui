@@ -18,6 +18,8 @@ makes of each run.
   refused for a magnitude.
 - `prop_no_false_alarm`, T2 at a property: where it says something of
   either, some run is refused, or makes a value the reader refuses.
+
+A type with a union in it is `Proofs/Union.lean`'s.
 -/
 
 namespace Fairlight

@@ -314,6 +314,33 @@ the property, some run is refused, or makes a value the reader refuses.
 Every list in the names' values has an element, as for
 `expr_no_false_alarm`.
 
+**A union at a property** (`Proofs/Union.lean`). `prop_no_false_alarm`
+holds for whatever values the names hold, and of a union that is false: a
+name of `px | str` refused at a length may hold a length in every run. What
+holds is that some values of the names' types do make a refused run, which
+is what a false alarm would deny: a component's caller, or a host writing a
+slot, may give a name any value of its type. That is
+`prop_no_false_alarm_some`, of a type with no finish in it and each record
+type naming its fields once (`Ty.exact`), the names' types being
+well-formed:
+
+```
+e.plain → (synth e).exact → ((synth e).2 ∨ ¬ satisfies w (synth e).1) →
+  ∃ vals, Holds tys vals ∧ (.refused ∈ evalAll vals e ∨ ∃ v ∈ evalAll vals e, ¬ accepts w v)
+```
+
+It rests on two generalizations. A *place* in a type is a path through a
+list's elements, a record's fields and a union's members (`Ty.via`).
+`satisfies_bad`, of `satisfies_strict`: where `satisfies` refuses a type,
+some place in it is such that the reader refuses every value with a value
+of the place's type there -- a union refused for a member, a list of a union
+for an element of that member. `expr_reaches`, of `expr_bare`: for every
+place in a plain expression's type, some values of the names' types make a
+run with a value of the place's type there. A name of a union holds a value
+of the member wanted; an `if` takes the arm whose type has the place
+(`join_via`: a place in a join is a place in one side); a list, a record, a
+field, an index and `fill` reach through the part that has it.
+
 ## What it found
 
 Writing the model turned up three crashes in the Rust, each now fixed with
@@ -459,11 +486,14 @@ behind the `formal` feature, which only the test crate turns on.
   material's `name`, which only the table knows and the model gives as
   empty text, as it does the text of `format`, `fixed` and `signed`; and
   `check` against a property's want.
-- **A union at a property.** Where a union is refused for one member,
-  `prop_no_false_alarm` does not say a run makes a value of that member:
-  `if c { 1px } else { "a" }` makes both, but a name of a union type holds
-  one value, which need not be the refused one. `no_false_alarm` still says
-  some value of the union is refused.
+- **A union at a property, for every value of the names.** A name of a
+  union type holds one value, which need not be the refused member's, so
+  `prop_no_false_alarm_some` says that some values of the names make a
+  refused run, not all. An expression's own union, an `if` or a list of
+  unlike things, needs no such choice; a theorem of every value that said
+  so would have to tell a name's union from an expression's.
+- **A finish at a property**, a value of which may be a record of any
+  fields, and so is left out of both theorems at a property.
 - **The element-level checks**: an unsized `stack`, a slot written by its
   input's controller and the like. They are rules of thumb rather than
   rules of a type system.
