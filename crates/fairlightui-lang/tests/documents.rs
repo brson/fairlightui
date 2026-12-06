@@ -3776,3 +3776,19 @@ fn a_ranges_ends_are_numbers() {
     assert_eq!(said("0 .. 2px"), "");
     assert!(said("\"a\" .. 2").contains("expected a number, found a string"), "{}", said("\"a\" .. 2"));
 }
+
+/// Each of a record's four edges is a length, as each of a list's is. The
+/// check pass asked only that the record name the four, so one of a string
+/// edge loaded, strictly, and was refused at every frame.
+#[test]
+fn an_edges_records_fields_are_lengths() {
+    for src in [
+        "scene { size = (40px, 40px); row { padding = { left = \"a\", top = 1px, right = 1px, bottom = 1px } } }",
+        "scene { size = (40px, 40px); let r = { left = 1px, top = 1, right = 1px, bottom = 1px }; row { padding = r } }",
+        "model { r: { left: str, top: px, right: px, bottom: px } = { left = \"a\", top = 1px, right = 1px, bottom = 1px } }\nscene { size = (40px, 40px); row { padding = model.r } }",
+    ] {
+        let said = Document::parse_strict("t.fui", src).map(|_| ()).expect_err(src);
+        assert!(said.contains("`padding`'s `"), "{said}");
+    }
+    assert_eq!(strictly("scene { size = (40px, 40px); row { padding = { left = 1px, top = 1px, right = 1px, bottom = 1px } } }"), "");
+}

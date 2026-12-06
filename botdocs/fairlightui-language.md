@@ -484,7 +484,7 @@ Absent means the default in the last column.
 | `size` | one or two lengths, `(w, h)` | the layout decides |
 | `min_w`, `min_h`, `max_w`, `max_h` | a length, `px` or `pct` | unbounded |
 | `at` | one or two lengths, `(x, y)`: placed by its top left, out of the flow | in the flow |
-| `pin` | one, two or four `px` insets from the parent's edges, or a record of `left`, `top`, `right` and `bottom`, out of the flow | in the flow |
+| `pin` | one, two or four `px` insets from the parent's edges, or a record of `left`, `top`, `right` and `bottom`, each in `px`, out of the flow | in the flow |
 | `pin_x` | one or two lengths, `(left, right)`, inset from the parent's sides, out of the flow | in the flow |
 | `margin`, `padding` | one, two or four `px` lengths | none |
 | `gap` | a `px` length between children | `0px` |

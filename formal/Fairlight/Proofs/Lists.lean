@@ -125,6 +125,10 @@ theorem Fields.keysIn_eq (fb : Fields) : (fs : Fields) → fs.keysIn fb = fs.toL
   | .nil => by simp [Fields.keysIn]
   | .cons _ _ fs => by simp [Fields.keysIn, Fields.keysIn_eq fb fs]
 
+theorem satisfiesFields_eq (w : Want) : (fs : Fields) → satisfiesFields w fs = fs.toList.all (satisfies w ·.2)
+  | .nil => by simp [satisfiesFields, Fields.toList]
+  | .cons _ _ fs => by simp [satisfiesFields, Fields.toList, satisfiesFields_eq w fs]
+
 theorem allConform_eq (fs : List (String × Value)) : (wanted : Fields) →
     allConform fs wanted = wanted.toList.all fun p => (fs.lookup p.1).any (conforms · p.2)
   | .nil => by simp [allConform]

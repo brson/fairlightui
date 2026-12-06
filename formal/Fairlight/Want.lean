@@ -99,7 +99,7 @@ def satisfies (w : Want) (t : Ty) : Bool :=
     | .bool => t == .bool
     | .pair => t == .ident "auto" || listed .dim t
     | .edges => match t with
-      | .record fs => isEdges fs
+      | .record fs => isEdges fs && satisfiesFields .length fs
       | t => listed .length t
     | .corners => listed .length t
     | .list => (t matches .list _)
@@ -116,6 +116,14 @@ def satisfiesAll (w : Want) (ts : Tys) : Bool :=
   | .nil => true
   | .cons t ts => satisfies w t && satisfiesAll w ts
 termination_by (sizeOf ts, 0)
+
+/-- `satisfies w` of each of a record's fields: an edges record's rule, of
+each edge. -/
+def satisfiesFields (w : Want) (fs : Fields) : Bool :=
+  match fs with
+  | .nil => true
+  | .cons _ t fs => satisfies w t && satisfiesFields w fs
+termination_by (sizeOf fs, 0)
 
 /-- A pair's, edges' or corners' rule past the forms of their own: one, or
 a list, each held to `each`. -/

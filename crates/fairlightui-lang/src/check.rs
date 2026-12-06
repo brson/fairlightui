@@ -1555,8 +1555,11 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
         },
         // Both left to the layout, as the reader takes it.
         Want::Pair if matches!(ty, Ty::Ident(n) if n == "auto") => Ok(()),
+        // Each edge is a length, as one written in a list is.
         Want::Edges if matches!(ty, Ty::Record(_)) => match ty {
-            Ty::Record(fields) if is_edges(fields) => Ok(()),
+            Ty::Record(fields) if is_edges(fields) => fields
+                .iter()
+                .try_for_each(|(edge, t)| satisfies(&Want::Length, t, &format!("{subject}'s `{edge}`"), span)),
             _ => no(EDGES_RECORD),
         },
         // Each of them, whether one or a list, is what a list literal's

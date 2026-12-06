@@ -12,6 +12,7 @@ rule is what it is.
 - [A record type named only some of its values' fields](#a-record-type-named-only-some-of-its-values-fields) -- fixed
 - [A tagged type said nothing of its arguments](#a-tagged-type-said-nothing-of-its-arguments) -- fixed
 - [The check pass let through an id indexed, a range of anything and a field named twice](#the-check-pass-let-through-an-id-indexed-a-range-of-anything-and-a-field-named-twice) -- fixed
+- [An edges record's edges were not held to be lengths](#an-edges-records-edges-were-not-held-to-be-lengths) -- fixed
 
 ## A component's root positioned its instances
 
@@ -376,3 +377,36 @@ regression tests are `an_id_is_not_indexed_again`,
 replaces a test of the edges reader given a record that named an edge
 twice: a document can no longer write one, and the differential tests
 still hand the reader such records from a host.
+
+## An edges record's edges were not held to be lengths
+
+December 2026, stating the formal model's soundness at a property.
+
+### What happened
+
+`padding = { left = "a", top = 1px, right = 1px, bottom = 1px }` loaded,
+strictly, with nothing said, and was refused at every frame: the reader
+takes a record for edges only if each edge is a length in pixels. So did
+the same record held in a `let`, or in a model slot declared
+`{ left: str, top: px, right: px, bottom: px }`.
+
+### Why
+
+`satisfies` asked of a record where edges are wanted only that its fields
+be the four edges, by name. That was all a record type could say when it
+named only some of its values' fields; record types are exact now (see
+[above](#a-record-type-named-only-some-of-its-values-fields)), so each
+edge's type is known, and the rule had not caught up. The model transcribed
+the rule as it was, so the differential tests agreed with it; the proof
+that `satisfies` is sound where it is sure (`satisfies_sound`) could not be
+finished at that case.
+
+### What was done
+
+Each edge is held to a length, as each of a list of edges is, and is said
+of by name: "`padding`'s `left` is a length, and this is a string". The
+model has the same rule (`satisfiesFields`), and `no_false_alarm` covers
+the refusal it adds. The regression test is
+`an_edges_records_fields_are_lengths`. With the old rule put back in the
+Rust, the differential tests disagree with the model 16 times in 184000
+questions.
