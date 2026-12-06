@@ -14,11 +14,18 @@ satisfies it: `satisfies`, the check pass's, of a type at load, and
 | `accepts` | `Props::read` of a bag holding the value, whether it is `Ok` |
 | `dimOf` | `props::dim_of`, whether it is `Some` |
 
-Modelled are the wants whose reader looks at the value alone: the numbers
-and lengths, strings, booleans, names, settings, lists, pairs, edges and
-corners. Left out are those whose reader needs more than the value or more
-than this models of it: a finish, a material, a profile, a motion, a carve
-and the rest, which `Props::read` reaches through accessors of their own.
+Modelled are the wants `Props::read` reads: the numbers and lengths,
+strings, booleans, names, settings, lists, pairs, edges and corners, and a
+motion, a profile, a finish and a material. Of the last four the reader
+also holds magnitudes to bounds -- a spring's time above zero, a rim angle
+below a right angle -- which the model, having no magnitudes, does not:
+`reads` is whether the value is read for some magnitudes. A finish and a
+material are the table's, which the model has as `Value.finish` and
+`Value.material`. A name where a material goes is read as the default
+material, and said, as the check pass says it (`could_be`): what the reader
+says is a refusal here, as what the check pass says is. Left out are the wants read by accessors of their
+own, which need more than one property or more than the value: an outline,
+a carve, a travel, and the colours, albedos and grains inside a finish.
 
 An `Ident` is read as `scoped_id` reads one in a document, outside any
 instance, where `self` names something.
@@ -31,6 +38,7 @@ inductive Want where
   | str | bool | list | ident
   | oneOf (names : List String)
   | pair | edges | corners
+  | motion | profile | finish | material
   deriving DecidableEq, Repr, Inhabited
 
 namespace Want
@@ -38,7 +46,7 @@ namespace Want
 /-- The wants a position that takes some word, not known which, may be
 satisfied by: `satisfies`'s rule for `Ty::Word`. -/
 def takesWord : Want → Bool
-  | .oneOf _ | .ident | .dim | .pair => true
+  | .oneOf _ | .ident | .dim | .pair | .motion | .profile => true
   | _ => false
 
 /-- The want each of a list's elements is held to, where the list is one of
@@ -70,7 +78,21 @@ def isEdges (fs : Fields) : Bool :=
 
 /-- `satisfies w .str`, which a string of known text otherwise is. -/
 def satisfiesStr : Want → Bool
-  | .ident | .str | .oneOf _ => true
+  | .ident | .str | .oneOf _ | .material => true
+  | _ => false
+
+/-- The names and the tags of calls a motion is written as. -/
+def motionForms : List String × List String := (["none"], ["spring"])
+
+/-- The names and the tags of calls a profile is written as. -/
+def profileForms : List String × List String := (["flat", "dome"], ["bevel", "groove", "dome", "cylinder", "edge"])
+
+/-- Whether a type is one of the forms: a name among the names, or a call
+among the tags, whatever its arguments, which were checked where it was
+written. -/
+def isForm (forms : List String × List String) : Ty → Bool
+  | .ident n => forms.1.contains n
+  | .tagged g _ => forms.2.contains g
   | _ => false
 
 mutual
@@ -108,6 +130,12 @@ def satisfies (w : Want) (t : Ty) : Bool :=
       | .ident n => names.contains n
       | .str => true
       | _ => false
+    | .motion => isForm motionForms t
+    | .profile => isForm profileForms t
+    -- A record is a finish written out, whose fields were checked where it
+    -- was written.
+    | .finish => (t matches .finish | .record _)
+    | .material => (t matches .material | .ident _ | .str)
 termination_by (sizeOf t, 1)
 
 /-- `satisfies w` of each of a union's members. -/
@@ -197,6 +225,58 @@ decreasing_by
 @[simp] theorem Value.widened_range : Value.range.widened = .range := by simp [Value.widened]
 @[simp] theorem Value.widened_nil : Value.nil.widened = .nil := by simp [Value.widened]
 
+def Value.isAngle : Value → Bool
+  | .num u => u.isAngle
+  | _ => false
+
+def Value.isTime : Value → Bool
+  | .num u => u.isTime
+  | _ => false
+
+/-- `motion_of`'s spring's arguments: a time, and a bare bounce. -/
+def springArgs : List Value → Bool
+  | [d] => d.isTime
+  | [d, b] => d.isTime && (b matches .num .none)
+  | _ => false
+
+/-- `edge_side`'s field `k`. -/
+def edgeField (k : String) (v : Value) : Bool :=
+  if k == "cove" || k == "round" || k == "meet" then (v matches .num .px | .num .pct)
+  else if k == "angle" then v.isAngle
+  else if k == "plateau_radius" then (v matches .num .px)
+  else false
+
+/-- `edge_side`: `none`, or a record of `cove`, `round` and `meet` and an
+optional `angle` and `plateau_radius`. -/
+def edgeSide : Value → Bool
+  | .name n => n == "none"
+  | .record fs => fs.all (fun p => edgeField p.1 p.2) && ["cove", "round", "meet"].all fun k => fs.any (·.1 == k)
+  | _ => false
+
+/-- `profile_of` of a call of `n`: what each form's arguments are. Past
+the ones a form reads, the rest are not looked at. -/
+def profileArgs (n : String) : List Value → Bool
+  | [] => false
+  | a :: rest =>
+    if n == "dome" then a.isAngle
+    else if n == "cylinder" then (a matches .name "horizontal" | .name "vertical") && rest.head?.all Value.isAngle
+    else if n == "edge" then (rest.length == 0 || rest.length == 3) && (a :: rest).all edgeSide
+    else if n == "bevel" || n == "groove" then (a matches .num .px)
+    else false
+
+/-- `albedo_brush`: a colour, or `linear(angle, from, to)`. -/
+def albedoOk : Value → Bool
+  | .colour => true
+  | .call g [a, f, t] => g == "linear" && a.isAngle && (f matches .colour) && (t matches .colour)
+  | _ => false
+
+/-- `finish_record`'s field `k`. -/
+def finishField (k : String) (v : Value) : Bool :=
+  if k == "albedo" then albedoOk v
+  else if k == "emission" then (v matches .colour)
+  else if k == "material" then (v matches .material)
+  else false
+
 /-- Whether a reader takes a value, once it reaches the reader. -/
 def reads (w : Want) (v : Value) : Bool :=
   match w with
@@ -234,6 +314,19 @@ def reads (w : Want) (v : Value) : Bool :=
     | .num _ => isPx v
     | .list xs => xs.length == 4 && xs.all isPx
     | _ => false
+  | .motion => match v with
+    | .name n => n == "none"
+    | .call n args => n == "spring" && springArgs args
+    | _ => false
+  | .profile => match v with
+    | .name n => n == "flat" || n == "dome"
+    | .call n args => profileArgs n args
+    | _ => false
+  | .finish => match v with
+    | .finish => true
+    | .record fs => fs.all fun p => finishField p.1 p.2
+    | _ => false
+  | .material => (v matches .material)
 
 /-- Whether the reader takes a value where `w` is wanted: `Props::read`, of
 the value `Props::new` keeps, whole numbers widened for all but a count. -/

@@ -231,6 +231,15 @@ theorem fields_sampleWith (n : String) (v : Value) :
     rw [allConform_skip k _ _ rest hw.1.1]
     exact fields_sampleWith n v rest hw.2 fun u hu => hv u (by simp [Fields.toList, hu])
 
+/-- A call of no profile's tag is no profile. -/
+theorem profileArgs_other {n : String}
+    (h : ¬(n = "bevel" ∨ n = "groove" ∨ n = "dome" ∨ n = "cylinder" ∨ n = "edge")) (args : List Value) : profileArgs n args = false := by
+  cases args with
+  | nil => rfl
+  | cons a rest =>
+    simp only [not_or] at h
+    simp [profileArgs, h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2]
+
 /-- **No false alarms.** Where the check pass refuses a type, some value of
 it is one the reader refuses. -/
 theorem no_false_alarm (w : Want) (t : Ty) (hw : t.wf = true) (h : satisfies w t = false) :
@@ -295,10 +304,14 @@ theorem no_false_alarm (w : Want) (t : Ty) (hw : t.wf = true) (h : satisfies w t
         rw [Fields.sampleWith_lookup k v fs hkey]
         simpa [accepts, reads] using ha
     | _ => exact ⟨_, conforms_sample _ hw, by simp_all [satisfies, listed, numberIn, accepts, reads, Ty.sample, isPx, dimOf]⟩
+  | tagged n ts =>
+    cases w <;> exact ⟨_, conforms_sample _ hw, by
+      simp_all [satisfies, listed, numberIn, accepts, reads, Ty.sample, isPx, dimOf, isForm, motionForms,
+        profileForms, profileArgs_other]⟩
   | _ =>
     cases w <;> exact ⟨_, conforms_sample _ hw, by
       simp_all [satisfies, satisfiesStr, listed, numberIn, accepts, reads, Ty.sample, isPx, dimOf, Want.takesWord,
-        Unit.isAngle, Unit.isTime]⟩
+        Unit.isAngle, Unit.isTime, isForm, motionForms, profileForms]⟩
 termination_by sizeOf t
 decreasing_by all_goals (subst_vars; simp <;> omega)
 

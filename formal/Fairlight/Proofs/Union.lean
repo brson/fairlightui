@@ -167,6 +167,7 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
           lookup_widened]
         refine .inr ⟨k, edge_of_isEdges he hm, ?_⟩
         simpa [hxl, accepts, reads] using ha
+    case finish => simp [satisfies] at hs
     all_goals
       refine ⟨[], _, rfl, fun v hv => ?_⟩
       obtain ⟨xs, rfl, -, -⟩ := hleaf v hv

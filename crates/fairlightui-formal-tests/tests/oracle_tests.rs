@@ -44,15 +44,21 @@ fn cases(seed: u64) -> Vec<Case> {
         let b = g.ty(DEPTH);
         let v = g.value_of(&a, DEPTH);
         let x = g.value(DEPTH);
-        let (ta, vj, xj) = (ty_to_json(&a), value_to_json(&v), value_to_json(&x));
+        // A value written as one of the forms a motion, a profile or a
+        // finish has, which values at random seldom are, and its type.
+        let f = g.form();
+        let tf = formal::of(&f);
+        let (ta, vj, xj, fj, tfj) = (ty_to_json(&a), value_to_json(&v), value_to_json(&x), value_to_json(&f), ty_to_json(&tf));
         for &w in &wants {
             let wj = want_to_json(w);
-            out.push(Case {
-                query: json!({ "satisfies": [wj, ta] }),
-                rust: json!(check::satisfies(&w, &a, "it", Span::default()).is_ok()),
-                what: fmt!("seed {seed}: satisfies {wj} {ta}"),
-            });
-            for (vj, v) in [(&vj, &v), (&xj, &x)] {
+            for (tj, t) in [(&ta, &a), (&tfj, &tf)] {
+                out.push(Case {
+                    query: json!({ "satisfies": [wj, tj] }),
+                    rust: json!(check::satisfies(&w, t, "it", Span::default()).is_ok()),
+                    what: fmt!("seed {seed}: satisfies {wj} {tj}"),
+                });
+            }
+            for (vj, v) in [(&vj, &v), (&xj, &x), (&fj, &f)] {
                 out.push(Case {
                     query: json!({ "accepts": [wj, vj] }),
                     rust: json!(formal::accepts(w, v)),

@@ -93,14 +93,24 @@ magnitude, that a whole number is one, a string's text, a list's and a
 record's contents, a name. A whole number reaches every reader but a
 count's as a bare number, since `Props::new` widens it on the way in;
 `accepts` is `reads` of the value so widened. Every
-rule modelled answers the same of any magnitude, colour or finish.
+rule modelled answers the same of any colour or finish, and of any
+magnitude but where noted below.
 
-The wants modelled are those `Props::read` reads by the value alone:
-`Ratio`, `Int`, `Length`, `Dim`, `Angle`, `Duration`, `Str`, `Bool`, `List`,
-`Ident`, `OneOf`, `Pair`, `Edges` and `Corners`. The rest -- a finish, a
-material, a profile, a motion, a carve, an outline -- are read through
-accessors that need the material table, the theme or the properties beside
-them.
+The wants modelled are those `Props::read` reads: `Ratio`, `Int`, `Length`,
+`Dim`, `Angle`, `Duration`, `Str`, `Bool`, `List`, `Ident`, `OneOf`, `Pair`,
+`Edges` and `Corners`, which the reader reads by the value alone, and
+`Motion`, `Profile`, `Finish` and `Material`. The reader holds the last
+four's magnitudes to bounds -- a spring's time above zero and its bounce
+below one, a rim angle between none and a right one, an edge's measures
+not negative -- which the model, having no magnitudes, does not: `reads` is
+whether the value is read for some magnitudes. A finish and a material are
+the table's, which the model has as `Value.finish` and `Value.material`. A
+name where a material goes is read as the default material and said, as
+the check pass says it in `could_be`: what the reader says of a value it
+reads anyway is a refusal in the model, and `formal::accepts` counts it one.
+The rest -- an outline, a carve, a travel, and the colours, albedos and
+grains inside a finish where they are not a finish's fields -- are read
+through accessors that need the properties beside them.
 
 `Ty`'s lists are their own inductives, `Tys` and `Fields`, mutual with
 `Ty`, so that `DecidableEq` derives for it (the deriving handler does not
@@ -306,7 +316,11 @@ t.sure w → satisfies w t → conforms v t → accepts w v
 It is not sure where it lets through what could be right, by design: an
 unknown, a number of unknown unit, some word, a string where a setting's
 words are wanted (its text is not known), and a list where a pair, edges or
-corners are wanted (its length is not known). With `expr_sound`, that gives
+corners are wanted (its length is not known). Nor is it of what was checked
+where it was written rather than here: a call where a motion or a profile
+is wanted, of whose arguments `satisfies` asks nothing, and a record where
+a finish is, of whose fields it asks nothing; nor of a string or a name
+where a material goes, which `could_be` says and `satisfies` does not. With `expr_sound`, that gives
 `prop_sound`: where the check pass says nothing of a plain expression, nor
 of its type at the property, and is sure of it, every run is read, or is
 refused for a magnitude.
@@ -472,9 +486,12 @@ just test-formal               # and hold the Rust to it, 200 seeds
 just test-formal 1000 5000     # 5000 seeds from 1000
 ```
 
-`test-formal` asks 940 questions a seed, of ten kinds: `binary` and `eval`
+`test-formal` asks 1,500 questions a seed, of ten kinds: `binary` and `eval`
 for every operator, `fits`, `satisfies`, `accepts`, `holds`, `held`, `join`,
-`widened` and `of`. A second test, `expressions_agree`, writes ten expressions a seed over
+`widened` and `of`. Besides values at random, each seed writes one as a
+motion, a profile, a finish or a material is written, right or wrong in a
+way the reader tells apart, and asks `satisfies` of its type and `accepts`
+of it, each magnitude one the reader takes. A second test, `expressions_agree`, writes ten expressions a seed over
 three names of generated types, each holding a value as a binding of its
 type does, over a model of two slots of generated types and a theme of one
 entry, with `t`, `window`, `pressed`, `hovered` and a bare word among the
@@ -520,9 +537,15 @@ behind the `formal` feature, which only the test crate turns on.
 
 ## What is not covered
 
-- **The other wants.** A finish, a material, a profile, a motion, a carve
-  and an outline are read with the material table and the theme; modelling
-  them needs a model of those.
+- **The wants read by accessors of their own**: an outline, a carve and a
+  travel, which `Props::read` does not read, and a profile's sides and a
+  finish's colours outside a finish's fields. A motion, a profile, a
+  finish and a material are modelled.
+- **`check` against a property's want**: the rules for an expression
+  written where a want is -- a call's arguments where a motion or a profile
+  is, a record's fields where a finish is, a list's length where edges are
+  -- of which `satisfies`, the rule of a type, is the part the model has.
+  These are what make a call or a finish record sure where it is written.
 - **Operators on all but numbers**, and expressions with a part not plain,
   are held to the model by the differential tests only; see above.
 - **A string's text where the model has none**: of a string with holes,
@@ -538,8 +561,6 @@ behind the `formal` feature, which only the test crate turns on.
   `model[if c { "a" } else { "b" }]`, would be `prop_no_false_alarm_every`'s,
   but the plain expressions are T1's and T2's too, which a name's union
   breaks.
-- **`check` against a property's want**, of which `satisfies` is the part
-  the model has.
 - **A union at a property, for every value of the names, a name's type
   having one.** A name of a union type holds one value, which need not be
   the refused member's, so `prop_no_false_alarm_some` says that some values

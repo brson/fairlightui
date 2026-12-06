@@ -123,6 +123,10 @@ pub fn want_to_json(w: Want) -> Json {
         Want::Edges => json!("edges"),
         Want::Corners => json!("corners"),
         Want::OneOf(names) => json!({ "oneOf": names }),
+        Want::Motion => json!("motion"),
+        Want::Profile => json!("profile"),
+        Want::Finish => json!("finish"),
+        Want::Material => json!("material"),
         other => panic!("{other:?} is not a want the model has"),
     }
 }
@@ -159,6 +163,10 @@ pub const SETTINGS: &[&[&str]] = &[&[], &["a"], &["a", "b"], &["auto", "none"], 
 /// A record's field names, which the four edges are among.
 pub const KEYS: &[&str] = &["left", "top", "right", "bottom", "a", "b", "albedo"];
 
+/// The colour generated: one a surface can be, since a reader says one too
+/// dark or too bright to be, which is a magnitude the model has not.
+pub const GREY: Color = Color::hex(0x808080);
+
 pub const UNITS: &[Unit] = &[Unit::None, Unit::Px, Unit::Pct, Unit::Db, Unit::Deg, Unit::Rad, Unit::Ms, Unit::S];
 
 /// The wants the model has.
@@ -177,6 +185,10 @@ pub fn wants() -> Vec<Want> {
         Want::Pair,
         Want::Edges,
         Want::Corners,
+        Want::Motion,
+        Want::Profile,
+        Want::Finish,
+        Want::Material,
     ];
     all.extend(SETTINGS.iter().map(|s| Want::OneOf(s)));
     all
@@ -191,8 +203,8 @@ impl Gen {
         Gen { rng: Pcg64::seed_from_u64(seed) }
     }
 
-    fn pick<T: Copy>(&mut self, xs: &[T]) -> T {
-        xs[self.rng.random_range(0..xs.len())]
+    fn pick<T: Clone>(&mut self, xs: &[T]) -> T {
+        xs[self.rng.random_range(0..xs.len())].clone()
     }
 
     fn name(&mut self) -> String {
@@ -493,7 +505,7 @@ impl Gen {
             10 => Value::Int(1),
             1 => Value::Str(self.name().into()),
             2 => Value::Bool(true),
-            3 => Value::Colour(Color::BLACK, None),
+            3 => Value::Colour(GREY, None),
             4 => self.finish(),
             5 => Value::Material(MaterialId(0)),
             6 => Value::Range(0.0, 1.0),
@@ -524,6 +536,99 @@ impl Gen {
         Value::Finish(Finish { albedo, ..Finish::default() }, None)
     }
 
+    /// A value written as a motion, a profile, a finish or a material is,
+    /// right or wrong in one of the ways a reader tells apart, with every
+    /// magnitude one the reader takes: a time above zero, a bounce below
+    /// one, an angle between none and a right one.
+    pub fn form(&mut self) -> Value {
+        let n = |s: &str| Value::Name(s.into());
+        let call = |s: &str, args: Vec<Value>| Value::Call(s.into(), args.into());
+        let num = |u: Unit| Value::Num(0.5, u);
+        let any = [num(Unit::Px), num(Unit::Pct), num(Unit::Deg), num(Unit::Ms), num(Unit::None), Value::Int(1), n("none")];
+        let arg = |g: &mut Gen| g.pick(&any);
+        match self.rng.random_range(0..14) {
+            0 => n(self.pick(&["none", "flat", "dome", "horizontal", "a"])),
+            1 => {
+                let k = self.rng.random_range(0..=3);
+                let args = (0..k).map(|_| arg(self)).collect();
+                call(self.pick(&["spring", "bevel", "groove", "dome", "cylinder", "edge", "linear"]), args)
+            }
+            2 => {
+                let mut args = vec![num(self.pick(&[Unit::Ms, Unit::S, Unit::Px]))];
+                if self.rng.random_range(0..2) == 0 {
+                    args.push(self.pick(&[num(Unit::None), num(Unit::Pct), Value::Int(0)]));
+                }
+                call("spring", args)
+            }
+            3 => {
+                let mut args = vec![n(self.pick(&["horizontal", "vertical", "a"]))];
+                if self.rng.random_range(0..2) == 0 {
+                    args.push(self.pick(&[num(Unit::Deg), num(Unit::Rad), num(Unit::Px)]));
+                }
+                call("cylinder", args)
+            }
+            // The most ways to be wrong, so the most often.
+            4 | 12 | 13 => {
+                let k = self.pick(&[1, 4, 2]);
+                let sides = (0..k).map(|_| self.edge_side()).collect();
+                call("edge", sides)
+            }
+            5 => call(self.pick(&["bevel", "groove", "dome"]), vec![self.pick(&[num(Unit::Px), num(Unit::Pct), num(Unit::Deg)])]),
+            6 | 7 => {
+                let mut fs = Vec::new();
+                for k in ["albedo", "emission", "material", "a"] {
+                    if self.rng.random_range(0..3) != 0 {
+                        continue;
+                    }
+                    let v = match k {
+                        "albedo" => match self.rng.random_range(0..4) {
+                            0 => Value::Colour(GREY, None),
+                            1 => call("linear", vec![num(Unit::Deg), Value::Colour(GREY, None), Value::Colour(GREY, None)]),
+                            2 => call("linear", vec![num(Unit::Px), Value::Colour(GREY, None), Value::Colour(GREY, None)]),
+                            _ => num(Unit::None),
+                        },
+                        "emission" => self.pick(&[Value::Colour(GREY, None), num(Unit::None)]),
+                        "material" => self.pick(&[Value::Material(MaterialId(0)), n("a"), Value::Str("a".into())]),
+                        _ => Value::Colour(GREY, None),
+                    };
+                    fs.push((k.to_string(), v));
+                }
+                Value::Record(fs.into())
+            }
+            8 => self.finish(),
+            9 => Value::Material(MaterialId(0)),
+            10 => Value::Str("a".into()),
+            _ => Value::Colour(GREY, None),
+        }
+    }
+
+    /// One side of an `edge` profile, or what is not one.
+    fn edge_side(&mut self) -> Value {
+        let m = |u: Unit| Value::Num(0.5, u);
+        match self.rng.random_range(0..4) {
+            0 => Value::Name("none".into()),
+            1 => Value::Num(0.5, Unit::Px),
+            _ => {
+                let mut fs = vec![
+                    ("cove".to_string(), m(self.pick(&[Unit::Px, Unit::Pct]))),
+                    ("round".to_string(), m(Unit::Pct)),
+                    ("meet".to_string(), m(Unit::Px)),
+                ];
+                match self.rng.random_range(0..6) {
+                    0 => fs.push(("angle".into(), m(self.pick(&[Unit::Deg, Unit::Px])))),
+                    1 => fs.push(("plateau_radius".into(), m(self.pick(&[Unit::Px, Unit::Pct])))),
+                    2 => {
+                        fs.remove(self.rng.random_range(0..3));
+                    }
+                    3 => fs.push(("a".into(), m(Unit::Px))),
+                    4 => fs[0].1 = m(Unit::Deg),
+                    _ => {}
+                }
+                Value::Record(fs.into())
+            }
+        }
+    }
+
     /// A value of `t` where one is easy to make, else any: so that a type and
     /// a value asked about together often conform.
     pub fn value_of(&mut self, t: &Ty, depth: u32) -> Value {
@@ -540,7 +645,7 @@ impl Gen {
             // one is asked about.
             Ty::Tagged(n, _) if n == "linear" && self.rng.random_range(0..2) == 0 => Value::Call(
                 n.as_str().into(),
-                Arc::from([Value::Num(1.0, Unit::Deg), Value::Colour(Color::BLACK, None), Value::Colour(Color::BLACK, None)]),
+                Arc::from([Value::Num(1.0, Unit::Deg), Value::Colour(GREY, None), Value::Colour(GREY, None)]),
             ),
             Ty::Tagged(n, args) => {
                 let args: Vec<Value> = args.iter().map(|t| self.value_of(t, depth.saturating_sub(1))).collect();

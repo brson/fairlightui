@@ -65,10 +65,15 @@ pub fn of(v: &Value) -> Ty {
 }
 
 /// Whether the reader takes `v` where `want` is wanted, written on an
-/// element in a document's own scope.
+/// element in a document's own scope, and says nothing of it.
 ///
-/// Only for the wants `Props::read` reads by the value alone, which are the
-/// ones the model has; the others panic there.
+/// Only for the wants `Props::read` reads, which are the ones the model
+/// has; the others panic there.
+///
+/// What the reader says of a value it reads anyway is a refusal here, as it
+/// is in the model: a name where a material goes, read as the default. It
+/// says, too, of a colour no surface can be, which is a magnitude the model
+/// has not, so the tests write none.
 ///
 /// The value is put in a property of the want's kind, since `Props::new`
 /// widens a whole number for every property but a count's: a `seed` for
@@ -77,5 +82,5 @@ pub fn accepts(want: Want, v: &Value) -> bool {
     let prop = if want == Want::Int { Prop::Seed } else { Prop::W };
     let entry = Entry { prop, value: v.clone(), span: Span::default() };
     let props = Props::new("stack", Span::default(), vec![entry], Rc::new(MaterialTable::new()));
-    props.read(want, prop).is_ok()
+    props.read(want, prop).is_ok() && props.take_warnings().is_empty()
 }
