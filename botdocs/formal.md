@@ -120,7 +120,7 @@ In the calculus's terms, `τ ⋫ ω` implies `⟦τ⟧ ⊄ ⟦ω⟧`: the check 
 refuses no definite rule. This is T2 at one property. Whatever expression
 is in the property's position, if it can make that value, the frame that
 reads it is refused there; whether some run does make it is the rest of T2,
-which needs the expression language modelled (see below).
+which `prop_no_false_alarm` says of the expressions modelled (below).
 
 It is *some* value, not *every* value, and that is the check pass's own
 choice: a union is refused if any member is, so `if c { "a" } else { b }`
@@ -131,7 +131,9 @@ the check pass builds.
 
 The proof gives each refused type a witness: the type's plainest value
 (`Ty.sample`), or for a list held to a pair, edges or corners, a list of
-the witness for its element at a length the reader takes.
+the witness for its element at a length the reader takes, or for a record
+of the four edges, its plainest value but at the edge refused, which is
+that edge's witness.
 
 **Laws of the types** (`Proofs/Laws.lean`):
 
@@ -261,6 +263,37 @@ The empty list is excluded since indexing one is
 refused for its size whatever its type, and a run that never reaches the
 refused part is no evidence of it.
 
+**At a property** (`Proofs/Property.lean`), T1 and T2 where a frame reads
+an expression: the expression's verdict and the property's put together.
+Two lemmas about `satisfies` join the expression theorems to the reader.
+
+Where `satisfies` lets a type through and is *sure* of it (`Ty.sure`), the
+reader takes every value of the type (`satisfies_sound`):
+
+```
+t.sure w → satisfies w t → conforms v t → accepts w v
+```
+
+It is not sure where it lets through what could be right, by design: an
+unknown, a number of unknown unit, some word, a string where a setting's
+words are wanted (its text is not known), and a list where a pair, edges or
+corners are wanted (its length is not known). With `expr_sound`, that gives
+`prop_sound`: where the check pass says nothing of a plain expression, nor
+of its type at the property, and is sure of it, every run is read, or is
+refused for a magnitude.
+
+Where it refuses a *simple* type (`Ty.simple`), the reader refuses every
+value of it (`satisfies_strict`), not only the witness `no_false_alarm`
+gives. Simple is no union, since a union is refused for a member some run
+need not make, and no finish, whose value may be a record of any fields;
+and a whole number where a bare number is said is left out, as it is
+everywhere, since a count reads it. With `expr_either`, some run of which is
+refused or makes a value of the type, that gives `prop_no_false_alarm`:
+where the check pass says anything of a plain expression or of its type at
+the property, some run is refused, or makes a value the reader refuses.
+Every list in the names' values has an element, as for
+`expr_no_false_alarm`.
+
 ## What it found
 
 Writing the model turned up three crashes in the Rust, each now fixed with
@@ -304,6 +337,13 @@ an id indexed again, `cfg[0][1]`; a range of anything, `"a" .. 2`; and a
 record naming a field twice, `{ a = 1, a = "x" }`, whose value is not of
 its own type. Each is now refused at load. Put back, the first two break
 T1's proof at their cases.
+
+Stating `satisfies_sound` found the check pass letting an edges record
+through by its fields' names alone: `padding = { left = "a", top = 1px,
+right = 1px, bottom = 1px }` loaded strictly and was refused at every frame.
+Each edge is now held to a length (see [Issues](issues.md#an-edges-records-edges-were-not-held-to-be-lengths)).
+The differential tests had agreed with the model, which had the same rule;
+put back in the Rust, they disagree.
 
 Transcribing the readers also showed the pair reader refusing a bare
 `auto`, which the check pass and the language reference both take; the
@@ -383,6 +423,11 @@ behind the `formal` feature, which only the test crate turns on.
   material's `name`, which only the table knows and the model gives as
   empty text, as it does the text of `format`, `fixed` and `signed`; and
   `check` against a property's want.
+- **A union at a property.** Where a union is refused for one member,
+  `prop_no_false_alarm` does not say a run makes a value of that member:
+  `if c { 1px } else { "a" }` makes both, but a name of a union type holds
+  one value, which need not be the refused one. `no_false_alarm` still says
+  some value of the union is refused.
 - **The element-level checks**: an unsized `stack`, a slot written by its
   input's controller and the like. They are rules of thumb rather than
   rules of a type system.

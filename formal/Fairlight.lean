@@ -10,3 +10,4 @@ import Fairlight.Proofs.NoFalseAlarm
 import Fairlight.Proofs.Fits
 import Fairlight.Proofs.Binary
 import Fairlight.Proofs.Expr
+import Fairlight.Proofs.Property
