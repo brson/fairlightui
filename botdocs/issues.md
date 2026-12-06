@@ -17,6 +17,7 @@ rule is what it is.
 - [A join of different units was a number of some unit](#a-join-of-different-units-was-a-number-of-some-unit) -- fixed
 - [A form's arguments were counted two ways](#a-forms-arguments-were-counted-two-ways) -- fixed
 - [`own` was let through as any form's argument](#own-was-let-through-as-any-forms-argument) -- fixed
+- [A `let` and a loop variable held a whole number of a bare number's type](#a-let-and-a-loop-variable-held-a-whole-number-of-a-bare-numbers-type) -- fixed
 
 ## A component's root positioned its instances
 
@@ -564,3 +565,36 @@ anywhere else is checked as any other argument is. A travel's reader
 refuses a second argument in the check pass's sentence, and `satisfies`
 refuses a carve record without a `by` in the reader's. The regression test
 is `own_is_a_travels_distance_and_a_carve_needs_its_by`.
+
+## A `let` and a loop variable held a whole number of a bare number's type
+
+December 2026, holding whole documents to what the formal model assumes.
+
+### What happened
+
+Every theorem the model proves starts from each name holding a value as a
+binding of its type holds it: a name typed `number` holds no whole number.
+[A slot typed a number held a whole number](#a-slot-typed-a-number-held-a-whole-number)
+made that so of a slot and a prop, and said it of every binding. A `let`
+and a loop variable were never given the step: `let n = if c { 1 } else
+{ 2.5 }` and `for x in [1, 2.5]` bound a whole number to a name typed
+`number`. Mostly that went unseen, since a whole number goes wherever a
+bare one does, but not always: `let n = if c { 9223372036854775807 } else
+{ 0.5 }` refused `n + 1` as past the largest whole number, where the type
+said a number, which is not.
+
+### Why
+
+A prop and a slot have their types at hand where they are bound, kept
+from the check pass; a `let` and a loop variable had none, since the check
+pass handed back only what it said.
+
+### What was done
+
+`check::document` hands back the type it gave each `let` and loop
+variable, by the span of what binds it, and the evaluator holds the value
+as that type holds it, as it does a prop's, where the value has a whole
+number in it. The regression test is
+`a_let_and_a_loop_variable_hold_a_bare_number_where_their_type_says_one`,
+and `binding_tests` in `fairlightui-formal-tests` holds every binding of
+generated documents to its type.

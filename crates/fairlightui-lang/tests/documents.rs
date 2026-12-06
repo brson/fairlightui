@@ -1756,6 +1756,23 @@ fn own_is_a_travels_distance_and_a_carve_needs_its_by() {
     assert!(read.contains("a carve needs a `by`"), "{read}");
 }
 
+/// A `let` and a loop variable hold their values as their types hold them,
+/// as a prop and a slot do: a whole number where the type says a bare
+/// number is the bare number it widens to. Held whole, the largest whole
+/// number a `let` of a number's type could be overflowed when one was added
+/// to it, where the type said a number, which does not.
+#[test]
+fn a_let_and_a_loop_variable_hold_a_bare_number_where_their_type_says_one() {
+    let src = "let n = if true { 9223372036854775807 } else { 0.5 }
+               scene { size = (100px, 20px)
+                 text { content = \"{n + 1}\" }
+                 for x in [9223372036854775807, 0.5] { text { content = \"{x + 1}\" } } }";
+    let doc = Document::parse_strict("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    let mut m = FixedMetrics::default();
+    doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(doc.take_warnings().concat(), "");
+}
+
 /// An edge is written as one record for every side or four for top, right,
 /// bottom and left, `none` being a side with no edge.
 #[test]

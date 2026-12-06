@@ -454,6 +454,14 @@ its own, the travel reader refuses a second argument, and `satisfies`
 refuses a carve without its `by` (see
 [Issues](issues.md#own-was-let-through-as-any-forms-argument)).
 
+Holding whole documents to `Holds` found the model's premise false of the
+Rust: a `let` and a loop variable bound a whole number where their type
+said a bare number, `let n = if c { 1 } else { 2.5 }`, so that `n + 1`
+of the largest whole number was refused as past it. A prop and a slot held
+theirs as their type does; the two others now do too, by the type the
+check pass gave them (see
+[Issues](issues.md#a-let-and-a-loop-variable-held-a-whole-number-of-a-bare-numbers-type)).
+
 Writing the model turned up three crashes in the Rust, each now fixed with
 a regression test in `tests/documents.rs`; see [Issues](issues.md#the-check-pass-and-the-evaluator-disagreed-about-types).
 
@@ -582,6 +590,22 @@ check pass and `checkAt` of each at every want. The law tests run in `just test`
 ```text
 cargo test -p fairlightui-formal-tests --test law_tests
 ```
+
+**Whole documents** (`tests/binding_tests.rs`, in `just test`). Every
+theorem starts from `Holds tys vals`: each name holds a value as a binding
+of its type does. The model has names and not the walk that binds them, so
+the Rust is held to it here. Two thousand documents a run are generated,
+each with `let`s at the top and in the scene, loops over lists and ranges
+with an index, an `if` with a `let` in an arm, and a component written in
+the file whose props are declared and given arguments, every expression of
+a type the generator chose over the names before it, numbers as often a
+join of whole and bare as not. Each the check pass loads without a word is
+drawn, and every binding the evaluator makes is matched with the type the
+check pass gave it, by the expression it binds, which both read from one
+AST: under the `formal` feature, `formal::recording` writes down both. The
+value must be held by the type (`check::conforms`, the model's `holds`),
+and every binding must have one. Seeds come from `FORMAL_DOCS_SEED` and
+`FORMAL_DOCS_COUNT`.
 
 The oracle can be asked by hand, one JSON query a line, as
 `formal/Oracle.lean` documents:

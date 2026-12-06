@@ -372,6 +372,10 @@ pub struct Scope<'a> {
     /// How many undecided expressions have been accounted for, so that one
     /// is said where it starts and not again at everything built on it.
     undecided: Cell<usize>,
+    /// The type given each `let` and loop variable bound so far, by the span
+    /// of the expression it is bound by, a loop's sequence for a loop
+    /// variable: what the evaluator holds its value as.
+    bound: Vec<(Span, Ty)>,
 }
 
 /// A component as an instance of it is checked: what it is, and the type of
@@ -898,7 +902,7 @@ fn binary(
 /// pass says anything is wrong in it.
 #[cfg(feature = "formal")]
 pub(crate) fn synth_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], e: &Expr) -> (Ty, bool) {
-    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete: false, undecided: Cell::new(0) };
+    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete: false, undecided: Cell::new(0), bound: Vec::new() };
     for (n, t) in vars {
         scope.push(n, t.clone());
     }
@@ -911,7 +915,7 @@ pub(crate) fn synth_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: 
 /// says anything of `e` where `want` is wanted.
 #[cfg(feature = "formal")]
 pub(crate) fn check_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], want: &Want, e: &Expr) -> bool {
-    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete: false, undecided: Cell::new(0) };
+    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete: false, undecided: Cell::new(0), bound: Vec::new() };
     for (n, t) in vars {
         scope.push(n, t.clone());
     }
@@ -924,7 +928,7 @@ pub(crate) fn check_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: 
 /// `x op y`, and whether the pass says anything is wrong with it.
 #[cfg(feature = "formal")]
 pub(crate) fn binary_alone(op: &str, x: Ty, y: Ty) -> (Ty, bool) {
-    let scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], complete: false, undecided: Cell::new(0) };
+    let scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], complete: false, undecided: Cell::new(0), bound: Vec::new() };
     let mut out = Vec::new();
     let t = binary_ty(&scope, op, x, y, Span::default(), Span::default(), Span::default(), &mut out);
     (t, !out.is_empty())
@@ -1717,7 +1721,8 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
 // The walk
 // ---------------------------------------------------------------------------
 
-/// Check a whole document, and hand back everything it found.
+/// Check a whole document, and hand back everything it found, and the type
+/// it gave each `let` and loop variable, by the span of what binds it.
 ///
 /// Reporting only: nothing here refuses a frame or drops a property.
 ///
@@ -1729,7 +1734,7 @@ pub fn document(
     defs: &[(&str, Ty)],
     shared: &Shared<'_>,
     complete: bool,
-) -> Vec<Diag> {
+) -> (Vec<Diag>, Vec<(Span, Ty)>) {
     let mut out = Vec::new();
 
     // The model's slots are typed as they say, which is what makes
@@ -1737,7 +1742,7 @@ pub fn document(
     let empty: Vec<(String, Ty)> = Vec::new();
     let mut model: Vec<(String, Ty)> = Vec::new();
     for (name, init, _, _, ty) in &ast.model {
-        let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme, complete, undecided: Cell::new(0) };
+        let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme, complete, undecided: Cell::new(0), bound: Vec::new() };
         let t = slot_type(&scope, name, init, ty, &mut out);
         model.push((name.clone(), t));
     }
@@ -1759,7 +1764,7 @@ pub fn document(
         );
     }
 
-    let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs, theme: shared.theme, complete, undecided: Cell::new(0) };
+    let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs, theme: shared.theme, complete, undecided: Cell::new(0), bound: Vec::new() };
     // The prelude's palette is beneath every file's own names, and its
     // materials and the file's own are bound before anything made of them.
     for name in shared.palette {
@@ -1819,11 +1824,16 @@ pub fn document(
     for (name, e, _, ty) in &ast.props {
         unbound_yet(&scope, e, &later, &mut out);
         let t = binding_type(&scope, name, e, ty, &mut out);
+        #[cfg(feature = "formal")]
+        crate::formal::typed(e, name, &t);
         scope.push(name, t);
     }
     for (name, e) in &ast.lets {
         unbound_yet(&scope, e, &later, &mut out);
         let t = synth(&scope, e, &mut out);
+        #[cfg(feature = "formal")]
+        crate::formal::typed(e, name, &t);
+        scope.bound.push((e.span, t.clone()));
         scope.push(name, t);
     }
     for b in blocks() {
@@ -1837,7 +1847,7 @@ pub fn document(
         element_props(&scope, "scene", scene.span, &scene.props, &mut out);
         items(&mut scope, &scene.body, None, &mut out);
     }
-    out
+    (out, scope.bound)
 }
 
 /// Say each name `e` reads that the file binds, but not yet.
@@ -1880,7 +1890,7 @@ fn unbound_yet(scope: &Scope<'_>, e: &Expr, later: &[(&str, &str, &str)], out: &
 /// Says nothing: `document` checks the same module and says it there.
 pub fn exports(ast: &ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) -> Ty {
     let mut quiet = Vec::new();
-    let mut scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
+    let mut scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0), bound: Vec::new() };
     for name in shared.palette {
         scope.push(name, Ty::Finish);
     }
@@ -2042,7 +2052,7 @@ pub(crate) fn untyped(name: &str, span: Span, default: &Expr) -> Diag {
 /// which word a word is and that a number is whole, since a binding may
 /// change.
 fn default_type(default: &Expr) -> Ty {
-    let scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], complete: false, undecided: Cell::new(0) };
+    let scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], complete: false, undecided: Cell::new(0), bound: Vec::new() };
     synth(&scope, default, &mut Vec::new()).widened()
 }
 
@@ -2159,7 +2169,7 @@ fn against(scope: &Scope<'_>, e: &Expr, want: &Ty, name: &str, out: &mut Vec<Dia
 /// Says nothing: `document` checks the same module and says it there.
 pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) -> Component<'a> {
     let mut quiet = Vec::new();
-    let unbound = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
+    let unbound = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0), bound: Vec::new() };
     let slots: Vec<(String, Ty)> = ast
         .model
         .iter()
@@ -2167,7 +2177,7 @@ pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Share
         .collect();
     let mut props = Vec::new();
     {
-        let mut scope = Scope { model: &slots, locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
+        let mut scope = Scope { model: &slots, locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0), bound: Vec::new() };
         for name in shared.palette {
             scope.push(name, Ty::Finish);
         }
@@ -2492,6 +2502,9 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
         match item {
             Item::Let(name, e) => {
                 let t = synth(scope, e, out);
+                #[cfg(feature = "formal")]
+                crate::formal::typed(e, name, &t);
+                scope.bound.push((e.span, t.clone()));
                 scope.push(name, t);
             }
             Item::Element(e) => {
@@ -2539,8 +2552,13 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
                 };
                 let inner = scope.mark();
                 if let Some(i) = index {
+                    #[cfg(feature = "formal")]
+                    crate::formal::typed(seq, i, &Ty::Int);
                     scope.push(i, Ty::Int);
                 }
+                #[cfg(feature = "formal")]
+                crate::formal::typed(seq, binding, &each);
+                scope.bound.push((seq.span, each.clone()));
                 scope.push(binding, each);
                 if let Some(k) = key {
                     synth(scope, k, out);

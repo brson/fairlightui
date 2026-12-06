@@ -90,6 +90,9 @@ struct Module {
     /// entry are, so that a record given for it answers as any finish does;
     /// any other holds its value as its type holds it.
     prop_types: Vec<crate::check::Ty>,
+    /// The type the check pass gave each `let` and loop variable, by the
+    /// span of what binds it, which its value is held as, as a prop's is.
+    bound: rustc_hash::FxHashMap<(usize, usize), crate::check::Ty>,
     /// The materials it can name, each bound to its entry in the table: a
     /// component written inside a document's, then its own, a later one of
     /// a name shadowing an earlier. The prelude's are beneath every module,
@@ -928,6 +931,7 @@ impl Document {
             .zip(&shared)
             .map(|((m, defs), shared)| crate::check::interface(&m.ast, defs, shared))
             .collect();
+        let mut bound = Vec::new();
         for (mi, defs) in defs.iter().enumerate() {
             let m = &self.prog.modules[mi];
             let uses: Vec<(&str, &crate::check::Component<'_>)> = m
@@ -936,9 +940,11 @@ impl Document {
                 .filter(|(_, j)| !self.prog.modules[*j].defs)
                 .map(|(alias, j)| (alias.as_str(), &components[*j]))
                 .collect();
-            for d in crate::check::document(&m.ast, &uses, defs, &shared[mi], self.mode == Mode::Complete) {
+            let (said, types) = crate::check::document(&m.ast, &uses, defs, &shared[mi], self.mode == Mode::Complete);
+            for d in said {
                 self.warn_in(mi, d.lowered());
             }
+            bound.push(types.into_iter().map(|(s, t)| ((s.start, s.end), t)).collect());
         }
 
         // Every slot holds the type written on it, so what a host or a
@@ -950,6 +956,9 @@ impl Document {
         drop(components);
         for (m, prop_types) in self.prog.modules.iter_mut().zip(prop_types) {
             m.prop_types = prop_types;
+        }
+        for (m, bound) in self.prog.modules.iter_mut().zip(bound) {
+            m.bound = bound;
         }
         for (m, types) in self.prog.modules.iter_mut().zip(slot_types) {
             for (d, t) in m.defaults.iter_mut().zip(types) {
@@ -1563,6 +1572,17 @@ impl<'p> Pass<'p> {
         self.said.warnings.borrow_mut().push((self.said.current.get(), d));
     }
 
+    /// `v` as the binding by what is written at `site` in `module` holds it:
+    /// each whole number where the check pass's type for it says a bare
+    /// number widened to one, as a prop's and a slot's are.
+    fn held(&self, module: usize, site: Span, v: Value) -> Value {
+        if !v.holds_int() {
+            return v;
+        }
+        let t = self.prog.modules[module].bound.get(&(site.start, site.end));
+        crate::check::held_as(v, t.expect("the check pass types every binding before a frame evaluates one"))
+    }
+
     /// Push the palette and the document's `let`s into a frame's scope.
     ///
     /// The palette binds first, so a `let` may build on a named colour, and
@@ -1641,10 +1661,14 @@ impl<'p> Pass<'p> {
                 }
                 t => crate::check::held_as(v, t),
             };
+            #[cfg(feature = "formal")]
+            crate::formal::held(e, name, &v);
             env.push(name, v);
         }
         for (name, e) in &ast.lets {
-            let v = eval(e, env)?;
+            let v = self.held(module, e.span, eval(e, env)?);
+            #[cfg(feature = "formal")]
+            crate::formal::held(e, name, &v);
             env.push(name, v);
         }
         env.freeze();
@@ -1905,7 +1929,12 @@ impl<'p> Pass<'p> {
             env.path = here;
             match item {
                 ast::Item::Let(name, e) => match eval(e, env) {
-                    Ok(v) => env.push(name, v),
+                    Ok(v) => {
+                        let v = self.held(env.instance.module, e.span, v);
+                        #[cfg(feature = "formal")]
+                        crate::formal::held(e, name, &v);
+                        env.push(name, v)
+                    }
                     // Unbound rather than bound to nothing: a later use is a
                     // bare name, which the property that receives it reports
                     // in its own terms.
@@ -1943,10 +1972,15 @@ impl<'p> Pass<'p> {
                         Ok(items) => {
                             let mut seen = Vec::new();
                             for (i, v) in items.into_iter().enumerate() {
+                                let v = self.held(env.instance.module, seq.span, v);
                                 let inner = env.mark();
                                 if let Some(ix) = index {
+                                    #[cfg(feature = "formal")]
+                                    crate::formal::held(seq, ix, &Value::int(i as i64));
                                     env.push(ix, Value::int(i as i64));
                                 }
+                                #[cfg(feature = "formal")]
+                                crate::formal::held(seq, binding, &v);
                                 env.push(binding, v);
                                 // A repetition is where it is in the list,
                                 // unless it says what it is.
@@ -2973,6 +3007,7 @@ fn add_module(
         uses: Vec::new(),
         defaults: Vec::new(),
         prop_types: Vec::new(),
+        bound: Default::default(),
         materials: Vec::new(),
         views,
     });

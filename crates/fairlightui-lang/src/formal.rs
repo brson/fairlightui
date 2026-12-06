@@ -2,10 +2,12 @@
 //! `fairlightui-formal-tests` to hold to it. Not part of the crate's API;
 //! see `botdocs/formal.md`.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use fairlightui_core::material::MaterialTable;
 
+use crate::ast::Expr;
 use crate::check::Ty;
 use crate::diag::Span;
 use crate::props::{Entry, Props};
@@ -115,4 +117,45 @@ pub fn accepts(want: Want, v: &Value) -> bool {
         _ => props.read(want, prop).is_ok(),
     };
     read && props.take_warnings().is_empty()
+}
+
+/// The bindings a document made, as the check pass typed them and as the
+/// evaluator bound them, each by the expression it binds: a `let`'s or a
+/// prop's, or a `for`'s sequence, whose loop variable and index it binds.
+/// Both read the same AST, so an expression's address names one binding.
+#[derive(Default, Debug)]
+pub struct Bindings {
+    pub typed: Vec<(usize, String, Ty)>,
+    pub held: Vec<(usize, String, Value)>,
+}
+
+thread_local! {
+    static BINDINGS: RefCell<Option<Bindings>> = const { RefCell::new(None) };
+}
+
+/// Run `f`, writing down every binding the check pass types and the
+/// evaluator makes while it runs.
+pub fn recording<R>(f: impl FnOnce() -> R) -> (R, Bindings) {
+    BINDINGS.with(|b| *b.borrow_mut() = Some(Bindings::default()));
+    let r = f();
+    let got = BINDINGS.with(|b| b.borrow_mut().take()).expect("recording");
+    (r, got)
+}
+
+/// The check pass typed the binding of `name` by `site` as `t`.
+pub(crate) fn typed(site: &Expr, name: &str, t: &Ty) {
+    BINDINGS.with(|b| {
+        if let Some(b) = b.borrow_mut().as_mut() {
+            b.typed.push((site as *const Expr as usize, name.to_string(), t.clone()));
+        }
+    });
+}
+
+/// The evaluator bound `name` by `site` to `v`.
+pub(crate) fn held(site: &Expr, name: &str, v: &Value) {
+    BINDINGS.with(|b| {
+        if let Some(b) = b.borrow_mut().as_mut() {
+            b.held.push((site as *const Expr as usize, name.to_string(), v.clone()));
+        }
+    });
 }
