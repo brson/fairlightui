@@ -1,24 +1,28 @@
 import Fairlight.Binary
+import Fairlight.Want
 
 /-!
 # Expressions
 
 The part of the expression language that computes a value from values:
 literals, names, lists, records, a field, an index, a range, a tagged value,
-`-` and `not`, the binary operators and `if`. What the check pass types one
+a call of a function, `-` and `not`, the binary operators and `if`. What the check pass types one
 as (`check::synth`), and what the evaluator makes of it (`env::eval`).
 
 The model has no magnitudes, so it does not know whether a boolean is true,
 whether an index is past the end, or whether a sum of whole numbers is past
 an `i64`: `evalAll` is every outcome some run could have, both arms of an
 `if`, `and` and `or` both deciding and not, every element of a list
-indexed and none, and every whole-number sum and its overflow. An outcome is
+indexed and none, and every whole-number sum and its overflow. Nor does it
+know what text `format`, `fixed` and `signed` write, which is a number's
+digits: theirs is any text, given as the empty one; or how long `fill`
+makes a list: it is empty, of one, or too long. An outcome is
 a value, a refusal, or `past`: a refusal for a magnitude, which no type
 says.
 
 What it leaves out: a name the evaluator binds itself (`t`, `window`,
 `pressed`, `hovered`) or resolves before evaluating (`theme.x`, `model.x`,
-`model[x]`), a string with holes, and a call of a function.
+`model[x]`), and a string with holes.
 -/
 
 namespace Fairlight
@@ -42,6 +46,8 @@ inductive Expr where
   | range (a b : Expr)
   /-- A call of a name not among `functions`. -/
   | tag (n : String) (args : List Expr)
+  /-- A call of one of `functions`. -/
+  | call (f : String) (args : List Expr)
   | unary (op : String) (e : Expr)
   | binary (op : String) (a b : Expr)
   | cond (c a b : Expr)
@@ -105,6 +111,85 @@ def indexTy (t i : Ty) : Ty × Bool :=
   | .unknown | .either _ => (.unknown, ri)
   | _ => (.unknown, true)
 
+/-- `env::measured_args`: how many leading arguments of a function are one
+quantity, and which, if any, is a bare fraction. -/
+def measuredArgs (f : String) : Nat × Option Nat :=
+  if f == "min" || f == "max" || f == "clamp" then (1000, none)
+  else if f == "lerp" then (2, some 2)
+  else (0, none)
+
+/-- Of a measured argument in `u`, the first being in `first`: whether the
+two are of different quantities, in the Rust's words for it. -/
+def Unit.mixedWith (u first : Unit) : Bool :=
+  u != first && !(u != .none && first != .none && u.sameQuantity first)
+
+/-- `check::call`'s complaint about an argument of a function's measured
+ones, numbered from `i`, of these types, the first in `first`. -/
+def mixedTys (f : String) (first : Option Unit) : Nat → List Ty → Bool
+  | _, [] => false
+  | i, t :: ts =>
+    (match t with
+      | .num (.known u) =>
+        (0 < i && i < (measuredArgs f).1 && first.any (u.mixedWith ·)) ||
+          ((measuredArgs f).2 == some i && u != .none)
+      | _ => false) || mixedTys f first (i + 1) ts
+
+/-- Whether `check::call` holds argument `i` of `f` to be a number. -/
+def numericArg (f : String) (i : Nat) : Bool :=
+  if f == "format" || f == "sin" || f == "cos" then false
+  else if f == "fill" then i == 1
+  else true
+
+/-- Whether argument `i` of `f` is a count, which is whole. -/
+def wholeArg (f : String) (i : Nat) : Bool :=
+  (f == "fill" && i == 1) || ((f == "fixed" || f == "signed") && (i == 1 || i == 2))
+
+/-- An argument of `f` from `i` the check pass says is no number, or no
+whole number where one is a count. -/
+def argsWrong (f : String) : Nat → List Ty → Bool
+  | _, [] => false
+  | i, t :: ts => (numericArg f i && !t.numberish) || (wholeArg f i && t.measured) || argsWrong f (i + 1) ts
+
+/-- Whether `check::call` says `f` was given the wrong number of arguments. -/
+def arityWrong (f : String) (n : Nat) : Bool :=
+  if f == "format" then false
+  else if f == "fixed" || f == "signed" then !(2 ≤ n && n ≤ 3)
+  else if f == "lerp" || f == "clamp" then n != 3
+  else if f == "min" || f == "max" || f == "fill" then n != 2
+  else n != 1
+
+/-- What a number's type is as a number: a whole number is a bare one. -/
+def Ty.asNum (t : Ty) : Ty := match t.quantity with
+  | some u => .num u
+  | none => t
+
+def Ty.isNum : Ty → Bool
+  | .num _ => true
+  | _ => false
+
+/-- `check::call` of a function, of its arguments' types: the type, and
+whether it says anything is wrong. -/
+def funTy (f : String) (tys : List Ty) : Ty × Bool :=
+  let said := argsWrong f 0 tys || arityWrong f tys.length
+  if f == "format" || f == "fixed" || f == "signed" then (.str, said)
+  else if f == "fill" then ((tys.head?.map Ty.list).getD .unknown, said)
+  else if f == "sin" || f == "cos" then
+    (.num (.known .none), said || (tys.head?.map (!satisfies .angle ·)).getD false)
+  else if f == "sqrt" then (.num (.known .none), said)
+  else if (f == "floor" || f == "round") && tys.head?.bind Ty.quantity == some (.known .none) then (.int, said)
+  else if (f == "min" || f == "max" || f == "abs" || f == "clamp") && !tys.isEmpty && tys.all (· == .int) then
+    (.int, said)
+  else
+    let tys := tys.map Ty.asNum
+    let first := match tys.head? with
+      | some (.num (.known u)) => some u
+      | _ => none
+    let mixed := mixedTys f first 0 tys
+    if mixed || tys.any (!·.isNum) then (.num .unknown, said || mixed)
+    else match tys.head? with
+      | some (.num u) => (.num u, said)
+      | _ => (.num .unknown, said)
+
 /-- `check::synth` in a normal check, of the names in `env` typed: the type,
 and whether the pass says anything is wrong in it. -/
 def synth (env : List (String × Ty)) : Expr → Ty × Bool
@@ -136,6 +221,10 @@ def synth (env : List (String × Ty)) : Expr → Ty × Bool
   | .tag n args =>
     let rs := args.attach.map fun ⟨e, _⟩ => synth env e
     (.tagged n (Tys.ofList (rs.map (·.1))), rs.any (·.2))
+  | .call f args =>
+    let rs := args.attach.map fun ⟨e, _⟩ => synth env e
+    let (t, r) := funTy f (rs.map (·.1))
+    (t, rs.any (·.2) || r)
   | .unary op e =>
     let (t, r) := synth env e
     let (u, r') := unaryTy op t
@@ -228,6 +317,60 @@ def indexVal : Value → List (Outcome Value)
   | .name n => [.ok (.indexed n)]
   | _ => [.refused]
 
+/-- Counts and places, each a whole number from 0 to some bound: each in
+order, the first that is not one refusing the rest. -/
+def wholes : List Value → List (Outcome Bool)
+  | [] => [.ok true]
+  | .int :: rest => .past :: wholes rest
+  | _ :: _ => [.refused]
+
+/-- Of a measured argument in `u` numbered `i`, the first in `unit`: whether
+`env::call` refuses it. -/
+def mixedVals (f : String) (unit : Unit) : Nat → List Value → Bool
+  | _, [] => false
+  | i, v :: vs =>
+    (match v.quantity with
+      | some u => (0 < i && i < (measuredArgs f).1 && u.mixedWith unit) || ((measuredArgs f).2 == some i && u != .none)
+      | none => false) || mixedVals f unit (i + 1) vs
+
+def Value.isInt : Value → Bool
+  | .int => true
+  | _ => false
+
+/-- The number of arguments `env::call` wants of a function past its
+special cases. -/
+def arity (f : String) : Nat :=
+  if f == "lerp" || f == "clamp" then 3 else if f == "min" || f == "max" then 2 else 1
+
+/-- `env::call` of a function, of its arguments' values. -/
+def funVal (f : String) (vs : List Value) : List (Outcome Value) :=
+  if f == "format" then [.ok (.str "")]
+  else if f == "fixed" || f == "signed" then match vs with
+    | v :: rest => if v.quantity.isSome then (wholes rest).map (·.map fun _ => .str "") else [.refused]
+    | [] => [.refused]
+  else if f == "fill" then match vs with
+    | [v, .int] => [.past, .ok (.list []), .ok (.list [v])]
+    | _ => [.refused]
+  else if f == "sin" || f == "cos" then match vs with
+    | [.num u] => if u.isAngle then [.ok (.num .none)] else [.refused]
+    | _ => [.refused]
+  else
+    let unit := (vs.head?.bind Value.quantity).getD .none
+    if mixedVals f unit 0 vs || vs.any (·.quantity.isNone) then [.refused]
+    else if (f == "min" || f == "max" || f == "abs" || f == "clamp") && vs.all Value.isInt then
+      if vs.length != arity f then [.refused]
+      else if f == "abs" then [.ok .int, .past]
+      else [.ok .int]
+    else if (f == "floor" || f == "round") && unit == .none then
+      if vs.length != 1 then [.refused] else [.ok .int, .past]
+    else if vs.length != arity f then [.refused]
+    else [.ok (.num (if f == "sqrt" then .none else unit))]
+
+/-- Whether `env::call` refuses `f`'s arguments by their number before it
+evaluates them. -/
+def refusedUnseen (f : String) (n : Nat) : Bool :=
+  (f == "fill" && n != 2) || ((f == "fixed" || f == "signed") && !(n == 2 || n == 3))
+
 /-- Every outcome `env::eval` could have, of the names in `env` holding
 these values. -/
 def evalAll (env : List (String × Value)) : Expr → List (Outcome Value)
@@ -253,6 +396,9 @@ def evalAll (env : List (String × Value)) : Expr → List (Outcome Value)
       else [.refused])
   | .tag n args =>
     (outcomesOfList (args.attach.map fun ⟨e, _⟩ => evalAll env e)).map (·.map (.call n))
+  | .call f args =>
+    if refusedUnseen f args.length then [.refused]
+    else (outcomesOfList (args.attach.map fun ⟨e, _⟩ => evalAll env e)).flatMap (·.bind (funVal f))
   | .unary op e => (evalAll env e).flatMap (·.bind fun v =>
       .ofOption (unaryVal op v) :: if op == "-" && v matches .int then [.past] else [])
   | .binary op a b =>

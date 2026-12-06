@@ -132,6 +132,15 @@ pub fn want_to_json(w: Want) -> Json {
 /// The names and texts generated: a few of every kind a rule tells apart.
 pub const NAMES: &[&str] = &["a", "b", "auto", "none", "self", "left", "top", "right", "bottom", "own", "linear"];
 
+/// How many arguments a function takes, of those the generator calls.
+fn fixed_arity(f: &str) -> usize {
+    match f {
+        "lerp" | "clamp" => 3,
+        "min" | "max" | "fill" => 2,
+        _ => 1,
+    }
+}
+
 /// The fields an expression asks for: a record's, a range's and a
 /// finish's. Not a material's `name`, which only a document's table has.
 pub const FIELDS: &[&str] = &["left", "top", "a", "b", "albedo", "lo", "hi", "emission", "material"];
@@ -266,7 +275,7 @@ impl Gen {
     /// the model's `Expr` in JSON.
     pub fn expr(&mut self, depth: u32, vars: &[String]) -> (String, Json) {
         let leaf = depth == 0;
-        match self.rng.random_range(0..if leaf { 6 } else { 16 }) {
+        match self.rng.random_range(0..if leaf { 6 } else { 18 }) {
             0 => ("1".into(), json!("int")),
             1 => {
                 let u = self.pick(UNITS);
@@ -327,6 +336,34 @@ impl Gen {
                 let (srcs, asts): (Vec<String>, Vec<Json>) = (0..k).map(|_| self.expr(depth - 1, vars)).unzip();
                 (fmt!("{n}({})", srcs.join(", ")), json!({ "tag": [n, asts] }))
             }
+            15 | 16 => {
+                let f = self.pick(&["lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "fill"]);
+                let n = match self.rng.random_range(0..4) {
+                    0 => self.rng.random_range(0..=3),
+                    _ => fixed_arity(f),
+                };
+                // Half the arguments numbers, where a function's rules are.
+                let (mut srcs, mut asts): (Vec<String>, Vec<Json>) = (0..n)
+                    .map(|_| match self.rng.random_range(0..2) {
+                        0 => self.number(),
+                        _ => self.expr(depth - 1, vars),
+                    })
+                    .unzip();
+                // How long `fill` makes a list is its count's magnitude, which
+                // the model has not: a count is written, of what it may be.
+                if f == "fill" && n == 2 {
+                    let (src, ast) = match self.rng.random_range(0..5) {
+                        0 => ("0", json!("int")),
+                        1 => ("1", json!("int")),
+                        2 => ("2.0", json!({ "num": "none" })),
+                        3 => ("1px", json!({ "num": "px" })),
+                        _ => ("\"a\"", json!({ "str": "a" })),
+                    };
+                    srcs[1] = src.to_string();
+                    asts[1] = ast;
+                }
+                (fmt!("{f}({})", srcs.join(", ")), json!({ "call": [f, asts] }))
+            }
             12 => {
                 let op = self.pick(&["-", "not"]);
                 let (src, ast) = self.expr(depth - 1, vars);
@@ -350,6 +387,31 @@ impl Gen {
                 (fmt!("(if {c} {{ {a} }} else {{ {b} }})"), json!({ "cond": [ca, aa, ba] }))
             }
         }
+    }
+
+    /// A number written: whole, or of some unit.
+    fn number(&mut self) -> (String, Json) {
+        match self.rng.random_range(0..UNITS.len() + 1) {
+            0 => ("1".into(), json!("int")),
+            i => {
+                let u = UNITS[i - 1];
+                let src = match u {
+                    Unit::None => "2.0".to_string(),
+                    u => fmt!("2{}", u.as_str()),
+                };
+                (src, json!({ "num": unit_to_json(u) }))
+            }
+        }
+    }
+
+    /// A call of `format`, `fixed` or `signed`, whose text is a number's
+    /// digits, which the model has not: its text is any, so a test compares
+    /// it only as a string.
+    pub fn text_call(&mut self, depth: u32, vars: &[String]) -> (String, Json) {
+        let f = self.pick(&["format", "fixed", "signed"]);
+        let n = self.rng.random_range(0..=3);
+        let (srcs, asts): (Vec<String>, Vec<Json>) = (0..n).map(|_| self.expr(depth, vars)).unzip();
+        (fmt!("{f}({})", srcs.join(", ")), json!({ "call": [f, asts] }))
     }
 
     pub fn near(&mut self, t: &Ty, depth: u32) -> Ty {

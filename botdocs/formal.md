@@ -76,8 +76,8 @@ Each Lean definition names the Rust it transcribes.
 | `Ty.of` | `Ty::of` | `Fairlight/Ty.lean` |
 | `fits` | `check::fits` | `Fairlight/Fits.lean` |
 | `binTy`, `Ty.mismatch` | `check::binary_ty`, `Ty::mismatch` | `Fairlight/Binary.lean` |
-| `Expr`, `synth`, `unaryTy`, `fieldTy`, `indexTy` | `ast::Expr`'s literals, names, lists, records, fields, indexes, ranges, tagged values, `-`, `not`, operators and `if`; `check::synth` of them | `Fairlight/Expr.lean` |
-| `evalAll`, `Outcome`, `fieldVal`, `indexVal`, `unaryVal` | `env::eval` of them, every outcome a run could have, `Value::field` and `Value::index` | `Fairlight/Expr.lean` |
+| `Expr`, `synth`, `unaryTy`, `fieldTy`, `indexTy`, `funTy` | `ast::Expr`'s literals, names, lists, records, fields, indexes, ranges, tagged values, calls of functions, `-`, `not`, operators and `if`; `check::synth` and `check::call` of them | `Fairlight/Expr.lean` |
+| `evalAll`, `Outcome`, `fieldVal`, `indexVal`, `funVal`, `unaryVal` | `env::eval` of them, every outcome a run could have, `Value::field`, `Value::index` and `env::call` | `Fairlight/Expr.lean` |
 | `evalBin`, `Value.mismatched` | `env::binary_values` and `env::binary`'s `and` and `or`, `Value::mismatch` | `Fairlight/Binary.lean` |
 | `conforms` | `check::conforms` | `Fairlight/Ty.lean` |
 | `Want` | `schema::Want`, the wants below | `Fairlight/Want.lean` |
@@ -202,12 +202,17 @@ Holds tys vals → e.plain tys → (synth tys e).2 = false →
 a number is, so `evalAll` has both arms of every `if`, both ways of every
 `and` and `or`, every element of a list indexed, and a sum of whole numbers
 and its overflow. An outcome is a value, a refusal, or `past`: refused for
-a magnitude, which no type says, an index past the end or below zero or a
-whole number past an `i64`. That is the one exception T1 makes, and the
+a magnitude, which no type says, an index past the end or below zero, a
+whole number past an `i64`, a count or a number of places past its bound,
+or `floor` or `round` of what no `i64` holds, such as the root of a negative number. The text `format`, `fixed` and
+`signed` write is a number's digits, which the model does not have: theirs
+is any string, given as the empty one. How long `fill` makes a list is its
+count: the model's list is empty, or of one, or too long. That is the one exception T1 makes, and the
 model has it rather than leaving it out.
 
 The expressions are literals, names, lists, records, fields, indexes,
-ranges, tagged values, `-`, `not`, the operators and `if`. *Plain*
+ranges, tagged values, calls of the fourteen functions, `-`, `not`, the
+operators and `if`. *Plain*
 (`Expr.plain`) is where the parts of each are of the types its rule is sure
 of:
 
@@ -225,7 +230,16 @@ of:
   a whole number into a `number` slot has it read;
 - a record names each field once, as the parser holds it to, and a record
   type it is asked of names each once;
-- a list has an element: `[]` is a list of unknown elements.
+- a list has an element: `[]` is a list of unknown elements;
+- a function's arguments, but `format`'s, are settled, and a count or a
+  number of places is no bare number, as an index is not.
+
+A function's rules are the most of any construct's -- which arguments are
+numbers, which are one quantity, which is a bare fraction, which are whole,
+how many, and when the answer is whole -- and `mixed_eq` is what they come
+to: of values of their types, the evaluator's units disagree just when the
+check pass's do, since a unit of a quantity is bare just when the quantity
+is.
 
 Where a part is said something of, the construct around it may be
 anything, since the part's refusal is the whole's. What is left out is
@@ -240,7 +254,10 @@ refused of every value of its parts' types, so the run that reaches it is
 refused, whatever the parts around it make: a field no record of the type
 has (records being exact, and naming each field once), an index that is
 not a whole number, what is not a list or a name indexed, a range of
-something not a number. The empty list is excluded since indexing one is
+something not a number. A function's refusals are too: an argument no
+number, a count no whole number, an angle that is not one, two arguments of
+different quantities, a measured fraction, the wrong number of arguments.
+The empty list is excluded since indexing one is
 refused for its size whatever its type, and a run that never reaches the
 refused part is no evidence of it.
 
@@ -316,7 +333,10 @@ for every operator, `fits`, `satisfies`, `accepts`, `conforms`, `join`,
 three names of generated types, has the Rust parse, type and evaluate each,
 and asks the model's `synth` and `evalAll`: the type and whether it is
 refused must be the model's, and the Rust's outcome one of the model's, a
-refusal for either reason being `null` to both. A
+refusal for either reason being `null` to both. A call of `format`, `fixed` or
+`signed` is written only as a whole expression, whose text is then not
+compared, and `fill` only with a count written out, `0`, `1` or one no
+whole number: the model knows neither the text nor the length. A
 thousand seeds of both take about twenty-five seconds. The law tests run in `just test`:
 
 ```text
@@ -357,11 +377,12 @@ behind the `formal` feature, which only the test crate turns on.
 - **Operators on all but numbers**, and expressions with a part not plain,
   are held to the model by the differential tests only; see above.
 - **The rest of the expressions**: strings with holes, whose text the
-  model cannot compute without magnitudes; calls to functions; the names
+  model cannot compute without magnitudes; the names
   the evaluator binds itself (`t`, `window`, `pressed`, `hovered`) or
   resolves before evaluating (`theme.x`, `model.x`, `model[x]`); a
   material's `name`, which only the table knows and the model gives as
-  empty text; and `check` against a property's want.
+  empty text, as it does the text of `format`, `fixed` and `signed`; and
+  `check` against a property's want.
 - **The element-level checks**: an unsized `stack`, a slot written by its
   input's controller and the like. They are rules of thumb rather than
   rules of a type system.

@@ -160,11 +160,19 @@ fn expressions_agree() {
                 _ => g.operand(1),
             }).collect();
             let values: Vec<Value> = types.iter().map(|t| g.value_of(t, 1)).collect();
-            let (src, ast) = g.expr(3, &names);
+            let textual = g.rng.random_range(0..10) == 0;
+            let (src, ast) = match textual {
+                true => g.text_call(2, &names),
+                false => g.expr(3, &names),
+            };
             let vars: Vec<(String, Ty)> = names.iter().cloned().zip(types.iter().cloned()).collect();
             let vals: Vec<(String, Value)> = names.iter().cloned().zip(values.iter().cloned()).collect();
             let env: Vec<Json> = names.iter().zip(&types).zip(&values).map(|((n, t), v)| json!([n, ty_to_json(t), value_to_json(v)])).collect();
-            let rust = formal::expr(&src, &vars, &vals);
+            let mut rust = formal::expr(&src, &vars, &vals);
+            // The model's text of a number written out is any text, the empty.
+            if textual && let Some(Value::Str(_)) = rust.2 {
+                rust.2 = Some(Value::Str("".into()));
+            }
             asked.push((fmt!("seed {seed}: `{src}` with {}", Json::Array(env.clone())), json!({ "expr": [env, ast] }), rust));
         }
     }

@@ -21,9 +21,10 @@ How `Oracle.lean` reads and writes the model's terms, which
 - an expression is `"int"`, `"bool"` or `"hex"`, or one of `{"num": unit}`,
   `{"str": text}`, `{"var": name}`, `{"list": [E, ...]}`,
   `{"record": [[name, E], ...]}`, `{"field": [E, name]}`, `{"index": [E, E]}`,
-  `{"range": [E, E]}`, `{"tag": [name, [E, ...]]}`, `{"unary": [op, E]}`,
-  `{"binary": [op, E, E]}` and `{"cond": [E, E, E]}`. A tag naming a
-  function is refused: the model has no functions.
+  `{"range": [E, E]}`, `{"tag": [name, [E, ...]]}`, `{"call": [name, [E, ...]]}`,
+  `{"unary": [op, E]}`,
+  `{"binary": [op, E, E]}` and `{"cond": [E, E, E]}`. A tag names no
+  function, and a call names one.
 -/
 
 namespace Fairlight
@@ -185,6 +186,11 @@ partial def Expr.fromJson (j : Json) : Except String Expr := do
     let n ← n.getStr?
     if functions.contains n then throw s!"`{n}` is a function, which the model has not"
     return .tag n (← (← args.getArr?).toList.mapM Expr.fromJson)
+  | "call" => do
+    let (f, args) ← pair v
+    let f ← f.getStr?
+    if !functions.contains f then throw s!"`{f}` is no function"
+    return .call f (← (← args.getArr?).toList.mapM Expr.fromJson)
   | "unary" => do
     let (op, e) ← pair v
     return .unary (← op.getStr?) (← Expr.fromJson e)
