@@ -23,9 +23,14 @@ below a right angle -- which the model, having no magnitudes, does not:
 material are the table's, which the model has as `Value.finish` and
 `Value.material`. A name where a material goes is read as the default
 material, and said, as the check pass says it (`could_be`): what the reader
-says is a refusal here, as what the check pass says is. Left out are the wants read by accessors of their
-own, which need more than one property or more than the value: an outline,
-a carve, a travel, and the colours, albedos and grains inside a finish.
+says is a refusal here, as what the check pass says is.
+
+A colour, an albedo and a side of an `edge` are modelled as what a form's
+argument or a finish's field is held to, and read as the whole's reader
+reads them (`partReads`); a form's arguments are read by the table
+`check::tagged` keeps (`tagWants`, `formOk`). Left out are the wants read
+by accessors of their own, which need more than one property: an outline,
+a carve, a travel and a grain.
 
 An `Ident` is read as `scoped_id` reads one in a document, outside any
 instance, where `self` names something.

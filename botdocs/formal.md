@@ -87,6 +87,8 @@ Each Lean definition names the Rust it transcribes.
 | `satisfies` | `check::satisfies`, whether it is `Ok` | `Fairlight/Want.lean` |
 | `Value.widened` | `Value::widened`, as `Props::new` applies it | `Fairlight/Want.lean` |
 | `reads`, `accepts` | `Props::read`, whether it is `Ok`, of the value `Props::new` keeps | `Fairlight/Want.lean` |
+| `tagWants`, `formOk`, `partReads` | `check::tagged`'s table of a form's arguments, which the profile and motion readers read by; the readers of a form's argument and a finish's field | `Fairlight/Want.lean` |
+| `checkAt` | `check::check`, whether it says anything of an expression where a want is | `Fairlight/Check.lean` |
 
 A `Value` keeps only what a modelled rule reads: a number's unit and not its
 magnitude, that a whole number is one, a string's text, a list's and a
@@ -108,9 +110,20 @@ the table's, which the model has as `Value.finish` and `Value.material`. A
 name where a material goes is read as the default material and said, as
 the check pass says it in `could_be`: what the reader says of a value it
 reads anyway is a refusal in the model, and `formal::accepts` counts it one.
-The rest -- an outline, a carve, a travel, and the colours, albedos and
-grains inside a finish where they are not a finish's fields -- are read
-through accessors that need the properties beside them.
+Besides these, `Colour`, `Albedo` and `Edge` are modelled as the wants a
+form's argument or a finish's field is held to: no property is one, and
+`formal::accepts` reads one with the accessor the whole's reader uses. The
+rest -- an outline, a carve, a travel and a grain -- are read through
+accessors that need the properties beside them.
+
+`check::check` holds most expressions to a want by their type, which
+`satisfies` models, and some by how they are written, which `checkAt`
+models: each arm of an `if`; a bare word where a setting, a motion or a
+profile is wanted; a form, each argument to its place's want by the table
+the readers read by; `linear(…)` where an albedo is; a finish's record,
+field by field; a list where a pair, edges or corners are wanted, element by
+element and by how many; and what `could_be` says of a material named by a
+name or a string.
 
 `Ty`'s lists are their own inductives, `Tys` and `Fields`, mutual with
 `Ty`, so that `DecidableEq` derives for it (the deriving handler does not
@@ -384,7 +397,42 @@ a name of a type without unions has a value of every place's type there
 run that makes each part's value. The slots and the theme's entries are
 among the names, so a slot of a union type is `prop_no_false_alarm_some`'s.
 
+**An expression where a want is** (`Proofs/Check.lean`), T1 and T2 of
+`checkAt`, which `prop_sound` and `prop_no_false_alarm` are the case of
+for an expression held to a want by its type. Where the check pass says
+nothing of a plain expression written where `w` is wanted, and is sure of
+each type it holds to a want (`Expr.sureAt`), every run is read
+(`check_sound`); where it says something, and each such type has no union
+(`Expr.simpleAt`), some run is refused or makes a value the reader refuses
+(`check_no_false_alarm`):
+
+```
+Holds tys vals → e.plain → checkAt w e = false → e.sureAt w →
+  ∀ o ∈ evalAll vals e, o = .past ∨ ∃ v, o = .ok v ∧ accepts w v
+Holds tys vals → e.plain → e.simpleAt w → checkAt w e →
+  .refused ∈ evalAll vals e ∨ ∃ v ∈ evalAll vals e, ¬ accepts w v
+```
+
+What the written rules add is that a form, a gradient and a finish's record
+are sure where `satisfies` is not of their types: a call's arguments and a
+record's fields are held where they are written. A form's argument, a
+gradient's and a finish's field are read by their place's want, which
+`partReads_eq` says `reads` of; and how many arguments a form has is what
+its reader refuses (`formOk`). A form's argument that is `own`, or `own`
+less a length, which only a travel's reader reads and `check` lets through
+everywhere, is left out of both.
+
 ## What it found
+
+Modelling `check`'s rules for a form found the check pass and the readers
+counting a form's arguments two ways: `bevel(2px, 3px)` was refused at load
+and drawn at a frame, a false alarm; `bevel()`, `spring()` and an `edge` of
+two sides loaded clean and were refused at a frame; and
+`cylinder("horizontal")`, a setting written as a string, loaded clean and
+was refused at a frame. Each half now refuses what the other does (see
+[Issues](issues.md#a-forms-arguments-were-counted-two-ways)), and with any of
+the three put back in the model, `check_sound` or `check_no_false_alarm`
+fails.
 
 Writing the model turned up three crashes in the Rust, each now fixed with
 a regression test in `tests/documents.rs`; see [Issues](issues.md#the-check-pass-and-the-evaluator-disagreed-about-types).
@@ -503,7 +551,12 @@ refusal for either reason being `null` to both. A call of `format`, `fixed` or
 `signed` is written only as a whole expression; where one is, or a string
 with holes, no string's text in the outcome is compared; and `fill` only with a count written out, `0`, `1` or one no
 whole number: the model knows neither the text nor the length. A
-thousand seeds of both take about twenty-five seconds. The law tests run in `just test`:
+thousand seeds of both take about twenty-five seconds. A third,
+`checks_agree`, writes ten expressions a seed as a want's forms are written
+-- words, forms of arguments right and wrong, sides of an edge, gradients,
+finish records, lists of measures, `if`s of them, and expressions at random
+-- over names of generated types, some a finish record held, and asks the
+check pass and `checkAt` of each at every want. The law tests run in `just test`:
 
 ```text
 cargo test -p fairlightui-formal-tests --test law_tests
@@ -537,15 +590,12 @@ behind the `formal` feature, which only the test crate turns on.
 
 ## What is not covered
 
-- **The wants read by accessors of their own**: an outline, a carve and a
-  travel, which `Props::read` does not read, and a profile's sides and a
-  finish's colours outside a finish's fields. A motion, a profile, a
-  finish and a material are modelled.
-- **`check` against a property's want**: the rules for an expression
-  written where a want is -- a call's arguments where a motion or a profile
-  is, a record's fields where a finish is, a list's length where edges are
-  -- of which `satisfies`, the rule of a type, is the part the model has.
-  These are what make a call or a finish record sure where it is written.
+- **The wants read by accessors of their own**: an outline, a carve, a
+  travel and a grain, which `Props::read` does not read, and so `check`'s
+  rule for an outline's list. `own` and `own` less a length, which only a
+  travel reads, are left out of the theorems where a form's argument is.
+- **A count written as a number**, `steps = 0`, whose bounds `check` holds
+  by the property's name: a magnitude, which the model has not.
 - **Operators on all but numbers**, and expressions with a part not plain,
   are held to the model by the differential tests only; see above.
 - **A string's text where the model has none**: of a string with holes,

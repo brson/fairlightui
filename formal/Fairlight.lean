@@ -18,3 +18,4 @@ import Fairlight.Proofs.ExprAlarm
 import Fairlight.Proofs.Property
 import Fairlight.Proofs.Union
 import Fairlight.Proofs.Every
+import Fairlight.Proofs.Check
