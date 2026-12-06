@@ -144,12 +144,13 @@ The could-be rules, all of them as of `299f38e`:
 every value of those types reads there.
 
 **Join**, `τ ⊔ σ` (`Ty::join`): the type of an `if` whose arms differ, or a
-list whose elements do. Equal types join to themselves; numbers of
-different units to `num ?`; text to `str`; lists and same-field records
-pointwise; words and other non-numbers to a union; and anything with a
-number or a `?` on one side and something else on the other to `?`. It is an
-upper bound under `≲`, not always the least one: `?` is where the pass gives
-up precision.
+list whose elements do. Equal types join to themselves; a whole and a bare
+number to a bare number; text to `str`; lists and same-field records
+pointwise; a `num ?` with any number to `num ?`, and a `?` with anything to
+`?`; and any other two, numbers of different units among them, to a union,
+whose every member a position holds to its rule. It is an upper bound under
+`≲`, not always the least one: `?` and `num ?` are where the pass gives up
+precision.
 
 **Widening**, `⌈τ⌉` (`Ty::widened`): what a binding that may change holds,
 typed by what it starts as. `⌈lit s⌉ = str`, `⌈ident n⌉ = word`, a union of

@@ -3093,11 +3093,7 @@ fn a_complete_check_follows_tables_and_unions() {
 #[test]
 fn a_complete_check_refuses_what_it_cannot_type() {
     for (lets, body, why) in [
-        ("let w = if model.on { 1px } else { \"x\" }", "stack { w = 2px }", "its two arms are of different types"),
-        ("let x = if model.on { 1px } else { 2 }", "stack { w = 2px }", "its two arms are of different types"),
-        ("let xs = [1px, \"a\"]", "stack { w = 2px }", "its elements are of different types"),
         ("let xs = []", "stack { w = 2px }", "an empty list holds nothing that says what it holds"),
-        ("", "stack { visible = model[model.k] }", "a slot named by a computed string could be any slot"),
     ] {
         let src = in_scene(lets, body);
         assert_eq!(strictly(&src), "", "strict says nothing of\n{src}");
@@ -3811,4 +3807,38 @@ fn a_number_slot_holds_no_whole_number() {
     doc.model.set("k", Value::Int(3));
     assert!(matches!(doc.model.get("k"), Some(Value::Int(3))));
     assert!(doc.take_warnings().is_empty());
+}
+
+/// Two arms or elements of different types are one of the two, a union, and
+/// not anything: a position holds each member to its rule. Two numbers of
+/// different units were a number of some unit, and a number and anything
+/// else unknown, either of which every position let through, so a length
+/// that was an angle on one branch loaded and was refused when it ran.
+#[test]
+fn a_join_of_different_types_is_a_union() {
+    let doc = |lets: &str, body: &str| {
+        format!("model {{ on: bool = false }}\nscene {{ size = (40px, 40px); {lets}; {body} }}")
+    };
+    for (lets, body, said) in [
+        ("let x = if model.on { 1px } else { 1deg }", "stack { w = x }", "this is a number in deg"),
+        ("let x = if model.on { 1px } else { \"a\" }", "stack { w = x }", "this is a string"),
+        ("let xs = [1px, 1deg]", "row { padding = xs }", "this is a number in deg"),
+        ("let xs = [1px, 2]", "row { padding = xs }", "this is a bare number"),
+    ] {
+        let src = doc(lets, body);
+        let e = Document::parse_strict("t.fui", &src).map(|_| ()).expect_err(&src);
+        assert!(e.contains(said), "{src}\n{e}");
+    }
+    // A slot named by a computed string is any slot, and so of any of their
+    // types: here a number, which `visible` does not take.
+    let src = in_scene("", "stack { visible = model[model.k] }");
+    let e = Document::parse_strict("t.fui", &src).map(|_| ()).expect_err(&src);
+    assert!(e.contains("`visible` is true or false, and this is a bare number"), "{e}");
+    // Where every member will do, nothing is said.
+    for (lets, body) in [
+        ("let x = if model.on { 1px } else { 2pct }", "stack { w = x }"),
+        ("let x = if model.on { 1deg } else { 1rad }", "stack { w = 10px; h = 10px; profile = dome(x) }"),
+    ] {
+        assert_eq!(strictly(&doc(lets, body)), "", "{lets}");
+    }
 }

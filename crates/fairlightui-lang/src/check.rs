@@ -310,16 +310,18 @@ impl Ty {
         }
     }
 
-    /// The type both of these are, or `Unknown` where they disagree.
+    /// The type both of these are: one, a union of the two, or `Unknown`
+    /// where one of them is anything.
     pub(crate) fn join(self, other: Ty) -> Ty {
         match (self, other) {
             (a, b) if a == b => a,
             // A whole number joined with a bare one is a bare number, as it
             // widens to one.
             (Ty::Int, Ty::Num(UnitOf::Known(Unit::None))) | (Ty::Num(UnitOf::Known(Unit::None)), Ty::Int) => Ty::num(Unit::None),
-            // Two numbers of different units are still a number, and which
-            // unit is then nobody's business but the position's.
-            (Ty::Num(_) | Ty::Int, Ty::Num(_) | Ty::Int) => Ty::Num(UnitOf::Unknown),
+            // A number of some unit is any number, as an unknown is anything.
+            (Ty::Num(UnitOf::Unknown), Ty::Num(_) | Ty::Int) | (Ty::Num(_) | Ty::Int, Ty::Num(UnitOf::Unknown)) => {
+                Ty::Num(UnitOf::Unknown)
+            }
             (a, b) if a.is_text() && b.is_text() && (a == Ty::Str || b == Ty::Str) => Ty::Str,
             (Ty::List(a), Ty::List(b)) => Ty::List(Box::new(a.join(*b))),
             // Records of the same fields are a record of each field's join.
@@ -336,9 +338,11 @@ impl Ty {
                 )
             }
             // Otherwise, one of the two: `[sans, mono]`, `edge = ogee` and
-            // `edge = none` in one table. A number is left out, since a
-            // quantity is one quantity or none, as an unknown is.
-            (a, b) if ![&a, &b].iter().any(|t| matches!(t, Ty::Num(_) | Ty::Int | Ty::Unknown)) => {
+            // `edge = none` in one table, and two numbers of different units,
+            // `if wide { 1px } else { 1deg }`, which a position holds each of
+            // to its rule. Only what is anything, an unknown or a number of
+            // some unit, is left out.
+            (a, b) if ![&a, &b].iter().any(|t| matches!(t, Ty::Num(UnitOf::Unknown) | Ty::Unknown)) => {
                 let mut all = a.members();
                 for t in b.members() {
                     if !all.contains(&t) {
@@ -454,9 +458,7 @@ pub fn synth(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
 /// The complaint of a complete check about an expression it cannot type.
 fn undecided(e: &Expr, ty: &Ty) -> Diag {
     let why = match (&e.kind, ty) {
-        (ExprKind::Cond(..), _) => "its two arms are of different types",
         (ExprKind::List(xs), _) if xs.is_empty() => "an empty list holds nothing that says what it holds",
-        (ExprKind::List(_), _) => "its elements are of different types",
         (ExprKind::Index(base, _), _) if matches!(&base.kind, ExprKind::Name(m) if m == "model") => {
             "a slot named by a computed string could be any slot, and the slots are of different types"
         }

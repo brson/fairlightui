@@ -114,40 +114,38 @@ theorem join_at : (p : List Step) → (a b : Ty) → (a.join b).at p = some (.nu
     split at h
     · exact .inl h
     · split at h
-      · exact .inr (by cases p <;> simp_all [Ty.at])
-      · exact .inl (by cases p <;> simp_all [Ty.at])
-      · cases p <;> simp [Ty.at] at h
-      · cases p <;> simp [Ty.at] at h
-      · cases p <;> simp [Ty.at] at h
-      · rename_i ea eb _
-        cases p with
-        | nil => simp at h
-        | cons s p =>
-          cases s with
-          | field _ => simp [Ty.at] at h
-          | elem =>
-            simp only [Ty.at] at h ⊢
-            exact join_at p ea eb h
-      · rename_i fa fb _
-        split at h
-        · cases p with
-          | nil => simp at h
-          | cons s p =>
-            cases s with
-            | elem => simp [Ty.at] at h
-            | field k =>
-              simp only [Ty.at, Fields.joinWith_lookup] at h ⊢
-              cases ha : fa.lookup k with
-              | none => simp [ha] at h
-              | some t =>
-                simp only [ha, Option.map_some] at h
-                rcases join_at p t _ h with h | h
-                · exact .inl h
-                · cases hb : fb.lookup k with
-                  | none => simp [hb] at h; exact absurd h (unknown_at p)
-                  | some u => simp [hb] at h; exact .inr h
-        · cases p <;> simp [Ty.at] at h
-      · exact absurd h joinRest_at
+      all_goals first
+        | exact absurd h joinRest_at
+        | (left; cases p <;> simp_all [Ty.at]; done)
+        | (right; cases p <;> simp_all [Ty.at]; done)
+        | (cases p <;> simp [Ty.at] at h; done)
+        | (cases p with
+            | nil => simp at h
+            | cons s p =>
+              cases s with
+              | field _ => simp [Ty.at] at h
+              | elem =>
+                simp only [Ty.at] at h ⊢
+                exact join_at p _ _ h)
+        | (rename_i fa fb _
+           split at h
+           · cases p with
+             | nil => simp at h
+             | cons s p =>
+               cases s with
+               | elem => simp [Ty.at] at h
+               | field k =>
+                 simp only [Ty.at, Fields.joinWith_lookup] at h ⊢
+                 cases ha : fa.lookup k with
+                 | none => simp [ha] at h
+                 | some t =>
+                   simp only [ha, Option.map_some] at h
+                   rcases join_at p t _ h with h | h
+                   · exact .inl h
+                   · cases hb : fb.lookup k with
+                     | none => simp [hb] at h; exact absurd h (unknown_at p)
+                     | some u => simp [hb] at h; exact .inr h
+           · cases p <;> simp [Ty.at] at h)
 termination_by p => p.length
 
 theorem foldl_join_at (p : List Step) : (ts : List Ty) → (acc : Ty) →

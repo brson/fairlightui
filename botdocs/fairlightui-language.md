@@ -1791,9 +1791,11 @@ nothing said (`strict_says_nothing_about_the_checked_in_documents`).
 **A complete check** is the other answer, for validating rather than editing:
 it reports every expression it cannot type, where it first becomes
 undecided and not again at what is built on it, and every union of types
-used where only one will do. What it cannot type: an `if` whose arms differ,
-a list whose elements do, a number whose unit depends on its arguments, a
-slot named by a computed string among slots of different types, an empty
+used where only one will do. An `if` whose arms differ, or a list whose
+elements do, is one of their types, a union, `if wide { 1px } else { 1deg }`
+being a length or an angle, and a position holds each member to its rule.
+What it cannot type: a number whose unit depends on its arguments, a slot
+named by a computed string among slots one of which it cannot type, an empty
 list, which says nothing of what it holds, and a word a prop or slot is typed
 by its default as, or a string of text not written whole, landing where only
 some words are taken -- a setting, a profile, a travel, a grain, a motion, a

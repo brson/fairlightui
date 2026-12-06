@@ -356,6 +356,13 @@ record naming a field twice, `{ a = 1, a = "x" }`, whose value is not of
 its own type. Each is now refused at load. Put back, the first two break
 T1's proof at their cases.
 
+A number of unknown unit is one of the things `prop_sound` leaves out, since
+`satisfies` lets it through wherever a number goes. Most came from a join of
+two different units, `if wide { 1px } else { 1deg }`, and a number joined
+with anything else was unknown: both are now a union, whose members a
+position holds each to its rule (see [Issues](issues.md#a-join-of-different-units-was-a-number-of-some-unit)).
+A union is sure where each member is, so `prop_sound` covers them.
+
 T2 of a count or an index of a bare number's type could not be proved, and
 was left out, while a name of that type could hold a whole number: a host
 writing `3` into a `number` slot had it index, where the check pass said a

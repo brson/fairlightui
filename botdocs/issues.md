@@ -14,6 +14,7 @@ rule is what it is.
 - [The check pass let through an id indexed, a range of anything and a field named twice](#the-check-pass-let-through-an-id-indexed-a-range-of-anything-and-a-field-named-twice) -- fixed
 - [An edges record's edges were not held to be lengths](#an-edges-records-edges-were-not-held-to-be-lengths) -- fixed
 - [A slot typed a number held a whole number](#a-slot-typed-a-number-held-a-whole-number) -- fixed
+- [A join of different units was a number of some unit](#a-join-of-different-units-was-a-number-of-some-unit) -- fixed
 
 ## A component's root positioned its instances
 
@@ -451,3 +452,42 @@ judgment of what a run makes, and the proofs drop the three exclusions:
 `expr_bare` shows a run of an expression of a bare number's type makes a
 bare number. The regression test is `a_number_slot_holds_no_whole_number`.
 The law tests now ask whether a binding takes a value as it holds it.
+
+## A join of different units was a number of some unit
+
+December 2026, from what the formal model's soundness at a property leaves
+out.
+
+### What happened
+
+`let x = if model.wide { 1px } else { 1deg }` and then `w = x` loaded,
+strictly, with nothing said, and was refused when the `else` arm ran: "`w`
+is a length, and this is a number in deg". An `if` written in the property
+itself was caught, since the check pass holds each arm to the property; one
+through a `let`, a slot, a list or a function's argument was not. The same
+went for a number joined with anything else, `if c { 1px } else { "a" }`,
+which was unknown, and `[1px, 1deg]` at an edge property.
+
+### Why
+
+`Ty::join` gave two numbers of different units the type "a number of some
+unit", which `satisfies` takes wherever a number goes, and a number and
+anything else unknown, which it takes everywhere. Unions left numbers out,
+"since a quantity is one quantity or none"; that rule predated unions being
+checked member by member.
+
+### What was done
+
+A join of two types neither of which is anything -- an unknown, or a number
+of some unit -- is their union, numbers of different units included, and a
+position holds each member to its rule: the length or the string above is
+refused at load. Operators and functions take a union as undecided, as they
+did, so nothing new is said of `x * 2`. The complete check's "its two arms
+are of different types" and "its elements are of different types" are
+gone, since such an `if` or list is now typed.
+
+One consequence: `model[k]`, a slot named by a computed string, is every
+slot's type joined, which with a number slot among them was unknown and is
+now their union, so `visible = model[model.k]` beside a `number` slot is
+refused for the number. It already was beside a `str` slot alone. The
+regression test is `a_join_of_different_types_is_a_union`.

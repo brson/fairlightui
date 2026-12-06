@@ -186,8 +186,10 @@ def Ty.members : Ty → Tys
   | .either ts => ts
   | t => .cons t .nil
 
-def Ty.isNumOrUnknown : Ty → Bool
-  | .num _ | .int | .unknown => true
+/-- Whether a type is anything, of its kind or any: an unknown, or a number
+of some unit. A join with one is one. -/
+def Ty.isAnything : Ty → Bool
+  | .num .unknown | .unknown => true
   | _ => false
 
 /-- The members of `a` and then those of `b` not already among them, in
@@ -216,7 +218,7 @@ a string if both are strings and one is any string, else a union, unless
 either is a number or unknown. -/
 def Ty.joinRest (a b : Ty) : Ty :=
   if a.isText && b.isText && (a == .str || b == .str) then .str
-  else if !a.isNumOrUnknown && !b.isNumOrUnknown then .either (a.union b)
+  else if !a.isAnything && !b.isAnything then .either (a.union b)
   else .unknown
 
 mutual
@@ -225,7 +227,7 @@ def Ty.join (a b : Ty) : Ty :=
   if a = b then a else
   match a, b with
   | .int, .num (.known .none) | .num (.known .none), .int => .num (.known .none)
-  | .num _, .num _ | .int, .num _ | .num _, .int => .num .unknown
+  | .num .unknown, .num _ | .num .unknown, .int | .num _, .num .unknown | .int, .num .unknown => .num .unknown
   | .list a, .list b => .list (a.join b)
   | .record fa, .record fb =>
     if fa.length == fb.length && fa.keysIn fb then .record (fa.joinWith fb)
