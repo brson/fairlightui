@@ -351,6 +351,25 @@ of the member wanted; an `if` takes the arm whose type has the place
 (`join_via`: a place in a join is a place in one side); a list, a record, a
 field, an index and `fill` reach through the part that has it.
 
+**A union the expression makes** (`Proofs/Every.lean`). Where no name's
+type has a union (`Ty.unionless`), every union in an expression's type is
+one the expression makes -- both arms of an `if`, unlike elements of a
+list, a finish's `albedo` -- and the model's runs have every member of it
+for the same values of the names. So `prop_no_false_alarm_every` is T2 at a
+property for every value, of a type with unions as of one without:
+
+```
+Holds tys vals → (∀ n t, tys.lookup n = some t → t.unionless) →
+  e.plain → (synth e).exact → ((synth e).2 ∨ ¬ satisfies w (synth e).1) →
+  .refused ∈ evalAll vals e ∨ ∃ v ∈ evalAll vals e, ¬ accepts w v
+```
+
+It rests on `expr_reaches_every`, `expr_reaches` with the values fixed:
+a name of a type without unions has a value of every place's type there
+(`holds_via`), each list having an element, and an `if` and a list have the
+run that makes each part's value. The slots and the theme's entries are
+among the names, so a slot of a union type is `prop_no_false_alarm_some`'s.
+
 ## What it found
 
 Writing the model turned up three crashes in the Rust, each now fixed with
@@ -515,15 +534,17 @@ behind the `formal` feature, which only the test crate turns on.
 - **A slot named by one of several texts**, `model[p.slot]` over a table
   of slot names: the name `p` holds one of them, and T2 of every value of
   the names fails where it holds the one whose slot is not of the type the
-  check pass joined. The union below is the same question.
+  check pass joined. A union of texts an expression makes,
+  `model[if c { "a" } else { "b" }]`, would be `prop_no_false_alarm_every`'s,
+  but the plain expressions are T1's and T2's too, which a name's union
+  breaks.
 - **`check` against a property's want**, of which `satisfies` is the part
   the model has.
-- **A union at a property, for every value of the names.** A name of a
-  union type holds one value, which need not be the refused member's, so
-  `prop_no_false_alarm_some` says that some values of the names make a
-  refused run, not all. An expression's own union, an `if` or a list of
-  unlike things, needs no such choice; a theorem of every value that said
-  so would have to tell a name's union from an expression's.
+- **A union at a property, for every value of the names, a name's type
+  having one.** A name of a union type holds one value, which need not be
+  the refused member's, so `prop_no_false_alarm_some` says that some values
+  of the names make a refused run, not all; `prop_no_false_alarm_every` has
+  every value where only the expression makes unions.
 - **The element-level checks**: an unsized `stack`, a slot written by its
   input's controller and the like. They are rules of thumb rather than
   rules of a type system.
