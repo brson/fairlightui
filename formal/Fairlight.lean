@@ -3,6 +3,7 @@ import Fairlight.Want
 import Fairlight.Fits
 import Fairlight.Binary
 import Fairlight.Expr
+import Fairlight.Check
 import Fairlight.Held
 import Fairlight.Json
 import Fairlight.Proofs.Lists

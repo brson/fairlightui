@@ -232,13 +232,14 @@ theorem fields_sampleWith (n : String) (v : Value) :
     exact fields_sampleWith n v rest hw.2 fun u hu => hv u (by simp [Fields.toList, hu])
 
 /-- A call of no profile's tag is no profile. -/
-theorem profileArgs_other {n : String}
-    (h : ¬(n = "bevel" ∨ n = "groove" ∨ n = "dome" ∨ n = "cylinder" ∨ n = "edge")) (args : List Value) : profileArgs n args = false := by
-  cases args with
-  | nil => rfl
-  | cons a rest =>
-    simp only [not_or] at h
-    simp [profileArgs, h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2]
+theorem tagWants_profile_other {n : String}
+    (h : ¬(n = "bevel" ∨ n = "groove" ∨ n = "dome" ∨ n = "cylinder" ∨ n = "edge")) : tagWants .profile n = none := by
+  simp only [not_or] at h
+  simp [tagWants, h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2]
+
+/-- A call of no motion's tag is no motion. -/
+theorem tagWants_motion_other {n : String} (h : ¬n = "spring") : tagWants .motion n = none := by
+  simp [tagWants, h]
 
 /-- **No false alarms.** Where the check pass refuses a type, some value of
 it is one the reader refuses. -/
@@ -274,10 +275,10 @@ theorem no_false_alarm (w : Want) (t : Ty) (hw : t.wf = true) (h : satisfies w t
       simp only [satisfies, listed] at h
       obtain ⟨v, hc, ha⟩ := no_false_alarm .length e hew h
       exact ⟨.list [v, v, v, v], by simp [conforms, hc], by simp_all [accepts, reads]⟩
-    | _ => exact ⟨.list [], by simp [conforms], by simp_all [satisfies, accepts, reads, isPx, dimOf]⟩
+    | _ => exact ⟨.list [], by simp [conforms], by simp_all [satisfies, accepts, reads, albedoOk, edgeSide, isPx, dimOf]⟩
   | num u =>
     cases u <;> cases w <;> exact ⟨_, conforms_sample _ hw, by
-      simp_all [satisfies, listed, numberIn, accepts, reads, Ty.sample, isPx, dimOf, Unit.isAngle, Unit.isTime]⟩
+      simp_all [satisfies, listed, numberIn, accepts, reads, albedoOk, edgeSide, Ty.sample, isPx, dimOf, Unit.isAngle, Unit.isTime]⟩
   | record fs =>
     cases w with
     | edges =>
@@ -303,14 +304,14 @@ theorem no_false_alarm (w : Want) (t : Ty) (hw : t.wf = true) (h : satisfies w t
         refine .inr ⟨k, hk, ?_⟩
         rw [Fields.sampleWith_lookup k v fs hkey]
         simpa [accepts, reads] using ha
-    | _ => exact ⟨_, conforms_sample _ hw, by simp_all [satisfies, listed, numberIn, accepts, reads, Ty.sample, isPx, dimOf]⟩
+    | _ => exact ⟨_, conforms_sample _ hw, by simp_all [satisfies, listed, numberIn, accepts, reads, albedoOk, Ty.sample, isPx, dimOf]⟩
   | tagged n ts =>
     cases w <;> exact ⟨_, conforms_sample _ hw, by
-      simp_all [satisfies, listed, numberIn, accepts, reads, Ty.sample, isPx, dimOf, isForm, motionForms,
-        profileForms, profileArgs_other]⟩
+      simp_all [satisfies, listed, numberIn, accepts, reads, albedoOk, edgeSide, Ty.sample, isPx, dimOf, isForm,
+        motionForms, profileForms, tagWants_profile_other, tagWants_motion_other]⟩
   | _ =>
     cases w <;> exact ⟨_, conforms_sample _ hw, by
-      simp_all [satisfies, satisfiesStr, listed, numberIn, accepts, reads, Ty.sample, isPx, dimOf, Want.takesWord,
+      simp_all [satisfies, satisfiesStr, listed, numberIn, accepts, reads, albedoOk, edgeSide, Ty.sample, isPx, dimOf, Want.takesWord,
         Unit.isAngle, Unit.isTime, isForm, motionForms, profileForms]⟩
 termination_by sizeOf t
 decreasing_by all_goals (subst_vars; simp <;> omega)

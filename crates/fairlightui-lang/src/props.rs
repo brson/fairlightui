@@ -960,7 +960,7 @@ impl Props {
     /// What `albedo` paints: a colour, or `linear(angle, from, to)`, a
     /// gradient between two, each held to the physical range as one alone
     /// is. The angle is the direction the colour runs from `from` to `to`.
-    fn albedo_brush(&self, v: &Value, span: Span) -> Result<Brush, Diag> {
+    pub(crate) fn albedo_brush(&self, v: &Value, span: Span) -> Result<Brush, Diag> {
         let Value::Call(tag, args) = v else { return Ok(Brush::Solid(self.albedo_value(v, span)?)) };
         let [angle, from, to] = &args[..] else {
             return Err(Diag::new(span, format!("`albedo` is a colour or `linear(angle, from, to)`, found `{tag}(…)` with {} arguments", args.len())));
@@ -997,7 +997,7 @@ impl Props {
         Ok(a.color())
     }
 
-    fn colour_value(&self, v: &Value, span: Span, field: &str) -> Result<Color, Diag> {
+    pub(crate) fn colour_value(&self, v: &Value, span: Span, field: &str) -> Result<Color, Diag> {
         match v {
             Value::Colour(c, _) => Ok(*c),
             Value::Finish(..) => Err(Diag::new(
@@ -1477,7 +1477,7 @@ fn rim_angle(span: Span, what: &str, example: &str, v: &Value) -> Result<f32, Di
 /// One side of an `edge` profile: `none`, or a record of `cove`, `round`,
 /// `meet`, and optionally `angle`, if the halves do not meet vertically, and
 /// `plateau_radius`.
-fn edge_side(span: Span, v: &Value) -> Result<Option<Edge>, Diag> {
+pub(crate) fn edge_side(span: Span, v: &Value) -> Result<Option<Edge>, Diag> {
     const FIELDS: [&str; 5] = ["cove", "round", "meet", "angle", "plateau_radius"];
     let fields = match v {
         Value::Name(n) if &**n == "none" => return Ok(None),

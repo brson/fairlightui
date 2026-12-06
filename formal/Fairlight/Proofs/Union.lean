@@ -167,11 +167,11 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
           lookup_widened]
         refine .inr ⟨k, edge_of_isEdges he hm, ?_⟩
         simpa [hxl, accepts, reads] using ha
-    case finish => simp [satisfies] at hs
+    case finish | edge => simp [satisfies] at hs
     all_goals
       refine ⟨[], _, rfl, fun v hv => ?_⟩
       obtain ⟨xs, rfl, -, -⟩ := hleaf v hv
-      simp [accepts, reads, isPx, dimOf]
+      simp [accepts, reads, albedoOk, isPx, dimOf]
   | list e =>
     have he : e.exact = true := by simpa [Ty.exact] using hx
     have hleaf : ∀ v, Faith (.list e) v → ∃ xs, v = .list xs := by
@@ -213,7 +213,7 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
     all_goals
       refine ⟨[], _, rfl, fun v hv => ?_⟩
       obtain ⟨xs, rfl⟩ := hleaf v hv
-      simp [accepts, reads, isPx, dimOf]
+      simp [accepts, reads, albedoOk, edgeSide, isPx, dimOf]
   | _ => exact ⟨[], _, rfl, leaf_bad w _ (by simp [Ty.simple]) hs⟩
 termination_by sizeOf t
 decreasing_by all_goals (subst_vars; simp <;> omega)

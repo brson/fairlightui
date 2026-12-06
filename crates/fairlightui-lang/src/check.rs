@@ -907,6 +907,19 @@ pub(crate) fn synth_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: 
     (t, !out.is_empty())
 }
 
+/// `check` in a normal check, as `synth_alone` has the scope: whether it
+/// says anything of `e` where `want` is wanted.
+#[cfg(feature = "formal")]
+pub(crate) fn check_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], want: &Want, e: &Expr) -> bool {
+    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete: false, undecided: Cell::new(0) };
+    for (n, t) in vars {
+        scope.push(n, t.clone());
+    }
+    let mut out = Vec::new();
+    check(&scope, e, want, "it", &mut out);
+    !out.is_empty()
+}
+
 /// `binary_ty` in a normal check with nothing in scope: the type of
 /// `x op y`, and whether the pass says anything is wrong with it.
 #[cfg(feature = "formal")]

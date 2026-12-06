@@ -52,6 +52,15 @@ pub fn expr(src: &str, vars: &[(String, Ty)], values: &[(String, Value)], global
     (t, refused, crate::env::eval_alone(values, &held, &globals.theme, &e))
 }
 
+/// Whether the check pass says anything of the expression written `src`
+/// where `want` is wanted, with `vars` in scope.
+pub fn check(src: &str, vars: &[(String, Ty)], globals: &Globals, want: Want) -> bool {
+    let e = crate::parse::parse_expr(src).unwrap_or_else(|d| panic!("`{src}` does not parse: {}", d.message));
+    let slots: Vec<(String, Ty)> = globals.slots.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect();
+    let theme: Vec<String> = globals.theme.iter().map(|(n, _)| n.clone()).collect();
+    crate::check::check_alone(vars, &slots, &theme, &want, &e)
+}
+
 pub fn fits(got: &Ty, declared: &Ty) -> bool {
     crate::check::fits(got, declared)
 }
@@ -67,8 +76,8 @@ pub fn of(v: &Value) -> Ty {
 /// Whether the reader takes `v` where `want` is wanted, written on an
 /// element in a document's own scope, and says nothing of it.
 ///
-/// Only for the wants `Props::read` reads, which are the ones the model
-/// has; the others panic there.
+/// Only for the wants `Props::read` reads, and the parts of a form or a
+/// finish, which are the ones the model has; the others panic there.
 ///
 /// What the reader says of a value it reads anyway is a refusal here, as it
 /// is in the model: a name where a material goes, read as the default. It
@@ -82,5 +91,18 @@ pub fn accepts(want: Want, v: &Value) -> bool {
     let prop = if want == Want::Int { Prop::Seed } else { Prop::W };
     let entry = Entry { prop, value: v.clone(), span: Span::default() };
     let props = Props::new("stack", Span::default(), vec![entry], Rc::new(MaterialTable::new()));
-    props.read(want, prop).is_ok() && props.take_warnings().is_empty()
+    let read = match want {
+        // A part of a form or a finish, which no property is, read as the
+        // reader of the whole reads it.
+        Want::Colour | Want::Albedo | Want::Edge => {
+            let v = props.raw(prop).expect("the value was written");
+            match want {
+                Want::Colour => props.colour_value(v, Span::default(), "it").is_ok(),
+                Want::Albedo => props.albedo_brush(v, Span::default()).is_ok(),
+                _ => crate::props::edge_side(Span::default(), v).is_ok(),
+            }
+        }
+        _ => props.read(want, prop).is_ok(),
+    };
+    read && props.take_warnings().is_empty()
 }

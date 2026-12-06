@@ -250,3 +250,50 @@ fn blank_text(j: Json) -> Json {
         j => j,
     }
 }
+
+/// Expressions written as a want's forms are, over names of generated
+/// types, each checked where each want is: whether the check pass says
+/// anything, against the model's `checkAt`.
+#[test]
+fn checks_agree() {
+    if std::env::var("FORMAL_ORACLE_TEST").is_err() {
+        println!("Skipping the oracle tests (set FORMAL_ORACLE_TEST=1 to run)");
+        return;
+    }
+    let wants = wants();
+    let mut asked = Vec::new();
+    for seed in env_seeds("FORMAL_ORACLE", 0, 200) {
+        let mut g = Gen::new(seed);
+        for _ in 0..PER_SEED {
+            let names: Vec<String> = (0..3).map(|i| fmt!("v{i}")).collect();
+            let types: Vec<Ty> = names.iter().map(|_| match g.rng.random_range(0..4) {
+                0 => Ty::Bool,
+                1 => g.ty(2),
+                // A finish written out and held, which names its material
+                // in one of the ways the check pass tells apart.
+                2 => {
+                    let material = g.pick(&[Ty::Material, Ty::Str, Ty::Word, Ty::Ident("a".into()), Ty::Colour]);
+                    Ty::Record(vec![("albedo".into(), Ty::Colour), ("material".into(), material)])
+                }
+                _ => formal::of(&g.form()),
+            }).collect();
+            let (src, ast) = g.written(3, &names);
+            let vars: Vec<(String, Ty)> = names.iter().cloned().zip(types.iter().cloned()).collect();
+            let env: Vec<Json> = vars.iter().map(|(n, t)| json!([n, ty_to_json(t)])).collect();
+            for &w in &wants {
+                let wj = want_to_json(w);
+                let rust = formal::check(&src, &vars, &formal::Globals::default(), w);
+                asked.push((fmt!("seed {seed}: `{src}` at {wj} with {}", Json::Array(env.clone())), json!({ "check": [env, wj, ast] }), rust));
+            }
+        }
+    }
+    let answers = ask_oracle(&asked.iter().map(|(_, q, _)| q.clone()).collect::<Vec<_>>());
+    let mut failures = Vec::new();
+    for ((what, _, rust), model) in asked.iter().zip(&answers) {
+        if *model != json!(rust) {
+            failures.push(fmt!("{what}\n  rust:  {rust}\n  model: {model}"));
+        }
+    }
+    println!("{} checks asked", asked.len());
+    assert!(failures.is_empty(), "{} of {} disagree:\n{}", failures.len(), asked.len(), failures.iter().take(20).join("\n"));
+}

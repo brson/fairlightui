@@ -1,6 +1,6 @@
 import Lean.Data.Json
 import Fairlight.Want
-import Fairlight.Expr
+import Fairlight.Check
 
 /-!
 # The oracle's encoding
@@ -216,7 +216,8 @@ def Want.fromJson (j : Json) : Except String Want := do
       | "bool" => pure .bool | "list" => pure .list | "ident" => pure .ident
       | "pair" => pure .pair | "edges" => pure .edges | "corners" => pure .corners
       | "motion" => pure .motion | "profile" => pure .profile | "finish" => pure .finish
-      | "material" => pure .material
+      | "material" => pure .material | "colour" => pure .colour | "albedo" => pure .albedo
+      | "edge" => pure .edge
       | s => throw s!"no want `{s}`"
   let (k, v) ← single j
   match k with

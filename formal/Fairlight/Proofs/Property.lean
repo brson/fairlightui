@@ -38,8 +38,9 @@ word, which it lets through where any of their values would do; nor of a
 string where its text is matched against a setting's words; nor of a list
 where a pair, edges or corners are wanted, whose length no type says; nor
 of what was checked where it was written and not here: a call where a
-motion or a profile is wanted, of whose arguments `satisfies` asks nothing,
-and a record where a finish is, of whose fields it asks nothing. Nor of a
+motion, a profile or an albedo is wanted, of whose arguments `satisfies`
+asks nothing, and a record where a finish or an edge is, of whose fields it
+asks nothing. Nor of a
 string or a name where a material is, which names none, as `could_be` says
 and `satisfies` does not. An edges record is sure if each edge's type is. -/
 def Ty.sure (w : Want) : Ty → Bool
@@ -47,8 +48,8 @@ def Ty.sure (w : Want) : Ty → Bool
   | .str => !w.isOneOf && w != .material
   | .lit _ => w != .material
   | .list _ => !w.isListed
-  | .record fs => w != .finish && fs.sure
-  | .tagged _ _ => w != .motion && w != .profile
+  | .record fs => w != .finish && w != .edge && fs.sure
+  | .tagged _ _ => w != .motion && w != .profile && w != .albedo
   | .ident _ => w != .material
   | .either ts => ts.sure w
   | _ => true
@@ -138,7 +139,7 @@ theorem satisfies_sound (w : Want) (t : Ty) (hu : t.sure w = true) (hs : satisfi
     rename_i xs
     simp only [Bool.and_eq_true, beq_iff_eq] at hc
     cases w
-    case finish => simp [Ty.sure] at hu
+    case finish | edge => simp [Ty.sure] at hu
     all_goals simp only [satisfies, numberIn, listed, isForm, Bool.false_eq_true, reduceCtorEq,
       Bool.or_false, beq_iff_eq] at hs
     simp only [Bool.and_eq_true, satisfiesFields_eq, List.all_eq_true] at hs
@@ -163,7 +164,7 @@ theorem satisfies_sound (w : Want) (t : Ty) (hu : t.sure w = true) (hs : satisfi
   | _ =>
     cases v <;> simp only [conforms, Bool.false_eq_true] at hc <;>
       cases w <;> simp_all [Ty.sure, Want.isOneOf, isForm, motionForms, profileForms, satisfies, satisfiesStr,
-        numberIn, listed, accepts, reads,
+        numberIn, listed, accepts, reads, albedoOk, edgeSide,
         dimOf]
 termination_by sizeOf t
 decreasing_by all_goals (subst_vars; simp <;> omega)
@@ -242,8 +243,8 @@ theorem satisfies_strict (w : Want) (t : Ty) (hn : t.simple = true) (hi : w = .i
           have ha := satisfies_strict .length u (Fields.simple_of_mem fs hn.2 hm) (by simp) (by simpa using hsu) x hxl
           refine .inr ⟨k, edge_of_isEdges he hm, ?_⟩
           simpa [hx, accepts, reads] using ha
-    case finish => simp [satisfies] at hs
-    all_goals simp [accepts, reads, isPx, dimOf]
+    case finish | edge => simp [satisfies] at hs
+    all_goals simp [accepts, reads, albedoOk, isPx, dimOf]
   | list e =>
     cases v <;> simp only [conforms, Bool.false_eq_true] at hc
     rename_i xs
@@ -272,25 +273,25 @@ theorem satisfies_strict (w : Want) (t : Ty) (hn : t.simple = true) (hi : w = .i
       | a :: _, hc =>
         have := satisfies_strict .length e he (by simp) hs a (hc a (by simp))
         simp_all [accepts, reads]
-    all_goals simp [accepts, reads, isPx, dimOf]
+    all_goals simp [accepts, reads, albedoOk, edgeSide, isPx, dimOf]
   | num u =>
     cases u with
     | unknown =>
       cases v <;> simp only [conforms, Bool.false_eq_true] at hc <;>
-        cases w <;> simp_all [satisfies, isForm, numberIn, listed, accepts, reads]
+        cases w <;> simp_all [satisfies, isForm, numberIn, listed, accepts, reads, albedoOk, edgeSide]
     | known u =>
       cases v <;> simp only [conforms, Bool.false_eq_true] at hc
       · rename_i u'
         cases u <;> cases u' <;> simp [Unit.sameQuantity, Unit.quantity] at hc <;>
-          cases w <;> simp_all [satisfies, isForm, numberIn, listed, accepts, reads, isPx, dimOf, Unit.isAngle,
+          cases w <;> simp_all [satisfies, isForm, numberIn, listed, accepts, reads, albedoOk, edgeSide, isPx, dimOf, Unit.isAngle,
             Unit.isTime]
       · simp only [beq_iff_eq] at hc; subst hc
-        cases w <;> simp_all [satisfies, isForm, numberIn, listed, accepts, reads, isPx, dimOf, Unit.isAngle,
+        cases w <;> simp_all [satisfies, isForm, numberIn, listed, accepts, reads, albedoOk, edgeSide, isPx, dimOf, Unit.isAngle,
           Unit.isTime]
   | _ =>
     cases v <;> simp only [conforms, Bool.false_eq_true] at hc <;>
-      cases w <;> simp_all [Ty.simple, isForm, motionForms, profileForms, profileArgs_other, satisfies, satisfiesStr,
-        numberIn, listed, accepts, reads,
+      cases w <;> simp_all [Ty.simple, isForm, motionForms, profileForms, tagWants_profile_other, tagWants_motion_other, satisfies, satisfiesStr,
+        numberIn, listed, accepts, reads, albedoOk, edgeSide,
         Want.takesWord, isPx, dimOf, Unit.isAngle, Unit.isTime]
 termination_by sizeOf t
 decreasing_by all_goals (subst_vars; simp <;> omega)

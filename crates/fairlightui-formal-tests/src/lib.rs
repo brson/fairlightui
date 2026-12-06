@@ -127,6 +127,9 @@ pub fn want_to_json(w: Want) -> Json {
         Want::Profile => json!("profile"),
         Want::Finish => json!("finish"),
         Want::Material => json!("material"),
+        Want::Colour => json!("colour"),
+        Want::Albedo => json!("albedo"),
+        Want::Edge => json!("edge"),
         other => panic!("{other:?} is not a want the model has"),
     }
 }
@@ -189,6 +192,9 @@ pub fn wants() -> Vec<Want> {
         Want::Profile,
         Want::Finish,
         Want::Material,
+        Want::Colour,
+        Want::Albedo,
+        Want::Edge,
     ];
     all.extend(SETTINGS.iter().map(|s| Want::OneOf(s)));
     all
@@ -203,7 +209,7 @@ impl Gen {
         Gen { rng: Pcg64::seed_from_u64(seed) }
     }
 
-    fn pick<T: Clone>(&mut self, xs: &[T]) -> T {
+    pub fn pick<T: Clone>(&mut self, xs: &[T]) -> T {
         xs[self.rng.random_range(0..xs.len())].clone()
     }
 
@@ -436,6 +442,119 @@ impl Gen {
                 (fmt!("\"{body}y\""), json!({ "text": asts }))
             }
         }
+    }
+
+    /// An expression as one is written where a want is: a word, a form, a
+    /// gradient, a finish's record, a list of measures, an `if` of them, or
+    /// any expression. Each is right or wrong in one of the ways the check
+    /// pass tells apart.
+    pub fn written(&mut self, depth: u32, vars: &[String]) -> (String, Json) {
+        let which = match depth == 0 {
+            true => self.pick(&[0, 1, 6]),
+            false => self.rng.random_range(0..9),
+        };
+        match which {
+            // A word, or a name the scope has, which is how a finish or a
+            // profile held in a binding is written.
+            0 => {
+                let n = match vars.is_empty() || self.rng.random_range(0..2) == 0 {
+                    true => self.pick(&["flat", "dome", "none", "horizontal", "own", "auto", "a"]).to_string(),
+                    false => self.pick(vars),
+                };
+                (n.clone(), json!({ "var": n }))
+            }
+            1 => self.measure(),
+            2 | 3 => {
+                let tag = self.pick(&["bevel", "groove", "dome", "cylinder", "edge", "spring", "linear", "a"]);
+                let n = self.pick(&[0, 1, 1, 2, 3, 4]);
+                // An edge's arguments are mostly sides, so that how many there
+                // are is what is wrong with it.
+                let (srcs, asts): (Vec<String>, Vec<Json>) = (0..n)
+                    .map(|_| match tag == "edge" && self.rng.random_range(0..4) != 0 {
+                        true => self.side(),
+                        false => self.argument(depth - 1, vars),
+                    })
+                    .unzip();
+                (fmt!("{tag}({})", srcs.join(", ")), json!({ "tag": [tag, asts] }))
+            }
+            4 => {
+                let mut fields = Vec::new();
+                for k in ["albedo", "emission", "material", "a"] {
+                    if self.rng.random_range(0..3) == 0 {
+                        fields.push((k, self.written(depth - 1, vars)));
+                    }
+                }
+                let srcs: Vec<String> = fields.iter().map(|(k, (src, _))| fmt!("{k} = ({src})")).collect();
+                let asts: Vec<Json> = fields.iter().map(|(k, (_, ast))| json!([k, ast])).collect();
+                (fmt!("{{ {} }}", srcs.join(", ")), json!({ "record": asts }))
+            }
+            5 => {
+                let n = self.pick(&[0, 1, 2, 3, 4, 5]);
+                let (srcs, asts): (Vec<String>, Vec<Json>) = (0..n).map(|_| self.argument(depth - 1, vars)).unzip();
+                (fmt!("[{}]", srcs.join(", ")), json!({ "list": asts }))
+            }
+            6 => ("#808080".into(), json!("hex")),
+            7 => {
+                let (c, ca) = match self.rng.random_range(0..2) {
+                    0 => ("true".to_string(), json!("bool")),
+                    _ => self.expr(depth - 1, vars),
+                };
+                let (a, aa) = self.written(depth - 1, vars);
+                let (b, ba) = self.written(depth - 1, vars);
+                (fmt!("(if {c} {{ {a} }} else {{ {b} }})"), json!({ "cond": [ca, aa, ba] }))
+            }
+            _ => self.expr(depth, vars),
+        }
+    }
+
+    /// A number written with a unit, or none, or a whole one.
+    fn measure(&mut self) -> (String, Json) {
+        match self.pick(&[Some(Unit::Px), Some(Unit::Pct), Some(Unit::Deg), Some(Unit::Ms), Some(Unit::None), None]) {
+            Some(Unit::None) => ("2.0".into(), json!({ "num": "none" })),
+            Some(u) => (fmt!("2{}", u.as_str()), json!({ "num": unit_to_json(u) })),
+            None => ("2".into(), json!("int")),
+        }
+    }
+
+    /// An argument of a form: a measure, a word, `own` less a measure, a
+    /// side of an edge, or any written expression.
+    fn argument(&mut self, depth: u32, vars: &[String]) -> (String, Json) {
+        match self.rng.random_range(0..6) {
+            0 | 1 => self.measure(),
+            2 => {
+                let n = self.pick(&["horizontal", "vertical", "none", "own", "a"]);
+                (n.to_string(), json!({ "var": n }))
+            }
+            3 => {
+                let (b, ba) = self.measure();
+                (fmt!("(own - {b})"), json!({ "binary": ["-", { "var": "own" }, ba] }))
+            }
+            4 => self.side(),
+            _ => match depth {
+                0 => self.measure(),
+                _ => self.written(depth, vars),
+            },
+        }
+    }
+
+    /// A side of an edge as one is written, `none` or a record, now and then
+    /// with a field too few or one it has not.
+    fn side(&mut self) -> (String, Json) {
+        if self.rng.random_range(0..4) == 0 {
+            return ("none".into(), json!({ "var": "none" }));
+        }
+        let mut keys = vec!["cove", "round", "meet"];
+        match self.rng.random_range(0..4) {
+            0 => keys.push(self.pick(&["angle", "plateau_radius", "a"])),
+            1 => {
+                keys.remove(self.rng.random_range(0..3));
+            }
+            _ => {}
+        }
+        let fields: Vec<(&str, (String, Json))> = keys.into_iter().map(|k| (k, self.measure())).collect();
+        let srcs: Vec<String> = fields.iter().map(|(k, (src, _))| fmt!("{k} = {src}")).collect();
+        let asts: Vec<Json> = fields.iter().map(|(k, (_, ast))| json!([k, ast])).collect();
+        (fmt!("{{ {} }}", srcs.join(", ")), json!({ "record": asts }))
     }
 
     /// An expression to put in a string's hole: one with no string in it,

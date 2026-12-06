@@ -39,6 +39,10 @@ inductive Want where
   | oneOf (names : List String)
   | pair | edges | corners
   | motion | profile | finish | material
+  /-- What a form's argument or a finish's field is: a colour, an albedo, and
+  one side of an `edge` profile. No property is one; `check` holds a part to
+  one, and the reader reads the part as the whole's reader does. -/
+  | colour | albedo | edge
   deriving DecidableEq, Repr, Inhabited
 
 namespace Want
@@ -46,7 +50,7 @@ namespace Want
 /-- The wants a position that takes some word, not known which, may be
 satisfied by: `satisfies`'s rule for `Ty::Word`. -/
 def takesWord : Want → Bool
-  | .oneOf _ | .ident | .dim | .pair | .motion | .profile => true
+  | .oneOf _ | .ident | .dim | .pair | .motion | .profile | .edge => true
   | _ => false
 
 /-- The want each of a list's elements is held to, where the list is one of
@@ -136,6 +140,10 @@ def satisfies (w : Want) (t : Ty) : Bool :=
     -- was written.
     | .finish => (t matches .finish | .record _)
     | .material => (t matches .material | .ident _ | .str)
+    | .colour => t == .colour
+    -- A gradient's arguments were checked where it was written.
+    | .albedo => t == .colour || isForm ([], ["linear"]) t
+    | .edge => (t matches .record _) || t == .ident "none"
 termination_by (sizeOf t, 1)
 
 /-- `satisfies w` of each of a union's members. -/
@@ -233,12 +241,6 @@ def Value.isTime : Value → Bool
   | .num u => u.isTime
   | _ => false
 
-/-- `motion_of`'s spring's arguments: a time, and a bare bounce. -/
-def springArgs : List Value → Bool
-  | [d] => d.isTime
-  | [d, b] => d.isTime && (b matches .num .none)
-  | _ => false
-
 /-- `edge_side`'s field `k`. -/
 def edgeField (k : String) (v : Value) : Bool :=
   if k == "cove" || k == "round" || k == "meet" then (v matches .num .px | .num .pct)
@@ -253,29 +255,67 @@ def edgeSide : Value → Bool
   | .record fs => fs.all (fun p => edgeField p.1 p.2) && ["cove", "round", "meet"].all fun k => fs.any (·.1 == k)
   | _ => false
 
-/-- `profile_of` of a call of `n`: what each form's arguments are. Past
-the ones a form reads, the rest are not looked at. -/
-def profileArgs (n : String) : List Value → Bool
-  | [] => false
-  | a :: rest =>
-    if n == "dome" then a.isAngle
-    else if n == "cylinder" then (a matches .name "horizontal" | .name "vertical") && rest.head?.all Value.isAngle
-    else if n == "edge" then (rest.length == 0 || rest.length == 3) && (a :: rest).all edgeSide
-    else if n == "bevel" || n == "groove" then (a matches .num .px)
-    else false
-
 /-- `albedo_brush`: a colour, or `linear(angle, from, to)`. -/
 def albedoOk : Value → Bool
   | .colour => true
-  | .call g [a, f, t] => g == "linear" && a.isAngle && (f matches .colour) && (t matches .colour)
+  | .call g args => g == "linear" && gradientArgs args
   | _ => false
+where
+  /-- A gradient's angle, and the two colours it runs between. -/
+  gradientArgs : List Value → Bool
+    | [a, f, t] => a.isAngle && (f matches .colour) && (t matches .colour)
+    | _ => false
+
+/-- What the reader makes of a part of a form or a finish where `w` is
+wanted: `reads` of the wants a part is held to, which `partReads_eq` says. -/
+def partReads (w : Want) (v : Value) : Bool :=
+  match w with
+  | .length => isPx v
+  | .angle => v.isAngle
+  | .duration => v.isTime
+  | .ratio => (v matches .num Unit.none)
+  | .oneOf names => match v with
+    | .name n => names.contains n
+    | .str s => names.contains s
+    | _ => false
+  | .edge => edgeSide v
+  | .colour => (v matches .colour)
+  | .albedo => albedoOk v
+  | .material => (v matches .material)
+  | _ => false
+
+/-- `check::tagged`'s table, which the readers read by: the want of each
+argument of a form `g` where `w` is wanted, every one past the first
+optional. -/
+def tagWants (w : Want) (g : String) : Option (List Want) :=
+  match w with
+  | .profile =>
+    if g == "bevel" || g == "groove" then some [.length]
+    else if g == "dome" then some [.angle]
+    else if g == "cylinder" then some [.oneOf ["horizontal", "vertical"], .angle]
+    else if g == "edge" then some [.edge, .edge, .edge, .edge]
+    else none
+  | .motion => if g == "spring" then some [.duration, .ratio] else none
+  | _ => none
+
+/-- A form's arguments as its reader reads them: one at least, no more than
+it takes, an `edge` of one side or four, and each what its place wants. -/
+def formOk (g : String) (ws : List Want) (args : List Value) : Bool :=
+  !args.isEmpty && args.length ≤ ws.length && !(g == "edge" && (args.length == 2 || args.length == 3)) &&
+    (args.zip ws).all fun p => partReads p.2 p.1
+
+/-- The want of a finish's field `k`, if a finish has one. -/
+def finishWant (k : String) : Option Want :=
+  if k == "albedo" then some .albedo
+  else if k == "emission" then some .colour
+  else if k == "material" then some .material
+  else none
 
 /-- `finish_record`'s field `k`. -/
 def finishField (k : String) (v : Value) : Bool :=
-  if k == "albedo" then albedoOk v
-  else if k == "emission" then (v matches .colour)
-  else if k == "material" then (v matches .material)
-  else false
+  match finishWant k with
+  | some w => partReads w v
+  | none => false
 
 /-- Whether a reader takes a value, once it reaches the reader. -/
 def reads (w : Want) (v : Value) : Bool :=
@@ -316,17 +356,20 @@ def reads (w : Want) (v : Value) : Bool :=
     | _ => false
   | .motion => match v with
     | .name n => n == "none"
-    | .call n args => n == "spring" && springArgs args
+    | .call n args => (tagWants .motion n).any (formOk n · args)
     | _ => false
   | .profile => match v with
     | .name n => n == "flat" || n == "dome"
-    | .call n args => profileArgs n args
+    | .call n args => (tagWants .profile n).any (formOk n · args)
     | _ => false
   | .finish => match v with
     | .finish => true
     | .record fs => fs.all fun p => finishField p.1 p.2
     | _ => false
   | .material => (v matches .material)
+  | .colour => (v matches .colour)
+  | .albedo => albedoOk v
+  | .edge => edgeSide v
 
 /-- Whether the reader takes a value where `w` is wanted: `Props::read`, of
 the value `Props::new` keeps, whole numbers widened for all but a count. -/
