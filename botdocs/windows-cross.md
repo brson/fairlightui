@@ -58,13 +58,14 @@ diffuse-white scale.
 mingw debug info is enormous: the dev viewer has measured over ten times the
 size of an MSVC build of the same code. Build `--release` if that is in the way.
 
-**Files read from the source tree.** Three paths are compiled in with
+**Files read from the source tree.** Four paths are compiled in with
 `env!("CARGO_MANIFEST_DIR")`, so a cross-built binary holds Linux paths:
 
 | file | read by | override |
 | --- | --- | --- |
 | `uilib/prelude.fui` | every `.fui` document | `FAIRLIGHTUI_PRELUDE` |
 | `crates/fairlightui-view/src/inspector.fui` | the viewer's sidebar, on by default | none; `--no-inspector` skips it |
+| `crates/fairlightui-view/src/browser.fui` | the viewer's browser, opened with the sidebar | none; `--no-inspector` skips it |
 | `crates/fairlightui-lang/examples/compressor.fui` | the compressor demo and tests | none |
 
 Whether these resolve on Windows is untested. A rooted path resolves against the
@@ -77,7 +78,7 @@ which passes only what `WSLENV` names:
 WSLENV=FAIRLIGHTUI_PRELUDE FAIRLIGHTUI_PRELUDE=uilib/prelude.fui just view-win --no-inspector doc.fui
 ```
 
-A sidebar that cannot be read exits the viewer with the error.
+A sidebar or browser that cannot be read exits the viewer with the error.
 
 ## Opening on the HDR display
 

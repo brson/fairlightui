@@ -47,8 +47,9 @@ nowhere else, so it needs no other guard. It runs first in `run_with` and in
 why it lives in the host and not in `fairlightui-gpu`, which tests call from a
 threaded harness.
 
-**`fairlightui_gpu::best_adapter`** enumerates every adapter and takes the best
-by `adapter_rank`, three keys in order:
+**`fairlightui_gpu::best_adapter`** asks the backends one at a time, stopping
+once none left could offer anything better, and takes the best adapter by
+`adapter_rank`, three keys in order:
 
 | key | best to worst |
 | --- | --- |

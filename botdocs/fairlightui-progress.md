@@ -28,6 +28,8 @@ generative benchmarks and performance on deck.
   - [Transitions](#transitions)
   - [Output and HDR](#output-and-hdr)
   - [The plugin window](#the-plugin-window)
+  - [The web page](#the-web-page)
+  - [Android](#android)
   - [The viewer](#the-viewer)
   - [Testing](#testing)
   - [Performance](#performance)
@@ -73,30 +75,32 @@ controllers, wrapping text with real shaping, icons and emoji.
 
 | Crate | Lines | Tests | Contents |
 | --- | --- | --- | --- |
-| `fairlightui-core` | 11970 | 298 | geometry, colour, `Finish`, `Relief`, materials and texture, `Semantics`, node arena and builder, keys, taffy layout, display list and flatten, `Fit`, hit-testing, interaction FSMs and the router, the `motion` animator, lighting rig, output transforms |
-| `fairlightui-lang` | 10610 | 286 | the `.fui` language: parser over `bcts`, schema, check pass, evaluator, components and controllers, schemes, the prelude's loading, diagnostics, highlighting for the website |
-| `fairlightui-gpu` | 5740 | 122 | the wgpu renderer and its one WGSL file |
-| `fairlightui-view` | 6400 | 220 | the window host (`window/`), the headless `--check`, `--dump` and `--png`, the viewer binary and its panels: the sidebar (`inspector.rs`, `rig.rs`, `sidebar.rs`, `inspector.fui`), the finish page (`picker.rs`) and the browser (`browser.rs`, `browser.fui`); the compressor fixture, the `.flui` scene file (version 20); examples (showcase, mixer, nonogram, typography, glyphs, finish editor) and benchmarks |
-| `fairlightui-text` | 2930 | 89 | skrifa fonts, HarfRust shaping, UAX #14 line breaking, glyph outlines and the text cache, bundled Roboto and Roboto Mono, emoji fallback |
-| `fairlightui-host` | 1020 | 15 | what every host shares: `App`, the `Editor` and `Pane` between input and a drawn scene, the `Front` that builds an app's scenes on a thread of its own, frame scheduling, the glyph atlas, `DocumentApp` |
-| `fairlightui-baseview` | 890 | 6 | the plugin window: a wgpu surface on a baseview window the host owns |
-| `fairlightui-android` | 540 | 3 | the Android host: a NativeActivity, every finger a pointer, the window's insets, the system's dark mode, timing to logcat, and a swatch-library demo (see [Android](android.md)) |
+| `fairlightui-core` | 16250 | 357 | geometry, colour, `Finish`, `Relief`, materials and texture, `Semantics`, node arena and builder, keys, taffy layout, display list and flatten, `Fit`, hit-testing, interaction FSMs and the router, text editing (`edit`), the `motion` animator, lighting rig, output transforms |
+| `fairlightui-lang` | 17650 | 444 | the `.fui` language: parser over `bcts`, schema, check pass, evaluator, components and controllers, schemes, the prelude's loading, diagnostics, highlighting for the website |
+| `fairlightui-gpu` | 7010 | 143 | the wgpu renderer and its one WGSL file |
+| `fairlightui-view` | 6450 | 220 | the window host (`window/`), the headless `--check`, `--dump` and `--png`, the viewer binary and its panels: the sidebar (`inspector.rs`, `rig.rs`, `sidebar.rs`, `inspector.fui`), the finish page (`picker.rs`) and the browser (`browser.rs`, `browser.fui`); the compressor fixture, the `.flui` scene file (version 20); examples (showcase, mixer, nonogram, typography, glyphs, finish editor) and benchmarks |
+| `fairlightui-text` | 2960 | 90 | skrifa fonts, HarfRust shaping, UAX #14 line breaking, glyph outlines and the text cache, bundled Roboto and Roboto Mono, emoji fallback |
+| `fairlightui-host` | 2170 | 25 | what every host shares: `App`, the `Editor` and `Pane` between input and a drawn scene, the `Front` that builds an app's scenes on a thread of its own, frame scheduling, the glyph atlas, `DocumentApp` |
+| `fairlightui-baseview` | 790 | 7 | the plugin window: a wgpu surface on a baseview window the host owns |
+| `fairlightui-android` | 670 | 2 | the Android host: a NativeActivity, every finger a pointer, the window's insets, the system's dark mode, timing to logcat, and a swatch-library demo (see [Android](android.md)) |
 | `fairlightui-mobile` | 30 | 0 | the Android test app: `swatches/mobile.fui` in an APK of its own (see [Android](android.md)) |
-| `fairlightui-web` | 660 | 3 | the web host: a WebGPU canvas, the page's pointer, wheel and colour scheme, and `openDocument` for a page (see [the web host](web.md)) |
-| `fairlightui-test` | 390 | 7 | snapshot assertions, the UX audit |
+| `fairlightui-web` | 760 | 6 | the web host: a WebGPU canvas, the page's pointer, wheel and colour scheme, and `openDocument` for a page (see [the web host](web.md)) |
+| `fairlightui-test` | 400 | 7 | snapshot assertions, the UX audit |
 | `fairlightui-icons` | 320 | 9 | Lucide icons as stroked paths; the table is data, not source |
-| `fairlightui-gen` | 840 | 6 | `.fui` documents grown from a seed by walking the schema, with controls and components; the properties that each loads completely, that what a complete load accepts draws with nothing said, and that a lenient load never panics; a cost benchmark (see [the generator](document-generator.md)) |
-| `fairlightui-cli` | 350 | 3 | `fairlightui docs`, the website generator (see [the website](website.md)) |
+| `fairlightui-gen` | 960 | 6 | `.fui` documents grown from a seed by walking the schema, with controls and components; the properties that each loads completely, that what a complete load accepts draws with nothing said, and that a lenient load never panics; a cost benchmark (see [the generator](document-generator.md)) |
+| `fairlightui-formal-tests` | 1010 | 10 | differential tests of the check pass against the Lean model in `formal/` (see [the formal model](formal.md)) |
+| `fairlightui-cli` | 500 | 4 | `fairlightui docs`, the website generator (see [the website](website.md)) |
 | `fairlightui` | 3 | 0 | an empty facade |
 
 Lines are everything under `src`, the shader included, and not tests or
-examples. Tests are `#[test]` functions anywhere in the crate, about 990 in
+examples. Tests are `#[test]` functions anywhere in the crate, about 1330 in
 all, none ignored. `fairlightui-core`'s default dependency tree is taffy and
-taffy's slotmap; `serde` is a feature, used by the viewer's scene file.
+taffy's slotmap, unicode-segmentation and rustc-hash; `serde` is a feature, used by the viewer's scene file.
 
 Outside the crates: `uilib/` holds the prelude (materials, theme roles per
-scheme, the rig) and twelve controls as components; `swatches/` holds
-review sheets (`appear`, `controls`, `cylinders`, `edges`, `elevation`, `library`,
+scheme, the rig), `style.fui`'s shared sizes and finishes, and eighteen
+components; `swatches/` holds review sheets (`appear`, `carve`, `colors`,
+`controls`, `cylinders`, `edges`, `elevation`, `fields`, `library`,
 `mobile`, `motion`); `fairlightui-mode.el` is the Emacs mode, tested by `just
 test-mode`.
 
@@ -144,7 +148,7 @@ targets and bind groups are pooled by size. Details are in
   seeds. Constants shared across the boundary are generated into the shader
   from Rust.
 
-Not built: dither (an 8-bit target can band a dark gradient), local
+Not built: local
 illumination (an emitter lights nothing near it), vignette, film grain,
 fresnel rim, damage tracking, joins other than round, an image
 primitive. Diffuse takes a flat ambient rather than the studio's irradiance,
@@ -162,7 +166,8 @@ emoji fallback -- so layout is the same on every machine. A frame's shaped
 runs and outlines are cached across frames (`TextCache`).
 
 Not built: bidi reordering across runs (no bundled face has a right-to-left
-script), text input, font subsetting, glyph bands (UI text has tens of
+script), text input beyond the desktop viewer's first slice
+([text entry](text-entry.md)), font subsetting, glyph bands (UI text has tens of
 curves a glyph, and the loop is affordable).
 
 ### Icons
@@ -192,13 +197,13 @@ animator, so scrolling builds nothing.
 ### The language
 
 Covered in full by [the primer](fairlightui-language-primer.md). In brief,
-all built: elements `row`, `column`, `stack`, `text`, `path`, `columns` and
-`icon`, with every control a component; `use` for components with props,
+all built: elements `row`, `column`, `stack`, `text`, `path`, `columns`,
+`icon` and `field`, with every control a component; `use` for components with props,
 model slots (whole or one element of a list), children and placement; Rust
 controllers that hear the slots they read change; units on every number,
 including time; a bidirectional check pass at load; recovery that draws
 what was understood and puts a placeholder where an element cannot be built,
-with `--strict` and `--check` refusing it all; a prelude that is a `.fui`;
+with `--check` refusing it all; a prelude that is a `.fui`;
 light and dark versions of the `lighting`, `palette` and `theme` blocks,
 chosen by the host; `for … key`; `transition` and `appear`; hot reload of
 the whole file graph.
@@ -218,8 +223,8 @@ painted by a drag along a row or column; leave-the-window cancels;
 hover and press handed to the document as `hovered` and `pressed`. Every
 gesture is `Begin`/`SetValue`/`End`/`Cancel`, ready for CLAP.
 
-Not built: keyboard focus and arrow-key increment (`Actions::FOCUS` and
-`INCREMENT` are declared and unused), double-click to default
+Not built: keyboard focus for anything but a text field, and arrow-key
+increment (`Actions::FOCUS` and `INCREMENT` are declared and unused), double-click to default
 (`ClickData::count` is there), a per-control sensitivity, AccessKit.
 
 ### Transitions
@@ -228,7 +233,7 @@ Not built: keyboard focus and arrow-key increment (`Actions::FOCUS` and
 to what they are; `appear = fade | rise | grow` brings keyed elements in and
 keeps leaving ones as ghosts until they have sprung out. The animator
 matches commands by `Key` on the compose side, so a transition costs
-compose-only frames. The uilib button and switch use it. The design is in
+compose-only frames. The uilib button, switch, scrollbar and tree row use it. The design is in
 [the design document](fairlightui-design.md).
 
 Not built: reduced motion; animating text
@@ -278,12 +283,23 @@ transition draws until it arrives, and host-side state wakes it with
 `DocumentApp` made on its build thread with `open_with`, since a document
 is not `Send`, and its notices go to the plugin's log.
 
+Four faults found in Bitwig are fixed: the window is mapped,
+a lost swapchain is reconfigured, a host resize reaches the child, and the
+wgpu instance asks for primary backends only, since a GLES instance's
+`eglTerminate` crashed the host on close. `just meter` opens a meter
+document in it.
+
+What it lacks against the viewer's host: the scheme is the one it was
+opened with, since nothing reports one; `wake` is not asked, so a still
+document is rebuilt at its poll rate rather than checked by timestamp; and a
+document's model has no way to be written from the plugin's other threads.
+
 ### The web page
 
 `fairlightui-web` runs the same `App` through the `Editor`, on one thread, in a page's
 canvas, with WebGPU where the browser can give an adapter and WebGL2 where it
 cannot, and the website's live demos are documents in it. It is SDR, has no
-keyboard (the toolkit has none yet), and builds a ~12 MB module, 3.6 MB
+keyboard (text entry is the desktop viewer's so far), and builds a ~12 MB module, 3.6 MB
 gzipped, most of it fonts. See [the web host](web.md).
 
 ### Android
@@ -299,17 +315,6 @@ measuring, the GPU alone over a 60 Hz budget at 2424x1080. See
 what mobile still lacks: long press, text input and the soft keyboard,
 TalkBack, phone-sized controls, and the rest.
 
-Four faults found in Bitwig are fixed: the window is mapped,
-a lost swapchain is reconfigured, a host resize reaches the child, and the
-wgpu instance asks for primary backends only, since a GLES instance's
-`eglTerminate` crashed the host on close. `just meter` opens a meter
-document in it.
-
-What it lacks against the viewer's host: the scheme is the one it was
-opened with, since nothing reports one; `wake` is not asked, so a still
-document is rebuilt at its poll rate rather than checked by timestamp; and a
-document's model has no way to be written from the plugin's other threads.
-
 ### The viewer
 
 `fairlightui-view FILE` opens a `.fui` or a `.flui` scene, reloads on save,
@@ -323,8 +328,9 @@ enlarges nearest-neighbour. The scene is always drawn into a texture of its
 own extent, so its picture does not depend on the window. A scene is built
 only when something it can see changed; pan, zoom, resize and rig edits are
 compose-only, and a still document wakes four times a second to check for
-saves. Flags: `--png`, `--dump`, `--check`, `--caps`, `--timing`, `--rig`,
-`--layers`, `--scheme`, `--sdr`, `--display`, `--ui-scale`, `--pixels`,
+saves. Flags: `--png`, `--dump`, `--check`, `--complete`, `--caps`,
+`--timing`, `--rig`, `--layers`, `--scheme`, `--view`, `--sdr`, `--gamma`,
+`--display`, `--ui-scale`, `--pixels`, `--zoom`, `--size`, `--frames`,
 `--no-inspector`. How to run it from a sandbox is in
 [running the viewer](running-the-viewer.md).
 
@@ -466,14 +472,15 @@ Kept because they still decide things; reasons beyond this are in
    at `FAIRLIGHTUI_PRELUDE` or in the checkout the crate was built from, and
    `use` names a file on disk. A host with no checkout can read a document
    from a `Bundle` instead (`Document::open_in`): files held in memory, with
-   the prelude embedded. Nothing yet makes a plugin's bundle from its
-   documents at build time, and `DocumentApp` still opens only from disk.
+   the prelude embedded, and `DocumentApp::new` takes a document read from
+   one. Nothing yet makes a plugin's bundle from its documents at build
+   time.
 3. **The CLAP adapter.** `Begin`/`End` should map to
    `begin_gesture`/`end_gesture` and nothing consumes them, so a host cannot
    record automation from the UI. Small and specified.
 4. **Writing a document's model from the plugin's other threads.** A
-   `.fui` editor runs as a `DocumentApp` on the window's thread, and a
-   document is not `Send`, so parameter values from the host or the audio
+   `.fui` editor runs as a `DocumentApp` on its `Front`'s build thread, and
+   a document is not `Send`, so parameter values from the host or the audio
    thread need a channel the app drains before each frame.
 5. **The compressor's CONFIG and FX tabs** are buttons with nothing behind
    them; those views are further grids of sliders, and mechanical.
@@ -482,9 +489,10 @@ Kept because they still decide things; reasons beyond this are in
 
 Roughly in order of what each unblocks:
 
-- **Scroll and virtualization**, one feature, which unblocks `synth4-wt-app`
-  and the sample browser.
-- **Keyboard focus and text input**, then double-click to default and
+- **Virtualization**, on the scrolling that is built, which unblocks
+  `synth4-wt-app` and the sample browser.
+- **Keyboard focus beyond text fields, and the rest of text input**
+  ([text entry](text-entry.md)), then double-click to default and
   arrow-key increment.
 - **An image primitive**, if columns have not retired the need.
 - **Generative benchmarks**, per the roadmap, and the GPU work they point at:
@@ -498,6 +506,6 @@ Roughly in order of what each unblocks:
   id; the last defaults out of Rust (an omitted `materials` field's values in
   `doc.rs`, and `schema::LIGHTING`'s copy of the prelude's rig, held equal
   by test).
-- **Rendering**: dither, banded fills (a 2D tile grid), miter and bevel
+- **Rendering**: banded fills (a 2D tile grid), miter and bevel
   joins, periodic textures (knurling, ribs, grilles), crackle, local
   illumination from emitters, reduced motion.

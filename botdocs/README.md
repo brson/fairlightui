@@ -32,7 +32,7 @@ Read in this order:
 - [Running the viewer from an agent session](running-the-viewer.md)
 - [Cross-compiling to Windows](windows-cross.md)
 - [Running on WSL](wsl-gpu.md)
-- [The website](website.md)
+- [The website](website.md) -- how it is built, and this directory's `nav.md`, the sidebar, and `template.html`
 - [The web host](web.md) -- fairlightui in a page, and testing it in a headless browser
 - [Android](android.md) -- the Android host, its APK, and the emulator
 - [Continuous integration](ci.md) -- what GitHub Actions runs, and on which platforms
@@ -44,5 +44,5 @@ Read in this order:
 - [GPU stroking](report-gpu-stroking.md)
 - [Icons and emoji](report-icons-and-emoji.md)
 - [Physically-based metadata on Slint drawing primitives](report-slint-material-metadata.md)
-- [Soft edges](design-soft-edges.md) -- a design for concave and S-curve profiles, per side
-- [Text entry](text-entry.md) -- a plan for typing into fields, on the desktop, the web, plugins and Android
+- [Soft edges](design-soft-edges.md) -- the `edge` profile, concave and S-curve per side, and carving one node out of another: built, and still tried out
+- [Text entry](text-entry.md) -- a plan for typing into fields, on the desktop, the web, plugins and Android, and the first slice, built on the desktop

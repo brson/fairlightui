@@ -39,6 +39,7 @@ boundary and appear only where they write.
 ```
 u ::= none | px | pct | deg | ms | db                units, one per quantity
 τ ::= num u | num ?                                   a number, its unit known or not
+    | int                                             a whole number
     | str | lit s                                     any string; the string s
     | word | ident n                                  any word; the word n
     | bool | colour | finish | material
@@ -53,8 +54,8 @@ u ::= none | px | pct | deg | ms | db                units, one per quantity
 Each type denotes a set of values `⟦τ⟧`. `⟦?⟧` is every value. `lit s` and
 `ident n` are singletons, `str` and `word` the unions of all of them: these
 are the set-theoretic types of Castagna and Frisch, and the singletons are
-what lets `align = "center"` and `model[p.slot]` be checked. A record type is
-a lower bound on fields (width subtyping); a list type is covariant, which is
+what lets `align = "center"` and `model[p.slot]` be checked. A record type
+names exactly the fields its values have; a list type is covariant, which is
 sound because a list value is immutable.
 
 `num ?` is a number whose unit the pass could not work out: a quantity is
@@ -63,10 +64,9 @@ one quantity, so it is not a union of units but a `?` confined to numbers.
 `finish` denotes finishes built, `Value::Finish`, and never a record. A
 record is written for one, `{ albedo = #3f3f3f }`, and is made one where it
 is bound to a name typed `finish`: a theme role, a palette entry, or a prop
-the pass types `finish`, written so or defaulted to one (`Module::finishes`,
-`Pass::bind_document`). That is `{ … } ≲ finish` given a meaning as a
-coercion, the usual elaboration of subtyping: the one place a value changes
-form on its way into a type. So whatever is typed `finish` answers alike:
+declared `finish` (`Module::prop_types`, `Pass::bind_document`). That is
+`{ … } ≲ finish` given a meaning as a coercion, the usual elaboration of
+subtyping: the one place a value changes form on its way into a type. So whatever is typed `finish` answers alike:
 `.albedo` is `albedo`, `colour | gradient`, as written, which `*` scales
 to an `albedo`, a gradient stop by stop; `.emission` a colour, black if
 not written; `.material` its material; and `*`
@@ -108,18 +108,19 @@ rules are ordinary semantic subtyping:
 τ ≲ σ₁ ∪ … ∪ σₖ      if some τ ≲ σᵢ
 num u ≲ num u
 num _ ≲ num ?        num ? ≲ num _
+int ≲ int            int ≲ num none     int ≲ num ?        num ? ≲ int
 lit s ≲ str          str ≲ str          lit s ≲ lit s
 ident n ≲ word       word ≲ word        ident n ≲ ident n
 finish ≲ finish      { … } ≲ finish   (a coercion; see above)
 material ≲ material
-finish ≲ { ℓ: τ }    if every ℓ is albedo, emission or material
-{ ℓᵢ: τᵢ } ≲ { ℓⱼ: σⱼ }   if every ℓⱼ is some ℓᵢ with τᵢ ≲ σⱼ
+{ ℓᵢ: τᵢ } ≲ { ℓⱼ: σⱼ }   if they are as many and every ℓⱼ is some ℓᵢ with τᵢ ≲ σⱼ
 [τ] ≲ [σ]            if τ ≲ σ
-n(…) ≲ n'(…)
+(τ₁, …, τₖ) ≲ (σ₁, …, σₖ)   if every τᵢ ≲ σᵢ
+n(τ₁, …, τₖ) ≲ n(σ₁, …, σₖ)   if every τᵢ ≲ σᵢ
 ```
 
-The last rule is loose: two calls are consistent whatever their tags and
-arguments. It has not mattered, since a call's own position checks it.
+A tuple and a call are consistent only with one of as many, and a call only
+with one of its own name.
 
 **Acceptance**, `τ ▷ ω` (`satisfies`): a value of type `τ` may land in
 position `ω`. Every rule of acceptance is one of two kinds:
@@ -129,41 +130,40 @@ position `ω`. Every rule of acceptance is one of two kinds:
 - **could-be**: `⟦τ⟧ ∩ ⟦ω⟧ ≠ ∅` but not `⊆`, so some values of the type read
   and others do not. These are the casts of a gradual system, left implicit.
 
-The could-be rules, all of them as of `299f38e`:
+The could-be rules, all of them: the first two are what a complete check
+refuses as undecided (`Ty::undecided`), the rest `could_be`'s:
 
 | given | landing in | what reads |
 | --- | --- | --- |
 | `?` | anything | whatever the value is |
 | `num ?` | a unit's position | a number in the unit |
-| `word` | a setting, `Profile`, `Travel`, `Grain`, `Motion`, `Dim`, `Pair`, `Edge` | only some words |
+| `word` | a setting, `Profile`, `Travel`, `Extent`, `Grain`, `Motion`, `Dim`, `Pair`, `Edge` | only some words |
 | `str` | a setting | only some strings |
-| `n(τ…)`, held in a `let` | `Profile`, `Travel`, `Grain`, `Motion` | the tag is checked; the arguments are not |
-| `{ … }` | `Carve` | fields are checked; a missing `by` may be there |
 
 `word ▷ Ident`, `str ▷ Ident`, `_ ▷ Slot` and `_ ▷ Payload` are not casts:
 every value of those types reads there.
 
 **Join**, `τ ⊔ σ` (`Ty::join`): the type of an `if` whose arms differ, or a
 list whose elements do. Equal types join to themselves; a whole and a bare
-number to a bare number; text to `str`; lists and same-field records
-pointwise; a `num ?` with any number to `num ?`, and a `?` with anything to
-`?`; and any other two, numbers of different units among them, to a union,
+number to a bare number; text with `str` to `str`; lists and same-field
+records pointwise, and tuples of as many place by place; a `num ?` with any
+number to `num ?`, and a `?` with anything to `?`; and any other two, numbers of different units among them, to a union,
 whose every member a position holds to its rule. It is an upper bound under
 `≲`, not always the least one: `?` and `num ?` are where the pass gives up
 precision.
 
-**Widening**, `⌈τ⌉` (`Ty::widened`): what a binding that may change holds,
-typed by what it starts as. `⌈lit s⌉ = str`, `⌈ident n⌉ = word`, a union of
-words widens to `word`, and lists and records widen pointwise. This is
-TypeScript's `let` against `const`.
+**Widening**, `⌈τ⌉` (`Ty::widened`): what a value says of the type of a list
+or a record holding it, and what a generic parameter an instance does not
+pass holds, typed by its default. `⌈int⌉ = num none`, `⌈lit s⌉ = str`,
+`⌈ident n⌉ = word`, a union of words widens to `word`, and lists, tuples
+and records widen pointwise. This is TypeScript's `let` against `const`.
 
 ## Bindings
 
 ```
 let x = e          x : τ          where Γ ⊢ e ⇒ τ          (not widened: a let does not change)
-prop x = e         x : ⌈τ⌉        where Γ ⊢ e ⇒ τ          (a caller may give another)
 prop x: σ = e      x : σ          where e is held to σ     (against)
-slot x = e         x : ⌈τ⌉, or σ if written                 (σ plain data)
+slot x: σ = e      x : σ          where e is held to σ     (σ plain data)
 ```
 
 A slot is shared with the host, which writes it and reads it back as it
@@ -260,9 +260,9 @@ and what is open.
 **T1, complete soundness.** If `D` loads completely, then for any inputs
 reached from its initial ones by intents, the frame performs no repair
 except one of the declared partial operations `P`: an index past a list's
-end, a duplicate `key`, and the length of a list that reaches a pair, edges
-or corners through a `let`. *Tested* by the soundness property in
-`fairlightui-gen/tests/sound.rs`, over generated documents with mistakes made
+end, a duplicate `key`, and the other magnitudes no type says, such as a
+whole number past an `i64` or a count past its bound. *Tested* by the
+soundness property in `fairlightui-gen/tests/sound.rs`, over generated documents with mistakes made
 on purpose: 20000 seeds hold. Its findings so far were each a could-be rule
 complete mode did not refuse, or a semantics bug. *Open*: the generator
 writes only some of the language, so the property is as strong as its
@@ -275,14 +275,15 @@ it is bound.
 
 **T2, no false positives.** If normal mode says a certain diagnostic at `e`,
 every run that evaluates `e` repairs there. This is success typing's promise
-(Dialyzer): what is said is never wrong. *Proved at a property* for the
-wants read by the value alone (`no_false_alarm` in the [formal
-model](formal.md)): where `τ ⋫ ω`, some value of `τ` is one the reader
-refuses in `ω`, so `⟦τ⟧ ⊄ ⟦ω⟧`; the model is held to the Rust by
-differential tests. *Tested* otherwise only negatively: the checked-in
-documents load strictly with nothing said. *Open*: that an expression of
-type `τ` can make the refused value, which needs `synth` and evaluation
-modelled; and the wants read with the material table or the theme.
+(Dialyzer): what is said is never wrong. *Proved at a property* in the
+[formal model](formal.md): where `τ ⋫ ω`, some value of `τ` is one the reader
+refuses in `ω`, so `⟦τ⟧ ⊄ ⟦ω⟧` (`no_false_alarm`); and of the expressions
+modelled, some run makes a value the reader refuses or is refused
+(`prop_no_false_alarm`, `check_no_false_alarm`). The model is held to the
+Rust by differential tests. *Tested* otherwise only negatively: the
+checked-in documents load strictly with nothing said. *Open*: what the
+model leaves out, such as a grain, which a material's table reads, and
+expressions with a part of a type the check pass is lenient about.
 
 **T3, lenient totality.** Every document that parses opens or says why not,
 and every frame of it draws, or keeps the last good one, without a panic --
@@ -308,12 +309,10 @@ at least as wide never adds a diagnostic inside the component.
 ## What is not typed, on purpose
 
 - **A list's length.** Hosts write lists of varying length (the view's
-  sidebar), so a length in the type would be wrong; it would take a kind of
-  slot whose length is fixed, enforced on every write. Until then, an index
-  past the end is in `P`.
+  sidebar), so a length in the type would be wrong; a tuple, `(a, b)`, is
+  the value whose type says how many it holds. An index past a list's end
+  is in `P`.
 - **Duplicate keys**, which depend on what `for` repeats.
-- **A call's arguments held in a `let`**: the tag is checked where it lands,
-  the arguments only where the call is written.
 
 ## Towards mechanization
 
@@ -332,7 +331,7 @@ language that is still changing, so the order is:
 3. Add the property T2 lacks.
 4. Mechanize T1 once the language settles.
 
-The first part of the mechanization is in: types, `▷` for the wants read by
-the value alone, `⊔`, widening and the type of a value, with T2 at a
-property and the laws of `⊔` and `of` proved. See [The Formal
-Model](formal.md).
+The mechanization is in for the expression language: types, `≲`, `▷`,
+`⊔`, widening, the type of a value, `synth`, evaluation and `check`, with
+T1 and T2 of an expression and at a property, and the laws of `⊔` and
+`of`, proved. See [The Formal Model](formal.md).

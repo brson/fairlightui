@@ -8,7 +8,7 @@ master, on pull requests, and by hand from the Actions tab.
 | `test` | Linux, macOS, Windows | `cargo test --all`, which is `just test` |
 | `formal` | Linux | `just test-formal 0 1000`: the Lean proofs and the oracle |
 | `web` | Linux | the web host built for `wasm32-unknown-unknown` |
-| `cross` | Linux | `just cross`: everything built for `x86_64-pc-windows-gnu` |
+| `cross-windows` | Linux | `just cross`: everything built for `x86_64-pc-windows-gnu` |
 | `emacs mode` | Linux | `just test-mode` |
 
 ## Windows and graphics
@@ -30,7 +30,7 @@ the edges of a tolerance.
 
 The native Windows job builds with the MSVC ABI, which the tree does not
 otherwise use (see [Cross-compiling to Windows](windows-cross.md)); the
-`cross` job covers the gnu ABI that `just cross` builds.
+`cross-windows` job covers the gnu ABI that `just cross` builds.
 
 ## The Lean job
 

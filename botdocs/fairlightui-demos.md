@@ -53,13 +53,17 @@ Everything a window, a PNG or a dump needs from an application. The trait is
 | `scene(&self, t, metrics) -> Scene` | required | the frame at `t` seconds since start |
 | `apply(&mut self, Action)` | ignores it | one intent from the router |
 | `scheme(&mut self, Scheme)` | required | light or dark, before the first frame and on each change |
-| `pointer(&mut self, hover, pressed)` | ignores them | what the router has hovered and held, before each build |
+| `pointer(&mut self, hover, pressed)` | ignores them | what the router has hovered and every control it holds, before each build |
+| `focus(&mut self, focused)` | ignores it | the text field that has the keyboard and the edit it is in, before each build while either changed |
 | `window(&mut self, Option<Size>)` | ignores it | the area drawn in, in the scene's pixels, before the first frame and on each change; a document that says `fill` is laid out in it |
+| `inset(&mut self, Edges)` | ignores it | how far in from each edge the system draws over the window, where the host knows; a document that says `fill` reads it as `window.inset` |
 | `title(&self) -> &str` | `"fairlightui"` | the window title |
 | `next_frame(&self, t) -> NextFrame` | `Now` | when to build again with no input: `Now`, `After(d)`, `Idle` |
-| `wake(&self) -> bool` | `true` | whether an `After` frame has anything new; `false` waits again. The viewer asks; the plugin host does not |
+| `wake(&self) -> bool` | `true` | whether an `After` frame has anything new; `false` waits again. Every host asks |
 | `generation(&self) -> u64` | `0` | bumped on a reload, so the new scene does not animate in |
 | `notices(&self) -> Vec<Notice>` | none | what to say since last asked; the viewer prints them and `--check` fails on a fault, the plugin host sends them to its log |
+| `sources(&mut self, on)` | ignores it | put `Scene::sources` on each scene from the next, or stop: where its finishes were written, for the finish page |
+| `rewrite(&mut self, SourceEdit)` | ignores it | make an edit the sources described, and draw what it makes |
 
 `scheme` has no default on purpose: an app with one look says so with an
 empty body.
@@ -160,8 +164,9 @@ The rules the trait encodes:
   changes behind the host's back, such as levels from an audio engine, needs
   `next_frame` to say `Now` or `After`.
 - **Hover and press are the router's.** `pointer` hands them over before each
-  build; `pressed` is the control held while the pointer is over it, or the
-  one being dragged wherever the pointer is. A document host passes both to
+  build; `pressed` is every control held down: a button while the pointer
+  holding it is over it, a control being dragged wherever its pointer is,
+  one for each finger. A document host passes both to
   `Document::pointer`, which is what a document's `hovered` and `pressed`
   read.
 - **Measure with the `metrics` you are handed.** It is the face the host
@@ -179,6 +184,7 @@ What the router emits, from `fairlightui_core::ui::Action`:
 | `Activate { id }` | a press and release on the same control |
 | `AltActivate { id }` | the same with the secondary button; a plain button ignores it |
 | `StrokeOver { id }` | a stroke from a `Control::stroke` control reached another one |
+| `SetText { id, text }` | a text field's text, as typed: on every change, or when it is let go of |
 
 ## 4. Hosting a document
 
@@ -220,7 +226,7 @@ impl App for Host {
         self.hosted.borrow_mut().apply(action)
     }
 
-    fn pointer(&mut self, hover: Option<Id>, pressed: Option<Id>) {
+    fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
         self.hosted.borrow().doc.pointer(hover, pressed)
     }
 
@@ -363,12 +369,13 @@ a gesture is data:
 
 ```rust
 use fairlightui_core::prelude::*;
+use fairlightui_core::window::DevicePoint;
 use fairlightui_view::App;
 
-fn centre(app: &Mine, id: Id) -> Point {
+fn centre(app: &Mine, id: Id) -> DevicePoint {
     let scene = app.scene(0.0, &mut FixedMetrics::default());
     let e = scene.display.semantics.iter().find(|e| e.id == Some(id)).expect("drawn");
-    Point::new(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0)
+    DevicePoint::new(e.rect.x + e.rect.w / 2.0, e.rect.y + e.rect.h / 2.0)
 }
 
 #[test]
@@ -376,7 +383,7 @@ fn dragging_the_knob_up_raises_the_gain() {
     let mut app = Mine::default();
     let mut ui = Ui::new();
     let p = centre(&app, Id::new("gain"));
-    let up = Point::new(p.x, p.y - 40.0);
+    let up = DevicePoint::new(p.x, p.y - 40.0);
     let mut metrics = FixedMetrics::default();
     for ev in [Event::down(p, 0.0), Event::moved(up, 0.1), Event::up(up, 0.2)] {
         let scene = app.scene(0.0, &mut metrics);
@@ -570,7 +577,7 @@ for `--release`:
 | `fairlightui_host::document::DocumentApp::new(doc)` | the same, for a `Document` already read, from a `Bundle` or anywhere |
 | `fairlightui_web::start(canvas, app, scheme)` | host `app` in a canvas (§8) |
 | `fairlightui_lang::{Bundle, Disk, Files}` | where a document's files are read from |
-| `fairlightui_host::document::check(path)` | what `--check` says about a `.fui`, empty when fine |
+| `fairlightui_host::document::check(path, mode)` | what `--check` says about a `.fui`, loaded in `mode`, empty when fine |
 | `fairlightui_view::compressor` | the compressor document: `path`, `app`, `document`, `scene(t)`, `WIDTH`, `HEIGHT` |
 | `fairlightui_view::{Scene, Scheme, Notice, NextFrame}` | re-exported from io and core |
 | `fairlightui_lang::{Document, Hosted, Notice, Controller, Scope, Value}` | a document, and Rust behind it (§4, §5) |
@@ -584,6 +591,7 @@ Every host built on `run` takes these flags:
 | `--png FILE` | render one frame, write a PNG, exit; no display needed |
 | `--dump FILE` | write the scene as a `.flui`, exit |
 | `--check` | build a first frame in each scheme, say what is wrong, exit non-zero if anything is |
+| `--complete` | with `--check` on a `.fui` in `fairlightui-view`, refuse any expression whose type cannot be worked out at load, and anything that would be repaired; parsed and unused elsewhere |
 | `--caps` | report the graphics adapters, exit |
 | `--zoom N` | open at N times the natural size; the starting zoom with the sidebar |
 | `--size WxH` | open at exactly this size |
@@ -593,6 +601,7 @@ Every host built on `run` takes these flags:
 | `--ui-scale N` | the sidebar's size, on top of the display's scaling |
 | `--layers MASK` | the six shading switches: `100000` is the key light alone |
 | `--rig K=V,...` | rig fields by their `lighting` names: `key_elevation=12deg` |
+| `--view lit\|height` | the picture, or the elevation field it is lit from |
 | `--scheme light\|dark` | override the system; a PNG or dump is dark without it |
 | `--sdr` | present in SDR whatever the display offers |
 | `--gamma N` | scene-to-display exponent; 1 changes nothing |

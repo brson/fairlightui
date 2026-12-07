@@ -49,8 +49,9 @@ The binary is `target/debug/fairlightui-view`; `--help` lists everything.
 
 Every demo built on `fairlightui_view::run` takes the same flags, and most
 take environment variables for their starting state; see the
-[demos](fairlightui-demos.md). For a demo, `--check` builds one frame and
-exits 0 whatever happened, so read what it printed.
+[demos](fairlightui-demos.md). For a demo, `--check` builds a frame in each
+scheme and exits 1 if the demo reported a fault, as it does for a `.fui`; a
+demo that reports nothing passes whatever it drew, so read what it printed.
 
 ```sh
 V="env -u WAYLAND_DISPLAY -u DISPLAY target/debug/fairlightui-view"

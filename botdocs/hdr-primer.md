@@ -443,6 +443,8 @@ polling `IDXGIFactory1::IsCurrent`, which wgpu does not expose.
 | --- | --- | --- |
 | `fairlightui-view` window | yes | as above |
 | `fairlightui-baseview` plugin window | no | `*Srgb`, `Sdr` transform |
+| `fairlightui-android` | no | `*Srgb`, `Sdr` transform |
+| `fairlightui-web` canvas | no | `*Srgb`, or an 8-bit format drawn through its `*Srgb` view; `Sdr` transform |
 | `--png` | no | `Rgba8UnormSrgb` image, `Sdr` transform, `white_scale` 1.0 |
 
 The plugin window stays SDR because it is a child of a host's window, and what

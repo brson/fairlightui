@@ -135,7 +135,8 @@ if        := 'if' expr '{' (member sep)* '}' ('else' ('{' (member sep)* '}' | if
 pattern   := IDENT | '(' IDENT ',' IDENT ')'
 
 type      := tatom ('|' tatom)*
-tatom     := IDENT | STRING | '[' type ']' | '{' (IDENT ':' type sep)* '}'
+tatom     := IDENT ('(' (type sep)* ')')? | STRING | '[' type ']'
+           | '(' type (',' type)+ ')' | '{' (IDENT ':' type sep)* '}'
 
 expr      := binary
 binary    := unary (op unary)*                  // precedence below
@@ -167,7 +168,7 @@ Binary operators associate to the left. `.<` and `.>` are the ordering
 comparisons: a bare `<` opens a bracket to the brace matcher and would swallow
 the rest of the file.
 
-An index is a whole number from 0: `xs[-1]`, `xs[1.5]` and `cfg[0 / 0]` are
+An index is a whole number from 0: `xs[-1]`, `xs[1.5]` and `xs[0 / 0]` are
 mistakes said as such, not the first or the second element.
 
 A call's parenthesis and an index's bracket are written against what precedes
@@ -328,7 +329,7 @@ only where the renderer or `sin` wants radians.
 ### Comparison and logic
 
 `==` and `!=` compare numbers, strings, booleans, colours, names and
-finishes; lists and tagged values element by element; and records field by
+finishes; lists, tuples and tagged values element by element; and records field by
 field by name, so `{ a = 1, b = 2 }` equals `{ b = 2, a = 1 }`. Values of two
 kinds are simply unequal, `"a" == 1` is false, but two numbers compared --
 by `==` and `!=`, anywhere inside a list or record, or by the four orderings
@@ -372,8 +373,8 @@ interpolation, `"{a} of {b}"`, and joined by `+`.
 | `signed(v, places)`, `signed(v, places, width)` | the same, always signed: `signed(12.34, 1, 6)` is `+012.3` |
 | `fill(value, count)` | a list of `count` copies, a whole number from 0 to 65536: `cells = fill(0, 100)` |
 
-The numeric functions bar `sin`, `cos` and `sqrt` return the unit of the first
-argument that has one, so `lerp(-180deg, 180deg, model.az)` is an angle.
+The numeric functions bar `sin`, `cos` and `sqrt` return the unit of their
+first argument, so `lerp(-180deg, 180deg, model.az)` is an angle.
 Places and widths are whole numbers from 0 to 32.
 Interpolation writes a number with at most three decimals and no
 trailing zeros, so `"{5.0} ms"` is `5 ms`; `fixed` is for a readout that
@@ -416,9 +417,11 @@ Warning: #ff8a65 returns 1.0000 of the light that hits it, which is more than fe
    |             ^^^^^^^^^^|^^^^^^^^^
    |                       `-----------
    |
-   | Note: the lightest hex that passes at this hue is #f38360; write that or darker
-drawing it as #f38360 so the rest of the scene still shows
-`albedo` is reflectance; a light this bright goes in `emission`, where there is no ceiling
+   | Note 1: the lightest hex that passes at this hue is #f38360; write that or darker
+   |
+   | Note 2: drawing it as #f38360 so the rest of the scene still shows
+   |
+   | Note 3: `albedo` is reflectance; a light this bright goes in `emission`, where there is no ceiling
 ---'
 ```
 
@@ -692,7 +695,7 @@ the complaint about a name it does not have lists the names it does.
 | `path` | all but `radius`, `border`; `finish` is refused | |
 | `columns` | all but `radius`, `border` | |
 | `icon` | only `size`, `finish`, `elevation`, `profile`, `dim`, `seed` | `size` is its side, `24px` |
-| `scene` | `padding`, `gap`, `align`, `justify`, `wrap`, `clip`, `finish`, `elevation`, `profile`, `dim`, `transition`, `appear` | `size` is required: the viewport, in `px`; `fill`, its own flag, lays it out in the host's window instead |
+| `scene` | `padding`, `gap`, `align`, `justify`, `wrap`, `clip`, `finish`, `elevation`, `profile`, `dim`, `transition`, `animates`, `appear` | `size` is required: the viewport, in `px`; `fill`, its own flag, lays it out in the host's window instead |
 
 | element | property | takes | absent |
 | --- | --- | --- | --- |
@@ -1331,7 +1334,7 @@ bool. Any other use is said at the use, in the component.
 | `id` | scopes the ids and state inside it |
 | each prop | a value |
 | each model slot | a place |
-| placement: `w`, `h`, `size`, `min_w`, `min_h`, `max_w`, `max_h`, `aspect`, `square`, `grow`, `shrink`, `margin`, `at`, `pin`, `pin_x`, `place_x`, `place_y`, `visible`, `dim` | replaces what the component's root says, field by field; where it sits is the caller's alone |
+| placement: `w`, `h`, `size`, `min_w`, `min_h`, `max_w`, `max_h`, `aspect`, `square`, `grow`, `shrink`, `basis`, `align_self`, `margin`, `at`, `pin`, `pin_x`, `place_x`, `place_y`, `visible`, `dim` | replaces what the component's root says, field by field; where it sits is the caller's alone |
 | `seed` | seeds everything inside it |
 | a body | built where the component writes `children`, in the caller's scope |
 
@@ -1417,8 +1420,9 @@ with a suggestion. A component written in a file reads the `defs` above it as
 it uses the components above it, and moving either out of the file is the
 braces' contents into a file and a `use` in its place.
 
-The library's controls -- `button`, `switch`, `knob`, `slider`,
-`stacked_slider`, `response_slider`, `meter`, `stereo_meter`, `sash`, and the
+The library's controls -- `button`, `switch`, `toggle`, `float_switch`,
+`knob`, `slider`, `stacked_slider`, `response_slider`, `meter`,
+`stereo_meter`, `scrollbar`, `sash`, `field_row`, `tree_row`, and the
 furniture `panel`, `heading`, `cell` and `bar` -- are tabled, props and slots,
 in the [primer](fairlightui-language-primer.md).
 
@@ -1677,7 +1681,7 @@ default. Everything else it reads, it reads from its `Env`. The frame state
 reaches the `Env` as an `Inputs` -- model, `t`, scheme, the host's window,
 the pointer -- and the `Env` hands it out only through methods: `t()`,
 `viewport()`, `host()`, `pointer(id)`, `scheme()`, `theme()`, `slot`,
-`stored`, `held`, `is_stored`. So whatever a frame's picture depends on is
+`slot_element`, `stored`, `held`. So whatever a frame's picture depends on is
 something an `Env` was asked for, and the compiler holds the build code to
 that: a `Pass` has no `Document` to reach past it with. Each pass's `Said` is
 taken by the document when the pass ends; the warnings are rendered then.
@@ -1741,7 +1745,7 @@ its elements built.
 
 ### The element table
 
-`build::lookup` matches the seven names to constructors:
+`build::lookup` matches the eight names to constructors:
 
 ```rust
 pub type Ctor = fn(&mut Builder, &Props, &Bound, Kids<'_>) -> Result<NodeId, Diag>;

@@ -17,7 +17,7 @@ how they are written:
   `linear(…)` where an albedo is to an angle and two colours;
 - a record where a finish is wanted is held field by field, to the want of
   each (`finishWant`);
-- a list where a pair, edges or corners are wanted is held element by
+- a tuple where a pair, edges or corners are wanted is held element by
   element, and to how many it has, and one where an outline is to a width
   and a finish;
 

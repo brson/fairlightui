@@ -150,7 +150,7 @@ fn fixed_arity(f: &str) -> usize {
     }
 }
 
-/// The fields an expression asks for: a record's, a range's and a
+/// The fields an expression asks for: a record's, a range record's and a
 /// finish's. Not a material's `name`, which only a document's table has.
 pub const FIELDS: &[&str] = &["left", "top", "a", "b", "albedo", "lo", "hi", "emission", "material", "w", "inset"];
 

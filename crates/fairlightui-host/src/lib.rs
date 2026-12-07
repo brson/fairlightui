@@ -184,9 +184,8 @@ pub trait App {
     /// host watching a file for edits costs a file's timestamp rather than a
     /// frame. The default is `true`.
     ///
-    /// The viewer and the web host ask. baseview draws a timed frame and an
-    /// expose through the same callback, so the plugin host cannot skip one
-    /// without risking the other, and builds whenever the time comes.
+    /// Every host asks: a timed frame is kept by the [`Front`]'s build
+    /// thread, which asks this when its time comes.
     fn wake(&self) -> bool {
         true
     }

@@ -73,7 +73,7 @@ Each Lean definition names the Rust it transcribes.
 
 | Lean | Rust | File |
 |------|------|------|
-| `Unit`, `Unit.sameQuantity` | `unit::Unit`, `Unit::same_quantity` | `Fairlight/Ty.lean` |
+| `Unit` | `unit::Unit` | `Fairlight/Ty.lean` |
 | `Ty`, `UnitOf` | `check::Ty`, `check::UnitOf` | `Fairlight/Ty.lean` |
 | `Value` | `value::Value` | `Fairlight/Ty.lean` |
 | `Ty.isText`, `Ty.members`, `Ty.widened` | `Ty::is_text`, `Ty::members`, `Ty::widened` | `Fairlight/Ty.lean` |
@@ -82,7 +82,7 @@ Each Lean definition names the Rust it transcribes.
 | `Ty.of` | `Ty::of` | `Fairlight/Ty.lean` |
 | `fits` | `check::fits` | `Fairlight/Fits.lean` |
 | `binTy`, `Ty.mismatch` | `check::binary_ty`, `Ty::mismatch` | `Fairlight/Binary.lean` |
-| `Expr`, `synth`, `unaryTy`, `fieldTy`, `indexTy`, `funTy` | `ast::Expr`'s literals, names, lists, records, fields, indexes, tagged values, calls of functions, `-`, `not`, operators and `if`; `check::synth` and `check::call` of them | `Fairlight/Expr.lean` |
+| `Expr`, `synth`, `unaryTy`, `fieldTy`, `indexTy`, `funTy` | `ast::Expr`'s literals, names, lists, tuples, records, fields, indexes, tagged values, calls of functions, `-`, `not`, operators and `if`; `check::synth` and `check::call` of them | `Fairlight/Expr.lean` |
 | `evalAll`, `Outcome`, `fieldVal`, `indexVal`, `funVal`, `unaryVal` | `env::eval` of them, every outcome a run could have, `Value::field`, `Value::index` and `env::call` | `Fairlight/Expr.lean` |
 | `evalBin`, `Value.mismatched` | `env::binary_values` and `env::binary`'s `and` and `or`, `Value::mismatch` | `Fairlight/Binary.lean` |
 | `conforms` | the model's own: what a side of a join makes before it is held as the join, a whole number where a bare number is said among it | `Fairlight/Ty.lean` |
@@ -95,10 +95,11 @@ Each Lean definition names the Rust it transcribes.
 | `checkAt` | `check::check`, whether it says anything of an expression where a want is | `Fairlight/Check.lean` |
 
 A `Value` keeps only what a modelled rule reads: a number's unit and not its
-magnitude, that a whole number is one, a string's text, a list's and a
-record's contents, a name. A whole number reaches every reader but a
-count's as a bare number, since `Props::new` widens it on the way in;
-`accepts` is `reads` of the value so widened. Every
+magnitude, that a whole number is one, a string's text, a list's, a
+tuple's and a record's contents, a name. A whole number reaches every
+reader but a count's, an id's and a carve's as a bare number, since
+`Props::new` widens it on the way in; `accepts` is `reads` of the value so
+widened. Every
 rule modelled answers the same of any colour or finish, and of any
 magnitude but where noted below.
 
@@ -144,8 +145,8 @@ the model's theorems need no rule against unions in unions.
 models: each arm of an `if`; a bare word where a setting, a motion or a
 profile is wanted; a form, each argument to its place's want by the table
 the readers read by; `linear(…)` where an albedo is; a finish's record,
-field by field; a list where a pair, edges or corners are wanted, element by
-element and by how many; a list of two where an outline is, a width and a
+field by field; a tuple where a pair, edges or corners are wanted, element by
+element and by how many; a tuple of two where an outline is, a width and a
 finish. `satisfies` holds a form's arguments, a
 gradient's, and a finish's or an edge's fields to the same wants, by their
 types, so a form or a record held in a binding is checked where it is read
@@ -288,8 +289,8 @@ is any string, given as the empty one. How long `fill` makes a list is its
 count: the model's list is empty, of one, or too long. That is the one exception T1 makes, and the
 model has it rather than leaving it out.
 
-The expressions are literals, names, lists, records, fields, indexes,
-tagged values, calls of the fourteen functions, `-`, `not`, the
+The expressions are literals, names, lists, tuples, records, fields, indexes,
+tagged values, calls of the thirteen functions, `-`, `not`, the
 operators, `if`, strings with holes, and `theme.x`, `model.x` and
 `model[i]`. A name no binding has is one the evaluator binds itself, `t`,
 `window`, `pressed` or `hovered`, or else a bare word. The theme's entries
@@ -322,8 +323,7 @@ A function's rules are the most of any construct's -- which arguments are
 numbers, which are one quantity, which is a bare fraction, which are whole,
 how many, and when the answer is whole -- and `mixed_eq` is what they come
 to: of values of their types, the evaluator's units disagree just when the
-check pass's do, since a unit of a quantity is bare just when the quantity
-is.
+check pass's do, since each compares units, and a quantity has one.
 
 Where a part is said something of, the construct around it may be
 anything, since the part's refusal is the whole's. What is left out is
@@ -640,7 +640,7 @@ just test-formal               # and hold the Rust to it, 200 seeds
 just test-formal 1000 5000     # 5000 seeds from 1000
 ```
 
-`test-formal` asks 1,500 questions a seed, of ten kinds: `binary` and `eval`
+`test-formal` asks 1,850 questions a seed, of ten kinds: `binary` and `eval`
 for every operator, `fits`, `satisfies`, `accepts`, `holds`, `held`, `join`,
 `widened` and `of`. Besides values at random, each seed writes one as a
 motion, a profile, a finish or a material is written, right or wrong in a
@@ -727,6 +727,9 @@ behind the `formal` feature, which only the test crate turns on.
   `_every` leave such a form out.
 - **A count written as a number**, `steps = 0`, whose bounds `check` holds
   by the property's name: a magnitude, which the model has not.
+- **A `for` loop**, and its count `a .. b`, the one place `..` is written:
+  a loop binds names rather than making a value, and the binding tests
+  hold its variables to `Holds` (see [Running it](#running-it)).
 - **Operators on all but numbers**, and expressions with a part not plain,
   are held to the model by the differential tests only; see above.
 - **A string's text where the model has none**: of a string with holes,

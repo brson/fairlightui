@@ -353,6 +353,7 @@ pub struct Node {
     pub key:       Option<Key>,       // which node, from frame to frame
     pub motion:    Option<Motion>,    // how it moves when it changes
     pub appear:    Option<Appear>,    // how it comes and goes
+    pub carve:     Arc<[Carve]>,      // other nodes' outlines cut out of this one
 }
 
 pub enum Paint {
@@ -384,7 +385,8 @@ pub struct Relief {
 // A dome's or cylinder's angle is where the rim meets the plane; `None` is a
 // half-ellipsoid or half-cylinder, whose rim is vertical.
 pub enum Profile { Flat, Dome(Option<f32>), Bevel(f32), Groove(f32),
-                   Cylinder(Axis, Option<f32>) }
+                   Cylinder(Axis, Option<f32>),
+                   Edge([Option<Edge>; 4]) }   // per side, design-soft-edges.md
 
 // How a surface *responds* to light. Emission is light it makes, and sits
 // beside the material in a `Finish` rather than inside it.
@@ -408,6 +410,8 @@ pub struct Semantics {
     pub value:   Option<Value>, // normalized + display string
     pub actions: Actions,       // bitset: ACTIVATE, SET_VALUE, INCREMENT, ...
     pub control: Control,       // how a gesture drives it
+    pub field:   Option<TextField>, // what a typed-into field holds
+    pub cursor:  Cursor,        // the pointer's shape over it
 }
 
 // Declared, never inferred. `Extent::Own` is the length only the layout knows.
@@ -472,13 +476,16 @@ also allocate-per-frame.
 
 ```rust
 pub enum Cmd {
-    Rect    { rect, radius, finish, border: Option<Border>, physical, id, key, motion, entry },
+    Rect    { rect, radius, finish, border: Option<Border>, physical, cuts,
+              id, key, motion, entry },
     Text    { rect, spec: TextSpec, finish, physical, id, key, motion, entry },
     Path    { rect, cmds, fill: Option<Finish>, stroke: Option<Stroke>,
               physical, id, key, motion, entry },
     Columns { rect, values, finish, physical, id, key, motion, entry },
     PushClip(Rect),
     PopClip,
+    Scroll(u32),        // what follows is DisplayList::scrolls[i]'s content
+    EndScroll,
 }
 
 // A `Relief` with the tree walked: elevation absolute, `plane` the parent's
@@ -487,7 +494,7 @@ pub struct Physical { elevation, plane, profile, dim, seed }
 ```
 
 Ordered back-to-front, absolute coordinates, no transforms to resolve. It is
-`DisplayList { cmds, semantics, viewport, scale }` and it is the API that
+`DisplayList { cmds, semantics, scrolls, viewport, scale }` and it is the API that
 everything downstream consumes. A column series and a path stay data down to
 the renderer, because how finely to resolve them depends on the device pixels
 they land on, and the list is fitted to the window after it is built.
@@ -944,6 +951,7 @@ pub enum Action {
     Activate { id: Id },                     // button
     AltActivate { id: Id },                  // right click on a button
     StrokeOver { id: Id },                   // a stroke reached another control
+    SetText { id: Id, text: Str },           // a text field, typed into
 }
 ```
 
@@ -1041,9 +1049,10 @@ which is the point: the language is a front end, not a second toolkit.
 **Rust holds mechanism; documents hold values and controls.**
 
 - **No controls in Rust, and none built into the language.** A knob, a slider,
-  a meter, a button are components in `uilib/` (`button`, `switch`, `knob`,
-  `slider`, `stacked_slider`, `response_slider`, `meter`, `stereo_meter`,
-  `sash`, `panel`, `heading`, `cell`, `bar`), pulled in with `use "…" as alias`. The
+  a meter, a button are components in `uilib/` (`button`, `switch`, `toggle`,
+  `float_switch`, `knob`, `slider`, `stacked_slider`, `response_slider`,
+  `meter`, `stereo_meter`, `scrollbar`, `sash`, `panel`, `heading`, `cell`,
+  `bar`, `field_row`, `tree_row`), pulled in with `use "…" as alias`. The
   language has only drawing primitives. A control written twice, once in Rust
   and once as a component, had two looks to keep in step, only one of which
   could be edited without a compile; the Rust widgets crate was deleted.
@@ -1181,8 +1190,9 @@ taking it would need an encode step this renderer does not have.
   wash — so the display is asked what it can pay.
 - **Bloom runs before the tone curve** and thresholds in absolute terms
   rather than on a 0-to-1 luminance.
-- **Dither belongs after the output transform**, at output bit depth. None is
-  applied yet.
+- **Dither belongs after the output transform**, at output bit depth. The
+  output pass dithers an 8-bit target and leaves a float target and an image
+  read back undithered (`dither_step`).
 
 ### 3A.5 Output transforms
 
@@ -1240,9 +1250,10 @@ Small, single-purpose, permissive. No integrated vendor stack.
 | Scene file | **postcard** | MIT/Apache-2.0 | `.flui`, in `fairlightui-view`. |
 | Everything else | **rmx** (rustmax) | MIT/Apache-2.0 | serde, clap and the rest, through its re-exports (§5). |
 
-**Deferred: parley**, for bidi and `parley::editing`. Needed for text input,
-which is not built; it pins an older font stack than this one. `Shaper` is the
-seam.
+**Deferred: parley**, for bidi and `parley::editing`. It pins an older font
+stack than this one, and text input was built without it, on
+`fairlightui_core::edit::TextEdit` and **unicode-segmentation**
+([text-entry.md](text-entry.md)). `Shaper` is the seam.
 
 **Not femtovg.** With Slug for text and the shader doing paths, femtovg's
 remaining job is nothing, and it would re-introduce a canvas abstraction
@@ -1290,7 +1301,13 @@ crates/
                          the plugin's host owns.
   fairlightui-web/       the web host: WebGPU, or WebGL2, in a page's canvas;
                          `openDocument` for the website's demos.
+  fairlightui-android/   the Android host: a NativeActivity's window, and the
+                         swatch library as an APK.
+  fairlightui-mobile/    a phone-sized test app, swatches/mobile.fui, as an APK.
   fairlightui-test/      snapshot harness, UX audit.
+  fairlightui-gen/       .fui documents grown from a seed, for benchmarks and
+                         testing the language.
+  fairlightui-formal-tests/  the check pass held to the Lean model in formal/.
   fairlightui-cli/       the `fairlightui` binary; `fairlightui docs` builds
                          the website.
   fairlightui/           an empty facade, from the workspace template.
@@ -1312,8 +1329,9 @@ Rules, cheap to keep and expensive to recover:
   light one.
 - **Windowing stays outside the toolkit.** The toolkit consumes events and
   produces a display list; it does not own a window or an event loop. The
-  hosts, `fairlightui-view`, `fairlightui-baseview` and `fairlightui-web`, do,
-  and share everything but the window through `fairlightui-host`.
+  hosts, `fairlightui-view`, `fairlightui-baseview`, `fairlightui-web` and
+  `fairlightui-android`, do, and share everything but the window through
+  `fairlightui-host`.
 - **`fairlightui-core` has no GPU dependency**, which is what makes snapshot
   testing trivial and keeps the renderer replaceable.
 
@@ -1372,7 +1390,7 @@ The display list makes most of this GPU-free.
   the surface is bounded (§1). Every menu, dialog, table and tooltip added
   weakens the argument. Revisit deliberately, not by drift.
 - **Accessibility.** `Semantics` is declared but no AccessKit backend consumes
-  it, and there is no keyboard focus. Decide explicitly whether it is in
+  it, and only a text field takes keyboard focus. Decide explicitly whether it is in
   scope; do not let it become "someday".
 
 ---

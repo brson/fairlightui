@@ -189,7 +189,7 @@ which kind:
 | `for … { … }`, `if … { … }` | a repeat, a branch |
 | `children` | where a component puts its caller's body (§9) |
 | `in name = v`, `out name = v` | a model slot's direction, inside `model` only (§9) |
-| `name: type = v` | a model slot's or a prop's type, where its value cannot say it: `items: [{ name: str }] = []` |
+| `name: type = v` | a model slot's or a prop's type, which every one says: `items: [{ name: str }] = []` |
 
 Members are separated by a newline, a `;` or a `,`, at every level and inside
 every kind of brace. Nothing is separated by adjacency, so
@@ -200,13 +200,14 @@ and `/* */`.
 
 ## 3. Elements
 
-The whole built-in vocabulary is seven names; anything else is
+The whole built-in vocabulary is eight names; anything else is
 `` `foo` is not an element `` unless a `use` names it.
 
 | element | what it draws |
 | --- | --- |
 | `row`, `column`, `stack` | a box that lays out its children along x, along y, or over each other; any of them paints, so a panel and a layout box are one thing |
 | `text` | a run of type |
+| `field` | one line typed into, bound to a slot holding a string |
 | `path` | a curve, filled, stroked or both |
 | `columns` | a series of samples as columns: a waveform, a spectrum |
 | `icon` | a Lucide icon, by name |
@@ -237,21 +238,26 @@ the list it does.
 | `w` `h` `min_w` `min_h` `max_w` `max_h` | yes | yes | -- | -- |
 | `size` | the box | the box; on `text`, the type size | the square, 24px | the viewport, required |
 | `at` `pin` `pin_x` `margin` `place_x` `place_y` | yes | yes | -- | -- |
-| `grow` `shrink` `aspect` `square` `visible` | yes | yes | -- | -- |
+| `grow` `shrink` `basis` `align_self` `aspect` `square` `visible` | yes | yes | -- | -- |
 | `padding` `gap` `align` `justify` `wrap` `clip` | yes | yes; on `text`, `align` and `wrap` are the glyphs' | -- | yes |
 | `finish` | yes | `text`, `columns`; a `path` refuses it | yes | yes |
 | `radius` `border` | yes | -- | -- | -- |
 | `elevation` `profile` `dim` | yes | yes | yes | yes |
 | `seed` | yes | yes | yes | -- |
 | `transition` `animates` `appear` | yes | yes | -- | yes |
-| `role` `label` `readout` `steps` `travel` `wheel` `strokable` `id` `bind` | yes | yes | -- | -- |
-| `value` `alt_value` | yes | -- | -- | -- |
+| `role` `label` `readout` `steps` `travel` `wheel` `strokable` `cursor` `id` `bind` | yes | yes | -- | -- |
+| `value` `alt_value` `scroll` `carve` | yes | -- | -- | -- |
+
+A `row` or `column` also reads `direction`. A `field` reads what a `stack`
+does but `value`, `alt_value`, `scroll` and `carve`, and its `size` is the
+type size, as a `text`'s is.
 
 and each leaf's own:
 
 | element | its own properties |
 | --- | --- |
 | `text` | `content` (required), `weight` (400), `tracking` (0px), `valign`, `face`, `lines`, `overflow` |
+| `field` | `placeholder`, `live` (true), `weight` (400), `tracking` (0px), `face`; `id` and `bind` are required |
 | `path` | `d` (required), `fill`, `stroke`, `cap` |
 | `columns` | `data` (required) |
 | `icon` | `name` (required), `weight` |
@@ -260,29 +266,34 @@ and each leaf's own:
 
 | property | takes | default and notes |
 | --- | --- | --- |
-| `w`, `h` | a length | the layout decides |
+| `w`, `h` | a length, or `auto` | the layout decides |
 | `size` | one or two lengths | `size = 40px` is a square |
 | `min_w` `min_h` `max_w` `max_h` | a length | bounds on what the layout decides |
 | `at` | `(x, y)` | absolute, from the parent's top left |
-| `pin` | 1, 2 or 4 lengths | absolute on every edge; `pin = 0px` fills the parent |
+| `pin` | 1, 2 or 4 lengths, or a record of `left`, `top`, `right` and `bottom` | absolute on every edge; `pin = 0px` fills the parent |
 | `pin_x` | `(left, right)` | absolute horizontally only |
-| `margin`, `padding` | 1, 2 or 4 lengths | two are x then y; four are left, top, right, bottom |
+| `margin`, `padding` | 1, 2 or 4 lengths, or a record as `pin`'s | two are x then y; four are left, top, right, bottom |
 | `gap` | a length | 0px; between children along the axis |
 | `align` | `stretch` `start` `center` `end` | `stretch`; across the axis |
+| `align_self` | as `align` | the parent's `align`; for this box alone |
 | `justify` | `start` `center` `end` `space_between` | `start`; along the axis |
 | `grow`, `shrink` | a bare number | 0; a share of the line's leftover space, and of its overflow |
+| `basis` | a length, or `auto` | `auto`, its own size; the size along the line that `grow` and `shrink` start from |
+| `direction` | `row` `column` | on a `row` or `column`, the way its name says; turns one written once |
 | `wrap` | flag | off; a row or column that does not fit starts a new line |
 | `aspect` | a bare number | width over height |
 | `square` | flag | `aspect = 1` |
 | `place_x`, `place_y` | a bare number | where the centre goes, as a fraction of the parent, kept inside it |
 | `clip` | flag | cuts what is inside off at this box's edge |
+| `scroll` | `none` `vertical` `horizontal` | `none`; on a `row`, `column` or `stack`, the content scrolls along that axis (§5) |
 | `visible` | bool | `true` |
 | `finish` | a finish | nothing: unsaid, a box paints nothing, and a `text`, `columns` or `icon` is `theme.text_label` |
 | `radius` | a length, or four | 0px; four go round from the top left |
 | `border` | `(width, finish)` | none; a band with a finish of its own |
 | `elevation` | a length | 0px; relative to the parent ([authoring](fairlightui-authoring.md)) |
 | `profile` | a profile | `flat` ([authoring](fairlightui-authoring.md)) |
-| `dim` | 0..1 | 1; turns the subtree down, multiplying down the tree |
+| `carve` | a record of `by`, an id, and optionally `gap`, `edge` and `fillet`, or a list of them | uncut; on a `row`, `column` or `stack`, other nodes' outlines cut out of this one ([authoring](fairlightui-authoring.md)) |
+| `dim` | a bare number, 0 to 1 | 1; turns the subtree down, multiplying down the tree |
 | `seed` | a whole number | where the element is written; which variant of a textured material it and its subtree wear |
 | `transition` | `none`, `spring(time)`, `spring(time, bounce)` | as its parent; §8 |
 | `animates` | a list: `layout` `shape` `elevation` `dim` `finish` | everything; what the `transition` beside it moves; §8 |
@@ -397,12 +408,14 @@ so it is placed by wrapping it.
 
 | kind | written |
 | --- | --- |
-| number | `4`, `0.85`, `-1` |
+| whole number | `4`, `-1`, `0` |
+| number | `0.85`, `4.0` |
 | measurement | `200px`, `50pct`, `-36db`, `55deg`, `120ms` |
 | string | `"ATK"`, `"{model.gain} dB"` |
 | bool | `true`, `false` |
 | colour | `#3f3f3f`, always six hex digits |
-| list | `[1, 2, 3]`, `(40px, 40px)` |
+| tuple | `(40px, 40px)`, `(tab, i)` |
+| list | `[1, 2, 3]` |
 | record | `{ label = "ATK", unit = "ms" }` |
 | finish | `{ albedo = #3f3f3f, material = matte_plastic }`, `theme.bg_panel` |
 | name | `dome`, `own`, `center`, `matte_plastic` |
@@ -410,22 +423,23 @@ so it is placed by wrapping it.
 | `if` | `if model.on { 1 } else { 0 }`, both arms required |
 
 A parenthesis holding one value is grouping; holding two or more, it is a
-list. A string interpolates `{expr}`, and
+tuple, each place its own type and none of them indexed; a list is written
+in brackets and is of one type. A string interpolates `{expr}`, and
 `\n`, `\t`, `\u{301}` and a backslash before anything else (`\"`, `\\`, `\{`)
 escape.
 
 ### Units
 
 A measurement writes its unit, and a bare number does not take one: `w = 200`
-and `grow = 1px` are both reported, naming the property. The seven units, and
+and `grow = 1px` are both reported, naming the property. The five units, and
 this is the list:
 
 | unit | is | taken by |
 | --- | --- | --- |
 | `px` | logical pixels | every length |
-| `pct` | a fraction of the parent's inner box | `w`, `h`, a box's `size`, `min_*`, `max_*`, `at`, `pin_x` only |
-| `db` | decibels | a knob's or slider's `range`, as a label |
-| `deg` | an angle, the only unit of one | rig angles, `dome(angle)`, gradients, grain, `sin`, `cos` |
+| `pct` | a fraction of the parent's inner box | `w`, `h`, a box's `size`, `min_*`, `max_*`, `basis`, `at`, `pin_x` and an `edge` profile's measures only |
+| `db` | decibels | no property: a level carried to a readout; a `range`'s ends are bare numbers |
+| `deg` | an angle, the only unit of one | rig angles, a `dome`, `cylinder` or `edge` profile's angle, gradients, grain, `sin`, `cos` |
 | `ms` | a time, the only unit of one | `spring(time)` |
 
 ### Arithmetic
@@ -454,7 +468,7 @@ A unit survives arithmetic, so `size * 1.28` stays pixels and
 | --- | --- |
 | `or` | short-circuits |
 | `and` | short-circuits |
-| `==` `!=` `.<` `<=` `.>` `>=` | `==` and `!=` compare any two values |
+| `==` `!=` `.<` `<=` `.>` `>=` | `==` and `!=` compare any two values, the numbers in them one quantity |
 | `+` `-` | |
 | `*` `/` | |
 | `-` `not` | unary |
@@ -682,9 +696,10 @@ model {
 > the user acts. Nothing else in a document writes anything.
 
 That is the whole data model. A control is a box with an `id`, a `bind`, a
-`role`, and either a `travel` (it is dragged) or a `value` (it is clicked).
-The uilib controls are boxes like these, bound by passing a place to their
-`slot` (§9).
+`role`, and either a `travel` (it is dragged) or a `value` (it is clicked);
+a `field` (§3), typed into, is the one control that is neither. The uilib
+controls are boxes like these, bound by passing a place to their `slot`
+(§9).
 
 ### Dragged: a knob by hand
 
@@ -801,7 +816,8 @@ is a control inside it.
 
 The list is closed: `none` (the default), `group`, `label`, `button`, `knob`,
 `slider`, `meter`, `checkbox`, `text_field`, `scroll_area`, `list`,
-`list_item`. The last five are vocabulary no uilib component uses yet.
+`list_item`. The last five are vocabulary no uilib component uses yet,
+though a `field` announces itself as a `text_field`.
 `role` is what a screen reader would announce; `travel` is how a gesture
 reaches the value; the two are independent.
 
@@ -1075,7 +1091,7 @@ a slot it writes, is reported at load.
 | `id` | the instance's name: its controls are `id/…` and its own slots `id/slot` |
 | its props, its model slots | by name |
 | a body | what `children` stands for inside it |
-| placement: `w` `h` `size` `min_*` `max_*` `aspect` `square` `grow` `shrink` `margin` `at` `pin` `pin_x` `place_x` `place_y` `visible` `dim` | replaces what the component's root says, field by field; where it sits is the caller's alone, and a root's own `pin` or `at` only places it when the file is opened on its own |
+| placement: `w` `h` `size` `min_*` `max_*` `aspect` `square` `grow` `shrink` `basis` `align_self` `margin` `at` `pin` `pin_x` `place_x` `place_y` `visible` `dim` | replaces what the component's root says, field by field; where it sits is the caller's alone, and a root's own `pin` or `at` only places it when the file is opened on its own |
 | `seed` | a whole number: seeds everything inside it, as on an element |
 
 Anything else -- `finish`, `padding`, `radius`, `gap` -- is the component's,
@@ -1133,9 +1149,9 @@ scene {
 
 Ids nest: inside an instance `id = fresh`, a control `id = hit` is
 `fresh/hit`, which is what a test presses and a host routes; under a `choice`
-`level[2]` holding a button `pick`, it is `level[2]/pick/hit`. A mistake in a
-component is reported against the component's file, and saving it redraws
-everything that uses it.
+written `id = (level, 2)` holding a button `pick`, it is `level[2]/pick/hit`.
+A mistake in a component is reported against the component's file, and
+saving it redraws everything that uses it.
 
 **`id = self`** gives a control inside a component the instance's own id,
 rather than a name under it: in a `pad` with `id = self` on its button,
@@ -1239,7 +1255,7 @@ draws and announces.
 | `scrollbar.fui` | `label = "SCROLL"`, `shown = 0.25`, `track = 200px`, `wheel = 0.05` | `slot = 1` | 6x200; a groove and a thumb `shown` of its length, at the top with the slot at 1; dragged against `track`, and nothing drawn when everything is in view |
 | `tree_row.fui` | `index = 0`, `depth = 0`, `open = 0`, `label = "stack"`, `note = ""`, `selected = false`, `indent = 8px` | `select = -1`, `toggle = -1` | 16px tall and as wide as what it says unless sized; a tree's line, indented, with a chevron writing `index` to `toggle` when `open` is 1 or 2, the rest writing it to `select`; drawn on `theme.bg_panel` |
 | `field_row.fui` | `name = "name"`, `value = ""`, `note = ""`, `heading = false`, `split = 0.38` | none | 200x14; a name and what it is, elided, with a quieter `note`; or a `heading` over a rule |
-| `response_slider.fui` | none | `slot = 0.5` | a FAST-to-SLOW track with five detents, `dot[0]` to `dot[4]`; 40px tall |
+| `response_slider.fui` | none | `slot = 0.5` | a FAST-to-SLOW track with five detents, `(dot, 0)` to `(dot, 4)`; 40px tall |
 | `meter.fui` | `accent = theme.accent`, `level = 0.6`, `top_down = false`, `width = 24px` | none | a sunk track lit `level` of the way up, or down if `top_down`; as tall as its caller makes it |
 | `stereo_meter.fui` | `label = "IN"`, `accent = theme.accent`, `left = 0.6`, `right = 0.5`, `top_down = false`, `marks = [{ text = "0", at = 0 }, { text = "-60", at = 1 }]` | none | two meters with each mark centred `at` of the way down between them, the label below |
 | `panel.fui` | `inset = false`, `clip = false`, `pad = 0px` | none | a raised plate in `theme.bg_panel`, or a recess when `inset`, with the caller's body down it in a column, `pad` in from its edges; as big as that unless sized; a body meant to be clipped short pins itself |
@@ -1352,9 +1368,8 @@ one.
 
 ## 12. What the language does not have
 
-- **Functions of your own.** A subtree wanted twice is a component, and a
-  component is a file: there is no defining one inside the document that
-  uses it.
+- **Functions of your own.** A subtree wanted twice is a component, written
+  in a file of its own or in a `component` block (§9).
 - **A timeline.** Animation is `t` with `sin` and `cos`, and `transition`,
   which moves an element to where it now is.
 - **Taking a string apart**, or a gradient on a light: only paint may run

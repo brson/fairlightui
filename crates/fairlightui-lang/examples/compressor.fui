@@ -56,7 +56,7 @@ let params = [
 // Meters are outputs, not controls, so they run off the clock until something
 // drives them. A plugin replaces this with a read from its own model.
 //
-// `sin` takes an angle, so the clock is turned into one: `rad` is a unit like
+// `sin` takes an angle, so the clock is turned into one: `deg` is a unit like
 // any other, and it survives the multiplication.
 let level = sin(t * 34.3775deg) * 0.5 + 0.5
 

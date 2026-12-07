@@ -1886,7 +1886,7 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
     }
 
     let vs: Vec<Value> = args.iter().map(|a| eval(a, env)).collect::<Result<_, _>>()?;
-    // An angle, in whatever unit it was written, and a ratio out.
+    // An angle, in degrees, and a ratio out.
     if name == "sin" || name == "cos" {
         let ([v], [a]) = (&vs[..], args) else {
             return Err(Diag::new(span, format!("`{name}` takes 1 arguments, given {}", vs.len())));

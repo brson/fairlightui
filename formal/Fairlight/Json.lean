@@ -9,17 +9,18 @@ How `Oracle.lean` reads and writes the model's terms, which
 `crates/fairlightui-formal-tests` writes and reads the same way:
 
 - a unit is its suffix, `"px"`, or `"none"` for none;
-- a type is `"str"`, `"bool"`, `"colour"`, `"finish"`, `"word"`,
+- a type is `"int"`, `"str"`, `"bool"`, `"colour"`, `"finish"`, `"word"`,
   `"material"` or `"unknown"`, or one of `{"num": unit or null}`,
   `{"list": T}`, `{"tuple": [T, ...]}`, `{"record": [[name, T], ...]}`, `{"ident": name}`,
   `{"tagged": [name, [T, ...]]}`, `{"lit": text}` and `{"either": [T, ...]}`;
-- a value is `"bool"`, `"colour"`, `"finish"`, `"material"` or
+- a value is `"int"`, `"bool"`, `"colour"`, `"finish"`, `"material"` or
   `"nil"`, or one of `{"num": unit}`, `{"str": text}`, `{"list": [V, ...]}`,
+  `{"tuple": [V, ...]}`,
   `{"record": [[name, V], ...]}`, `{"name": name}` and
   `{"call": [name, [V, ...]]}`;
 - a want is its name in lower case, or `{"oneOf": [name, ...]}`;
 - an expression is `"int"`, `"bool"` or `"hex"`, or one of `{"num": unit}`,
-  `{"str": text}`, `{"var": name}`, `{"list": [E, ...]}`,
+  `{"str": text}`, `{"var": name}`, `{"list": [E, ...]}`, `{"tuple": [E, ...]}`,
   `{"record": [[name, E], ...]}`, `{"field": [E, name]}`, `{"index": [E, E]}`,
   `{"tag": [name, [E, ...]]}`, `{"call": [name, [E, ...]]}`,
   `{"unary": [op, E]}`,

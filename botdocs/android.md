@@ -343,14 +343,13 @@ them comfortably.
 - **Long press.** A touch has no right click, so `AltActivate`, a
   control's secondary action, cannot be reached on a phone. A long press
   would be it: a timer in the router, cancelled by moving past the slop.
-- **Text input and the soft keyboard.** The toolkit has no keyboard input
-  at all: `text_field` is a role and nothing more, and no key or text event
-  reaches the router. On Android it also means showing and hiding the IME
+- **Text input and the soft keyboard.** The router edits a focused `field`
+  and the desktop viewer types into it, but the Android host sends it no
+  key or text events. On Android it also means showing and hiding the IME
   through JNI, taking composed text, and moving the layout so the keyboard
-  does not cover the field; on a desktop, focus and editing first. The
-  largest item here, and what a real app with a search box needs. Planned
-  in [Text entry](text-entry.md), which found that NativeActivity under
-  winit can type plain ASCII and nothing else.
+  does not cover the field. The largest item here, and what a real app with
+  a search box needs. Planned in [Text entry](text-entry.md), which found
+  that NativeActivity under winit can type plain ASCII and nothing else.
 - **TalkBack.** Controls carry roles, labels and values for accessibility,
   and nothing hands them to Android. Large; AccessKit is the likely way.
 - **Gestures of two fingers together**, such as a pinch: every finger is a
@@ -368,9 +367,10 @@ them comfortably.
   the same for a press that may yet become a scroll.
 - **Phone-sized controls, and writing them less often.** uilib's controls
   are a desktop's, 28px buttons and 7px labels, so `swatches/mobile.fui`
-  writes its buttons, captions and rows out by hand, and repeats them. Open
-  as a design question: components local to a file, named style records,
-  or uilib controls that scale to a phone.
+  writes its own buttons, captions, rows and faders as components in the
+  file, sharing a finger's sizes in a `phone` record. Still open: whether
+  those belong in a file of their own, or uilib controls should scale to a
+  phone.
 - **uilib's slider probably has dead ends.** Its control is the thumb's
   travel, inset from the track, as the phone sheet's faders were, so the
   half of a thumb at an end that overhangs the travel hits nothing. The

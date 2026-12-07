@@ -56,10 +56,10 @@ pub enum Ty {
     Finish,
     /// A list of any length, each element of the type.
     List(Box<Ty>),
-    /// A list of as many elements as there are types, each of its type:
-    /// what a list literal makes, `(1px, theme.bg)`, so that a pair, edges,
-    /// corners and an outline can say how many it holds and which is which.
-    /// Never empty: `[]` is a list of unknown elements.
+    /// As many as there are types, each of its type: what a tuple literal
+    /// makes, `(1px, theme.bg)`, so that a pair, edges, corners and an
+    /// outline can say how many it holds and which is which. Never empty:
+    /// a tuple has at least two.
     Tuple(Vec<Ty>),
     Record(Vec<(String, Ty)>),
     /// A bare name that resolved to nothing, carried so the position it lands
@@ -146,8 +146,8 @@ impl Ty {
         Ty::Record(vec![("lo".into(), Ty::num(Unit::None)), ("hi".into(), Ty::num(Unit::None))])
     }
 
-    /// The type `gradient`: `linear(angle, from, to)`. An angle in degrees
-    /// is one in radians too, being one quantity.
+    /// The type `gradient`: `linear(angle, from, to)`, its angle in
+    /// degrees.
     fn gradient() -> Ty {
         Ty::Tagged("linear".to_string(), vec![Ty::num(Unit::Deg), Ty::Colour, Ty::Colour])
     }
@@ -1562,7 +1562,7 @@ fn tagged(
             match arg_want {
                 Want::Length => d = d.help("a length is written `2px`"),
                 Want::Angle => d = d.help("an angle is written in degrees, `55deg`"),
-                Want::Duration => d = d.help("a time is written `150ms` or `0.15s`"),
+                Want::Duration => d = d.help("a time is written in milliseconds, `150ms`"),
                 _ => {}
             }
             if let Want::OneOf(names) = arg_want
@@ -1733,7 +1733,7 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
                 .try_for_each(|(edge, t)| satisfies(&Want::Length, t, &format!("{subject}'s `{edge}`"), span)),
             _ => no(EDGES_RECORD),
         },
-        // Each of them, whether one or a list, is what a list literal's
+        // Each of them, whether one or a tuple, is what a tuple literal's
         // elements are held to above: a pair's may be a percentage of the
         // parent, and an edge's or a corner's are pixels. A square written as
         // one number is still a length, so the unit is held to the same rule

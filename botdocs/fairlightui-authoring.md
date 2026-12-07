@@ -313,9 +313,10 @@ Light is paint, not exposure: a dimmed light panel is still dark-on-light, so
 the polarity is in the albedos, not the rig. A `text`, `columns` or `icon`
 with no `finish` is `theme.text_label`.
 
-A role's colours are readable: `theme.knob_surface.albedo` is the albedo
-without the anodising, a colour or a gradient as the role wrote it, and `.emission` the lamp, which is how one colour is
-worn by several materials. Its `.material` is not readable.
+A role's fields are readable: `theme.knob_surface.albedo` is the albedo
+without the anodising, a colour or a gradient as the role wrote it, which is
+how one colour is worn by several materials; `.emission` is the lamp, and
+`.material` what it is made of.
 
 ### `palette`: your own finishes
 
@@ -636,7 +637,8 @@ The house elevations, as `uilib/` uses them:
 
 A held control sits *below* its panel rather than flush: a face at no height
 has nothing for its bevel to catch and all but disappears. `button.fui` does
-it with `elevation = if pressed { -0.5px } else { 1px }`.
+it with `elevation = if pressed { style.down } else { style.up }`, which
+`uilib/style.fui` sets to -0.5px and 1px.
 
 A recess is a negative elevation, not a darker colour. Relief applies to
 text, paths and column series as well, so text can be engraved and a waveform
@@ -1077,6 +1079,8 @@ replaces. See `fairlightui_core::source` and the viewer's `picker.rs`.
 | `T` | scheme: system, light, dark |
 | `H` | the height view on and off |
 | `F` | the finish page, or back to the rig |
+| `Tab` | next sidebar page |
+| ctrl-wheel, middle-drag | zoom, pan |
 
 **The browser** (the switch at the window's top left, or `B`) shows the
 viewed document's elements as a tree and, below it, what the selected one
@@ -1108,8 +1112,6 @@ text sits at its own height (usually that of what it is on, so it vanishes),
 and an outline is a pixel's ramp to what is behind it. The sidebar stays
 lit. With `--png` it writes the view; `Renderer::heights` reads the same
 field back as numbers, which is what a test should assert on.
-| `Tab` | next sidebar page |
-| ctrl-wheel, middle-drag | zoom, pan |
 
 **For a finish**, `cargo run -p fairlightui-view --example finish` puts one
 finish on every kind of surface -- a dome, plates raised, sunk and grooved, a

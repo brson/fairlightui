@@ -29,7 +29,8 @@ Besides elements and literal values it writes:
 - `for i in 0 .. n` around an element, whose dimensions may grow with it,
   `10px + i * 4px`, and whose text may interpolate it
 - `if model.sN { … } else { … }` on boolean model slots
-- controls: a box with an `id` (indexed by the `for` it is in), a `bind`
+- controls: a box with an `id` (in a `for`, a tuple of a name and the
+  `for`'s count, `(c3, i0)`), a `bind`
   and a `role`, as a knob or slider dragged over a level, a tab of a row
   writing its choice, a toggle, a counter with an `alt_value`, or a cell of
   a list slot stepped round three states, `bind = model.sN[j]`; with
@@ -47,9 +48,9 @@ Besides elements and literal values it writes:
   be: so much of a document is built in some caller's scope, inside some
   instance, as an application's is. An instance in place of a leaf is given
   at most two items. Besides those, a prop may be a material's name, typed
-  by every material (`look0: default | … | lens = lens`) and used as a
-  finish's `material`, or a profile's, `form0: flat | dome = dome`, used as
-  `profile`; a caller passes a name, or its own such prop.
+  `material` (`look0: material = lens`) and used as a finish's `material`,
+  or a profile's, `form0: flat | dome = dome`, used as `profile`; a caller
+  passes a name, or its own such prop. Every prop and slot says its type.
 - finishes as theme roles, scaled roles, `let`s and `{ albedo, material }`
   records
 
@@ -57,8 +58,7 @@ Besides elements and literal values it writes:
 out needs more than a value to be valid, or is written only as part of a
 control: `at`, `pin` and the other placement properties a
 parent that places, and `field` and `columns` a slot and data. Files and
-`use`, palettes, `in` and `out` slots, and annotations other than a
-finish prop's are not generated yet.
+`use`, palettes, and `in` and `out` slots are not generated yet.
 
 ## The rules it knows that the schema does not
 
@@ -348,8 +348,8 @@ another property's value under this one's name (`content = 4px`), a prop
 argument of another kind, a slot of another type passed (a flag, a number
 or a list for another of these; never another range or length of the same,
 which no type says), a payload that is a string, and a material's or a
-profile's prop left untyped with the other's name for a default -- a word
-that could be any, which a complete load must refuse where it lands. `tests/sound.rs` holds two properties over 400 seeds at 0.01:
+profile's prop given the other's name for a default, which its own type
+refuses. `tests/sound.rs` holds two properties over 400 seeds at 0.01:
 
 - **soundness**: what a complete load accepts draws, and works its
   controls, with nothing said. Between a fifth and four fifths of the
@@ -368,9 +368,8 @@ fails; that is the rate being too high, not a finding. A finding prints the
 seed, the document and what was said.
 
 What complete mode does not promise, and so the property does not ask:
-an index past a list's end, a duplicate `key`, and the length of a list
-that reaches a pair, edges or corners through a `let`, which its type does
-not carry. The generator writes none of these.
+an index past a list's end and a duplicate `key`. The generator writes
+neither.
 
 ## What it has found
 

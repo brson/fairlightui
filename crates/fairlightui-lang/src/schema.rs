@@ -183,7 +183,7 @@ pub enum Want {
     Dim,
     /// An angle, in degrees: `55deg`.
     Angle,
-    /// A time, however it is written: `150ms` or `0.15s`.
+    /// A time, in milliseconds: `150ms`.
     Duration,
     /// An icon's line: grid units, `2`, which grow with the icon, or pixels,
     /// `1.5px`, which do not.

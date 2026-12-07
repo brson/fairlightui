@@ -112,8 +112,8 @@ Multi-line editing, right-to-left and mixed-direction text, rich text.
   focused; the model is written through intents, as everything else is.
   Outside writes to the value, such as a host's automation, are ignored
   until focus leaves, which is what most toolkits do.
-- **An intent for it.** `Action::SetText { id, text }`. `Action` is `Copy`
-  now and a string is not, so it stops being `Copy`.
+- **An intent for it.** `Action::SetText { id, text }`. `Action` was `Copy`
+  and a string is not, so it stopped being `Copy`.
 - **Semantics.** An edit-text action, the field's kind, and whether it
   writes live or on commit.
 - **Shaping the router can ask.** Hitting a caret and placing one need

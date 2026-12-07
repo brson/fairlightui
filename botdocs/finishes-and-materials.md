@@ -128,5 +128,10 @@ name, but still reads the table, for a metal's albedo check.
   names no material is the table's entry 0, the prelude's `default`.
 - **An unknown material is reported once per finish,** at the finish, where
   the reader reports it, and not again at its field.
+- **An unknown material is a warning, not the error *Settled* asks for**: the
+  finish is shaded as though it named none, so the rest of the scene still
+  shows, and a strict load refuses it as it refuses any repair. So
+  `unknown_material` and `props::no_material` stayed, saying a name has no
+  binding in scope rather than no entry in the table.
 
 Each step leaves the suite passing on its own.

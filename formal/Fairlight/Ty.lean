@@ -47,8 +47,8 @@ inductive Ty where
   | colour
   | finish
   | list (t : Ty)
-  /-- A list of as many as there are types, each of its type: what a list
-  literal makes. -/
+  /-- As many as there are types, each of its type: what `(a, b, …)`
+  makes. -/
   | tuple (ts : Tys)
   | record (fs : Fields)
   | ident (n : String)
