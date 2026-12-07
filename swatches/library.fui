@@ -93,18 +93,18 @@ scene {
       lib_cell {
         caption = "KNOB"; w = 170px; across; gap = 8px; align = center
 
-        lib_knob { id = gain; slot = model.gain; label = "GAIN"; diameter = 56px; range = -60 .. 12 }
+        lib_knob { id = gain; slot = model.gain; label = "GAIN"; diameter = 56px; range = { lo = -60, hi = 12 } }
         lib_knob {
-          id = drive; slot = model.drive; label = "DRIVE"; diameter = 56px; range = 0 .. 24
+          id = drive; slot = model.drive; label = "DRIVE"; diameter = 56px; range = { lo = 0, hi = 24 }
           accent = amber
         }
       }
       lib_cell {
         caption = "SLIDERS"; grow = 1; gap = 8px
 
-        lib_slider { id = atk; slot = model.atk; label = "ATK"; unit = "ms"; range = 0 .. 100 }
-        lib_slider { id = steps; slot = model.steps; label = "STEP"; range = 0 .. 4; steps = 5 }
-        lib_stacked_slider { id = level; slot = model.level; label = "STACKED SLIDER"; unit = "x"; range = 0 .. 4 }
+        lib_slider { id = atk; slot = model.atk; label = "ATK"; unit = "ms"; range = { lo = 0, hi = 100 } }
+        lib_slider { id = steps; slot = model.steps; label = "STEP"; range = { lo = 0, hi = 4 }; steps = 5 }
+        lib_stacked_slider { id = level; slot = model.level; label = "STACKED SLIDER"; unit = "x"; range = { lo = 0, hi = 4 } }
         lib_response_slider { id = resp; slot = model.response }
       }
       lib_cell {

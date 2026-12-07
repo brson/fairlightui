@@ -54,7 +54,6 @@ def Ty.sample : Ty → Value
   | .bool => .bool
   | .colour => .colour
   | .finish => .finish
-  | .range => .range
   | .material => .material
   | .list _ => .list []
   | .tuple ts => .tuple ts.sample
@@ -390,7 +389,7 @@ theorem carve_members_bad :
     exact ⟨m, hm, hx⟩
   | .num u, hw, _, _ => ⟨_, conforms_sample _ hw, by cases u <;> simp [Ty.sample, carveOne]⟩
   | .int, hw, _, _ | .str, hw, _, _ | .bool, hw, _, _ | .colour, hw, _, _ | .finish, hw, _, _
-  | .range, hw, _, _ | .list _, hw, _, _ | .tuple _, hw, _, _ | .ident _, hw, _, _ | .word, hw, _, _ | .tagged _ _, hw, _, _
+  | .list _, hw, _, _ | .tuple _, hw, _, _ | .ident _, hw, _, _ | .word, hw, _, _ | .tagged _ _, hw, _, _
   | .material, hw, _, _ | .lit _, hw, _, _ =>
     ⟨_, conforms_sample _ hw, by simp [Ty.sample, carveOne]⟩
 termination_by e => sizeOf e
@@ -421,7 +420,7 @@ theorem namesOne_bad : (n : Ty) → n.wf = true → n.namesOne = false →
     simp only [conforms, anyConforms_eq, List.any_eq_true]
     exact ⟨m, hm, hv⟩
   | .num u, hw, _ => ⟨_, conforms_sample _ hw, fun x => by cases u <;> simp [Ty.sample, idOk]⟩
-  | .int, hw, _ | .bool, hw, _ | .colour, hw, _ | .finish, hw, _ | .range, hw, _ | .list _, hw, _
+  | .int, hw, _ | .bool, hw, _ | .colour, hw, _ | .finish, hw, _ | .list _, hw, _
   | .tuple _, hw, _ | .record _, hw, _ | .tagged _ _, hw, _ | .material, hw, _ =>
     ⟨_, conforms_sample _ hw, fun x => by simp [Ty.sample, idOk]⟩
   | .ident _, _, h | .word, _, h | .str, _, h | .lit _, _, h | .unknown, _, h => by simp [Ty.namesOne] at h
@@ -499,7 +498,7 @@ theorem measure_bad : (t : Ty) → t.wf = true → satisfiesMeasure t = false �
       | unknown => simp [numberIn] at h'
       | known u => cases u <;> simp_all [numberIn, Ty.sample, Value.isMeasure]⟩
   | .unknown, _, h => by simp [satisfiesMeasure] at h
-  | .int, hw, _ | .str, hw, _ | .bool, hw, _ | .colour, hw, _ | .finish, hw, _ | .range, hw, _ | .list _, hw, _
+  | .int, hw, _ | .str, hw, _ | .bool, hw, _ | .colour, hw, _ | .finish, hw, _ | .list _, hw, _
   | .tuple _, hw, _
   | .record _, hw, _ | .ident _, hw, _ | .word, hw, _ | .tagged _ _, hw, _ | .material, hw, _
   | .lit _, hw, _ => ⟨_, conforms_sample _ hw, by simp [Ty.sample, Value.isMeasure]⟩

@@ -68,7 +68,7 @@ scene {
       pin = 0px; padding = 10px; gap = 10px; align = center
       column {
         gap = 8px; align = center
-        lib_knob { id = gain; slot = model.gain; label = "GAIN"; diameter = 64px; range = -60db .. 12db }
+        lib_knob { id = gain; slot = model.gain; label = "GAIN"; diameter = 64px; range = { lo = -60, hi = 12 } }
         lib_button { id = bypass; slot = model.bypass; value = not model.bypass; active = model.bypass; label = "BYPASS" }
       }
       lib_meter { h = 160px; level = model.gain }

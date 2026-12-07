@@ -85,7 +85,7 @@ numbers; the ones with one number type are the cautionary tales.
 props {
   label: str = "OK"
   steps: int = 0
-  range: range = 0 .. 1
+  range: range = { lo = 0, hi = 1 }
   marks: [{ text: str, at: number }] = []
 }
 
@@ -147,9 +147,9 @@ have can be written as a type; nothing is left that only inference can say.
 - **Where an `int` must go**: an index, `fill`'s count, an `id`'s index, a
   `seed`, `steps`, `lines`, and `fixed`'s and `signed`'s places and width.
   The checker says so at load; the run-time checks stay, for values the
-  checker could not type. A `for`'s range is held to whole bounds when it
-  runs, since a range value keeps its ends as `f32` for a slider's sake,
-  and its variable, and a `for`'s index, are `int`.
+  checker could not type. A `for`'s count, `a .. b`, is held to whole
+  bounds when it runs, since its ends may be any number, and its variable,
+  and a `for`'s index, are `int`.
 - **Functions.** `floor` and `round` of a bare number are `int`. `min`,
   `max`, `abs` and `clamp` of `int`s are `int`; of anything else, `number`.
 

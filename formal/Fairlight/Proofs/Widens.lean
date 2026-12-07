@@ -52,7 +52,7 @@ theorem Value.Widens.refl : (v : Value) → v.Widens v
   | .tuple xs => Value.WidensAll.refl xs
   | .record fs => Value.WidensFields.refl fs
   | .call _ xs => ⟨rfl, Value.WidensAll.refl xs⟩
-  | .num _ | .str _ | .bool | .colour | .finish | .material | .range | .name _ | .nil => rfl
+  | .num _ | .str _ | .bool | .colour | .finish | .material | .name _ | .nil => rfl
 
 theorem Value.WidensAll.refl : (xs : List Value) → Value.WidensAll xs xs
   | [] => trivial
@@ -108,7 +108,7 @@ theorem Value.Widens.trans : (u v w : Value) → u.Widens v → v.Widens w → u
     obtain ⟨zs, rfl, h2'⟩ := Value.Widens.call_inv h2
     exact ⟨rfl, Value.WidensAll.trans xs ys zs h1' h2'⟩
   | .num _, v, w, h1, h2 | .str _, v, w, h1, h2 | .bool, v, w, h1, h2 | .colour, v, w, h1, h2
-  | .finish, v, w, h1, h2 | .material, v, w, h1, h2 | .range, v, w, h1, h2 | .name _, v, w, h1, h2
+  | .finish, v, w, h1, h2 | .material, v, w, h1, h2 | .name _, v, w, h1, h2
   | .nil, v, w, h1, h2 => by
     simp only [Value.Widens] at h1; subst h1; exact h2
 
@@ -146,7 +146,7 @@ theorem Value.Widens.widened : (v w : Value) → v.Widens w → v.widened = w.wi
   | .call f xs, w, h => by
     obtain ⟨ys, rfl, h'⟩ := Value.Widens.call_inv h
     simp [Value.WidensAll.widened xs ys h']
-  | .num _, w, h | .str _, w, h | .bool, w, h | .colour, w, h | .finish, w, h | .material, w, h | .range, w, h
+  | .num _, w, h | .str _, w, h | .bool, w, h | .colour, w, h | .finish, w, h | .material, w, h
   | .name _, w, h | .nil, w, h => by simp only [Value.Widens] at h; subst h; rfl
 
 theorem Value.WidensAll.widened : (xs ys : List Value) → Value.WidensAll xs ys →

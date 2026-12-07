@@ -144,7 +144,7 @@ theorem Ty.elem_wf : (t : Ty) → t.wf = true → ∀ u, t.elem = some u → u.w
       exact Ty.joinAll_wf (Tys.elems_wf ts ((Tys.wf_iff ts).2 ((Ty.wf_either ts).1 hw).2) _ hes)
     · cases h
   | .num _, _, _, h | .int, _, _, h | .str, _, _, h | .bool, _, _, h | .colour, _, _, h | .finish, _, _, h
-  | .range, _, _, h | .record _, _, _, h | .ident _, _, _, h | .word, _, _, h | .tagged _ _, _, _, h
+  | .record _, _, _, h | .ident _, _, _, h | .word, _, _, h | .tagged _ _, _, _, h
   | .tuple _, _, _, h
   | .material, _, _, h | .lit _, _, _, h | .unknown, _, _, h => by simp [Ty.elem] at h
 
@@ -206,7 +206,7 @@ theorem fieldTy_wf {t : Ty} {k : String} (hw : t.wf = true) : (fieldTy t k).1.wf
     · rfl
   | finish => simp only [fieldTy]; repeat' split
               all_goals first | rfl | exact albedo_wf
-  | material | range => simp only [fieldTy]; split <;> rfl
+  | material => simp only [fieldTy]; split <;> rfl
   | num u => cases u <;> rfl
   | _ => rfl
 

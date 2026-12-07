@@ -9,11 +9,11 @@ How `Oracle.lean` reads and writes the model's terms, which
 `crates/fairlightui-formal-tests` writes and reads the same way:
 
 - a unit is its suffix, `"px"`, or `"none"` for none;
-- a type is `"str"`, `"bool"`, `"colour"`, `"finish"`, `"range"`, `"word"`,
+- a type is `"str"`, `"bool"`, `"colour"`, `"finish"`, `"word"`,
   `"material"` or `"unknown"`, or one of `{"num": unit or null}`,
   `{"list": T}`, `{"tuple": [T, ...]}`, `{"record": [[name, T], ...]}`, `{"ident": name}`,
   `{"tagged": [name, [T, ...]]}`, `{"lit": text}` and `{"either": [T, ...]}`;
-- a value is `"bool"`, `"colour"`, `"finish"`, `"material"`, `"range"` or
+- a value is `"bool"`, `"colour"`, `"finish"`, `"material"` or
   `"nil"`, or one of `{"num": unit}`, `{"str": text}`, `{"list": [V, ...]}`,
   `{"record": [[name, V], ...]}`, `{"name": name}` and
   `{"call": [name, [V, ...]]}`;
@@ -21,7 +21,7 @@ How `Oracle.lean` reads and writes the model's terms, which
 - an expression is `"int"`, `"bool"` or `"hex"`, or one of `{"num": unit}`,
   `{"str": text}`, `{"var": name}`, `{"list": [E, ...]}`,
   `{"record": [[name, E], ...]}`, `{"field": [E, name]}`, `{"index": [E, E]}`,
-  `{"range": [E, E]}`, `{"tag": [name, [E, ...]]}`, `{"call": [name, [E, ...]]}`,
+  `{"tag": [name, [E, ...]]}`, `{"call": [name, [E, ...]]}`,
   `{"unary": [op, E]}`,
   `{"binary": [op, E, E]}`, `{"cond": [E, E, E]}`, `{"entry": [root, name]}`,
   `{"slotAt": E}` and `{"text": [E, ...]}`. A tag names no function, and a
@@ -66,7 +66,7 @@ partial def Ty.fromJson (j : Json) : Except String Ty := do
   if let .ok s := j.getStr? then
     return ← match s with
       | "str" => pure .str | "bool" => pure .bool | "colour" => pure .colour
-      | "finish" => pure .finish | "range" => pure .range | "word" => pure .word
+      | "finish" => pure .finish | "word" => pure .word
       | "material" => pure .material | "unknown" => pure .unknown
       | "int" => pure .int
       | s => throw s!"no type `{s}`"
@@ -101,7 +101,7 @@ partial def Ty.toJson : Ty → Json
   | .num .unknown => Json.mkObj [("num", Json.null)]
   | .num (.known u) => Json.mkObj [("num", u.name)]
   | .str => "str" | .bool => "bool" | .colour => "colour" | .finish => "finish"
-  | .range => "range" | .word => "word"
+  | .word => "word"
   | .material => "material" | .unknown => "unknown" | .int => "int"
   | .list t => Json.mkObj [("list", t.toJson)]
   | .tuple ts => Json.mkObj [("tuple", Tys.toJson ts)]
@@ -129,7 +129,7 @@ partial def Value.fromJson (j : Json) : Except String Value := do
   if let .ok s := j.getStr? then
     return ← match s with
       | "bool" => pure .bool | "colour" => pure .colour | "finish" => pure .finish
-      | "material" => pure .material | "range" => pure .range | "nil" => pure .nil
+      | "material" => pure .material | "nil" => pure .nil
       | "int" => pure .int
       | s => throw s!"no value `{s}`"
   let (k, v) ← single j
@@ -154,7 +154,7 @@ partial def Value.toJson : Value → Json
   | .int => "int"
   | .str s => Json.mkObj [("str", s)]
   | .bool => "bool" | .colour => "colour" | .finish => "finish"
-  | .material => "material" | .range => "range" | .nil => "nil"
+  | .material => "material" | .nil => "nil"
   | .list xs => Json.mkObj [("list", Json.arr (xs.map Value.toJson).toArray)]
   | .tuple xs => Json.mkObj [("tuple", Json.arr (xs.map Value.toJson).toArray)]
   | .record fs => Json.mkObj [("record", Json.arr (fs.map fun (k, x) => Json.arr #[k, x.toJson]).toArray)]
@@ -182,9 +182,6 @@ partial def Expr.fromJson (j : Json) : Except String Expr := do
   | "index" => do
     let (e, i) ← pair v
     return .index (← Expr.fromJson e) (← Expr.fromJson i)
-  | "range" => do
-    let (a, b) ← pair v
-    return .range (← Expr.fromJson a) (← Expr.fromJson b)
   | "tag" => do
     let (n, args) ← pair v
     let n ← n.getStr?

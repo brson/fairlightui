@@ -37,7 +37,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use crate::ast::{self, Expr, ExprKind, Item};
+use crate::ast::{self, Expr, ExprKind, Item, Over};
 use crate::diag::{Diag, Span};
 use crate::env::{FUNCTIONS, measured_args, measured_fraction, mixed_args};
 use crate::schema::{self, PropSpec, Want};
@@ -54,7 +54,6 @@ pub enum Ty {
     Bool,
     Colour,
     Finish,
-    Range,
     /// A list of any length, each element of the type.
     List(Box<Ty>),
     /// A list of as many elements as there are types, each of its type:
@@ -142,6 +141,11 @@ impl Ty {
         self.quantity().is_some()
     }
 
+    /// The type `range`: a record of its two ends, bare numbers.
+    fn range() -> Ty {
+        Ty::Record(vec![("lo".into(), Ty::num(Unit::None)), ("hi".into(), Ty::num(Unit::None))])
+    }
+
     /// The type `gradient`: `linear(angle, from, to)`. An angle in degrees
     /// is one in radians too, being one quantity.
     fn gradient() -> Ty {
@@ -170,7 +174,6 @@ impl Ty {
             Ty::Colour => "a colour".into(),
             Ty::Finish => "a finish".into(),
             Ty::Material => "a material".into(),
-            Ty::Range => "a range".into(),
             Ty::List(_) => "a list".into(),
             Ty::Tuple(ts) => format!("a tuple of {}", ts.len()),
             Ty::Record(_) => "a record".into(),
@@ -213,7 +216,6 @@ impl Ty {
             Ty::Colour => "a colour",
             Ty::Finish => "a finish",
             Ty::Material => "a material",
-            Ty::Range => "a range",
             Ty::List(_) => "a list",
             Ty::Tuple(_) => "a tuple",
             Ty::Record(_) => "a record",
@@ -249,7 +251,6 @@ impl Ty {
             Ty::Colour => "colour".into(),
             Ty::Finish => "finish".into(),
             Ty::Material => "material".into(),
-            Ty::Range => "range".into(),
             Ty::List(t) => format!("[{}]", t.written()),
             Ty::Tuple(ts) => format!("({})", ts.iter().map(Ty::written).collect::<Vec<_>>().join(", ")),
             Ty::Record(fs) => {
@@ -276,7 +277,6 @@ impl Ty {
             Value::Colour(..) => Ty::Colour,
             Value::Finish(..) => Ty::Finish,
             Value::Material(_) => Ty::Material,
-            Value::Range(..) => Ty::Range,
             Value::List(xs) => Ty::List(Box::new(xs.iter().map(Ty::of).reduce(Ty::join).unwrap_or(Ty::Unknown).widened())),
             Value::Tuple(xs) => Ty::Tuple(xs.iter().map(|x| Ty::of(x).widened()).collect()),
             Value::Record(fs) => Ty::Record(fs.iter().map(|(k, v)| (k.clone(), Ty::of(v).widened())).collect()),
@@ -608,7 +608,6 @@ fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
                 Ty::Finish if name == "emission" => Ty::Colour,
                 Ty::Finish if name == "material" => Ty::Material,
                 Ty::Material if name == "name" => Ty::Str,
-                Ty::Range if name == "lo" || name == "hi" => Ty::num(Unit::None),
                 Ty::Unknown => Ty::Unknown,
                 // A field of one of several records is that field of each.
                 Ty::Either(ts) => {
@@ -701,19 +700,6 @@ fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
         ExprKind::Record(fs) => Ty::Record(
             fs.iter().map(|(k, v)| (k.clone(), synth(scope, v, out))).collect(),
         ),
-
-        // Its ends are numbers, in the evaluator's sentence for one that is
-        // not.
-        ExprKind::Range(a, b) => {
-            for x in [a, b] {
-                let t = synth(scope, x, out);
-                mixed(scope, out, x.span, &t);
-                if !(t.numeric() || matches!(t, Ty::Unknown | Ty::Either(_))) {
-                    out.push(Diag::new(x.span, format!("expected a number, found {}", t.kind())).about(t.describe()));
-                }
-            }
-            Ty::Range
-        }
 
         ExprKind::Unary(op, x) => {
             let t = synth(scope, x, out);
@@ -2052,7 +2038,7 @@ fn unbound_yet(scope: &Scope<'_>, e: &Expr, later: &[(&str, &str, &str)], out: &
         ExprKind::Num(..) | ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Hex(_) => {}
         ExprKind::Str { holes, .. } => holes.iter().for_each(walk),
         ExprKind::Field(base, _) | ExprKind::Unary(_, base) => walk(base),
-        ExprKind::Index(a, b) | ExprKind::Range(a, b) | ExprKind::Binary(_, a, b) => {
+        ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
             walk(a);
             walk(b);
         }
@@ -2107,7 +2093,7 @@ pub fn declared(t: &ast::TypeExpr) -> Ty {
             "colour" => Ty::Colour,
             "finish" => Ty::Finish,
             "material" => Ty::Material,
-            "range" => Ty::Range,
+            "range" => Ty::range(),
             "gradient" => Ty::gradient(),
             "albedo" => Ty::albedo(),
             "number" => Ty::num(Unit::None),
@@ -2160,7 +2146,6 @@ pub fn conforms(v: &crate::value::Value, t: &Ty) -> bool {
         // finish's type is a finish.
         (Value::Finish(..), Ty::Finish) => true,
         (Value::Material(_), Ty::Material) => true,
-        (Value::Range(..), Ty::Range) => true,
         (Value::List(xs), Ty::List(each)) => xs.iter().all(|x| conforms(x, each)),
         (Value::Tuple(xs), Ty::Tuple(ts)) => xs.len() == ts.len() && xs.iter().zip(ts).all(|(x, t)| conforms(x, t)),
         // Exactly its fields: a record type says what its values are.
@@ -2553,7 +2538,7 @@ impl Uses<'_> {
                 self.expr(idx);
             }
             ExprKind::Field(x, _) | ExprKind::Unary(_, x) => self.expr(x),
-            ExprKind::Index(a, b) | ExprKind::Range(a, b) | ExprKind::Binary(_, a, b) => {
+            ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
                 self.expr(a);
                 self.expr(b);
             }
@@ -2581,7 +2566,13 @@ impl Uses<'_> {
                     self.items(otherwise);
                 }
                 Item::For { seq, key, body, .. } => {
-                    self.expr(seq);
+                    match seq {
+                        Over::Each(e) => self.expr(e),
+                        Over::Count(a, b) => {
+                            self.expr(a);
+                            self.expr(b);
+                        }
+                    }
                     if let Some(k) = key {
                         self.expr(k);
                     }
@@ -2730,29 +2721,49 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
                 items(scope, otherwise, parent, out);
             }
             Item::For { index, binding, seq, key, body, span } => {
-                let ty = synth(scope, seq, out);
-                // One of several lists is still a list of what each holds.
-                if ty.elem().is_none() {
-                    mixed(scope, out, seq.span, &ty);
-                }
-                let each = match (ty.elem(), ty) {
-                    (Some(t), _) => t,
-                    (None, Ty::Range) => Ty::Int,
-                    (None, Ty::Unknown | Ty::Either(_)) => Ty::Unknown,
-                    (None, other) => {
-                        // The evaluator's sentence, at the evaluator's span.
-                        refused(scope, out, Diag::new(*span, format!("`for` needs a list or a range, found {}", other.kind())))
+                let each = match seq {
+                    Over::Each(e) => {
+                        let ty = synth(scope, e, out);
+                        // One of several lists is still a list of what each
+                        // holds.
+                        if ty.elem().is_none() {
+                            mixed(scope, out, e.span, &ty);
+                        }
+                        match (ty.elem(), ty) {
+                            (Some(t), _) => t,
+                            (None, Ty::Unknown | Ty::Either(_)) => Ty::Unknown,
+                            (None, other) => {
+                                // The evaluator's sentence, at the evaluator's
+                                // span.
+                                let d = Diag::new(*span, format!("`for` needs a list, found {}", other.kind()))
+                                    .note("`for i in a .. b` counts from `a` up to `b`");
+                                refused(scope, out, d)
+                            }
+                        }
+                    }
+                    // Its ends are numbers, in the evaluator's sentence for
+                    // one that is not.
+                    Over::Count(a, b) => {
+                        for x in [a, b] {
+                            let t = synth(scope, x, out);
+                            mixed(scope, out, x.span, &t);
+                            if !(t.numeric() || matches!(t, Ty::Unknown | Ty::Either(_))) {
+                                let d = Diag::new(x.span, format!("expected a number, found {}", t.kind()));
+                                out.push(d.about(t.describe()));
+                            }
+                        }
+                        Ty::Int
                     }
                 };
                 let inner = scope.mark();
                 if let Some(i) = index {
                     #[cfg(feature = "formal")]
-                    crate::formal::typed(seq, i, &Ty::Int);
+                    crate::formal::typed(seq.site(), i, &Ty::Int);
                     scope.push(i, Ty::Int);
                 }
                 #[cfg(feature = "formal")]
-                crate::formal::typed(seq, binding, &each);
-                scope.bound.push((seq.span, each.clone()));
+                crate::formal::typed(seq.site(), binding, &each);
+                scope.bound.push((seq.span(), each.clone()));
                 scope.push(binding, each);
                 if let Some(k) = key {
                     synth(scope, k, out);

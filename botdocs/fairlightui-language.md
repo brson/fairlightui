@@ -130,15 +130,14 @@ prop      := ('in' | 'out')? IDENT (':' type)? '=' expr
                                                 // a type only inside `model` or `props`
 flag      := IDENT                              // the same as `IDENT = true`
 element   := IDENT '{' (member sep)* '}'
-for       := 'for' pattern 'in' expr ('key' expr)? '{' (member sep)* '}'
+for       := 'for' pattern 'in' (expr | binary '..' binary) ('key' expr)? '{' (member sep)* '}'
 if        := 'if' expr '{' (member sep)* '}' ('else' ('{' (member sep)* '}' | if))?
 pattern   := IDENT | '(' IDENT ',' IDENT ')'
 
 type      := tatom ('|' tatom)*
 tatom     := IDENT | STRING | '[' type ']' | '{' (IDENT ':' type sep)* '}'
 
-expr      := range
-range     := binary ('..' binary)?
+expr      := binary
 binary    := unary (op unary)*                  // precedence below
 unary     := ('-' | 'not') unary | postfix
 postfix   := primary ('.' IDENT | '[' expr ']')*
@@ -156,7 +155,6 @@ colour    := '#' HEX HEX HEX HEX HEX HEX
 
 | binding, loosest first | operators |
 | --- | --- |
-| range | `..` |
 | or | `or` |
 | and | `and` |
 | comparison | `==` `!=` `.<` `<=` `.>` `>=` |
@@ -243,14 +241,13 @@ member's shape up is `src/parse.rs`, and every node carries a span.
 | whole number | `4`, `-1`, `0` | digits alone: an index, a count, a selection; type `int` |
 | number | `0.85`, `4.0`, `1e3` | no unit: a share, a ratio, a weight; type `number` |
 | length | `200px`, `50pct` | `pct` is a fraction of the parent's inner box |
-| decibels | `-36db` | for ranges labelled in dB |
+| decibels | `-36db` | for readouts labelled in dB |
 | angle | `55deg`, `1.5rad` | the rig, grain, gradients, rim angles, `sin` and `cos` |
 | time | `150ms`, `0.15s` | how long a `transition` takes |
 | string | `"ATK"`, `"{db} dB"` | `+` joins two strings |
 | bool | `true`, `false` | |
 | colour | `#3f3f3f` | a quantity of light and nothing else; it cannot paint on its own |
 | finish | `{ albedo = #3f3f3f, material = matte_plastic }` | one surface; see below |
-| range | `0.01 .. 200` | a value, so it can sit in a table; `.lo` and `.hi` read its ends; both ends are numbers |
 | tuple | `(40px, 40px)` | as many as written, each its own type; not indexed |
 | list | `[1, 2, 3]` | any number, of one type |
 | record | `{ label = "ATK", unit = "ms" }` | fields by name, each named once |
@@ -258,7 +255,7 @@ member's shape up is `src/parse.rs`, and every node carries a span.
 
 **A whole number is a number**, and goes wherever a bare number does: `grow
 = 1` and `weight = 700` are whole numbers read as bare numbers. The other
-way does not hold. An index, `fill`'s count, a `for`'s range, an `id`'s
+way does not hold. An index, `fill`'s count, a `for`'s count, an `id`'s
 index, a `seed`, `steps`, `lines` and `fixed`'s places are whole numbers,
 and a number is refused there, `xs[i / 2]` at load, even when it happens to
 be whole; `floor` and `round` make one. Whole numbers are worked out whole,
@@ -332,8 +329,8 @@ exactly thirty -- and converted only where radians are wanted.
 
 ### Comparison and logic
 
-`==` and `!=` compare numbers, strings, booleans, colours, names, finishes and
-ranges; lists and tagged values element by element; and records field by
+`==` and `!=` compare numbers, strings, booleans, colours, names and
+finishes; lists and tagged values element by element; and records field by
 field by name, so `{ a = 1, b = 2 }` equals `{ b = 2, a = 1 }`. Values of two
 kinds are simply unequal, `"a" == 1` is false, but two numbers compared --
 by `==` and `!=`, anywhere inside a list or record, or by the four orderings
@@ -1060,7 +1057,8 @@ takes it.
 
 | type | what it is |
 | --- | --- |
-| `str`, `bool`, `colour`, `finish`, `material`, `range` | those kinds |
+| `str`, `bool`, `colour`, `finish`, `material` | those kinds |
+| `range` | `{lo: number, hi: number}`, the record a slider or knob labels its readout with |
 | `gradient` | `linear(angle, from, to)`, an albedo that is not one colour |
 | `albedo` | `colour \| gradient`, what a finish paints |
 | `number` | a bare number, whole or not; a whole number bound to one is held as a bare number, so it is no index or count |
@@ -1227,7 +1225,7 @@ document. Which slots a controller may write is what `in` and `out` say.
 | --- | --- |
 | `for x in xs { … }` | once per element of a list |
 | `for (i, x) in xs { … }` | with the index, from 0 |
-| `for i in 0 .. 8 { … }` | over a range: half-open, whole steps, so eight times; whole bounds, and at most 65536 steps |
+| `for i in 0 .. 8 { … }` | counts: half-open, whole steps, so eight times; whole bounds, and at most 65536 steps. `..` is a `for`'s alone, and is refused anywhere else |
 | `for x in xs key x.id { … }` | each repetition named by its key rather than its place |
 | `if c { … }` | `c` must be a boolean |
 | `if c { … } else if d { … } else { … }` | `else` on the closing brace's line |
@@ -1482,10 +1480,10 @@ let db_scale = [
 ]
 
 let params = [
-  { slot = "attack",  label = "ATK",   unit = "ms", range = 0.01 .. 200  }
-  { slot = "release", label = "REL",   unit = "ms", range = 10   .. 2000 }
-  { slot = "knee",    label = "KNEE",  unit = "dB", range = 0    .. 30   }
-  { slot = "ratio",   label = "RATIO", unit = ":1", range = 1    .. 40   }
+  { slot = "attack",  label = "ATK",   unit = "ms", range = { lo = 0.01, hi = 200 }  }
+  { slot = "release", label = "REL",   unit = "ms", range = { lo = 10, hi = 2000 } }
+  { slot = "knee",    label = "KNEE",  unit = "dB", range = { lo = 0, hi = 30 }   }
+  { slot = "ratio",   label = "RATIO", unit = ":1", range = { lo = 1, hi = 40 }   }
 ]
 
 // Meters are outputs, not controls, so they run off the clock until something
@@ -1523,7 +1521,7 @@ scene {
             label = "INPUT"
             accent = theme.accent
             diameter = 100px
-            range = -36db .. 36db
+            range = { lo = -36, hi = 36 }
           }
         }
       }
@@ -1798,7 +1796,7 @@ is not kept. It checks:
 - an element name neither built in nor used
 - rig and material fields, and the theme's roles
 - units in arithmetic and in a function's arguments, a function's numbers being numbers, and the wants of tagged values
-- operations on the wrong kind, in the evaluator's words: a condition that is not true or false, a `for` over what is not a list or a range, `and`, `or` and `not` on what is not a boolean, arithmetic and orderings on what is not a number, a field of what has none, an index into what is not a list, a model slot named by what is not a string or a string naming no slot
+- operations on the wrong kind, in the evaluator's words: a condition that is not true or false, a `for` over what is not a list, `and`, `or` and `not` on what is not a boolean, arithmetic and orderings on what is not a number, a field of what has none, an index into what is not a list, a model slot named by what is not a string or a string naming no slot
 - what a bound control's slot holds: a bare number for one that is adjusted, a string for a `field`, the payload's type for a button
 - a name in a string's hole that names nothing: `"{lable}"` would show the word "lable"
 - component arguments: one the component does not take, one not of its parameter's type, a generic group given two types, a slot passed a plain value, a write to an `in` slot, a slot of another type than the caller's in the direction its flow forbids

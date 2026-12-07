@@ -27,7 +27,7 @@ a number is, so `evalAll` has both arms of every `if`, both ways of every
 The expressions are the plain ones (`Expr.plain`): where the parts of a
 construct are said nothing of, they are of the types its rule is sure of. An
 operand is a number of a known unit, a whole number or true or false; what
-is indexed, what an index is, what a field is asked of and a range's ends
+is indexed, what an index is and what a field is asked of
 are neither unknown nor one of several; a record names each field
 once, as the parser holds it to; and a list has an element, the empty one
 being unknown elements. A function's arguments, but `format`'s, are
@@ -186,10 +186,6 @@ def Expr.plain (env : List (String × Ty)) : Expr → Bool
     let (te, re) := synth env e
     let (ti, ri) := synth env i
     e.plain env && i.plain env && (re || ri || te.settled && ti.settled)
-  | .range a b =>
-    let (ta, ra) := synth env a
-    let (tb, rb) := synth env b
-    a.plain env && b.plain env && (ra || rb || ta.settled && tb.settled)
   | .tag _ args => args.attach.all fun ⟨e, _⟩ => e.plain env
   | .call f args =>
     let rs := args.attach.map fun ⟨e, _⟩ => synth env e
@@ -267,7 +263,6 @@ theorem synth_wf (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n = som
     simp only [Expr.plain, Bool.and_eq_true] at hp
     simp only [synth]
     exact indexTy_wf (synth_wf tys htys e hp.1.1)
-  | .range _ _, _ => by simp [synth, Ty.wf]
   | .tag n args, hp => by
     simp only [Expr.plain, List.all_eq_true, List.mem_attach, forall_const, Subtype.forall] at hp
     simp only [synth, Ty.wf, Tys.wf_iff, Tys.toList_ofList, List.map_map, List.mem_map, List.mem_attach, true_and,
@@ -435,10 +430,6 @@ theorem field_sound {t u : Ty} {k : String} {v : Value} (hs : t.settled = true)
     cases v <;> simp only [conforms, Bool.false_eq_true] at hv
     simp only [fieldTy] at hft
     split at hft <;> cases hft <;> simp_all [fieldVal, Loose, conforms]
-  | range =>
-    cases v <;> simp only [conforms, Bool.false_eq_true] at hv
-    simp only [fieldTy] at hft
-    split at hft <;> cases hft <;> simp_all [fieldVal, Loose, conforms, Unit.sameQuantity]
   | finish =>
     cases v <;> simp only [conforms, Bool.false_eq_true] at hv
     simp only [fieldTy] at hft
@@ -471,10 +462,6 @@ theorem field_refuses {t : Ty} {k : String} {v : Value} (hs : t.settled = true)
     cases v <;> simp only [conforms, Bool.false_eq_true] at hv
     simp only [fieldTy] at hft
     split at hft <;> simp_all [fieldVal]
-  | range =>
-    cases v <;> simp only [conforms, Bool.false_eq_true] at hv
-    simp only [fieldTy] at hft
-    split at hft <;> simp_all [fieldVal]
   | finish =>
     cases v <;> simp only [conforms, Bool.false_eq_true] at hv
     simp only [fieldTy] at hft
@@ -485,7 +472,7 @@ theorem field_refuses {t : Ty} {k : String} {v : Value} (hs : t.settled = true)
   | unknown => simp [Ty.settled] at hs
   | _ => cases v <;> simp_all [conforms, fieldVal]
 
-/-! ## Indexes and ranges -/
+/-! ## Indexes -/
 
 /-- What may be indexed without a complaint. -/
 def Ty.indexable (t : Ty) : Bool :=
@@ -1631,23 +1618,6 @@ theorem expr_sound (tys : List (String × Ty)) (vals : List (String × Value)) (
     · refine loose_flatMap ihe (fun v hv => ?_) o ho
       have := index_sound (i := ti) hc.1 hsnd.2 hv
       rwa [hit] at this
-  | .range a b, hp, hr => by
-    rcases hsa : synth tys a with ⟨ta, ra⟩
-    rcases hsb : synth tys b with ⟨tb, rb⟩
-    simp only [Expr.plain, hsa, hsb, Bool.and_eq_true, Bool.or_eq_true] at hp
-    simp only [synth, hsa, hsb, Bool.or_eq_false_iff, Bool.not_eq_false'] at hr ⊢
-    obtain ⟨⟨⟨rfl, rfl⟩, hna⟩, hnb⟩ := hr
-    have hc := hp.2.resolve_left (by simp)
-    have iha := expr_sound tys vals henv htys a hp.1.1 (by simp [hsa])
-    have ihb := expr_sound tys vals henv htys b hp.1.2 (by simp [hsb])
-    rw [hsa] at iha
-    rw [hsb] at ihb
-    simp only [evalAll]
-    refine good_bind iha fun va hva => ?_
-    rw [quantity_numberish hc.1 (holds_conforms _ _ hva), hna, ite_eq_left rfl]
-    refine good_bind ihb fun vb hvb => ?_
-    rw [quantity_numberish hc.2 (holds_conforms _ _ hvb), hnb, ite_eq_left rfl]
-    simp [Good, holds]
   | .tag n args, hp, hr => by
     simp only [Expr.plain, List.all_eq_true, List.mem_attach, forall_const, Subtype.forall] at hp
     simp only [synth, List.any_map, List.any_eq_false, List.mem_attach, forall_const, Subtype.forall] at hr ⊢
@@ -1853,11 +1823,6 @@ theorem field_some {t u : Ty} {k : String} {v : Value} (hs : t.settled = true)
     simp only [fieldTy] at hft
     split at hft <;> cases hft
     exact ⟨.str "", by simp_all [fieldVal], .other rfl⟩
-  | range =>
-    cases v <;> simp only [conforms, Bool.false_eq_true] at hv
-    simp only [fieldTy] at hft
-    split at hft <;> cases hft
-    exact ⟨.num .none, by simp_all [fieldVal], .other rfl⟩
   | finish =>
     cases v <;> simp only [conforms, Bool.false_eq_true] at hv
     simp only [fieldTy] at hft
@@ -2069,26 +2034,6 @@ theorem expr_some (tys : List (String × Ty)) (vals : List (String × Value)) (h
     refine ok_heldAll _ ?_
     simp only [List.mem_flatMap]
     exact ⟨_, hvi, by simp only [Outcome.bind_ok, List.mem_cons, List.mem_flatMap]; exact .inr ⟨_, hv, hw⟩⟩
-  | .range a b, hp, hr => by
-    rcases hsa : synth tys a with ⟨ta, ra⟩
-    rcases hsb : synth tys b with ⟨tb, rb⟩
-    simp only [Expr.plain, hsa, hsb, Bool.and_eq_true, Bool.or_eq_true] at hp
-    simp only [synth, hsa, hsb, Bool.or_eq_false_iff, Bool.not_eq_false'] at hr
-    obtain ⟨⟨⟨rfl, rfl⟩, hna⟩, hnb⟩ := hr
-    have hc := hp.2.resolve_left (by simp)
-    obtain ⟨va, hva, _⟩ := expr_some tys vals henv htys hfull a hp.1.1 (by simp [hsa])
-    obtain ⟨vb, hvb, _⟩ := expr_some tys vals henv htys hfull b hp.1.2 (by simp [hsb])
-    have hca := good_ok (expr_sound tys vals henv htys a hp.1.1 (by simp [hsa]) _ hva)
-    have hcb := good_ok (expr_sound tys vals henv htys b hp.1.2 (by simp [hsb]) _ hvb)
-    rw [hsa] at hca
-    rw [hsb] at hcb
-    refine ⟨.range, ?_, .other rfl⟩
-    simp only [evalAll, List.mem_flatMap]
-    refine ⟨_, hva, ?_⟩
-    rw [Outcome.bind_ok, quantity_numberish hc.1 hca, hna, ite_eq_left rfl, List.mem_flatMap]
-    refine ⟨_, hvb, ?_⟩
-    rw [Outcome.bind_ok, quantity_numberish hc.2 hcb, hnb, ite_eq_left rfl]
-    exact List.mem_singleton_self _
   | .tag n args, hp, hr => by
     simp only [Expr.plain, List.all_eq_true, List.mem_attach, forall_const, Subtype.forall] at hp
     simp only [synth, List.any_map, List.any_eq_false, List.mem_attach, forall_const, Subtype.forall] at hr

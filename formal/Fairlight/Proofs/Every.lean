@@ -50,7 +50,7 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
     obtain ⟨v, hv, hf, -⟩ := expr_faithful tys vals henv htys hfull e hp hr
     exact ⟨v, hv, .of (holds_faith hf)⟩
   | .int, _, _, s :: q, b, h | .num _, _, _, s :: q, b, h | .str _, _, _, s :: q, b, h
-  | .bool, _, _, s :: q, b, h | .hex, _, _, s :: q, b, h | .range _ _, _, _, s :: q, b, h
+  | .bool, _, _, s :: q, b, h | .hex, _, _, s :: q, b, h
   | .tag _ _, _, _, s :: q, b, h => by
     simp only [synth] at h
     cases s <;> simp [Ty.via] at h
@@ -186,13 +186,6 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
           simp only [evalAll]
           exact ok_heldAll _ (List.mem_flatMap.2 ⟨_, hv, by simp [fieldVal, hx]⟩),
           Made.held ⟨x', hxw, hxb⟩ _⟩
-      · simp at hft
-    | range =>
-      simp only [fieldTy] at hft
-      split at hft
-      · simp only [Prod.mk.injEq] at hft
-        obtain ⟨rfl, -⟩ := hft
-        cases s <;> simp [Ty.via] at h
       · simp at hft
     | material =>
       simp only [fieldTy] at hft

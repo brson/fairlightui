@@ -242,7 +242,7 @@ fn using(file: &str, alias: &str, top: &str, size: (f32, f32), body: &str) -> (r
 
 #[test]
 fn the_slider_draws_what_the_widget_drew_and_says_what_it_says() {
-    for (i, (v, range, unit)) in [(0.0, "0 .. 1", ""), (0.3, "0 .. 100", "ms"), (0.7, "0 .. 24", "dB"), (1.0, "-100 .. 100", "")].into_iter().enumerate() {
+    for (i, (v, range, unit)) in [(0.0, "{ lo = 0, hi = 1 }", ""), (0.3, "{ lo = 0, hi = 100 }", "ms"), (0.7, "{ lo = 0, hi = 24 }", "dB"), (1.0, "{ lo = -100, hi = 100 }", "")].into_iter().enumerate() {
         let (_dir, doc) = using(
             "slider.fui",
             "lib_slider",
@@ -307,7 +307,7 @@ fn the_knob_draws_what_the_widget_drew_and_says_what_it_says() {
             "lib_knob",
             &format!("{HUES}model {{ x: number = {v} }}"),
             (200.0, 200.0),
-            &format!("lib_knob {{ id = k; slot = model.x; label = \"GAIN\"; accent = green; diameter = {size}px; range = {lo}db .. {hi}db }}"),
+            &format!("lib_knob {{ id = k; slot = model.x; label = \"GAIN\"; accent = green; diameter = {size}px; range = {{ lo = {lo}, hi = {hi} }} }}"),
         );
         let ours = drawn(&doc);
         // The snapshot counts a path's segments and not where they go, so the
@@ -349,7 +349,7 @@ fn a_stepped_slider_stops_on_its_steps_under_a_drag_and_the_wheel() {
         "lib_slider",
         "model { x: number = 0 }",
         (240.0, 18.0),
-        "column { w = 240px; lib_slider { id = s; slot = model.x; label = \"PAGE\"; range = 1 .. 5; steps = 5 } }",
+        "column { w = 240px; lib_slider { id = s; slot = model.x; label = \"PAGE\"; range = { lo = 1, hi = 5 }; steps = 5 } }",
     );
     let x = |doc: &Document| doc.model.get("x").and_then(Value::as_num).unwrap();
     let track = drawn(&doc).semantics.iter().find(|e| e.id == Some(Id::new("s/hit"))).expect("drawn").rect;
@@ -413,7 +413,7 @@ fn the_heading_draws_what_the_widget_drew_at_its_defaults_and_given_a_size() {
 
 #[test]
 fn the_stacked_slider_draws_what_the_widget_drew_and_says_what_it_says() {
-    for (i, (v, range, unit)) in [(0.0, "0 .. 1", ""), (0.35, "-180 .. 180", "deg"), (1.0, "0 .. 64", "px")].into_iter().enumerate() {
+    for (i, (v, range, unit)) in [(0.0, "{ lo = 0, hi = 1 }", ""), (0.35, "{ lo = -180, hi = 180 }", "deg"), (1.0, "{ lo = 0, hi = 64 }", "px")].into_iter().enumerate() {
         let (_dir, doc) = using(
             "stacked_slider.fui",
             "lib_stacked_slider",

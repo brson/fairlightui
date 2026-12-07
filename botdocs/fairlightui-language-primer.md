@@ -130,7 +130,7 @@ scene {
 
   column {
     pin = 0px; justify = center; align = center
-    lib_knob { id = gain; slot = model.gain; label = "GAIN"; diameter = 100px; range = -36db .. 36db }
+    lib_knob { id = gain; slot = model.gain; label = "GAIN"; diameter = 100px; range = { lo = -36, hi = 36 } }
   }
 }
 ```
@@ -402,7 +402,6 @@ so it is placed by wrapping it.
 | string | `"ATK"`, `"{model.gain} dB"` |
 | bool | `true`, `false` |
 | colour | `#3f3f3f`, always six hex digits |
-| range | `0.01 .. 200`, `-36db .. 36db` |
 | list | `[1, 2, 3]`, `(40px, 40px)` |
 | record | `{ label = "ATK", unit = "ms" }` |
 | finish | `{ albedo = #3f3f3f, material = matte_plastic }`, `theme.bg_panel` |
@@ -411,7 +410,7 @@ so it is placed by wrapping it.
 | `if` | `if model.on { 1 } else { 0 }`, both arms required |
 
 A parenthesis holding one value is grouping; holding two or more, it is a
-list. A range answers to `.lo` and `.hi`. A string interpolates `{expr}`, and
+list. A string interpolates `{expr}`, and
 `\n`, `\t`, `\u{301}` and a backslash before anything else (`\"`, `\\`, `\{`)
 escape.
 
@@ -454,7 +453,6 @@ A unit survives arithmetic, so `size * 1.28` stays pixels and
 
 | | |
 | --- | --- |
-| `..` | range |
 | `or` | short-circuits |
 | `and` | short-circuits |
 | `==` `!=` `.<` `<=` `.>` `>=` | `==` and `!=` compare any two values |
@@ -817,7 +815,7 @@ reaches the value; the two are independent.
 | --- | --- |
 | `for x in list { … }` | once per element |
 | `for (i, x) in list { … }` | with its index |
-| `for i in 0 .. 8 { … }` | over a half-open range |
+| `for i in 0 .. 8 { … }` | counts, half-open; `..` is a `for`'s alone |
 | `for x in list key x.id { … }` | each repetition named by its key |
 | `if c { … }`, `if c { … } else { … }`, `if c { … } else if d { … } else { … }` | a branch of members |
 | `if c { a } else { b }` | a branch of values, both arms required |
@@ -872,8 +870,8 @@ use "../uilib/slider.fui" as lib_slider
 model { attack: number = 0.2; release: number = 0.6 }
 
 let params = [
-  { slot = "attack",  label = "ATK", unit = "ms", range = 0.01 .. 200  }
-  { slot = "release", label = "REL", unit = "ms", range = 10   .. 2000 }
+  { slot = "attack",  label = "ATK", unit = "ms", range = { lo = 0.01, hi = 200 }  }
+  { slot = "release", label = "REL", unit = "ms", range = { lo = 10, hi = 2000 } }
 ]
 
 scene {
@@ -1236,9 +1234,9 @@ draws and announces.
 | `switch.fui` | `label = "ON"`, `value = true`, `active = model.slot == value`, `icon = ""` | `slot = false` | 58x20; a button's shape lit about a quarter as bright, for "this is on"; given a Lucide `icon`, draws that instead of its label |
 | `toggle.fui` | `label: str = "ON"`, `icon: str = ""`, `active: bool = model.slot` | `slot: bool = false` | a switch that flips its slot, lit while it is true; its control is `switch/hit` |
 | `float_switch.fui` | `label = "OPEN"`, `icon = "panel-right-open"`, `value = true`, `weight = 2`, `ring = 2.5` | `slot = false` | 18x18; a white icon on a ring of black and nothing else, for a switch floating over a scene, such as a folded panel's |
-| `knob.fui` | `label = "GAIN"`, `accent = theme.accent`, `diameter = 100px`, `range = 0 .. 1` | `slot = 0.5` | a dome with a pointer, a signed dB readout above, the label below; 200px of vertical travel; 1.28 times `diameter` wide |
-| `slider.fui` | `label = "ATK"`, `unit = ""`, `range = 0 .. 1`, `steps = 0` | `slot = 0.3` | label, track and readout in a row; fills its width, 18px tall |
-| `stacked_slider.fui` | `label = "LEVEL"`, `unit = ""`, `range = 0 .. 1` | `slot = 0.3` | name and readout on a line above the track, for a narrow column; 23px tall |
+| `knob.fui` | `label = "GAIN"`, `accent = theme.accent`, `diameter = 100px`, `range = { lo = 0, hi = 1 }` | `slot = 0.5` | a dome with a pointer, a signed dB readout above, the label below; 200px of vertical travel; 1.28 times `diameter` wide |
+| `slider.fui` | `label = "ATK"`, `unit = ""`, `range = { lo = 0, hi = 1 }`, `steps = 0` | `slot = 0.3` | label, track and readout in a row; fills its width, 18px tall |
+| `stacked_slider.fui` | `label = "LEVEL"`, `unit = ""`, `range = { lo = 0, hi = 1 }` | `slot = 0.3` | name and readout on a line above the track, for a narrow column; 23px tall |
 | `sash.fui` | `label = "WIDTH"`, `travel = 300px`, `vertical = false` | `slot = 0.5` | a panel's edge: the slot rises to the right over `travel` of drag, or up when `vertical`, with the resize cursor; a hairline lit while under the pointer or held; give it `w` and `h` |
 | `scrollbar.fui` | `label = "SCROLL"`, `shown = 0.25`, `track = 200px`, `wheel = 0.05` | `slot = 1` | 6x200; a groove and a thumb `shown` of its length, at the top with the slot at 1; dragged against `track`, and nothing drawn when everything is in view |
 | `tree_row.fui` | `index = 0`, `depth = 0`, `open = 0`, `label = "stack"`, `note = ""`, `selected = false`, `indent = 8px` | `select = -1`, `toggle = -1` | 16px tall and as wide as what it says unless sized; a tree's line, indented, with a chevron writing `index` to `toggle` when `open` is 1 or 2, the rest writing it to `select`; drawn on `theme.bg_panel` |

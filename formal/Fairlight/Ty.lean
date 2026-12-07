@@ -4,7 +4,7 @@
 The check pass's types and the evaluator's values, as
 `crates/fairlightui-lang/src/check.rs` and `value.rs` have them, with what
 no rule here reads left out: a number's magnitude, a colour's channels, a
-boolean's truth, a finish's fields, which material and a range's ends.
+boolean's truth, a finish's fields and which material.
 Each rule modelled answers the same of any of those.
 
 | Lean | Rust |
@@ -66,7 +66,6 @@ inductive Ty where
   | bool
   | colour
   | finish
-  | range
   | list (t : Ty)
   /-- A list of as many as there are types, each of its type: what a list
   literal makes. -/
@@ -105,7 +104,6 @@ inductive Value where
   | colour
   | finish
   | material
-  | range
   | list (xs : List Value)
   /-- What `(a, b, …)` makes: as many as were written, each in its place. -/
   | tuple (xs : List Value)
@@ -298,7 +296,6 @@ def Ty.of : Value → Ty
   | .colour => .colour
   | .finish => .finish
   | .material => .material
-  | .range => .range
   | .list xs => .list (Ty.joinAll (xs.attach.map fun ⟨x, _⟩ => Ty.of x)).widened
   | .tuple xs => .tuple (Tys.ofList (xs.attach.map fun ⟨x, _⟩ => (Ty.of x).widened))
   | .record fs => .record (Fields.ofList (fs.attach.map fun ⟨p, _⟩ => (p.1, (Ty.of p.2).widened)))
@@ -337,7 +334,6 @@ def conforms (v : Value) : Ty → Bool
   | .colour => (v matches .colour)
   | .finish => (v matches .finish)
   | .material => (v matches .material)
-  | .range => (v matches .range)
   | .list t => match v with
     | .list xs => xs.all fun x => conforms x t
     | _ => false

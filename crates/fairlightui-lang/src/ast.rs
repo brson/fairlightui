@@ -253,7 +253,7 @@ pub enum Item {
         /// `for (i, x) in ...` binds an index as well.
         index: Option<String>,
         binding: String,
-        seq: Expr,
+        seq: Over,
         /// `for x in xs key x.id` names each repetition by what it is rather
         /// than where it is in the list, so one that moves keeps its identity.
         key: Option<Expr>,
@@ -262,6 +262,35 @@ pub enum Item {
     },
     /// Where a component puts its caller's body.
     Children(Span),
+}
+
+/// What a `for` repeats over.
+#[derive(Clone, Debug)]
+pub enum Over {
+    /// `for x in xs`: each element of a list.
+    Each(Expr),
+    /// `for i in a .. b`: each whole number from `a` up to, and not
+    /// including, `b`. Only a `for` counts; a range as a value is the record
+    /// `{ lo = a, hi = b }`.
+    Count(Expr, Expr),
+}
+
+impl Over {
+    /// Where the loop says what it repeats over.
+    pub fn span(&self) -> Span {
+        match self {
+            Over::Each(e) => e.span,
+            Over::Count(a, b) => a.span.to(b.span),
+        }
+    }
+
+    /// The expression its bindings are recorded against, for the formal
+    /// oracle: the list, or the count's first end.
+    pub fn site(&self) -> &Expr {
+        match self {
+            Over::Each(e) | Over::Count(e, _) => e,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -300,7 +329,6 @@ pub enum ExprKind {
     /// `(a, b, …)`: a tuple, as many as are written, each its own type.
     Tuple(Vec<Expr>),
     Record(Vec<(String, Expr)>),
-    Range(Box<Expr>, Box<Expr>),
     Unary(&'static str, Box<Expr>),
     Binary(&'static str, Box<Expr>, Box<Expr>),
     /// `if c { a } else { b }` in a value position. Without this a component

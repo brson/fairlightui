@@ -45,7 +45,6 @@ pub enum Value {
     /// is bound to, resolved where it is written, so one passed to a
     /// component is the caller's whatever the component calls it.
     Material(MaterialId),
-    Range(f32, f32),
     /// A list, of any length, what `[…]` and `fill` make.
     List(Arc<[Value]>),
     /// A tuple, what `(a, b, …)` makes: as many as were written, each in its
@@ -129,7 +128,6 @@ impl PartialEq for Value {
             (Value::Colour(a, _), Value::Colour(b, _)) => a == b,
             (Value::Finish(a, _), Value::Finish(b, _)) => a == b,
             (Value::Material(a), Value::Material(b)) => a == b,
-            (Value::Range(a, b), Value::Range(c, d)) => a.to_bits() == c.to_bits() && b.to_bits() == d.to_bits(),
             (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => Arc::ptr_eq(a, b) || a[..] == b[..],
             (Value::Record(a), Value::Record(b)) => Arc::ptr_eq(a, b) || a[..] == b[..],
             (Value::Name(a), Value::Name(b)) => a == b,
@@ -218,7 +216,6 @@ impl Value {
             Value::Colour(..) => "a colour",
             Value::Finish(..) => "a finish",
             Value::Material(_) => "a material",
-            Value::Range(..) => "a range",
             Value::List(_) => "a list",
             Value::Tuple(_) => "a tuple",
             Value::Record(_) => "a record",
@@ -249,13 +246,6 @@ impl Value {
     pub fn field(&self, name: &str) -> Option<Value> {
         match self {
             Value::Record(fs) => fs.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()),
-            // A range answers to its two ends, so a component given one can
-            // label a readout with them.
-            Value::Range(lo, hi) => match name {
-                "lo" => Some(Value::num(*lo)),
-                "hi" => Some(Value::num(*hi)),
-                _ => None,
-            },
             // A finish is three named things, so it answers to their names,
             // its albedo as it was written, a colour or a gradient. This is
             // what lets one albedo be worn by several materials --
@@ -309,7 +299,6 @@ impl Value {
             }
             (Value::Finish(a, _), Value::Finish(b, _)) => a == b,
             (Value::Material(a), Value::Material(b)) => a == b,
-            (Value::Range(a, b), Value::Range(c, d)) => a == c && b == d,
             // By name rather than position: `{ a = 1, b = 2 }` and
             // `{ b = 2, a = 1 }` are the same record.
             (Value::Record(a), Value::Record(b)) => {
@@ -355,7 +344,6 @@ impl Value {
                 let [r, g, b, _] = c.to_srgb8();
                 format!("#{r:02x}{g:02x}{b:02x}")
             }
-            Value::Range(a, b) => format!("{} .. {}", format_num(*a), format_num(*b)),
             Value::Name(n) => n.to_string(),
             Value::List(xs) => {
                 let parts: Vec<String> = xs.iter().map(|x| x.display()).collect();
@@ -454,8 +442,6 @@ mod tests {
         assert!(rec(&[("a", 1.0), ("b", 2.0)]).equals(&rec(&[("b", 2.0), ("a", 1.0)])));
         assert!(!rec(&[("a", 1.0)]).equals(&rec(&[("a", 2.0)])));
         assert!(!rec(&[("a", 1.0)]).equals(&rec(&[("a", 1.0), ("b", 2.0)])));
-        assert!(Value::Range(0.0, 1.0).equals(&Value::Range(0.0, 1.0)));
-        assert!(!Value::Range(0.0, 1.0).equals(&Value::Range(0.0, 2.0)));
         let f = Finish::new(Color::hex(0x4fc3f7));
         assert!(Value::Finish(f, None).equals(&Value::Finish(f, None)));
         assert!(!Value::Finish(f, None).equals(&Value::Finish(Finish::new(Color::hex(0x000000)), None)));

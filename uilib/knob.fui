@@ -1,7 +1,7 @@
 // A rotary control with a dB readout.
 //
 //     use "../uilib/knob.fui" as lib_knob
-//     lib_knob { id = gain; slot = model.gain; label = "GAIN"; diameter = 64px; range = -60db .. 12db }
+//     lib_knob { id = gain; slot = model.gain; label = "GAIN"; diameter = 64px; range = { lo = -60, hi = 12 } }
 //
 // The slot holds 0 to 1, and `range` is the dB it spans: the readout above is
 // the value to the nearest dB, signed, and what is announced is the same to a
@@ -15,7 +15,7 @@ props {
   label: str = "GAIN"
   accent: finish = theme.accent
   diameter: px = 100px
-  range: range = 0 .. 1
+  range: range = { lo = 0, hi = 1 }
 }
 
 model {

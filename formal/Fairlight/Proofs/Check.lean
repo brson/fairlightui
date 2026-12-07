@@ -382,7 +382,7 @@ theorem intOk_text : (t : Ty) → t.wf = true → t.intOk → t.isText = false
     simp only [Ty.isText, Tys.allText_eq, List.all_eq_false]
     exact ⟨m, hmem, by simp [hmt]⟩
   | .int, _, _ => rfl
-  | .str, _, h | .lit _, _, h | .num _, _, h | .bool, _, h | .colour, _, h | .finish, _, h | .range, _, h
+  | .str, _, h | .lit _, _, h | .num _, _, h | .bool, _, h | .colour, _, h | .finish, _, h
   | .list _, _, h | .tuple _, _, h | .record _, _, h | .ident _, _, h | .word, _, h | .tagged _ _, _, h
   | .material, _, h | .unknown, _, h => by
     rcases intOk_cases h with h' | ⟨_, h', _⟩ <;> cases h'
@@ -435,7 +435,7 @@ theorem held_int : (t : Ty) → t.intOk → heldAs .int t = .int
         have := Tys.sizeOf_lt_of_mem ts hmem
         simpa using held_int m (hm m hmem)
   | .int, _ => by simp [heldAs, Value.holdsInt]
-  | .str, h | .lit _, h | .num _, h | .bool, h | .colour, h | .finish, h | .range, h
+  | .str, h | .lit _, h | .num _, h | .bool, h | .colour, h | .finish, h
   | .list _, h | .tuple _, h | .record _, h | .ident _, h | .word, h | .tagged _ _, h
   | .material, h | .unknown, h => by
     rcases intOk_cases h with h' | ⟨_, h', _⟩ <;> cases h'
@@ -494,7 +494,7 @@ theorem quiet_of (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n = som
         Bool.false_and, Bool.false_eq_true, ite_false] at hc hu
       exact hP _ (typeSays_false hc).2 hu
   | .int, _, hc, hu | .num _, _, hc, hu | .str _, _, hc, hu | .bool, _, hc, hu | .hex, _, hc, hu
-  | .field _ _, _, hc, hu | .index _ _, _, hc, hu | .range _ _, _, hc, hu | .call _ _, _, hc, hu
+  | .field _ _, _, hc, hu | .index _ _, _, hc, hu | .call _ _, _, hc, hu
   | .unary _ _, _, hc, hu | .binary _ _ _, _, hc, hu | .entry _ _, _, hc, hu | .slotAt _, _, hc, hu
   | .text _, _, hc, hu => by
     rw [checkAt_other _ _ _ rfl] at hc
@@ -604,7 +604,7 @@ theorem idQuiet_of_name : (t : Ty) → t.nameQuiet → t.idQuiet
   | .ident _, h => ⟨by simp [satisfies], h.2⟩
   | .str, h => ⟨by simp [satisfies], h.2⟩
   | .lit _, h => ⟨by simp [satisfies, satisfiesStr], h.2⟩
-  | .num _, h | .int, h | .bool, h | .colour, h | .finish, h | .range, h | .list _, h | .tuple _, h
+  | .num _, h | .int, h | .bool, h | .colour, h | .finish, h | .list _, h | .tuple _, h
   | .record _, h | .word, h | .tagged _ _, h | .material, h | .unknown, h => by
     rcases nameQuiet_cases h with ⟨_, he⟩ | he | ⟨_, he⟩ | ⟨_, he, _⟩ <;> cases he
 termination_by t => sizeOf t
@@ -717,7 +717,7 @@ theorem held_id : (t : Ty) → t.idQuiet → (v : Value) → idOk v = true → i
     · rw [heldAs_noInt _ hi]; exact hv
     obtain ⟨a, rfl, -⟩ := idOk_int hv hi
     rw [heldAs.eq_def]; simpa [hi] using hv
-  | .num _, h, _, _ | .int, h, _, _ | .bool, h, _, _ | .colour, h, _, _ | .finish, h, _, _ | .range, h, _, _
+  | .num _, h, _, _ | .int, h, _, _ | .bool, h, _, _ | .colour, h, _, _ | .finish, h, _, _
   | .list _, h, _, _ | .record _, h, _, _ | .word, h, _, _ | .tagged _ _, h, _, _ | .material, h, _, _
   | .unknown, h, _, _ => by simpa using idQuiet_shape h
 termination_by t => sizeOf t
@@ -734,7 +734,7 @@ theorem carve_unsure : (t : Ty) → t.wf = true → satisfies .carve t = true �
     exact carve_unsure m (hall m hm) (hs m hm) (Tys.sure_of_mem ts (by simpa [Ty.sure] using hu) hm)
   | .num u, _, hs, _ => by cases u <;> simp [satisfies] at hs
   | .int, _, hs, _ | .str, _, hs, _ | .bool, _, hs, _ | .colour, _, hs, _ | .finish, _, hs, _
-  | .range, _, hs, _ | .tuple _, _, hs, _ | .ident _, _, hs, _ | .tagged _ _, _, hs, _
+  | .tuple _, _, hs, _ | .ident _, _, hs, _ | .tagged _ _, _, hs, _
   | .material, _, hs, _ | .lit _, _, hs, _ => by simp [satisfies, satisfiesStr] at hs
   | .word, _, hs, _ => by simp [satisfies, Want.takesWord] at hs
   | .list _, _, _, hu | .record _, _, _, hu | .unknown, _, _, hu => by simp [Ty.sure] at hu
@@ -771,7 +771,7 @@ theorem carve_never (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n = 
     rw [sureAt_list] at hu
     simp [synth, Ty.sure] at hu
   | .int, hp, hc, hu | .num _, hp, hc, hu | .str _, hp, hc, hu | .bool, hp, hc, hu | .hex, hp, hc, hu
-  | .field _ _, hp, hc, hu | .index _ _, hp, hc, hu | .range _ _, hp, hc, hu | .call _ _, hp, hc, hu
+  | .field _ _, hp, hc, hu | .index _ _, hp, hc, hu | .call _ _, hp, hc, hu
   | .unary _ _, hp, hc, hu | .binary _ _ _, hp, hc, hu | .entry _ _, hp, hc, hu | .slotAt _, hp, hc, hu
   | .text _, hp, hc, hu => by
     rw [checkAt_other _ _ _ rfl] at hc
@@ -1066,7 +1066,7 @@ theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) 
         simp only [hl, hwo', Bool.false_eq_true, ite_false] at hc hu
         exact type_sound henv htys hp hc hu
   | _, .int, hp, hc, hu | _, .num _, hp, hc, hu | _, .str _, hp, hc, hu | _, .bool, hp, hc, hu
-  | _, .hex, hp, hc, hu | _, .field _ _, hp, hc, hu | _, .index _ _, hp, hc, hu | _, .range _ _, hp, hc, hu
+  | _, .hex, hp, hc, hu | _, .field _ _, hp, hc, hu | _, .index _ _, hp, hc, hu
   | _, .call _ _, hp, hc, hu | _, .unary _ _, hp, hc, hu | _, .binary _ _ _, hp, hc, hu
   | _, .entry _ _, hp, hc, hu | _, .slotAt _, hp, hc, hu | _, .text _, hp, hc, hu => by
     rw [checkAt_other _ _ _ rfl] at hc
@@ -1761,7 +1761,7 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
         simp only [hl, hwo', Bool.false_eq_true, ite_false] at hc hn
         exact type_no_false_alarm henv htys hfull hp hn hc
   | _, .int, hp, hn, hc | _, .num _, hp, hn, hc | _, .str _, hp, hn, hc | _, .bool, hp, hn, hc
-  | _, .hex, hp, hn, hc | _, .field _ _, hp, hn, hc | _, .index _ _, hp, hn, hc | _, .range _ _, hp, hn, hc
+  | _, .hex, hp, hn, hc | _, .field _ _, hp, hn, hc | _, .index _ _, hp, hn, hc
   | _, .call _ _, hp, hn, hc | _, .unary _ _, hp, hn, hc | _, .binary _ _ _, hp, hn, hc
   | _, .entry _ _, hp, hn, hc | _, .slotAt _, hp, hn, hc | _, .text _, hp, hn, hc => by
     rw [checkAt_other _ _ _ rfl] at hc

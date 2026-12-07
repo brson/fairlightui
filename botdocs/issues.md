@@ -23,6 +23,7 @@ rule is what it is.
 - [An `if` made a whole number where its type said a bare one](#an-if-made-a-whole-number-where-its-type-said-a-bare-one) -- fixed
 - [A pair and a list were one kind of value](#a-pair-and-a-list-were-one-kind-of-value) -- fixed
 - [A name indexed was an id](#a-name-indexed-was-an-id) -- fixed
+- [A range was a kind of value of its own](#a-range-was-a-kind-of-value-of-its-own) -- fixed
 
 ## A component's root positioned its instances
 
@@ -790,4 +791,32 @@ count had: a join of arms whose indexes are whole is whole at its index
 value through `w`, which widened an id's index; it reads an id through
 `id` and a carve through `carve` now. The regression test is
 `a_name_is_not_indexed_and_an_id_is_a_name_and_an_index`.
+
+## A range was a kind of value of its own
+
+### What was wrong
+
+`a .. b` made a range, a kind of value beside the record, with its own
+type, its own type name, `range`, and two fields of its own, `.lo` and
+`.hi`, that the check pass, the evaluator, the model and its proofs each
+answered for. A record does all of that. The range had two uses: a `for`
+counted over one, `for i in 0 .. 8`, and a slider or knob labelled its
+readout with one, `range = 0 .. 100`. Every `for` wrote its `..` where it
+counted, never a range held in a binding.
+
+### What was done
+
+`..` is a `for`'s alone: `for i in a .. b` counts, as it did, and `..`
+anywhere else is refused at parse, with a note that a range as a value is
+a record. A range is the record `{ lo = 0, hi = 100 }`, and the type name
+`range` names `{lo: number, hi: number}`, as `gradient` names a tagged
+type. The loop's sequence is `ast::Over`, a list or a count. A range's
+ends were any number with its unit dropped; a record's are bare numbers,
+so `-36db` as an end is refused where it was read as `-36`. The documents
+wrote bare numbers already, and the doc examples that wrote decibels were
+rewritten.
+
+The model lost `Ty.range`, `Value.range` and `Expr.range`, and the proofs
+lost their cases without gaining any: the loop is outside the model, and
+the record cases cover what a range did.
 

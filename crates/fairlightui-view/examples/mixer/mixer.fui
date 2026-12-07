@@ -79,7 +79,7 @@ scene {
             lib_knob {
               id = (gain, i); slot = model.gain[i]
               label = "GAIN"; accent = s.accent
-              diameter = 64px; range = -60db .. 12db
+              diameter = 64px; range = { lo = -60, hi = 12 }
             }
           }
 
@@ -91,7 +91,7 @@ scene {
             lib_meter { accent = s.accent; level = model.right[i]; width = 16px }
           }
 
-          lib_slider { id = (pan, i); slot = model.pan[i]; label = "PAN"; range = -100 .. 100 }
+          lib_slider { id = (pan, i); slot = model.pan[i]; label = "PAN"; range = { lo = -100, hi = 100 } }
 
           row {
             justify = center
@@ -137,7 +137,7 @@ scene {
           lib_knob {
             id = master; slot = model.master
             label = "OUT"; accent = accent_output
-            diameter = 64px; range = -60db .. 6db
+            diameter = 64px; range = { lo = -60, hi = 6 }
           }
         }
 

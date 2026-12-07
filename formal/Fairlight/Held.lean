@@ -61,7 +61,6 @@ def holds (v : Value) : Ty → Bool
   | .colour => (v matches .colour)
   | .finish => (v matches .finish)
   | .material => (v matches .material)
-  | .range => (v matches .range)
   | .list t => match v with
     | .list xs => xs.all fun x => holds x t
     | _ => false

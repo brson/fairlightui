@@ -74,7 +74,6 @@ pub fn ty_to_json(t: &Ty) -> Json {
         Ty::Bool => json!("bool"),
         Ty::Colour => json!("colour"),
         Ty::Finish => json!("finish"),
-        Ty::Range => json!("range"),
         Ty::Word => json!("word"),
         Ty::Material => json!("material"),
         Ty::Unknown => json!("unknown"),
@@ -97,7 +96,6 @@ pub fn value_to_json(v: &Value) -> Json {
         Value::Colour(..) => json!("colour"),
         Value::Finish(..) => json!("finish"),
         Value::Material(_) => json!("material"),
-        Value::Range(..) => json!("range"),
         Value::List(xs) => json!({ "list": xs.iter().map(value_to_json).collect::<Vec<_>>() }),
         Value::Tuple(xs) => json!({ "tuple": xs.iter().map(value_to_json).collect::<Vec<_>>() }),
         Value::Record(fs) => json!({ "record": fs.iter().map(|(k, x)| json!([k, value_to_json(x)])).collect::<Vec<_>>() }),
@@ -260,7 +258,8 @@ impl Gen {
             3 => Ty::Bool,
             4 => Ty::Colour,
             5 => Ty::Finish,
-            6 => Ty::Range,
+            // The record `range` names.
+            6 => Ty::Record(vec![("lo".into(), Ty::Num(UnitOf::Known(Unit::None))), ("hi".into(), Ty::Num(UnitOf::Known(Unit::None)))]),
             7 => Ty::Ident(self.name()),
             8 => Ty::Word,
             9 => Ty::Tuple(vec![Ty::Word, Ty::Int]),
@@ -407,7 +406,7 @@ impl Gen {
             10 => {
                 let (a, aa) = self.expr(depth - 1, vars);
                 let (b, ba) = self.expr(depth - 1, vars);
-                (fmt!("(({a}) .. ({b}))"), json!({ "range": [aa, ba] }))
+                (fmt!("{{ lo = {a}, hi = {b} }}"), json!({ "record": [["lo", aa], ["hi", ba]] }))
             }
             11 => {
                 let n = self.pick(&["bevel", "linear", "own"]);
@@ -764,7 +763,7 @@ impl Gen {
             3 => Value::Colour(GREY, None),
             4 => self.finish(),
             5 => Value::Material(MaterialId(0)),
-            6 => Value::Range(0.0, 1.0),
+            6 => Value::Record(vec![("lo".to_string(), Value::Num(0.0, Unit::None)), ("hi".to_string(), Value::Num(1.0, Unit::None))].into()),
             7 => Value::Name(self.name().into()),
             8 => Value::Tuple([Value::Name(self.name().into()), Value::Int(0)].into()),
             9 => Value::Nil,

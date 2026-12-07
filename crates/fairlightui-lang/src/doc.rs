@@ -27,7 +27,7 @@ use crate::ast::{self, Scheme};
 use crate::build::{self, Bound};
 use crate::diag::{Diag, Span, Warnings};
 use crate::files::{Disk, Files};
-use crate::env::{Closed, Env, Inputs, Instance, MOST, Model, Read, Slot, Trace, element_number, eval};
+use crate::env::{Closed, Env, Inputs, Instance, MOST, Model, Read, Slot, Trace, element_number, eval, number};
 use crate::unit::Unit;
 use crate::schema::{self, Prop};
 use crate::props::{Entry, Props, This};
@@ -1971,30 +1971,31 @@ impl<'p> Pass<'p> {
                     }
                 }
                 ast::Item::For { index, binding, seq, key, body, span } => {
-                    let each = eval(seq, env).and_then(|s| match &s {
-                        Value::List(xs) => Ok(xs.to_vec()),
-                        // A range is iterable, which is what `for i in 0 .. 8`
-                        // relies on. Half-open, as the loop reads.
-                        Value::Range(lo, hi) => steps(*lo, *hi).map_err(|m| Diag::new(seq.span, m)),
-                        other => Err(Diag::new(
-                            *span,
-                            format!("`for` needs a list or a range, found {}", other.kind()),
-                        )),
-                    });
+                    let each = match seq {
+                        ast::Over::Each(e) => eval(e, env).and_then(|s| match &s {
+                            Value::List(xs) => Ok(xs.to_vec()),
+                            other => Err(Diag::new(*span, format!("`for` needs a list, found {}", other.kind()))
+                                .note("`for i in a .. b` counts from `a` up to `b`")),
+                        }),
+                        // Half-open, as the loop reads.
+                        ast::Over::Count(a, b) => number(a, env)
+                            .and_then(|lo| Ok((lo, number(b, env)?)))
+                            .and_then(|(lo, hi)| steps(lo, hi).map_err(|m| Diag::new(seq.span(), m))),
+                    };
                     match each {
                         Err(d) => self.damaged(d, "drawing no repetitions"),
                         Ok(items) => {
                             let mut seen = Vec::new();
                             for (i, v) in items.into_iter().enumerate() {
-                                let v = self.held(env.instance.module, seq.span, v);
+                                let v = self.held(env.instance.module, seq.span(), v);
                                 let inner = env.mark();
                                 if let Some(ix) = index {
                                     #[cfg(feature = "formal")]
-                                    crate::formal::held(seq, ix, &Value::int(i as i64));
+                                    crate::formal::held(seq.site(), ix, &Value::int(i as i64));
                                     env.push(ix, Value::int(i as i64));
                                 }
                                 #[cfg(feature = "formal")]
-                                crate::formal::held(seq, binding, &v);
+                                crate::formal::held(seq.site(), binding, &v);
                                 env.push(binding, v);
                                 // A repetition is where it is in the list,
                                 // unless it says what it is.

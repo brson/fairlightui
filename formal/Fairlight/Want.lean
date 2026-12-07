@@ -429,7 +429,6 @@ decreasing_by
 @[simp] theorem Value.widened_colour : Value.colour.widened = .colour := by simp [Value.widened]
 @[simp] theorem Value.widened_finish : Value.finish.widened = .finish := by simp [Value.widened]
 @[simp] theorem Value.widened_material : Value.material.widened = .material := by simp [Value.widened]
-@[simp] theorem Value.widened_range : Value.range.widened = .range := by simp [Value.widened]
 @[simp] theorem Value.widened_nil : Value.nil.widened = .nil := by simp [Value.widened]
 
 def Value.isAngle : Value → Bool

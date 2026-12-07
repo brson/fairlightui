@@ -174,7 +174,7 @@ theorem carve_leaf : (e : Ty) → carveMembers e = false →
     obtain ⟨q, m, hq, hm, hne, hc, hx⟩ := carve_leaf t h'
     refine ⟨.member t :: q, m, by simp [Ty.via, ht, hq], by simp [Pick.isMember, hm], hne, hc, fun he => ?_⟩
     exact hx (Tys.exact_of_mem ts (by simpa [Ty.exact] using he) ht)
-  | .num _, h | .int, h | .str, h | .bool, h | .colour, h | .finish, h | .range, h | .list _, h | .record _, h
+  | .num _, h | .int, h | .str, h | .bool, h | .colour, h | .finish, h | .list _, h | .record _, h
   | .tuple _, h | .ident _, h | .word, h | .tagged _ _, h | .material, h | .lit _, h | .unknown, h =>
     ⟨[], _, by simp, rfl, by simp, h, id⟩
 termination_by e => sizeOf e
@@ -256,7 +256,7 @@ theorem names_path : (t : Ty) → t.namesOne = false →
     have := Tys.sizeOf_lt_of_mem ts ht
     obtain ⟨q, m, hq, hm, hne, hp⟩ := names_path t h'
     exact ⟨.member t :: q, m, by simp [Ty.via, ht, hq], by simp [Pick.isMember, hm], hne, hp⟩
-  | .num _, h | .int, h | .str, h | .bool, h | .colour, h | .finish, h | .range, h | .list _, h | .record _, h
+  | .num _, h | .int, h | .str, h | .bool, h | .colour, h | .finish, h | .list _, h | .record _, h
   | .tuple _, h | .ident _, h | .word, h | .tagged _ _, h | .material, h | .lit _, h | .unknown, h =>
     ⟨[], _, rfl, rfl, by simp, h⟩
 termination_by t => sizeOf t
@@ -292,7 +292,7 @@ theorem measure_path : (t : Ty) → satisfiesMeasure t = false →
     have := Tys.sizeOf_lt_of_mem ts ht
     obtain ⟨q, m, hq, hm, hne, hp⟩ := measure_path t h'
     exact ⟨.member t :: q, m, by simp [Ty.via, ht, hq], by simp [Pick.isMember, hm], hne, hp⟩
-  | .num _, h | .int, h | .str, h | .bool, h | .colour, h | .finish, h | .range, h | .list _, h | .record _, h
+  | .num _, h | .int, h | .str, h | .bool, h | .colour, h | .finish, h | .list _, h | .record _, h
   | .tuple _, h | .ident _, h | .word, h | .tagged _ _, h | .material, h | .lit _, h | .unknown, h =>
     ⟨[], _, rfl, rfl, by simp, h⟩
 termination_by t => sizeOf t
@@ -864,7 +864,6 @@ def Ty.full : Ty → Value
   | .bool => .bool
   | .colour => .colour
   | .finish => .finish
-  | .range => .range
   | .material => .material
   | .list t => .list [t.full]
   | .tuple ts => .tuple ts.full
@@ -1308,7 +1307,7 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
     subst h
     exact reached_nil tys htys e hp hr
   | .int, _, _, s :: q, b, h | .num _, _, _, s :: q, b, h | .str _, _, _, s :: q, b, h
-  | .bool, _, _, s :: q, b, h | .hex, _, _, s :: q, b, h | .range _ _, _, _, s :: q, b, h
+  | .bool, _, _, s :: q, b, h | .hex, _, _, s :: q, b, h
   | .tag _ _, _, _, s :: q, b, h => by
     simp only [synth] at h
     cases s <;> simp [Ty.via] at h
@@ -1447,13 +1446,6 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
           simp only [evalAll]
           exact ok_heldAll _ (List.mem_flatMap.2 ⟨_, hv, by simp [fieldVal, hx]⟩),
           Made.held ⟨x', hxw, hxb⟩ _⟩
-      · simp at hft
-    | range =>
-      simp only [fieldTy] at hft
-      split at hft
-      · simp only [Prod.mk.injEq] at hft
-        obtain ⟨rfl, -⟩ := hft
-        cases s <;> simp [Ty.via] at h
       · simp at hft
     | material =>
       simp only [fieldTy] at hft

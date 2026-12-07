@@ -82,7 +82,7 @@ Each Lean definition names the Rust it transcribes.
 | `Ty.of` | `Ty::of` | `Fairlight/Ty.lean` |
 | `fits` | `check::fits` | `Fairlight/Fits.lean` |
 | `binTy`, `Ty.mismatch` | `check::binary_ty`, `Ty::mismatch` | `Fairlight/Binary.lean` |
-| `Expr`, `synth`, `unaryTy`, `fieldTy`, `indexTy`, `funTy` | `ast::Expr`'s literals, names, lists, records, fields, indexes, ranges, tagged values, calls of functions, `-`, `not`, operators and `if`; `check::synth` and `check::call` of them | `Fairlight/Expr.lean` |
+| `Expr`, `synth`, `unaryTy`, `fieldTy`, `indexTy`, `funTy` | `ast::Expr`'s literals, names, lists, records, fields, indexes, tagged values, calls of functions, `-`, `not`, operators and `if`; `check::synth` and `check::call` of them | `Fairlight/Expr.lean` |
 | `evalAll`, `Outcome`, `fieldVal`, `indexVal`, `funVal`, `unaryVal` | `env::eval` of them, every outcome a run could have, `Value::field`, `Value::index` and `env::call` | `Fairlight/Expr.lean` |
 | `evalBin`, `Value.mismatched` | `env::binary_values` and `env::binary`'s `and` and `or`, `Value::mismatch` | `Fairlight/Binary.lean` |
 | `conforms` | the model's own: what a side of a join makes before it is held as the join, a whole number where a bare number is said among it | `Fairlight/Ty.lean` |
@@ -289,7 +289,7 @@ count: the model's list is empty, of one, or too long. That is the one exception
 model has it rather than leaving it out.
 
 The expressions are literals, names, lists, records, fields, indexes,
-ranges, tagged values, calls of the fourteen functions, `-`, `not`, the
+tagged values, calls of the fourteen functions, `-`, `not`, the
 operators, `if`, strings with holes, and `theme.x`, `model.x` and
 `model[i]`. A name no binding has is one the evaluator binds itself, `t`,
 `window`, `pressed` or `hovered`, or else a bare word. The theme's entries
@@ -303,7 +303,7 @@ of:
 - an operand, of an operator, `-` or `not`, and a condition is a number of
   a known unit, a whole number or true or false: the operators' proofs
   cover these, and the others are the differential tests' (above);
-- what a field is asked of, what is indexed, an index and a range's ends
+- what a field is asked of, what is indexed and an index
   are *settled*: not unknown, not one of several, not a number of unknown
   unit;
 - a record names each field once, as the parser holds it to, and a record
@@ -337,8 +337,7 @@ refused for what a value is. The construct the check pass refuses is
 refused of every value of its parts' types, so the run that reaches it is
 refused, whatever the parts around it make: a field no record of the type
 has (records being exact, and naming each field once), an index that is
-not a whole number, what is not a list, a range of
-something not a number. A function's refusals are too: an argument no
+not a whole number and what is not a list. A function's refusals are too: an argument no
 number, a count no whole number, an angle that is not one, two arguments of
 different quantities, a measured fraction, the wrong number of arguments.
 An index or a count of a bare number's type is refused for being no whole
@@ -681,7 +680,7 @@ cargo test -p fairlightui-formal-tests --test law_tests
 theorem starts from `Holds tys vals`: each name holds a value as a binding
 of its type does. The model has names and not the walk that binds them, so
 the Rust is held to it here. Two thousand documents a run are generated,
-each with `let`s at the top and in the scene, loops over lists and ranges
+each with `let`s at the top and in the scene, loops over lists and counts
 with an index, an `if` with a `let` in an arm, and a component written in
 the file whose props are declared and given arguments, every expression of
 a type the generator chose over the names before it, numbers as often a

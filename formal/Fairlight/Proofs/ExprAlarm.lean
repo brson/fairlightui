@@ -160,34 +160,6 @@ theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
         · exact refused_flatMap (expr_no_false_alarm tys vals henv htys hfull e hp.1.1 (by simp [hse, hre]))
       all_goals simp
     · exact refused_flatMap (expr_no_false_alarm tys vals henv htys hfull i hp.1.2 (by simp [hsi, hri]))
-  | .range a b, hp, hr => by
-    rcases hsa : synth tys a with ⟨ta, ra⟩
-    rcases hsb : synth tys b with ⟨tb, rb⟩
-    simp only [Expr.plain, hsa, hsb, Bool.and_eq_true, Bool.or_eq_true] at hp
-    simp only [synth, hsa, hsb, Bool.or_eq_true] at hr
-    simp only [evalAll]
-    cases hra : ra
-    · obtain ⟨va, hva, _⟩ := expr_some tys vals henv htys hfull a hp.1.1 (by simp [hsa, hra])
-      refine flatMap_ok hva ?_
-      cases hqa : va.quantity.isSome
-      · simp
-      · rw [ite_eq_left rfl]
-        cases hrb : rb
-        · obtain ⟨vb, hvb, _⟩ := expr_some tys vals henv htys hfull b hp.1.2 (by simp [hsb, hrb])
-          refine flatMap_ok hvb ?_
-          cases hqb : vb.quantity.isSome
-          · simp
-          · exfalso
-            have hc := hp.2.resolve_left (by simp [hra, hrb])
-            have hca := good_ok (expr_sound tys vals henv htys a hp.1.1 (by simp [hsa, hra]) _ hva)
-            have hcb := good_ok (expr_sound tys vals henv htys b hp.1.2 (by simp [hsb, hrb]) _ hvb)
-            rw [hsa] at hca
-            rw [hsb] at hcb
-            rw [quantity_numberish hc.1 hca] at hqa
-            rw [quantity_numberish hc.2 hcb] at hqb
-            simp [hra, hrb, hqa, hqb] at hr
-        · exact refused_flatMap (expr_no_false_alarm tys vals henv htys hfull b hp.1.2 (by simp [hsb, hrb]))
-    · exact refused_flatMap (expr_no_false_alarm tys vals henv htys hfull a hp.1.1 (by simp [hsa, hra]))
   | .call f args, hp, hr => by
     rw [plain_call] at hp
     rw [synth_call] at hr

@@ -6,7 +6,7 @@ import Fairlight.Held
 # Expressions
 
 The part of the expression language that computes a value from values:
-literals, names, lists, records, a field, an index, a range, a tagged value,
+literals, names, lists, records, a field, an index, a tagged value,
 a call of a function, `-` and `not`, the binary operators and `if`. What the check pass types one
 as (`check::synth`), and what the evaluator makes of it (`env::eval`).
 
@@ -56,7 +56,6 @@ inductive Expr where
   | record (fs : List (String × Expr))
   | field (e : Expr) (k : String)
   | index (e i : Expr)
-  | range (a b : Expr)
   /-- A call of a name not among `functions`. -/
   | tag (n : String) (args : List Expr)
   /-- A call of one of `functions`. -/
@@ -152,14 +151,13 @@ def fieldTy (t : Ty) (k : String) : Ty × Bool :=
     else if k == "material" then (.material, false)
     else (.unknown, true)
   | .material => if k == "name" then (.str, false) else (.unknown, true)
-  | .range => if k == "lo" || k == "hi" then (.num (.known .none), false) else (.unknown, true)
   | .unknown => (.unknown, false)
   | .either ts => match ts.fieldOf k with
     | some (u :: us) => (us.foldl Ty.join u, false)
     | _ => (.unknown, false)
   | _ => (.unknown, true)
 
-/-- What an index or a range's end may be without a complaint: a number,
+/-- What an index may be without a complaint: a number,
 or what may be one. -/
 def Ty.numberish (t : Ty) : Bool := t.numeric || t matches .unknown | .either _
 
@@ -283,10 +281,6 @@ def synth (env : List (String × Ty)) : Expr → Ty × Bool
     let (te, re) := synth env e
     let (u, r) := indexTy te ti
     (u, ri || re || r)
-  | .range a b =>
-    let (ta, ra) := synth env a
-    let (tb, rb) := synth env b
-    (.range, ra || rb || !ta.numberish || !tb.numberish)
   | .tag n args =>
     let rs := args.attach.map fun ⟨e, _⟩ => synth env e
     (.tagged n (Tys.ofList (rs.map (·.1))), rs.any (·.2))
@@ -392,7 +386,6 @@ def fieldVal (v : Value) (k : String) : List (Outcome Value) :=
     else [.refused]
   -- Its name is the table's, which the model has not; any text is of its type.
   | .material => if k == "name" then [.ok (.str "")] else [.refused]
-  | .range => if k == "lo" || k == "hi" then [.ok (.num .none)] else [.refused]
   | _ => [.refused]
 
 /-- `e[i]` of `e`'s value, `i` being a whole number from 0. -/
@@ -480,11 +473,6 @@ def evalAll (tys : List (String × Ty)) (env : List (String × Value)) : Expr �
     ((evalAll tys env i).flatMap (·.bind fun vi => match vi with
       | .int => .past :: (evalAll tys env e).flatMap (·.bind indexVal)
       | _ => [.refused]))
-  | .range a b =>
-    (evalAll tys env a).flatMap (·.bind fun va =>
-      if va.quantity.isSome then
-        (evalAll tys env b).flatMap (·.bind fun vb => if vb.quantity.isSome then [.ok .range] else [.refused])
-      else [.refused])
   | .tag n args =>
     (outcomesOfList (args.attach.map fun ⟨e, _⟩ => evalAll tys env e)).map (·.map (.call n))
   | .call f args => heldAll (synth tys (.call f args)).1

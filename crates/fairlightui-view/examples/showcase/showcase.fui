@@ -887,7 +887,7 @@ scene {
                       id = gain; slot = model.gain
                       label = "INPUT"
                       accent = theme.accent; diameter = 96px
-                      range = -36db .. 36db
+                      range = { lo = -36, hi = 36 }
                     }
                   }
                   text {
@@ -908,7 +908,7 @@ scene {
                       lib_slider {
                         id = (cfg, i); slot = model[p.slot]
                         label = p.label; unit = p.unit
-                        range = 0 .. p.max
+                        range = { lo = 0, hi = p.max }
                       }
                     }
                   }
@@ -966,27 +966,27 @@ scene {
 
                     lib_slider {
                       id = az; slot = model.az; label = "AZ"
-                      unit = "deg"; range = -180 .. 180
+                      unit = "deg"; range = { lo = -180, hi = 180 }
                     }
                     lib_slider {
                       id = elev; slot = model.elev
                       label = "EL"; unit = "deg"
-                      range = 10 .. 90
+                      range = { lo = 10, hi = 90 }
                     }
                     lib_slider {
                       id = key_i; slot = model.key_i
                       label = "LEVEL"; unit = "x"
-                      range = 0 .. 2
+                      range = { lo = 0, hi = 2 }
                     }
                     lib_slider {
                       id = soft_i; slot = model.soft_i
                       label = "SOFT"; unit = "deg"
-                      range = 0 .. 60
+                      range = { lo = 0, hi = 60 }
                     }
                     lib_slider {
                       id = shadow_i; slot = model.shadow_i
                       label = "SHADOW"; unit = "x"
-                      range = 0 .. 1
+                      range = { lo = 0, hi = 1 }
                     }
                     stack { grow = 1 }
                     // Raking is what makes relief read, and the
@@ -1005,22 +1005,22 @@ scene {
                     lib_slider {
                       id = amb_i; slot = model.amb_i
                       label = "AMB"; unit = "%"
-                      range = 0 .. 50
+                      range = { lo = 0, hi = 50 }
                     }
                     lib_slider {
                       id = exposure; slot = model.exposure
                       label = "EXP"; unit = "x"
-                      range = 0 .. 2
+                      range = { lo = 0, hi = 2 }
                     }
                     lib_slider {
                       id = spec_i; slot = model.spec_i
                       label = "SPEC"; unit = "x"
-                      range = 0 .. 2
+                      range = { lo = 0, hi = 2 }
                     }
                     lib_slider {
                       id = relief_i; slot = model.relief_i
                       label = "RELIEF"; unit = "x"
-                      range = 0 .. 2
+                      range = { lo = 0, hi = 2 }
                     }
                     stack { grow = 1 }
                     text {
@@ -1034,27 +1034,27 @@ scene {
                     lib_slider {
                       id = ao_i; slot = model.ao_i
                       label = "AO"; unit = "x"
-                      range = 0 .. 1.5
+                      range = { lo = 0, hi = 1.5 }
                     }
                     lib_slider {
                       id = ao_r; slot = model.ao_r
                       label = "AO R"; unit = "px"
-                      range = 0 .. 8
+                      range = { lo = 0, hi = 8 }
                     }
                     lib_slider {
                       id = bloom_i; slot = model.bloom_i
                       label = "BLOOM"; unit = "%"
-                      range = 0 .. 50
+                      range = { lo = 0, hi = 50 }
                     }
                     lib_slider {
                       id = bloom_t; slot = model.bloom_t
                       label = "THRESH"; unit = "x"
-                      range = 0 .. 2
+                      range = { lo = 0, hi = 2 }
                     }
                     lib_slider {
                       id = bloom_r; slot = model.bloom_r
                       label = "BLM R"; unit = "px"
-                      range = 0 .. 48
+                      range = { lo = 0, hi = 48 }
                     }
                   }
                   // What every surface reflects besides the key: a sweep on
@@ -1067,22 +1067,22 @@ scene {
                     lib_slider {
                       id = sweep; slot = model.sweep
                       label = "SWEEP"; unit = "x"
-                      range = 0 .. 8
+                      range = { lo = 0, hi = 8 }
                     }
                     lib_slider {
                       id = floor; slot = model.floor
                       label = "FLOOR"; unit = "x"
-                      range = 0 .. 2
+                      range = { lo = 0, hi = 2 }
                     }
                     lib_slider {
                       id = card; slot = model.card
                       label = "CARD"; unit = "x"
-                      range = 0 .. 4
+                      range = { lo = 0, hi = 4 }
                     }
                     lib_slider {
                       id = horizon; slot = model.horizon
                       label = "HORIZ"; unit = "deg"
-                      range = -45 .. 45
+                      range = { lo = -45, hi = 45 }
                     }
                     stack { grow = 1 }
                     text {

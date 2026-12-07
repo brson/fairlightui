@@ -1,7 +1,7 @@
 // A labelled horizontal slider with a readout.
 //
 //     use "../uilib/slider.fui" as lib_slider
-//     lib_slider { id = atk; slot = model.atk; label = "ATK"; unit = "ms"; range = 0 .. 100 }
+//     lib_slider { id = atk; slot = model.atk; label = "ATK"; unit = "ms"; range = { lo = 0, hi = 100 } }
 //
 // The slot holds 0 to 1, as every control's does; `range` only labels it, so
 // the readout says `min + value * (max - min)` in `unit`, to a tenth. The
@@ -17,7 +17,7 @@ use "style.fui" as style
 props {
   label: str = "ATK"
   unit: str = ""
-  range: range = 0 .. 1
+  range: range = { lo = 0, hi = 1 }
   steps: int = 0
 }
 

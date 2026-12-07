@@ -47,10 +47,10 @@ let db_scale = [
 ]
 
 let params = [
-  { slot = "attack",  label = "ATK",   unit = "ms", range = 0.01 .. 200  }
-  { slot = "release", label = "REL",   unit = "ms", range = 10   .. 2000 }
-  { slot = "knee",    label = "KNEE",  unit = "dB", range = 0    .. 30   }
-  { slot = "ratio",   label = "RATIO", unit = ":1", range = 1    .. 40   }
+  { slot = "attack",  label = "ATK",   unit = "ms", range = { lo = 0.01, hi = 200 }  }
+  { slot = "release", label = "REL",   unit = "ms", range = { lo = 10, hi = 2000 } }
+  { slot = "knee",    label = "KNEE",  unit = "dB", range = { lo = 0, hi = 30 }   }
+  { slot = "ratio",   label = "RATIO", unit = ":1", range = { lo = 1, hi = 40 }   }
 ]
 
 // Meters are outputs, not controls, so they run off the clock until something
@@ -88,7 +88,7 @@ scene {
             label = "INPUT"
             accent = theme.accent
             diameter = 100px
-            range = -36db .. 36db
+            range = { lo = -36, hi = 36 }
           }
         }
       }

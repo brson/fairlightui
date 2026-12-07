@@ -2,7 +2,7 @@
 // for a narrow column.
 //
 //     use "../uilib/stacked_slider.fui" as lib_stacked_slider
-//     lib_stacked_slider { id = bloom; slot = model.bloom; label = "BLOOM THRESHOLD"; range = 0 .. 4; unit = "x" }
+//     lib_stacked_slider { id = bloom; slot = model.bloom; label = "BLOOM THRESHOLD"; range = { lo = 0, hi = 4 }; unit = "x" }
 //
 // For a column too narrow to give a name thirty pixels beside its track: the
 // name takes the whole width, cut short with an ellipsis if it must be, and
@@ -16,7 +16,7 @@ use "style.fui" as style
 props {
   label: str = "LEVEL"
   unit: str = ""
-  range: range = 0 .. 1
+  range: range = { lo = 0, hi = 1 }
 }
 
 model {

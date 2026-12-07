@@ -41,7 +41,7 @@ u ::= none | px | pct | deg | rad | ms | s | db      units
 τ ::= num u | num ?                                   a number, its unit known or not
     | str | lit s                                     any string; the string s
     | word | ident n                                  any word; the word n
-    | bool | colour | finish | material | range
+    | bool | colour | finish | material
     | [τ]                                             a list of τ
     | (τ₁, …, τₖ)                                     a tuple: as many as written, each its own type
     | { ℓ₁: τ₁, …, ℓₖ: τₖ }                           a record of exactly these fields

@@ -136,7 +136,7 @@ impl Doc<'_> {
         match self.g.rng.random_range(0..3) {
             0 => (self.of(T::Nums, 2, names), T::Num),
             1 => (self.of(T::Recs, 2, names), T::Rec),
-            _ => (self.g.pick(&["(0 .. 3)", "(1 .. 2)"]).to_string(), T::Int),
+            _ => (self.g.pick(&["0 .. 3", "1 .. 2"]).to_string(), T::Int),
         }
     }
 

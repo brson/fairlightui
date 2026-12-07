@@ -214,7 +214,7 @@ scene {
               if model.visible[i] {
                 lib_stacked_slider {
                   id = (param, i); slot = model.vals[i]
-                  label = p.label; unit = p.unit; range = p.lo .. p.hi
+                  label = p.label; unit = p.unit; range = { lo = p.lo, hi = p.hi }
                 }
               }
             }

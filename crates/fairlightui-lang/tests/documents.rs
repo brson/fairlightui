@@ -3287,7 +3287,7 @@ fn the_check_pass_refuses_operations_on_the_wrong_kind() {
     for (lets, body, says) in [
         ("", "if model.n { stack { w = 1px } }", "a condition is true or false, not a number"),
         ("", "stack { w = if 5 { 1px } else { 2px } }", "a condition is true or false, not a number"),
-        ("", "for x in 5 { stack { w = 1px } }", "`for` needs a list or a range, found a number"),
+        ("", "for x in 5 { stack { w = 1px } }", "`for` needs a list, found a number"),
         ("", "if model.on { stack { visible = not 5 } }", "cannot apply `not` to a number"),
         ("", "if model.on { stack { visible = model.on and 1 } }", "expected true or false, found a number"),
         ("", "if model.on { stack { w = 1px + true } }", "cannot apply `+` to a number and a boolean"),
@@ -3984,11 +3984,11 @@ fn a_finish_answers_its_albedo_as_written() {
     assert_ne!(stop, "", "a stop is a colour");
 }
 
-/// A range's ends are numbers, which the evaluator refused and the check
+/// A count's ends are numbers, which the evaluator refused and the check
 /// pass did not look at.
 #[test]
-fn a_ranges_ends_are_numbers() {
-    let src = |e: &str| format!("model {{ x: bool = false }}\nscene {{ size = (40px, 40px); if model.x {{ text {{ content = format(({e}).lo) }} }} }}\n");
+fn a_counts_ends_are_numbers() {
+    let src = |e: &str| format!("model {{ x: bool = false }}\nscene {{ size = (40px, 40px); if model.x {{ column {{ for i in {e} {{ stack {{ size = (1px, 1px) }} }} }} }} }}\n");
     let said = |e: &str| Document::parse("t.fui", src(e).as_str()).unwrap_or_else(|d| panic!("{d}")).take_warnings().join("\n");
     assert_eq!(said("0 .. 2px"), "");
     assert!(said("\"a\" .. 2").contains("expected a number, found a string"), "{}", said("\"a\" .. 2"));

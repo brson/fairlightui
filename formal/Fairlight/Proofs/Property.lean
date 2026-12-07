@@ -260,7 +260,7 @@ theorem measure_sound : (t : Ty) → satisfiesMeasure t = true → t.sure .dim =
     | _ => simp [conforms] at hx
   | .num .unknown, _, hu, _, _ | .unknown, _, hu, _, _ | .word, _, hu, _, _ => by simp [Ty.sure] at hu
   | .int, hs, _, _, _ | .str, hs, _, _, _ | .bool, hs, _, _, _ | .colour, hs, _, _, _ | .finish, hs, _, _, _
-  | .range, hs, _, _, _ | .list _, hs, _, _, _ | .tuple _, hs, _, _, _ | .record _, hs, _, _, _ | .ident _, hs, _, _, _
+  | .list _, hs, _, _, _ | .tuple _, hs, _, _, _ | .record _, hs, _, _, _ | .ident _, hs, _, _, _
   | .tagged _ _, hs, _, _, _ | .material, hs, _, _, _ | .lit _, hs, _, _, _ => by
     simp [satisfiesMeasure, numberIn] at hs
 termination_by t => sizeOf t
@@ -367,7 +367,7 @@ theorem names_sound : (n : Ty) → n.namesOne = true → n.sure .ident = true �
   | .ident _, _, _, a, hc | .str, _, _, a, hc | .lit _, _, _, a, hc => by cases a <;> simp_all [conforms]
   | .word, _, hu, _, _ | .unknown, _, hu, _, _ => by simp [Ty.sure] at hu
   | .num _, hn, _, _, _ | .int, hn, _, _, _ | .bool, hn, _, _, _ | .colour, hn, _, _, _ | .finish, hn, _, _, _
-  | .range, hn, _, _, _ | .list _, hn, _, _, _ | .tuple _, hn, _, _, _ | .record _, hn, _, _, _
+  | .list _, hn, _, _, _ | .tuple _, hn, _, _, _ | .record _, hn, _, _, _
   | .tagged _ _, hn, _, _, _ | .material, hn, _, _, _ => by simp [Ty.namesOne] at hn
 termination_by n => sizeOf n
 decreasing_by all_goals (simp_wf; omega)

@@ -1564,12 +1564,6 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
             Ok(Value::Record(Arc::from(out)))
         }
 
-        ExprKind::Range(lo, hi) => {
-            let a = number(lo, env)?;
-            let b = number(hi, env)?;
-            Ok(Value::Range(a, b))
-        }
-
         ExprKind::Unary(op, x) => {
             let v = eval(x, env)?;
             match (*op, &v) {
@@ -1596,7 +1590,8 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
     }
 }
 
-fn number(e: &Expr, env: &Env<'_>) -> Result<f32, Diag> {
+/// What `e` makes, as a number, or the complaint that it is not one.
+pub(crate) fn number(e: &Expr, env: &Env<'_>) -> Result<f32, Diag> {
     let v = eval(e, env)?;
     v.as_num().ok_or_else(|| Diag::new(e.span, format!("expected a number, found {}", v.kind())))
 }

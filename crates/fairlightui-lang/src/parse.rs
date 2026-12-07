@@ -39,7 +39,7 @@ use bct::parser_util::{eat_number, TokenStream, TokenStreamExt};
 use bct::split;
 use salsa::Database as Db;
 
-use crate::ast::{Blocks, Document, Element, Expr, ExprKind, Flow, Item, Prop, Scene, Scheme, TypeExpr, TypeKind};
+use crate::ast::{Blocks, Document, Element, Expr, ExprKind, Flow, Item, Over, Prop, Scene, Scheme, TypeExpr, TypeKind};
 use crate::diag::{Diag, Span};
 use crate::unit::Unit;
 
@@ -99,7 +99,7 @@ enum Member {
     Qualified(String, Span, Element),
     Let(String, Expr),
     If { cond: Expr, then: Vec<Member>, otherwise: Vec<Member>, span: Span },
-    For { index: Option<String>, binding: String, seq: Expr, key: Option<Expr>, body: Vec<Member>, span: Span },
+    For { index: Option<String>, binding: String, seq: Over, key: Option<Expr>, body: Vec<Member>, span: Span },
     Use(crate::ast::Use),
     /// `component name { … }` or `defs name { … }`, holding what a file
     /// holds.
@@ -379,7 +379,12 @@ fn for_member(s: &mut Stream<'_>, span: Span) -> Result<Member, Diag> {
     if !s.eat_word("in") {
         return Err(bad());
     }
-    let seq = expr(s)?;
+    // `..` is a loop's own: it counts here and nowhere else.
+    let first = binary(s, 0)?;
+    let seq = match s.eat(Sigil::DotDot) {
+        true => Over::Count(first, binary(s, 0)?),
+        false => Over::Each(first),
+    };
     let key = match s.eat_word("key") {
         true => Some(expr(s)?),
         false => None,
@@ -646,18 +651,12 @@ fn block_props(e: Element) -> Result<Vec<Prop>, Diag> {
 // ---------------------------------------------------------------------------
 
 fn expr(s: &mut Stream<'_>) -> Result<Expr, Diag> {
-    range(s)
-}
-
-/// `a .. b`, loosest of all, so a range can be written without parentheses.
-fn range(s: &mut Stream<'_>) -> Result<Expr, Diag> {
-    let lo = binary(s, 0)?;
-    if s.eat(Sigil::DotDot) {
-        let hi = binary(s, 0)?;
-        let span = lo.span.to(hi.span);
-        return Ok(Expr::new(ExprKind::Range(Box::new(lo), Box::new(hi)), span));
+    let e = binary(s, 0)?;
+    if s.at(Sigil::DotDot) {
+        return Err(Diag::new(s.here(), "`..` counts in a `for`, as `for i in 0 .. n`")
+            .note("a range as a value is a record, `{ lo = 0, hi = 1 }`"));
     }
-    Ok(lo)
+    Ok(e)
 }
 
 /// Precedence climbing. Lowest binds loosest.
@@ -1020,7 +1019,7 @@ fn shift(e: &mut Expr, by: usize) {
         ExprKind::Num(..) | ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Hex(_) | ExprKind::Name(_) => {}
         ExprKind::Str { holes, .. } => holes.iter_mut().for_each(|h| shift(h, by)),
         ExprKind::Field(b, _) => shift(b, by),
-        ExprKind::Index(a, b) | ExprKind::Range(a, b) | ExprKind::Binary(_, a, b) => {
+        ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
             shift(a, by);
             shift(b, by);
         }
@@ -1325,7 +1324,6 @@ mod tests {
                 "{{{}}}",
                 fs.iter().map(|(k, v)| format!("{k}={}", show(v))).collect::<Vec<_>>().join(",")
             ),
-            ExprKind::Range(a, b) => format!("{}..{}", show(a), show(b)),
             ExprKind::Unary(op, x) => format!("({op} {})", show(x)),
             ExprKind::Binary(op, a, b) => format!("({} {op} {})", show(a), show(b)),
             ExprKind::Cond(c, a, b) => format!("(if {} {} {})", show(c), show(a), show(b)),
@@ -1418,8 +1416,7 @@ mod tests {
         assert_eq!(expr("3 - 2"), "(3 - 2)");
         assert_eq!(expr("3 -2"), "(3 - 2)");
         assert_eq!(expr("-a"), "(- a)");
-        assert_eq!(expr("-36db .. 36db"), "-36db..36db");
-        assert_eq!(expr("0 .. 8"), "0..8");
+        assert!(expr("0 .. 8").contains("`..` counts in a `for`"));
     }
 
     #[test]

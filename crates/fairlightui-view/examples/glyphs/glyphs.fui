@@ -110,7 +110,7 @@ scene {
         grow = 1
         lib_slider {
           id = page; slot = model.at[model.tab]; label = "PAGE"
-          range = 1 .. model.pages; steps = max(model.pages, 2)
+          range = { lo = 1, hi = model.pages }; steps = max(model.pages, 2)
         }
       }
       text {
@@ -178,11 +178,11 @@ scene {
               lib_switch { id = (finish, i); slot = model.finish; value = i; label = f; w = 0px; grow = 1; h = 20px }
             }
           }
-          lib_slider { id = size; slot = model.size; label = "SIZE"; unit = "px"; range = 16 .. 48 }
+          lib_slider { id = size; slot = model.size; label = "SIZE"; unit = "px"; range = { lo = 16, hi = 48 } }
           if not is_emoji {
             lib_slider {
               id = weight; slot = model.weight; label = "WEIGHT"
-              unit = if model.pixels { "px" } else { "/24" }; range = 0.5 .. 3
+              unit = if model.pixels { "px" } else { "/24" }; range = { lo = 0.5, hi = 3 }
             }
             lib_switch {
               id = pixels; slot = model.pixels; value = not model.pixels; active = model.pixels
