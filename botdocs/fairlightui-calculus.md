@@ -109,6 +109,7 @@ rules are ordinary semantic subtyping:
 num u ≲ num u
 num _ ≲ num ?        num ? ≲ num _
 int ≲ int            int ≲ num none     int ≲ num ?        num ? ≲ int
+num none ≲ int       (a could-be: normal mode only)
 lit s ≲ str          str ≲ str          lit s ≲ lit s
 ident n ≲ word       word ≲ word        ident n ≲ ident n
 finish ≲ finish      { … } ≲ finish   (a coercion; see above)
@@ -139,6 +140,7 @@ refuses as undecided (`Ty::undecided`), the rest `could_be`'s:
 | `num ?` | a unit's position | a number in the unit |
 | `word` | a setting, `Profile`, `Travel`, `Extent`, `Grain`, `Motion`, `Dim`, `Pair`, `Edge` | only some words |
 | `str` | a setting | only some strings |
+| `num none` | an `Int` position: an index, a count, `int`, an id's index, a carve's `by` | only the whole numbers |
 
 `word ▷ Ident`, `str ▷ Ident`, `_ ▷ Slot` and `_ ▷ Payload` are not casts:
 every value of those types reads there.

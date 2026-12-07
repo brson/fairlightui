@@ -35,7 +35,7 @@
 //! end of anyone reading its output. Every rule below is written so that
 //! [`Ty::Unknown`] on either side is silence.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 
 use crate::ast::{self, Expr, ExprKind, Item, Over};
 use crate::diag::{Diag, Span};
@@ -133,7 +133,7 @@ impl Ty {
     /// Whether this is a `linear(…)` of a gradient's arguments, which is
     /// what the evaluator scales stop by stop.
     fn is_gradient(&self) -> bool {
-        matches!(self, Ty::Tagged(t, _) if t == "linear") && fits(self, &Ty::gradient())
+        matches!(self, Ty::Tagged(t, _) if t == "linear") && fits(self, &Ty::gradient(), true)
     }
 
     /// Whether this is a number of any kind.
@@ -401,26 +401,12 @@ pub struct Scope<'a> {
     /// How many undecided expressions have been accounted for, so that one
     /// is said where it starts and not again at everything built on it.
     undecided: Cell<usize>,
-    /// The type given each `let` and loop variable bound so far, by the span
-    /// of the expression it is bound by, a loop's sequence for a loop
-    /// variable: what the evaluator holds its value as.
-    bound: Vec<(Span, Ty)>,
-    /// The type given each `if`, index, field, call and list, by its span:
-    /// what the evaluator holds the value it makes as, so that what it makes
-    /// is of its type, `if c { 1 } else { 2.5 }` a bare number either way and
-    /// `[1, 2.5]` a list of bare numbers.
-    made: RefCell<Vec<(Span, Ty)>>,
 }
 
-/// What [`document`] found, and the types the evaluator holds values as.
+/// What [`document`] found.
 pub struct Checked {
     /// Everything it says of the document.
     pub said: Vec<Diag>,
-    /// The type given each `let` and loop variable, by the span of what
-    /// binds it, a loop's sequence for a loop variable.
-    pub bound: Vec<(Span, Ty)>,
-    /// The type given each `if`, index, field, call and list, by its span.
-    pub made: Vec<(Span, Ty)>,
 }
 
 /// A component as an instance of it is checked: what it is, and the type of
@@ -487,9 +473,6 @@ impl<'a> Scope<'a> {
 pub fn synth(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
     let (before, said) = (scope.undecided.get(), out.len());
     let ty = synth_inner(scope, e, out);
-    if matches!(e.kind, ExprKind::Cond(..) | ExprKind::Index(..) | ExprKind::Field(..) | ExprKind::Call(..) | ExprKind::List(_)) {
-        scope.made.borrow_mut().push((e.span, ty.clone()));
-    }
     if scope.complete && ty.undecided() && scope.undecided.get() == before && out.len() == said {
         out.push(undecided(e, &ty));
         scope.undecided.set(before + 1);
@@ -675,7 +658,7 @@ fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
             if !(i.numeric() || matches!(i, Ty::Unknown | Ty::Either(_))) {
                 out.push(Diag::new(idx.span, format!("expected an index, found {}", i.kind())).about(i.describe()));
             }
-            whole(&i, idx.span, "an index", out);
+            whole(scope, &i, idx.span, "an index", out);
             let t = synth(scope, base, out);
             if let Some(each) = t.elem() {
                 return each;
@@ -768,8 +751,12 @@ fn condition(scope: &Scope<'_>, c: &Expr, span: Span, out: &mut Vec<Diag>) {
 /// Where only a whole number will do -- an index, a count -- a number of
 /// some known unit is refused, in the evaluator's words. One of unknown unit
 /// may be a whole number when it runs, and is left alone.
-fn whole(t: &Ty, span: Span, what: &str, out: &mut Vec<Diag>) {
-    if let Ty::Num(UnitOf::Known(_)) = t {
+fn whole(scope: &Scope<'_>, t: &Ty, span: Span, what: &str, out: &mut Vec<Diag>) {
+    // A number with no unit could be whole, and is taken where it is; a
+    // complete check holds it to being one.
+    if let Ty::Num(UnitOf::Known(u)) = t
+        && (*u != Unit::None || scope.complete)
+    {
         out.push(
             Diag::new(span, crate::env::not_whole(what, &t.describe()))
                 .about(t.describe())
@@ -806,12 +793,12 @@ fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<
     match name {
         "fill" => {
             if let (Some(a), Some(t)) = (args.get(1), tys.get(1)) {
-                whole(t, a.span, "a count", out);
+                whole(scope, t, a.span, "a count", out);
             }
         }
         "fixed" | "signed" => {
             for ((a, t), what) in args.iter().zip(&tys).skip(1).zip(["a count of places", "a width"]) {
-                whole(t, a.span, what, out);
+                whole(scope, t, a.span, what, out);
             }
         }
         _ => {}
@@ -934,21 +921,21 @@ fn binary(
 /// these model slots and theme entries: the type of `e`, and whether the
 /// pass says anything is wrong in it.
 #[cfg(feature = "formal")]
-pub(crate) fn synth_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], e: &Expr) -> (Ty, bool, Vec<(Span, Ty)>) {
-    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete: false, undecided: Cell::new(0), bound: Vec::new(), made: RefCell::default() };
+pub(crate) fn synth_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], e: &Expr) -> (Ty, bool) {
+    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete: false, undecided: Cell::new(0) };
     for (n, t) in vars {
         scope.push(n, t.clone());
     }
     let mut out = Vec::new();
     let t = synth(&scope, e, &mut out);
-    (t, !out.is_empty(), scope.made.into_inner())
+    (t, !out.is_empty())
 }
 
 /// `check` in a normal check, as `synth_alone` has the scope: whether it
 /// says anything of `e` where `want` is wanted.
 #[cfg(feature = "formal")]
 pub(crate) fn check_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], want: &Want, e: &Expr) -> bool {
-    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete: false, undecided: Cell::new(0), bound: Vec::new(), made: RefCell::default() };
+    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete: false, undecided: Cell::new(0) };
     for (n, t) in vars {
         scope.push(n, t.clone());
     }
@@ -961,7 +948,7 @@ pub(crate) fn check_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: 
 /// `x op y`, and whether the pass says anything is wrong with it.
 #[cfg(feature = "formal")]
 pub(crate) fn binary_alone(op: &str, x: Ty, y: Ty) -> (Ty, bool) {
-    let scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], complete: false, undecided: Cell::new(0), bound: Vec::new(), made: RefCell::default() };
+    let scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], complete: false, undecided: Cell::new(0) };
     let mut out = Vec::new();
     let t = binary_ty(&scope, op, x, y, Span::default(), Span::default(), Span::default(), &mut out);
     (t, !out.is_empty())
@@ -1372,6 +1359,9 @@ fn could_be(scope: &Scope<'_>, want: &Want, ty: &Ty, name: &str, span: Span) -> 
                 .help("say which words in its type: `align: start | center | end = center`"),
         );
     }
+    if let Some(d) = maybe_fraction(want, ty, &format!("`{name}`"), span) {
+        return Some(d);
+    }
     if some_strings && members.contains(&Ty::Str) {
         return Some(
             Diag::new(span, format!("`{name}` {takes}, and this could be any string"))
@@ -1380,6 +1370,29 @@ fn could_be(scope: &Scope<'_>, want: &Want, ty: &Ty, name: &str, span: Span) -> 
         );
     }
     None
+}
+
+/// Where a whole number is wanted, alone, as an id's index or as a carve's
+/// `by`: the complaint for a number with no unit there, which could be one
+/// or not, in the words a normal check once used for it.
+fn maybe_fraction(want: &Want, ty: &Ty, subject: &str, span: Span) -> Option<Diag> {
+    let bare = Ty::num(Unit::None);
+    match want {
+        Want::Int => ty.members().contains(&bare).then(|| {
+            Diag::new(span, crate::env::not_whole(subject, &bare.describe())).about(bare.describe())
+        }),
+        Want::Ident => ty.members().iter().find_map(|m| match m {
+            Ty::Tuple(ts) if ts.len() == 2 => maybe_fraction(&Want::Int, &ts[1], "an index", span),
+            _ => None,
+        }),
+        Want::Carve => ty.members().iter().find_map(|m| match m {
+            Ty::List(each) => maybe_fraction(want, each, subject, span),
+            Ty::Tuple(ts) => ts.iter().find_map(|t| maybe_fraction(want, t, subject, span)),
+            Ty::Record(fs) => fs.iter().find(|(k, _)| k == "by").and_then(|(_, t)| maybe_fraction(&Want::Ident, t, subject, span)),
+            _ => None,
+        }),
+        _ => None,
+    }
 }
 
 /// How a property's call forms read in a message.
@@ -1658,8 +1671,10 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
 
     match want {
         Want::Ratio => number(&[Unit::None], "a number with no unit"),
+        // A number with no unit could be whole; `could_be` says so where a
+        // check is complete.
         Want::Int => match ty {
-            Ty::Int | Ty::Num(UnitOf::Unknown) => Ok(()),
+            Ty::Int | Ty::Num(UnitOf::Unknown | UnitOf::Known(Unit::None)) => Ok(()),
             Ty::Num(UnitOf::Known(_)) => {
                 Err(Diag::new(span, crate::env::not_whole(subject, &ty.describe())).about(ty.describe()))
             }
@@ -1900,7 +1915,7 @@ pub fn document(
     let empty: Vec<(String, Ty)> = Vec::new();
     let mut model: Vec<(String, Ty)> = Vec::new();
     for (name, init, _, _, ty) in &ast.model {
-        let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme, complete, undecided: Cell::new(0), bound: Vec::new(), made: RefCell::default() };
+        let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme, complete, undecided: Cell::new(0) };
         let t = slot_type(&scope, name, init, ty, &mut out);
         model.push((name.clone(), t));
     }
@@ -1922,7 +1937,7 @@ pub fn document(
         );
     }
 
-    let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs, theme: shared.theme, complete, undecided: Cell::new(0), bound: Vec::new(), made: RefCell::default() };
+    let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs, theme: shared.theme, complete, undecided: Cell::new(0) };
     // The prelude's palette is beneath every file's own names, and its
     // materials and the file's own are bound before anything made of them.
     for name in shared.palette {
@@ -1991,7 +2006,6 @@ pub fn document(
         let t = synth(&scope, e, &mut out);
         #[cfg(feature = "formal")]
         crate::formal::typed(e, name, &t);
-        scope.bound.push((e.span, t.clone()));
         scope.push(name, t);
     }
     for b in blocks() {
@@ -2005,7 +2019,7 @@ pub fn document(
         element_props(&scope, "scene", scene.span, &scene.props, &mut out);
         items(&mut scope, &scene.body, None, &mut out);
     }
-    Checked { said: out, bound: scope.bound, made: scope.made.into_inner() }
+    Checked { said: out }
 }
 
 /// Say each name `e` reads that the file binds, but not yet.
@@ -2048,7 +2062,7 @@ fn unbound_yet(scope: &Scope<'_>, e: &Expr, later: &[(&str, &str, &str)], out: &
 /// Says nothing: `document` checks the same module and says it there.
 pub fn exports(ast: &ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) -> Ty {
     let mut quiet = Vec::new();
-    let mut scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0), bound: Vec::new(), made: RefCell::default() };
+    let mut scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
     for name in shared.palette {
         scope.push(name, Ty::Finish);
     }
@@ -2125,9 +2139,8 @@ pub fn conforms(v: &crate::value::Value, t: &Ty) -> bool {
         (_, Ty::Either(ts)) => ts.iter().any(|t| conforms(v, t)),
         (Value::Num(_, u), Ty::Num(UnitOf::Known(w))) => u == w,
         (Value::Num(..), Ty::Num(UnitOf::Unknown)) => true,
-        // A binding typed a bare number holds a whole number widened; see
-        // `held_as`.
-        (Value::Int(_), Ty::Int) => true,
+        // A whole number is a number with no unit, as it is written.
+        (Value::Int(_), Ty::Int | Ty::Num(UnitOf::Known(Unit::None) | UnitOf::Unknown)) => true,
         (Value::Str(_), Ty::Str) => true,
         (Value::Str(s), Ty::Lit(text)) => s.as_str() == text,
         (Value::Bool(_), Ty::Bool) => true,
@@ -2153,44 +2166,6 @@ pub fn conforms(v: &crate::value::Value, t: &Ty) -> bool {
     }
 }
 
-/// A value as a binding of type `t` holds it: each whole number where the
-/// type says a bare number widened to one, as `Value::widened` widens it, and
-/// nothing else changed.
-///
-/// Every place a value is bound to a type -- a model slot, written or
-/// starting, and a component's prop -- holds it so. A name typed `number`
-/// then holds no whole number, and what the check pass says of one, that it
-/// is no index and no count, is so of every value it can hold. A value of no
-/// member of a union is left as it is, for its binding to say so.
-pub fn held_as(v: crate::value::Value, t: &Ty) -> crate::value::Value {
-    use crate::value::Value;
-    if !v.holds_int() {
-        return v;
-    }
-    match (&v, t) {
-        (Value::Int(_), Ty::Num(UnitOf::Known(Unit::None) | UnitOf::Unknown)) => v.widened(),
-        (_, Ty::Either(ts)) if !ts.iter().any(|m| conforms(&v, m)) => {
-            ts.iter().map(|m| held_as(v.clone(), m)).find(|w| conforms(w, t)).unwrap_or(v)
-        }
-        (Value::List(xs), Ty::List(each)) => Value::List(xs.iter().map(|x| held_as(x.clone(), each)).collect()),
-        (Value::Tuple(xs), Ty::Tuple(ts)) if xs.len() == ts.len() => {
-            Value::Tuple(xs.iter().zip(ts).map(|(x, t)| held_as(x.clone(), t)).collect())
-        }
-        (Value::Record(fs), Ty::Record(wanted)) => Value::Record(
-            fs.iter()
-                .map(|(k, x)| match wanted.iter().find(|(j, _)| j == k) {
-                    Some((_, t)) => (k.clone(), held_as(x.clone(), t)),
-                    None => (k.clone(), x.clone()),
-                })
-                .collect(),
-        ),
-        (Value::Call(f, xs), Ty::Tagged(g, ts)) if **f == **g && xs.len() == ts.len() => {
-            Value::Call(f.clone(), xs.iter().zip(ts).map(|(x, t)| held_as(x.clone(), t)).collect())
-        }
-        _ => v,
-    }
-}
-
 /// What a prop or a model slot that says no type is told, refusing the file:
 /// every one says its type, since a default is not a declaration. The help
 /// offers the type its default would make it, where that can be told from
@@ -2212,7 +2187,7 @@ pub(crate) fn untyped(name: &str, span: Span, default: &Expr) -> Diag {
 /// which word a word is and that a number is whole, since a binding may
 /// change.
 fn default_type(default: &Expr) -> Ty {
-    let scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], complete: false, undecided: Cell::new(0), bound: Vec::new(), made: RefCell::default() };
+    let scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], complete: false, undecided: Cell::new(0) };
     synth(&scope, default, &mut Vec::new()).widened()
 }
 
@@ -2316,7 +2291,7 @@ fn against(scope: &Scope<'_>, e: &Expr, want: &Ty, name: &str, out: &mut Vec<Dia
         _ if *want == Ty::Finish => check(scope, e, &Want::Finish, name, out),
         _ => {
             let got = synth(scope, e, out);
-            if !fits(&got, want) {
+            if !fits(&got, want, scope.complete) {
                 out.push(
                     Diag::new(e.span, {
                         let (w, g) = Ty::contrasted(want, &got);
@@ -2334,7 +2309,7 @@ fn against(scope: &Scope<'_>, e: &Expr, want: &Ty, name: &str, out: &mut Vec<Dia
 /// Says nothing: `document` checks the same module and says it there.
 pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) -> Component<'a> {
     let mut quiet = Vec::new();
-    let unbound = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0), bound: Vec::new(), made: RefCell::default() };
+    let unbound = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
     let slots: Vec<(String, Ty)> = ast
         .model
         .iter()
@@ -2342,7 +2317,7 @@ pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Share
         .collect();
     let mut props = Vec::new();
     {
-        let mut scope = Scope { model: &slots, locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0), bound: Vec::new(), made: RefCell::default() };
+        let mut scope = Scope { model: &slots, locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
         for name in shared.palette {
             scope.push(name, Ty::Finish);
         }
@@ -2603,16 +2578,18 @@ impl Uses<'_> {
 /// since the component's body was checked against that type and may do with
 /// it anything that type allows. A record argument has the fields the
 /// parameter's type names and no others, each of a type that fits.
-pub(crate) fn fits(got: &Ty, declared: &Ty) -> bool {
+pub(crate) fn fits(got: &Ty, declared: &Ty, complete: bool) -> bool {
     match (got, declared) {
         (Ty::Unknown, _) | (_, Ty::Unknown) => true,
-        (Ty::Either(ts), _) => ts.iter().all(|t| fits(t, declared)),
-        (_, Ty::Either(ts)) => ts.iter().any(|t| fits(got, t)),
+        (Ty::Either(ts), _) => ts.iter().all(|t| fits(t, declared, complete)),
+        (_, Ty::Either(ts)) => ts.iter().any(|t| fits(got, t, complete)),
         (Ty::Num(UnitOf::Known(a)), Ty::Num(UnitOf::Known(b))) => a == b,
         (Ty::Num(_), Ty::Num(_)) => true,
         (Ty::Int, Ty::Int | Ty::Num(UnitOf::Known(Unit::None) | UnitOf::Unknown)) => true,
-        // A number of unknown unit may be a whole one when it runs.
+        // A number of unknown unit may be a whole one when it runs, and so
+        // may one of none, which a complete check holds to being one.
         (Ty::Num(UnitOf::Unknown), Ty::Int) => true,
+        (Ty::Num(UnitOf::Known(Unit::None)), Ty::Int) => !complete,
         // A string of unknown text is not one of a set of texts, and some
         // word is not one of a set of words.
         (Ty::Str | Ty::Lit(_), Ty::Str) => true,
@@ -2621,16 +2598,16 @@ pub(crate) fn fits(got: &Ty, declared: &Ty) -> bool {
         (Ty::Ident(_) | Ty::Word, Ty::Word) => true,
         // A tagged value of the name declared, of as many arguments, each
         // fitting.
-        (Ty::Tagged(a, xs), Ty::Tagged(b, ys)) => a == b && xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| fits(x, y)),
+        (Ty::Tagged(a, xs), Ty::Tagged(b, ys)) => a == b && xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| fits(x, y, complete)),
         // A record given for a finish is made one where it is bound, which
         // `instance` and `against` check as a finish property is checked.
         (Ty::Finish, Ty::Finish) => true,
         (Ty::Material, Ty::Material) => true,
         (Ty::Record(a), Ty::Record(b)) => {
-            a.len() == b.len() && b.iter().all(|(k, u)| a.iter().find(|(j, _)| j == k).is_some_and(|(_, t)| fits(t, u)))
+            a.len() == b.len() && b.iter().all(|(k, u)| a.iter().find(|(j, _)| j == k).is_some_and(|(_, t)| fits(t, u, complete)))
         }
-        (Ty::List(a), Ty::List(b)) => fits(a, b),
-        (Ty::Tuple(xs), Ty::Tuple(ys)) => xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| fits(x, y)),
+        (Ty::List(a), Ty::List(b)) => fits(a, b, complete),
+        (Ty::Tuple(xs), Ty::Tuple(ys)) => xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| fits(x, y, complete)),
         (a, b) => a == b,
     }
 }
@@ -2676,7 +2653,6 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
                 let t = synth(scope, e, out);
                 #[cfg(feature = "formal")]
                 crate::formal::typed(e, name, &t);
-                scope.bound.push((e.span, t.clone()));
                 scope.push(name, t);
             }
             Item::Element(e) => {
@@ -2753,7 +2729,6 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
                 }
                 #[cfg(feature = "formal")]
                 crate::formal::typed(seq.site(), binding, &each);
-                scope.bound.push((seq.span(), each.clone()));
                 scope.push(binding, each);
                 if let Some(k) = key {
                     synth(scope, k, out);
@@ -2802,7 +2777,7 @@ fn bound(scope: &Scope<'_>, e: &ast::Element, bind: &ast::Prop, out: &mut Vec<Di
         for p in payloads {
             let written = synth(scope, &p.value, &mut quiet);
             let (written, held) = (&written.widened(), &held.widened());
-            if !(fits(written, held) && fits(held, written)) {
+            if !(fits(written, held, scope.complete) && fits(held, written, scope.complete)) {
                 out.push(
                     Diag::new(p.value.span, format!(
                         "this control writes its `{}` into its slot, so the two hold one type, and here the slot holds {} and `{}` is {}",
@@ -2838,7 +2813,7 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &Component<'_>, out: &mut
             let got = synth(scope, &p.value, out);
             if generic(Param::Prop(i)) {
                 given.push((Param::Prop(i), got, p.value.span));
-            } else if !fits(&got, declared) {
+            } else if !fits(&got, declared, scope.complete) {
                 let (w, g) = Ty::contrasted(declared, &got);
                 out.push(
                     Diag::new(p.value.span, format!("`{}`'s `{}` is {w}, and this is {g}", e.name, p.name))
@@ -2862,8 +2837,8 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &Component<'_>, out: &mut
                     // A slot is a place both sides may use: what the
                     // component reads must be what the caller holds, and what
                     // it writes must be what the caller takes.
-                    let read = !flow.reads() || fits(&got, declared);
-                    let written = !flow.writes() || fits(declared, &got);
+                    let read = !flow.reads() || fits(&got, declared, scope.complete);
+                    let written = !flow.writes() || fits(declared, &got, scope.complete);
                     if generic(Param::Slot(i)) {
                         given.push((Param::Slot(i), got, p.value.span));
                     } else if !(read && written) {
@@ -2924,7 +2899,7 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &Component<'_>, out: &mut
         let Some((first, ty, first_span)) = at.iter().find(|(_, t, _)| *t != Ty::Unknown) else { continue };
         for (p, t, span) in &at {
             let (wt, wty) = (t.widened(), ty.widened());
-            if p == first || fits(&wt, &wty) && fits(&wty, &wt) {
+            if p == first || fits(&wt, &wty, scope.complete) && fits(&wty, &wt, scope.complete) {
                 continue;
             }
             // Said at whichever of the two was passed here, the later first.

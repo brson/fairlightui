@@ -46,9 +46,6 @@ theorem refused_flatMap {os : List (Outcome α)} {f : α → List (Outcome β)} 
     .refused ∈ os.flatMap (·.bind f) :=
   List.mem_flatMap.2 ⟨_, h, by simp⟩
 
-theorem refused_heldAll {os : List (Outcome Value)} (t : Ty) (h : .refused ∈ os) : .refused ∈ heldAll t os :=
-  List.mem_map.2 ⟨_, h, rfl⟩
-
 theorem flatMap_ok {os : List (Outcome α)} {f : α → List (Outcome β)} {a : α} {o : Outcome β}
     (h : .ok a ∈ os) (ho : o ∈ f a) : o ∈ os.flatMap (·.bind f) :=
   List.mem_flatMap.2 ⟨_, h, by simpa using ho⟩
@@ -68,7 +65,6 @@ theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
       Function.comp_apply] at hr
     obtain ⟨e, he, hre⟩ := hr
     simp only [evalAll]
-    refine refused_heldAll _ ?_
     simp only [List.mem_map]
     refine ⟨.refused, outcomesOfList_refused (fun x => evalAll tys vals x.1) es.attach ?_
       ⟨⟨e, he⟩, List.mem_attach _ _, expr_no_false_alarm tys vals henv htys hfull e (hp.2 e he) hre⟩, rfl⟩
@@ -124,7 +120,6 @@ theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
     simp only [Expr.plain, hse, Bool.and_eq_true, Bool.or_eq_true] at hp
     simp only [synth, hse, Bool.or_eq_true] at hr
     simp only [evalAll]
-    refine refused_heldAll _ ?_
     cases hre : re
     · have hft : (fieldTy te k).2 = true := by simpa [hre] using hr
       have hc := hp.2.resolve_left (by simp [hre])
@@ -139,20 +134,19 @@ theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
     simp only [Expr.plain, hse, hsi, Bool.and_eq_true, Bool.or_eq_true] at hp
     simp only [synth, hse, hsi, Bool.or_eq_true] at hr
     simp only [evalAll]
-    refine refused_heldAll _ ?_
     cases hri : ri
     · obtain ⟨vi, hvi, hfa, _⟩ := expr_faithful tys vals henv htys hfull i hp.1.2 (by simp [hsi, hri])
-      obtain ⟨hci, hfi⟩ := holds_faith hfa
-      rw [hsi] at hci hfi
+      have hci : conforms vi (synth tys i).1 = true := hfa
+      rw [hsi] at hci
       refine flatMap_ok hvi ?_
       cases vi
       case int =>
         simp only [List.mem_cons, reduceCtorEq, false_or]
-        have hn : ti ≠ .num (.known .none) := fun h => by cases hfi h
         cases hre : re
         · have hc := (hp.2.resolve_left (by simp [hre, hri]))
           have hit : (indexTy te ti).2 = true := by simpa [hre, hri] using hr
-          rw [indexTy_snd, (index_whole hc.2 hn hci).2 rfl, Bool.false_or, Bool.not_eq_true'] at hit
+          rw [indexTy_snd, (index_whole hc.1.2 (by simpa using hc.2) hci).2 rfl, Bool.false_or,
+            Bool.not_eq_true'] at hit
           obtain ⟨v, hv, _⟩ := expr_some tys vals henv htys hfull e hp.1.1 (by simp [hse, hre])
           have hcv := good_ok (expr_sound tys vals henv htys e hp.1.1 (by simp [hse, hre]) _ hv)
           rw [hse] at hcv
@@ -165,7 +159,6 @@ theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
     rw [synth_call] at hr
     simp only [Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true, List.any_eq_true] at hp hr
     rw [evalAll_call]
-    refine refused_heldAll _ ?_
     split
     · simp
     rename_i hu
@@ -184,8 +177,8 @@ theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
         (R := fun e a => Faith (synth tys e).1 a) (evalAll tys vals) args
         (fun e he => by
           obtain ⟨v, hv, hf, _⟩ := expr_faithful tys vals henv htys hfull e (hp.1 e he) (hc e he)
-          exact ⟨v, hv, holds_faith hf⟩)
-      refine flatMap_ok hvs (fun_refuses hok hrf (Both.map_left (g := fun e => (synth tys e).1) hb) ?_)
+          exact ⟨v, hv, hf⟩)
+      refine flatMap_ok hvs (fun_refuses hok.1 hrf (Both.map_left (g := fun e => (synth tys e).1) hb) ?_)
       rw [hb.length_eq]
       simpa using hu
   | .unary op e, hp, hr => by
@@ -258,7 +251,6 @@ theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
     simp only [synth, hsc, hsa, hsb, Bool.or_eq_true] at hr
     obtain ⟨⟨⟨hpc, hpa⟩, hpb⟩, hc⟩ := hp
     simp only [evalAll]
-    refine refused_heldAll _ ?_
     cases hrc : rc
     · obtain ⟨vc, hvc, _⟩ := expr_some tys vals henv htys hfull c hpc (by simp [hsc, hrc])
       have hcc := good_ok (expr_sound tys vals henv htys c hpc (by simp [hsc, hrc]) _ hvc)
@@ -291,7 +283,6 @@ theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
     rcases hsi : synth tys i with ⟨ti, ri⟩
     rw [hsi] at hc
     simp only [evalAll]
-    refine refused_heldAll _ ?_
     cases ri with
     | true => exact refused_flatMap (expr_no_false_alarm tys vals henv htys hfull i hpi (by simp [hsi]))
     | false =>

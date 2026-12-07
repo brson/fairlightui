@@ -6,9 +6,8 @@ import Fairlight.Proofs.Held
 
 Of names whose types are well-formed (`Ty.wf`), every type the check pass
 gives a plain expression is (`synth_wf`): a union has a member, a list of
-known length has an element, and a record names each field once. That is
-what holding a value as its type asks of the type (`heldAs_holds`), which
-the evaluator does to what an `if`, an index, a field and a call make.
+known length has an element, and a record names each field once, which
+the proofs of T2 ask of the types they take values of.
 -/
 
 namespace Fairlight

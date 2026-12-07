@@ -157,31 +157,6 @@ impl Value {
         }
     }
 
-    /// This, with every whole number in it a bare number: what a binding of
-    /// a bare number's type holds of one, by `check::held_as`.
-    pub fn widened(&self) -> Value {
-        match self {
-            Value::Int(n) => Value::num(*n as f32),
-            Value::List(xs) if xs.iter().any(Value::holds_int) => Value::List(xs.iter().map(Value::widened).collect()),
-            Value::Tuple(xs) if xs.iter().any(Value::holds_int) => Value::Tuple(xs.iter().map(Value::widened).collect()),
-            Value::Record(fs) if fs.iter().any(|(_, v)| v.holds_int()) => {
-                Value::Record(fs.iter().map(|(k, v)| (k.clone(), v.widened())).collect())
-            }
-            Value::Call(f, xs) if xs.iter().any(Value::holds_int) => Value::Call(f.clone(), xs.iter().map(Value::widened).collect()),
-            other => other.clone(),
-        }
-    }
-
-    /// Whether a whole number is anywhere in this.
-    pub fn holds_int(&self) -> bool {
-        match self {
-            Value::Int(_) => true,
-            Value::List(xs) | Value::Tuple(xs) | Value::Call(_, xs) => xs.iter().any(Value::holds_int),
-            Value::Record(fs) => fs.iter().any(|(_, v)| v.holds_int()),
-            _ => false,
-        }
-    }
-
     /// A short name for the kind, for "expected a number, found a list".
     /// What this is, in the words a diagnostic uses.
     ///

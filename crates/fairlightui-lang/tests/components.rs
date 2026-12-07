@@ -1467,14 +1467,19 @@ fn a_slot_argument_is_held_to_its_callers_type_by_its_flow() {
         );
     }
     // A number is the type that flows: a whole number's slot may be read
-    // as a number, and a number's slot written with a whole number.
+    // as a number. A number written into a whole number's slot could be
+    // whole, so a normal check takes it, and a complete one does not.
     let main = "use \"c.fui\" as c\nmodel { x: int = 1 }\nscene { size = (100px, 100px); c { id = c; r = model.x } }\n";
-    let loads = |model: &str| {
+    let loads = |model: &str, complete: bool| {
         let (_dir, main) = files(&[("main.fui", main), ("c.fui", &c(model))]);
-        Document::open_strict(&main).err().unwrap_or_default()
+        match complete {
+            true => Document::open_complete(&main).err().unwrap_or_default(),
+            false => Document::open_strict(&main).err().unwrap_or_default(),
+        }
     };
-    assert_eq!(loads("in r: number = 0"), "");
-    let e = loads("out r: number = 0");
+    assert_eq!(loads("in r: number = 0", true), "");
+    assert_eq!(loads("out r: number = 0", false), "");
+    let e = loads("out r: number = 0", true);
     assert!(e.contains("an `out` slot is only written, so it may hold more than the caller's, never less"), "{e}");
 }
 

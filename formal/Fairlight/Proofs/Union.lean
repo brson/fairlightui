@@ -1,5 +1,4 @@
 import Fairlight.Proofs.Property
-import Fairlight.Proofs.Widens
 
 /-!
 # A union at a property
@@ -19,10 +18,7 @@ Two parts, each a generalization of one `prop_no_false_alarm` rests on.
   an element of one member.
 - `expr_reaches`, of `expr_faithful`: for every place in a plain
   expression's type, some values of the names' types make a run that has a
-  value of the place's type there, once the whole numbers the evaluator
-  made bare, holding what an `if`, an index, a field or a call made as its
-  type, are whole again (`Made`). The reader refuses what it is so made of
-  as it refuses it (`accepts_widens`).
+  value of the place's type there (`Made`).
 -/
 
 namespace Fairlight
@@ -316,12 +312,11 @@ count, an id and a carve read no value of it the check pass refuses. -/
 theorem leaf_bad (w : Want) (t : Ty) (htw : t.wf = true) (hn : t.simple = true) (hl : ∀ e, t ≠ .list e)
     (ht : ∀ ts, t ≠ .tuple ts) (hr : ∀ fs, t ≠ .record fs) (hs : satisfies w t = false)
     (v : Value) (hv : Faith t v) : accepts w v = false := by
-  obtain ⟨hc, hf⟩ := hv
+  have hc : conforms v t = true := hv
   by_cases hsp : w = .int ∨ w = .ident ∨ w = .carve
   · rcases hsp with rfl | rfl | rfl <;> cases t <;> (try rename_i u; cases u) <;> cases v <;>
       simp_all [conforms, satisfies, satisfiesStr, accepts, reads, idOk, carveOne, Ty.simple, Want.takesWord]
-  · rw [accepts_eq_widens (widens_heldAs v t) hsp]
-    exact satisfies_strict w t hn hs _ (heldAs_holds v t htw hc) fun h => absurd (.inr (.inr h)) hsp
+  · exact satisfies_strict w t hn hs _ hc fun h => absurd (.inr (.inr h)) hsp
 
 /-- **Where `satisfies` refuses, a place the reader refuses.** Of a type
 `satisfies` refuses, there is a place in it such that the reader refuses
@@ -343,7 +338,7 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hw : t.wf = tru
     have hleaf : ∀ v, Faith (.record fs) v → ∃ xs, v = .record xs ∧ xs.length = fs.length ∧
         allConform xs fs = true := by
       intro v hv
-      have hc := hv.1
+      have hc : conforms v _ = true := hv
       cases v <;> simp only [conforms, Bool.false_eq_true] at hc
       rename_i xs
       simp only [Bool.and_eq_true, beq_iff_eq] at hc
@@ -425,7 +420,7 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hw : t.wf = tru
           refine ⟨.field k :: q, m, by simp [Ty.via, hfl, hq], fun v hv => ?_⟩
           obtain ⟨xs, x, rfl, hxl, hxv⟩ := hv
           rw [via_members hqm] at hxv
-          exact hrec xs k x hxl (by simp [edgeField, hme, measure_leaf hne hm' hxv.1])
+          exact hrec xs k x hxl (by simp [edgeField, hme, measure_leaf hne hm' hxv])
         · simp only [hme, Bool.false_eq_true, ite_false] at hsk
           by_cases hka : k = "angle"
           · subst hka
@@ -518,7 +513,7 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hw : t.wf = tru
     have he : e.exact = true := by simpa [Ty.exact] using hx
     have hleaf : ∀ v, Faith (.list e) v → ∃ xs, v = .list xs := by
       intro v hv
-      have hc := hv.1
+      have hc : conforms v _ = true := hv
       cases v <;> simp only [conforms, Bool.false_eq_true] at hc
       exact ⟨_, rfl⟩
     cases w
@@ -546,7 +541,7 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hw : t.wf = tru
         refine ⟨.elem :: q, m, by simp [Ty.via, hq], fun v hv => ?_⟩
         obtain ⟨xs, rfl, x, hx, hxv⟩ := hv
         rw [via_members hqm] at hxv
-        exact hlist xs x hx (not_record_of (fun fs h => hrec ⟨fs, h⟩) hne hu hxv.1)
+        exact hlist xs x hx (not_record_of (fun fs h => hrec ⟨fs, h⟩) hne hu hxv)
     all_goals
       refine ⟨[], _, rfl, fun v hv => ?_⟩
       obtain ⟨xs, rfl⟩ := hleaf v hv
@@ -555,7 +550,7 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hw : t.wf = tru
     have htx : ts.exact = true := by simpa [Ty.exact] using hx
     have hleaf : ∀ v, Faith (.tuple ts) v → ∃ xs, v = .tuple xs ∧ argsConform xs ts = true := by
       intro v hv
-      have hc := hv.1
+      have hc : conforms v _ = true := hv
       cases v <;> simp only [conforms, Bool.false_eq_true] at hc
       exact ⟨_, rfl, hc⟩
     -- A refused element type's place, in its place in the list.
@@ -643,7 +638,7 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hw : t.wf = tru
           refine ⟨.nth 0 :: q, m, by simp [Ty.via, hq], fun v hv => ?_⟩
           obtain ⟨xs, x, rfl, hx, hxv⟩ := hv
           rw [via_members hqm] at hxv
-          have hnx := names_leaf hne hm hxv.1
+          have hnx := names_leaf hne hm hxv
           match xs, hx with
           | [y, z], hx =>
             simp only [List.getElem?_cons_zero, Option.some.injEq] at hx
@@ -742,12 +737,7 @@ theorem join_via : (q : List Pick) → (a c b : Ty) → (a.join c).via q = some 
   | [], a, c, b, h => by
     simp only [Ty.via_nil, Option.some.injEq] at h
     subst h
-    by_cases ha : a = .num (.known .none)
-    · exact ⟨a, [], a, .inl rfl, rfl, fun v hv => ⟨conforms_join_left v a c hv.1, fun _ => hv.2 ha⟩⟩
-    by_cases hc : c = .num (.known .none)
-    · exact ⟨c, [], c, .inr rfl, rfl, fun v hv => ⟨conforms_join_right v a c hv.1, fun _ => hv.2 hc⟩⟩
-    refine ⟨a, [], a, .inl rfl, rfl, fun v hv => ⟨conforms_join_left v a c hv.1, fun hj => ?_⟩⟩
-    rcases join_bare hj with h | h <;> simp_all
+    exact ⟨a, [], a, .inl rfl, rfl, fun v hv => conforms_join_left v a c hv⟩
   | s :: q, a, c, b, h => by
     rcases join_cases a c with hj | ⟨a', c', rfl, rfl, hj⟩ | ⟨as, cs, rfl, rfl, hj⟩ | ⟨fa, fb, rfl, rfl, hk, hj⟩ | hj | hj
     · rw [hj] at h
@@ -877,12 +867,12 @@ def Fields.fullWith (n : String) (x : Option Value) : Fields → List (String ×
 end
 
 theorem allHold_skip (k : String) (x : Value) (xs : List (String × Value)) :
-    (rest : Fields) → rest.hasKey k = false → allHold ((k, x) :: xs) rest = allHold xs rest
-  | .nil, _ => by simp [allHold]
+    (rest : Fields) → rest.hasKey k = false → allConform ((k, x) :: xs) rest = allConform xs rest
+  | .nil, _ => by simp [allConform]
   | .cons j u r, h => by
     simp only [Fields.hasKey, Bool.or_eq_false_iff] at h
     have hj : (j == k) = false := h.1
-    simp only [allHold, List.lookup_cons, allHold_skip k x xs r h.2]
+    simp only [allConform, List.lookup_cons, allHold_skip k x xs r h.2]
     simp [hj]
 
 theorem Fields.fullWith_length (n : String) (x : Option Value) : (fs : Fields) →
@@ -903,15 +893,15 @@ theorem Fields.fullWith_lookup (n : String) (v : Value) :
 
 mutual
 
-theorem holds_full (t : Ty) (hw : t.wf = true) : holds t.full t = true ∧ t.full.Full := by
+theorem holds_full (t : Ty) (hw : t.wf = true) : conforms t.full t = true ∧ t.full.Full := by
   cases t with
-  | num u => cases u <;> exact ⟨by simp [Ty.full, holds], full_scalar rfl⟩
+  | num u => cases u <;> exact ⟨by simp [Ty.full, conforms], full_scalar rfl⟩
   | list e =>
     have h := holds_full e (by simpa [Ty.wf] using hw)
-    refine ⟨by simp [Ty.full, holds, h.1], .list (by simp) (by simp [h.2])⟩
+    refine ⟨by simp [Ty.full, conforms, h.1], .list (by simp) (by simp [h.2])⟩
   | record fs =>
     have h := fields_full "" none fs (by simpa [Ty.wf] using hw) (by simp)
-    simp only [Ty.full, holds, Fields.fullWith_length, beq_self_eq_true, Bool.true_and]
+    simp only [Ty.full, conforms, Fields.fullWith_length, beq_self_eq_true, Bool.true_and]
     exact ⟨h.1, .record h.2⟩
   | either ts =>
     cases ts with
@@ -919,35 +909,35 @@ theorem holds_full (t : Ty) (hw : t.wf = true) : holds t.full t = true ∧ t.ful
     | cons u us =>
       simp only [Ty.wf, Tys.wf, Bool.and_eq_true] at hw
       have h := holds_full u hw.1
-      simp [Ty.full, holds, anyHolds, h.1, h.2]
+      simp [Ty.full, conforms, anyConforms, h.1, h.2]
   | tagged n ts =>
     have h := args_full ts (by simpa [Ty.wf] using hw)
-    simp only [Ty.full, holds, beq_self_eq_true, Bool.true_and]
+    simp only [Ty.full, conforms, beq_self_eq_true, Bool.true_and]
     exact ⟨h.1, .call h.2⟩
   | tuple ts =>
     have h := args_full ts (Ty.wf_tuple hw)
-    exact ⟨by simp [Ty.full, holds, h.1], .tuple h.2⟩
-  | _ => exact ⟨by simp [Ty.full, holds], full_scalar rfl⟩
+    exact ⟨by simp [Ty.full, conforms, h.1], .tuple h.2⟩
+  | _ => exact ⟨by simp [Ty.full, conforms], full_scalar rfl⟩
 
-theorem args_full (ts : Tys) (hw : ts.wf = true) : argsHold ts.full ts = true ∧ ∀ x ∈ ts.full, x.Full := by
+theorem args_full (ts : Tys) (hw : ts.wf = true) : argsConform ts.full ts = true ∧ ∀ x ∈ ts.full, x.Full := by
   cases ts with
-  | nil => simp [Tys.full, argsHold]
+  | nil => simp [Tys.full, argsConform]
   | cons t rest =>
     simp only [Tys.wf, Bool.and_eq_true] at hw
     have h := holds_full t hw.1
     have hr := args_full rest hw.2
-    simp only [Tys.full, argsHold, h.1, hr.1, Bool.and_self, List.mem_cons, forall_eq_or_imp]
+    simp only [Tys.full, argsConform, h.1, hr.1, Bool.and_self, List.mem_cons, forall_eq_or_imp]
     exact ⟨trivial, h.2, hr.2⟩
 
 theorem fields_full (n : String) (x : Option Value) (fs : Fields) (hw : fs.wf = true)
-    (hx : ∀ v, x = some v → (∀ t, (n, t) ∈ fs.toList → holds v t = true) ∧ v.Full) :
-    allHold (fs.fullWith n x) fs = true ∧ ∀ p ∈ fs.fullWith n x, p.2.Full := by
+    (hx : ∀ v, x = some v → (∀ t, (n, t) ∈ fs.toList → conforms v t = true) ∧ v.Full) :
+    allConform (fs.fullWith n x) fs = true ∧ ∀ p ∈ fs.fullWith n x, p.2.Full := by
   cases fs with
-  | nil => simp [allHold, Fields.fullWith]
+  | nil => simp [allConform, Fields.fullWith]
   | cons k t rest =>
     simp only [Fields.wf, Bool.and_eq_true, Bool.not_eq_true'] at hw
     have ht := holds_full t hw.1.2
-    have hv : holds (if k == n then x.getD t.full else t.full) t = true ∧
+    have hv : conforms (if k == n then x.getD t.full else t.full) t = true ∧
         (if k == n then x.getD t.full else t.full).Full := by
       by_cases hk : k = n
       · subst hk
@@ -959,7 +949,7 @@ theorem fields_full (n : String) (x : Option Value) (fs : Fields) (hw : fs.wf = 
       · simpa [hk] using ht
     have hr := fields_full n x rest hw.2 fun v hv' =>
       ⟨fun u hu => (hx v hv').1 u (by simp [Fields.toList, hu]), (hx v hv').2⟩
-    simp only [Fields.fullWith, allHold, List.lookup_cons, beq_self_eq_true, hv.1,
+    simp only [Fields.fullWith, allConform, List.lookup_cons, beq_self_eq_true, hv.1,
       Bool.true_and, List.mem_cons, forall_eq_or_imp]
     rw [allHold_skip k _ _ rest hw.1.1]
     exact ⟨hr.1, hv.2, hr.2⟩
@@ -972,35 +962,35 @@ theorem Tys.full_length : (ts : Tys) → ts.full.length = ts.toList.length
 
 /-- A tuple's value with the element in a place replaced by one of the
 place's type. -/
-theorem argsHold_set : (xs : List Value) → (ts : Tys) → argsHold xs ts = true → {i : Nat} → {u : Ty} →
-    ts.toList[i]? = some u → {x : Value} → holds x u = true → argsHold (xs.set i x) ts = true
+theorem argsHold_set : (xs : List Value) → (ts : Tys) → argsConform xs ts = true → {i : Nat} → {u : Ty} →
+    ts.toList[i]? = some u → {x : Value} → conforms x u = true → argsConform (xs.set i x) ts = true
   | _ :: _, .cons _ _, h, 0, _, hu, _, hx => by
-    simp only [argsHold, Bool.and_eq_true] at h
+    simp only [argsConform, Bool.and_eq_true] at h
     simp only [Tys.toList_cons, List.getElem?_cons_zero, Option.some.injEq] at hu
     subst hu
-    simp [argsHold, hx, h.2]
+    simp [argsConform, hx, h.2]
   | _ :: xs, .cons _ ts, h, _ + 1, _, hu, _, hx => by
-    simp only [argsHold, Bool.and_eq_true] at h
+    simp only [argsConform, Bool.and_eq_true] at h
     simp only [Tys.toList_cons, List.getElem?_cons_succ] at hu
-    simp [argsHold, h.1, argsHold_set xs ts h.2 hu hx]
+    simp [argsConform, h.1, argsHold_set xs ts h.2 hu hx]
   | [], .nil, _, _, _, hu, _, _ | _ :: _, .nil, _, _, _, hu, _, _ => by simp at hu
-  | [], .cons _ _, h, _, _, _, _, _ => by simp [argsHold] at h
+  | [], .cons _ _, h, _, _, _, _, _ => by simp [argsConform] at h
 
 /-- **A value with a value of a place's type there.** Of a well-formed type
 and a place in it, some value of the type, each list in it with an
 element, has a value of the place's type at the place. -/
 theorem held_via : (q : List Pick) → (t b : Ty) → t.wf = true → t.via q = some b →
-    ∃ v, holds v t = true ∧ v.Full ∧ v.Via q (Faith b)
+    ∃ v, conforms v t = true ∧ v.Full ∧ v.Via q (Faith b)
   | [], t, b, hw, h => by
     simp only [Ty.via_nil, Option.some.injEq] at h
     subst h
     obtain ⟨h1, h2⟩ := holds_full t hw
-    exact ⟨t.full, h1, h2, holds_conforms _ _ h1, fun h => by subst h; rfl⟩
+    exact ⟨t.full, h1, h2, h1⟩
   | .elem :: q, t, b, hw, h => by
     cases t <;> simp only [Ty.via, reduceCtorEq] at h
     rename_i e
     obtain ⟨x, hx, hf, hv⟩ := held_via q e b (by simpa [Ty.wf] using hw) h
-    exact ⟨.list [x], by simp [holds, hx], .list (by simp) (by simp [hf]), [x], rfl, x, by simp, hv⟩
+    exact ⟨.list [x], by simp [conforms, hx], .list (by simp) (by simp [hf]), [x], rfl, x, by simp, hv⟩
   | .field k :: q, t, b, hw, h => by
     cases t <;> simp only [Ty.via, reduceCtorEq] at h
     rename_i fs
@@ -1022,7 +1012,7 @@ theorem held_via : (q : List Pick) → (t b : Ty) → t.wf = true → t.via q = 
         rw [Fields.hasKey_eq, List.any_eq_true]; exact ⟨_, hm, by simp⟩
       refine ⟨.record (fs.fullWith k (some x)), ?_, .record hh.2, _, x, rfl,
         Fields.fullWith_lookup k x fs hk, hv⟩
-      simp [holds, Fields.fullWith_length, hh.1]
+      simp [conforms, Fields.fullWith_length, hh.1]
     · simp at h
   | .member m :: q, t, b, hw, h => by
     cases t <;> simp only [Ty.via, reduceCtorEq] at h
@@ -1032,7 +1022,7 @@ theorem held_via : (q : List Pick) → (t b : Ty) → t.wf = true → t.via q = 
       have htw : ts.wf = true := by cases ts <;> simp_all [Ty.wf]
       obtain ⟨x, hx, hf, hv⟩ := held_via q m b (Tys.wf_of_mem ts htw hm) h
       refine ⟨x, ?_, hf, hv⟩
-      rw [holds, anyHolds_eq, List.any_eq_true]
+      rw [conforms, anyConforms_eq, List.any_eq_true]
       exact ⟨m, hm, hx⟩
     · simp at h
   | .nth i :: q, t, b, hw, h => by
@@ -1044,7 +1034,7 @@ theorem held_via : (q : List Pick) → (t b : Ty) → t.wf = true → t.via q = 
       obtain ⟨x, hx, hf, hv⟩ := held_via q u b (Tys.wf_of_mem ts htw (List.mem_of_getElem? hu)) h
       have hfl := args_full ts htw
       have hi : i < ts.full.length := by rw [Tys.full_length]; exact (List.getElem?_eq_some_iff.1 hu).1
-      refine ⟨.tuple (ts.full.set i x), by simp [holds, argsHold_set _ ts hfl.1 hu hx], .tuple ?_,
+      refine ⟨.tuple (ts.full.set i x), by simp [conforms, argsHold_set _ ts hfl.1 hu hx], .tuple ?_,
         ts.full.set i x, x, rfl, by simp [hi], hv⟩
       intro y hy
       rcases List.mem_or_eq_of_mem_set hy with hy | rfl
@@ -1064,7 +1054,7 @@ theorem lookup_map_snd {β γ} (f : β → γ) (n : String) : (l : List (String 
 /-- Values of the names' types, each list in them with an element, and `n`'s
 being `v`. -/
 theorem env_with (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n = some t → t.wf = true)
-    (n : String) (t : Ty) (ht : tys.lookup n = some t) (v : Value) (hv : holds v t = true) (hf : v.Full) :
+    (n : String) (t : Ty) (ht : tys.lookup n = some t) (v : Value) (hv : conforms v t = true) (hf : v.Full) :
     ∃ vals, Holds tys vals ∧ (∀ m x, vals.lookup m = some x → x.Full) ∧ vals.lookup n = some v := by
   refine ⟨(n, v) :: tys.map fun p => (p.1, p.2.full), fun m => ?_, fun m x hx => ?_, by simp⟩
   · by_cases hm : m = n
@@ -1142,16 +1132,16 @@ theorem Tys.unionless_of_mem {t : Ty} : (ts : Tys) → ts.unionless = true → t
     · exact Tys.unionless_of_mem us hs.2 hm
 
 /-- **A held value has every place of a type without unions.** -/
-theorem holds_via : (q : List Pick) → {v : Value} → {t b : Ty} → t.unionless = true → holds v t = true →
+theorem holds_via : (q : List Pick) → {v : Value} → {t b : Ty} → t.unionless = true → conforms v t = true →
     v.Full → t.via q = some b → v.Via q (Faith b)
   | [], v, t, b, _, hv, hf, h => by
     simp only [Ty.via_nil, Option.some.injEq] at h
     subst h
-    exact holds_faith hv
+    exact hv
   | .elem :: q, v, t, b, hu, hv, hf, h => by
     cases t <;> simp only [Ty.via, reduceCtorEq] at h
     rename_i e
-    cases v <;> simp only [holds, Bool.false_eq_true] at hv
+    cases v <;> simp only [conforms, Bool.false_eq_true] at hv
     rename_i xs
     simp only [List.all_eq_true] at hv
     cases hf with
@@ -1166,9 +1156,9 @@ theorem holds_via : (q : List Pick) → {v : Value} → {t b : Ty} → t.unionle
     | none => simp [hl] at h
     | some u =>
       simp only [hl] at h
-      cases v <;> simp only [holds, Bool.false_eq_true] at hv
+      cases v <;> simp only [conforms, Bool.false_eq_true] at hv
       rename_i ys
-      simp only [Bool.and_eq_true, allHold_eq, List.all_eq_true] at hv
+      simp only [Bool.and_eq_true, allConform_eq, List.all_eq_true] at hv
       have := hv.2 _ (Fields.mem_of_lookup fs hl)
       cases hy : ys.lookup k with
       | none => simp [hy] at this
@@ -1187,7 +1177,7 @@ theorem holds_via : (q : List Pick) → {v : Value} → {t b : Ty} → t.unionle
     rename_i ts
     split at h
     · rename_i u hu'
-      cases v <;> simp only [holds, Bool.false_eq_true] at hv
+      cases v <;> simp only [conforms, Bool.false_eq_true] at hv
       rename_i xs
       obtain ⟨x, hx, hxh⟩ := argsHold_get? xs ts hv hu'
       have hxf : x.Full := by
@@ -1208,34 +1198,15 @@ theorem bound_unionless (n : String) : (boundTy n).unionless = true := by
 
 /-! ## A place reached -/
 
-/-- Whether a value, with some of its whole numbers made whole again, has
-a value of `b`'s type at the place `q`: what a run makes of a place, the
-evaluator having held what an `if`, an index, a field or a call made as
-their types, which makes whole numbers bare (`widens_heldAs`). The reader
-refuses what it is so made of as it refuses it (`accepts_widens`). -/
-def Made (v : Value) (q : List Pick) (b : Ty) : Prop := ∃ v' : Value, v'.Widens v ∧ v'.Via q (Faith b)
+/-- Whether a value has a value of `b`'s type at the place `q`: what a run
+makes of a place. -/
+def Made (v : Value) (q : List Pick) (b : Ty) : Prop := v.Via q (Faith b)
 
-theorem Made.of {v : Value} {q : List Pick} {b : Ty} (h : v.Via q (Faith b)) : Made v q b :=
-  ⟨v, Value.Widens.refl v, h⟩
-
-theorem Made.held {v : Value} {q : List Pick} {b : Ty} (h : Made v q b) (t : Ty) : Made (heldAs v t) q b := by
-  obtain ⟨v', hw, hv⟩ := h
-  exact ⟨v', Value.Widens.trans _ _ _ hw (widens_heldAs v t), hv⟩
-
-theorem Value.Widens.of_all {xs ys : List Value} (h : Value.WidensAll xs ys) : (Value.list xs).Widens (.list ys) := by
-  simpa [Value.Widens] using h
-
-theorem Value.Widens.of_tuple {xs ys : List Value} (h : Value.WidensAll xs ys) : (Value.tuple xs).Widens (.tuple ys) := by
-  simpa [Value.Widens] using h
-
-theorem Value.Widens.of_fields {fs gs : List (String × Value)} (h : Value.WidensFields fs gs) :
-    (Value.record fs).Widens (.record gs) := by
-  simpa [Value.Widens] using h
+theorem Made.of {v : Value} {q : List Pick} {b : Ty} (h : v.Via q (Faith b)) : Made v q b := h
 
 /-- What `expr_reaches` says of an expression and a place: some values of
 the names' types, each list in them with an element, make a run with a
-value of the place's type at the place, once its whole numbers are as they
-were made. -/
+value of the place's type at the place. -/
 def Reached (tys : List (String × Ty)) (e : Expr) (q : List Pick) (b : Ty) : Prop :=
   ∃ vals, Holds tys vals ∧ (∀ n v, vals.lookup n = some v → v.Full) ∧
     ∃ v, .ok v ∈ evalAll tys vals e ∧ Made v q b
@@ -1283,7 +1254,7 @@ theorem reached_nil (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n = 
     (e : Expr) (hp : e.plain tys = true) (hr : (synth tys e).2 = false) : Reached tys e [] (synth tys e).1 := by
   obtain ⟨vals, henv, hfull⟩ := env_some tys htys
   obtain ⟨v, hv, hf, -⟩ := expr_faithful tys vals henv htys hfull e hp hr
-  exact ⟨vals, henv, hfull, v, hv, .of (holds_faith hf)⟩
+  exact ⟨vals, henv, hfull, v, hv, .of (hf)⟩
 
 /-- **A place reached.** Where the check pass says nothing of a plain
 expression, for every place in its type, some values of the names' types
@@ -1340,13 +1311,9 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
           · obtain ⟨v, hv, _⟩ := expr_some tys vals henv htys hfull y (hp.2 y hy) (by simpa using hr y hy)
             exact ⟨v, hv, fun h => absurd h hye⟩)
       obtain ⟨a, ha, hab⟩ := hb.left (x := ⟨e, he⟩) (List.mem_attach _ _)
-      obtain ⟨a', hw, hvia⟩ := hab rfl
-      obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 ha
-      obtain ⟨hset, hget⟩ := Value.WidensAll.set as hi hw
-      have hm : Made (.list as) (.elem :: q) b :=
-        ⟨.list (as.set i a'), .of_all hset, as.set i a', rfl, a', List.mem_of_getElem? hget, hcar a' hvia⟩
+      have hm : Made (.list as) (.elem :: q) b := ⟨as, rfl, a, ha, hcar a (hab rfl)⟩
       exact ⟨vals, henv, hfull, _, by
-        simp only [evalAll]; exact ok_heldAll _ (List.mem_map.2 ⟨_, has, rfl⟩), hm.held _⟩
+        simp only [evalAll]; exact (List.mem_map.2 ⟨_, has, rfl⟩), hm⟩
   | .tuple es, hp, hr, s :: q, b, h => by
     simp only [Expr.plain, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true,
       List.mem_attach, forall_const, Subtype.forall] at hp
@@ -1372,10 +1339,8 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
             · obtain ⟨v, hv, _⟩ := expr_some tys vals henv htys hfull y (hp.2 y hy) (by simpa using hr y hy)
               exact ⟨v, hv, fun h => absurd h hye⟩)
         obtain ⟨a, ha, hab⟩ := hb.get? hai
-        obtain ⟨a', hw, hvia⟩ := hab rfl
-        obtain ⟨hset, hget⟩ := Value.WidensAll.set as ha hw
         exact ⟨vals, henv, hfull, .tuple as, by simp only [evalAll, List.mem_map]; exact ⟨_, has, rfl⟩,
-          .tuple (as.set i a'), .of_tuple hset, as.set i a', a', rfl, hget, hvia⟩
+          as, a, rfl, ha, hab rfl⟩
   | .record fs, hp, hr, s :: q, b, h => by
     simp only [Expr.plain, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_attach,
       forall_const, Subtype.forall] at hp
@@ -1407,10 +1372,8 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
           exact List.attach_map_val (l := fs) (f := Prod.fst)
         have hl := lookup_of_mem kvs (hkeys ▸ hp.1) kv hkv
         rw [hk] at hl
-        obtain ⟨x', hw, hvia⟩ := hkb rfl
-        obtain ⟨hrep, hlk⟩ := Value.WidensFields.replace hw kvs (hkeys ▸ hp.1) hl
         exact ⟨vals, henv, hfull, .record kvs, by simp only [evalAll, List.mem_map]; exact ⟨_, has, rfl⟩,
-          _, .of_fields hrep, _, x', rfl, hlk, hvia⟩
+          kvs, kv.2, rfl, hl, hkb rfl⟩
       · simp at h
   | .field e k, hp, hr, s :: q, b, h => by
     rcases hse : synth tys e with ⟨te, re⟩
@@ -1427,14 +1390,11 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
         simp only [Prod.mk.injEq] at hft
         obtain ⟨rfl, -⟩ := hft
         have h' : (synth tys e).1.via (.field k :: s :: q) = some b := by simp [hse, Ty.via, hu, h]
-        obtain ⟨vals, henv, hfull, v, hv, v', hw, fs', x', rfl, hx', hxb⟩ :=
+        obtain ⟨vals, henv, hfull, v, hv, fs, x, rfl, hx, hxb⟩ :=
           expr_reaches tys htys e hp.1 (by simp [hse]) _ _ h'
-        obtain ⟨fs, rfl, hfs⟩ := Value.Widens.record_inv hw
-        obtain ⟨x, hx, hxw⟩ := hfs.lookup fs' fs hx'
         exact ⟨vals, henv, hfull, _, by
           simp only [evalAll]
-          exact ok_heldAll _ (List.mem_flatMap.2 ⟨_, hv, by simp [fieldVal, hx]⟩),
-          Made.held ⟨x', hxw, hxb⟩ _⟩
+          exact (List.mem_flatMap.2 ⟨_, hv, by simp [fieldVal, hx]⟩), hxb⟩
       · simp at hft
     | material =>
       simp only [fieldTy] at hft
@@ -1450,8 +1410,8 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
       rw [hse] at hcv
       cases v <;> simp only [conforms, Bool.false_eq_true] at hcv
       have hrun : ∀ x, .ok x ∈ fieldVal .finish k →
-          .ok (heldAs x (synth tys (.field e k)).1) ∈ evalAll tys vals (.field e k) := fun x hx => by
-        simp only [evalAll]; exact ok_heldAll _ (List.mem_flatMap.2 ⟨_, hv, by simpa using hx⟩)
+          .ok (x) ∈ evalAll tys vals (.field e k) := fun x hx => by
+        simp only [evalAll]; exact (List.mem_flatMap.2 ⟨_, hv, by simpa using hx⟩)
       simp only [fieldTy] at hft
       split at hft
       · rename_i hk
@@ -1473,15 +1433,15 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
                 simp only [Ty.via_nil, Option.some.injEq] at h
                 subst h
                 exact ⟨vals, henv, hfull, _, hrun _ (by simp [fieldVal]),
-                  Made.held (.of (v := .colour) (by simp [Value.Via, Faith, conforms])) _⟩
+                  (.of (v := .colour) (by simp [Value.Via, Faith, conforms]))⟩
             · cases q with
               | cons s q => cases s <;> simp [Ty.via, Ty.gradient] at h
               | nil =>
                 simp only [Ty.via_nil, Option.some.injEq] at h
                 subst h
                 exact ⟨vals, henv, hfull, _, hrun (.call "linear" [.num .deg, .colour, .colour]) (by simp [fieldVal]),
-                  Made.held (.of (v := .call "linear" [.num .deg, .colour, .colour])
-                    (by simp [Value.Via, Faith, conforms, Ty.gradient, argsConform])) _⟩
+                  .of (v := .call "linear" [.num .deg, .colour, .colour])
+                    (by simp [Value.Via, Faith, conforms, Ty.gradient, argsConform])⟩
           · simp at h
       · repeat' split at hft
         all_goals simp only [Prod.mk.injEq] at hft
@@ -1504,15 +1464,15 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
     -- A run of the index, a whole number, and of what it indexes, an
     -- element at the place.
     have hrun : ∀ vals, Holds tys vals → (∀ n v, vals.lookup n = some v → v.Full) → ∀ v, .ok v ∈ evalAll tys vals e →
-        ∀ x, .ok x ∈ indexVal v → .ok (heldAs x (synth tys (.index e i)).1) ∈ evalAll tys vals (.index e i) :=
+        ∀ x, .ok x ∈ indexVal v → .ok (x) ∈ evalAll tys vals (.index e i) :=
         fun vals henv hfull v hv x hx => by
       obtain ⟨vi, hvi, _⟩ := expr_some tys vals henv htys hfull i hp.1.2 (by simp [hsi])
       have hci := good_ok (expr_sound tys vals henv htys i hp.1.2 (by simp [hsi]) _ hvi)
       rw [hsi] at hci
-      have hint := index_int hc.2 (by simpa using hsnd.1) hci
+      have hint := index_int hc.1.2 (by simpa using hc.2) (by simpa using hsnd.1) hci
       subst hint
       simp only [evalAll]
-      refine ok_heldAll _ ?_
+      refine ?_
       simp only [List.mem_flatMap]
       exact ⟨_, hvi, by
         simp only [Outcome.bind_ok, List.mem_cons, List.mem_flatMap]
@@ -1522,11 +1482,9 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
       simp only [indexTy, Ty.elem, Prod.mk.injEq] at hit
       obtain ⟨rfl, -⟩ := hit
       have h' : (synth tys e).1.via (.elem :: s :: q) = some b := by simp [hse, Ty.via, h]
-      obtain ⟨vals, henv, hfull, v, hv, v', hw, xs', rfl, x', hx', hxb⟩ :=
+      obtain ⟨vals, henv, hfull, v, hv, xs, rfl, x, hx, hxb⟩ :=
         expr_reaches tys htys e hp.1.1 (by simp [hse]) _ _ h'
-      obtain ⟨xs, rfl, hxs⟩ := Value.Widens.list_inv hw
-      obtain ⟨x, hx, hxw⟩ := hxs.mem hx'
-      exact ⟨vals, henv, hfull, _, hrun vals henv hfull _ hv x (by simp [indexVal, hx]), Made.held ⟨x', hxw, hxb⟩ _⟩
+      exact ⟨vals, henv, hfull, _, hrun vals henv hfull _ hv x (by simp [indexVal, hx]), hxb⟩
     | ident _ | word =>
       simp only [indexTy, Ty.elem, Prod.mk.injEq] at hit
       obtain ⟨rfl, -⟩ := hit
@@ -1553,7 +1511,7 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
       -- A run of `fill` of a run of its first argument, of one.
       have hrun : ∀ vals, Holds tys vals → (∀ n v, vals.lookup n = some v → v.Full) → ∀ x0,
           .ok x0 ∈ evalAll tys vals e0 →
-            .ok (heldAs (.list [x0]) (synth tys (.call "fill" [e0, e1])).1) ∈ evalAll tys vals (.call "fill" [e0, e1]) := by
+            .ok (.list [x0]) ∈ evalAll tys vals (.call "fill" [e0, e1]) := by
         intro vals henv hfull x0 hx0
         obtain ⟨x1, hx1, _⟩ := expr_some tys vals henv htys hfull e1 (hp.1 e1 (by simp)) hr1
         have hc1 := good_ok (expr_sound tys vals henv htys e1 (hp.1 e1 (by simp)) hr1 _ hx1)
@@ -1561,7 +1519,7 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
         simp only [List.map_cons, List.map_nil, argsWrong, numericArg, wholeArg] at hw
         simp only [List.map_cons, List.map_nil] at hok
         have hs1 : (synth tys e1).1.settled = true := by simp_all
-        have h1 := (count_int hs1 (by simp_all) (by simp_all) hc1).2
+        have h1 := (count_int hs1 (by simp_all [wholesSure, wholeArg]) (by simp_all) (by simp_all) hc1).2
         subst h1
         have hargs : .ok [x0, .int] ∈ outcomesOfList ([e0, e1].map (evalAll tys vals)) := by
           simp only [List.map_cons, List.map_nil, outcomesOfList, List.mem_flatMap]
@@ -1569,12 +1527,11 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
           rw [Outcome.bind_ok]
           exact List.mem_map.2 ⟨.ok [.int], List.mem_flatMap.2 ⟨.ok .int, hx1, by simp⟩, rfl⟩
         rw [evalAll_call, ite_eq_right (by simp [refusedUnseen])]
-        exact ok_heldAll _ (List.mem_flatMap.2 ⟨_, hargs, by simp [funVal]⟩)
+        exact (List.mem_flatMap.2 ⟨_, hargs, by simp [funVal]⟩)
       obtain ⟨rfl, hxp⟩ := hxp
-      obtain ⟨vals, henv, hfull, x0, hx0, x0', hw, hxb⟩ := expr_reaches tys htys e0 (hp.1 e0 (by simp)) hr0 q b hxp
-      have hm : Made (.list [x0]) (.elem :: q) b :=
-        ⟨.list [x0'], .of_all (by simp [Value.WidensAll, hw]), [x0'], rfl, x0', by simp, hxb⟩
-      exact ⟨vals, henv, hfull, _, hrun vals henv hfull x0 hx0, hm.held _⟩
+      obtain ⟨vals, henv, hfull, x0, hx0, hxb⟩ := expr_reaches tys htys e0 (hp.1 e0 (by simp)) hr0 q b hxp
+      have hm : Made (.list [x0]) (.elem :: q) b := ⟨[x0], rfl, x0, by simp, hxb⟩
+      exact ⟨vals, henv, hfull, _, hrun vals henv hfull x0 hx0, hm⟩
     | [], _, _, _, _, ha | [_], _, _, _, _, ha | _ :: _ :: _ :: _, _, _, _, _, ha => simp at ha
   | .unary op e, _, _, s :: q, b, h => by
     rcases hse : synth tys e with ⟨te, re⟩
@@ -1613,22 +1570,22 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
     have htc := hc.resolve_left (by simp)
     obtain ⟨side, q', b', hs, hq, hcar⟩ := join_via _ ta tb b h
     rcases hs with rfl | rfl
-    · obtain ⟨vals, henv, hfull, v, hv, v', hw, hvb⟩ := expr_reaches tys htys a hpa (by simp [hsa]) q' b' (by simp [hsa, hq])
+    · obtain ⟨vals, henv, hfull, v, hv, hvb⟩ := expr_reaches tys htys a hpa (by simp [hsa]) q' b' (by simp [hsa, hq])
       obtain ⟨vc, hvc, _⟩ := expr_some tys vals henv htys hfull c hpc (by simp [hsc])
       have hcc := good_ok (expr_sound tys vals henv htys c hpc (by simp [hsc]) _ hvc)
       rw [hsc] at hcc
       obtain ⟨rfl, rfl⟩ := boolish_ab htc hbool hcc
       exact ⟨vals, henv, hfull, _, by
-        simp only [evalAll]; exact ok_heldAll _ (List.mem_flatMap.2 ⟨_, hvc, by simp [hv]⟩),
-        Made.held ⟨v', hw, hcar v' hvb⟩ _⟩
-    · obtain ⟨vals, henv, hfull, v, hv, v', hw, hvb⟩ := expr_reaches tys htys d hpb (by simp [hsb]) q' b' (by simp [hsb, hq])
+        simp only [evalAll]; exact (List.mem_flatMap.2 ⟨_, hvc, by simp [hv]⟩),
+        hcar v hvb⟩
+    · obtain ⟨vals, henv, hfull, v, hv, hvb⟩ := expr_reaches tys htys d hpb (by simp [hsb]) q' b' (by simp [hsb, hq])
       obtain ⟨vc, hvc, _⟩ := expr_some tys vals henv htys hfull c hpc (by simp [hsc])
       have hcc := good_ok (expr_sound tys vals henv htys c hpc (by simp [hsc]) _ hvc)
       rw [hsc] at hcc
       obtain ⟨rfl, rfl⟩ := boolish_ab htc hbool hcc
       exact ⟨vals, henv, hfull, _, by
-        simp only [evalAll]; exact ok_heldAll _ (List.mem_flatMap.2 ⟨_, hvc, by simp [hv]⟩),
-        Made.held ⟨v', hw, hcar v' hvb⟩ _⟩
+        simp only [evalAll]; exact (List.mem_flatMap.2 ⟨_, hvc, by simp [hv]⟩),
+        hcar v hvb⟩
   | .entry root k, _, hr, s :: q, b, h => by
     simp only [synth] at hr h
     cases ht : tys.lookup (entryName root k) with
@@ -1648,8 +1605,9 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
     have hc := good_ok (expr_sound tys vals henv htys i hpi (by simp [hsi]) _ hx)
     rw [hsi] at hc
     obtain rfl := lit_value hc
-    exact ⟨vals, henv, hfull, _, by
-      simp only [evalAll]; exact ok_heldAll _ (List.mem_flatMap.2 ⟨_, hx, by simp [hn]⟩), Made.held (.of hvia) _⟩
+    refine ⟨vals, henv, hfull, v, ?_, .of hvia⟩
+    simp only [evalAll]
+    exact List.mem_flatMap.2 ⟨_, hx, by simp [hn]⟩
   | .text hs, hp, _, s :: q, b, h => by
     simp only [Expr.plain, Bool.and_eq_true, Bool.not_eq_true'] at hp
     rw [synth_text hp.2] at h
@@ -1679,8 +1637,8 @@ theorem prop_no_false_alarm_some (tys : List (String × Ty)) (htys : ∀ n t, ty
   cases h2 : (synth tys e).2
   · simp only [h2, Bool.false_eq_true, false_or] at h
     obtain ⟨q, b, hq, hb⟩ := satisfies_bad w _ hx (synth_wf tys htys e hp) h
-    obtain ⟨vals, henv, hfull, v, hv, v', hw, hvb⟩ := expr_reaches tys htys e hp h2 q b hq
-    exact ⟨vals, henv, hfull, .inr ⟨v, hv, accepts_widens hw (hb v' hvb)⟩⟩
+    obtain ⟨vals, henv, hfull, v, hv, hvb⟩ := expr_reaches tys htys e hp h2 q b hq
+    exact ⟨vals, henv, hfull, .inr ⟨v, hv, hb v hvb⟩⟩
   · obtain ⟨vals, henv, hfull⟩ := env_some tys htys
     exact ⟨vals, henv, hfull, .inl (expr_no_false_alarm tys vals henv htys hfull e hp h2)⟩
 

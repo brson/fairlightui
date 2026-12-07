@@ -42,14 +42,13 @@ fn failures(what: &str, mut law: impl FnMut(&mut Gen, u64) -> Option<String>) {
     assert!(failed.is_empty(), "{what}: {} failures\n{}", failed.len(), failed.iter().take(10).join("\n"));
 }
 
-/// Whether a binding of type `t` holds `v`, as it holds it: `check::held_as`,
-/// then `check::conforms`. Each law says a binding takes a value, so each
-/// asks this.
+/// Whether a binding of type `t` takes `v`: `check::conforms`. Each law says
+/// a binding takes a value, so each asks this.
 fn takes(v: &Value, t: &Ty) -> bool {
-    check::conforms(&check::held_as(v.clone(), t), t)
+    check::conforms(v, t)
 }
 
-/// `conforms_of` and `heldAs_holds`: a value is of its own type, which is
+/// `conforms_of`: a value is of its own type, which is
 /// what lets a host write back a slot's value into a slot typed by it.
 #[test]
 fn a_value_is_of_its_own_type() {
@@ -132,8 +131,8 @@ fn an_unknown_is_silence() {
 }
 
 /// `expr_sound`: what an expression the check pass says nothing of makes is
-/// of the type it gives it, as a binding of the type holds it, so that an
-/// expression means the same written in place as bound to a name.
+/// of the type it gives it, so that an expression means the same written in
+/// place as bound to a name.
 #[test]
 fn what_an_expression_makes_is_of_its_type() {
     failures("a value not of its expression's type", |g, seed| {
@@ -143,11 +142,9 @@ fn what_an_expression_makes_is_of_its_type() {
             1 => g.ty(2),
             _ => g.operand(1),
         };
-        // A value of each type, as its binding holds it: `value_of` makes
-        // one of another type now and then, for the readers' refusals.
-        let of = |g: &mut Gen, t: &Ty| {
-            (0..20).map(|_| check::held_as(g.value_of(t, 1), t)).find(|v| check::conforms(v, t))
-        };
+        // A value of each type: `value_of` makes one of another type now and
+        // then, for the readers' refusals.
+        let of = |g: &mut Gen, t: &Ty| (0..20).map(|_| g.value_of(t, 1)).find(|v| check::conforms(v, t));
         let types: Vec<Ty> = names.iter().map(|_| ty(g)).collect();
         let values: Vec<Value> = types.iter().map(|t| of(g, t)).collect::<Option<_>>()?;
         let mut globals = formal::Globals::default();

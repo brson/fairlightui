@@ -32,11 +32,9 @@ says whether a value is of a type, is what the evaluator holds a host's and
 a controller's slot writes to, against a type the check pass worked out. A
 type the pass gives a value that the value does not conform to is a panic
 in a strict load and a mistake said in an editing one. A binding holds its
-value as `held_as` makes it, each whole number where its type says a bare
-number widened to one, so no name typed `number` holds a whole number; and
-the evaluator holds what an `if`, an index, a field and a call of a function
-make so too, by the type the check pass gave each (`Env::made`), so no
-expression typed `number` makes one either.
+value as it was given, and an expression makes what it makes: no value is
+changed to fit a type. The type `number` is any number with no unit, whole
+or not, so a whole number is of it.
 
 ## The shape of the answer
 
@@ -80,16 +78,14 @@ Each Lean definition names the Rust it transcribes.
 | `Ty.join` | `Ty::join` | `Fairlight/Ty.lean` |
 | `Ty.elem` | `Ty::elem`, what an element of a list of the type is | `Fairlight/Ty.lean` |
 | `Ty.of` | `Ty::of` | `Fairlight/Ty.lean` |
-| `fits` | `check::fits` | `Fairlight/Fits.lean` |
+| `fits` | `check::fits` of a complete check | `Fairlight/Fits.lean` |
 | `binTy`, `Ty.mismatch` | `check::binary_ty`, `Ty::mismatch` | `Fairlight/Binary.lean` |
 | `Expr`, `synth`, `unaryTy`, `fieldTy`, `indexTy`, `funTy` | `ast::Expr`'s literals, names, lists, tuples, records, fields, indexes, tagged values, calls of functions, `-`, `not`, operators and `if`; `check::synth` and `check::call` of them | `Fairlight/Expr.lean` |
 | `evalAll`, `Outcome`, `fieldVal`, `indexVal`, `funVal`, `unaryVal` | `env::eval` of them, every outcome a run could have, `Value::field`, `Value::index` and `env::call` | `Fairlight/Expr.lean` |
 | `evalBin`, `Value.mismatched` | `env::binary_values` and `env::binary`'s `and` and `or`, `Value::mismatch` | `Fairlight/Binary.lean` |
-| `conforms` | the model's own: what a side of a join makes before it is held as the join, a whole number where a bare number is said among it | `Fairlight/Ty.lean` |
-| `holds`, `heldAs`, `Value.holdsInt` | `check::conforms`, what a binding holds; `check::held_as`; `Value::holds_int` | `Fairlight/Held.lean` |
+| `conforms` | `check::conforms`, what a binding holds and a run makes | `Fairlight/Ty.lean` |
 | `Want` | `schema::Want`, the wants below | `Fairlight/Want.lean` |
 | `satisfies` | `check::satisfies`, whether it is `Ok` | `Fairlight/Want.lean` |
-| `Value.widened` | `Value::widened`, as `check::held_as` applies it to a binding of a bare number's type | `Fairlight/Want.lean` |
 | `reads`, `accepts` | `Props::read`, whether it is `Ok`, of the value as it was written | `Fairlight/Want.lean` |
 | `tagWants`, `formOk`, `partReads` | `check::tagged`'s table of a form's arguments, which the profile and motion readers read by; the readers of a form's argument and a finish's field | `Fairlight/Want.lean` |
 | `checkAt` | `check::check`, whether it says anything of an expression where a want is | `Fairlight/Check.lean` |
@@ -98,11 +94,9 @@ A `Value` keeps only what a modelled rule reads: a number's unit and not its
 magnitude, that a whole number is one, a string's text, a list's, a
 tuple's and a record's contents, a name. A whole number reaches a reader
 as it was written, and every reader of a number but a count's, an id's
-index and a carve's `by` takes it as a bare one, so each of those reads a
-value as it reads it with its whole numbers made bare (`reads_widened`).
-Every
-rule modelled answers the same of any colour or finish, and of any
-magnitude but where noted below.
+index and a carve's `by` takes it as a bare one. Every rule modelled
+answers the same of any colour or finish, and of any magnitude but where
+noted below.
 
 The wants modelled are those `Props::read` reads: `Ratio`, `Int`, `Length`,
 `Dim`, `Angle`, `Duration`, `Str`, `Bool`, `List`, `Ident`, `OneOf`, `Pair`,
@@ -132,7 +126,7 @@ each of its type (`Ty.tuple`), so that it says it is two and which is the
 width; two of as many join place by place, and of different lengths are
 one of the two. A list, `[…]`, a name's declared `[px]` or `fill`'s, is
 of any length, each of one type (`Ty.list`), a literal's the join of its
-elements', and it is held as that type as an `if` is. A pair, edges,
+elements'. A pair, edges,
 corners and an outline read a tuple of as many as they take, each element
 held to its place's want, and refuse every list; a loop and an index read
 a list and refuse every tuple.
@@ -201,21 +195,15 @@ edge refused, which is that element's or edge's witness.
   lets a host write back the value of a slot whose type is the one it
   started as.
 
-**What a binding holds** (`Proofs/Held.lean`). `holds` is what a value of
-a type is: what a binding of it holds, and what a run of an expression of
-it makes. `conforms` is the looser judgment of a side of a join before it
-is held as the join, `if c { 1 } else { 1.5 }`'s first arm making a whole
-number of a bare number's type; it is `holds` but that a whole number is a
-bare number. What holds, conforms (`holds_conforms`); of a value with no
-whole number in it, the two agree (`conforms_holds`); and of every value
-of a type, `heldAs` makes one the type holds (`heldAs_holds`), the type
-naming each record's fields once and having a member in each union, by
-making some whole numbers bare and nothing else (`heldAs_widened`,
-`widens_heldAs`). So each law above, said of
-a binding, is said of the value as it holds it, and the law tests hold the
-Rust to them so. A binding's type is the one written on it: every prop and
-model slot says one, or the file does not parse, so no type the model takes
-a name at is inferred from a default.
+**What a binding holds.** `conforms` is what a value of a type is: what a
+binding of it holds, and what a run of an expression of it makes. A binding
+holds the value it is given, unchanged, and `if c { 1 } else { 1.5 }`'s
+first arm makes a whole number of the `if`'s type, since a `number` is any
+number with no unit. So each law above, said of a binding, is said of the
+value it holds, and the law tests hold the Rust to them so. A binding's
+type is the one written on it: every prop and model slot says one, or the
+file does not parse, so no type the model takes a name at is inferred from
+a default.
 
 **`fits` is sound** (`fits_sound`, `Proofs/Fits.lean`). `fits` is what the
 check pass holds a component's arguments, the slots passed to it and a
@@ -261,22 +249,21 @@ and [Issues](issues.md#a-tagged-type-said-nothing-of-its-arguments)).
 
 **An expression evaluates to its type** (`expr_sound`, `Proofs/Expr.lean`),
 T1 of an expression. Where the check pass says nothing of a plain
-expression, each name holds a value as a binding of its type does
-(`Holds`, by `holds`) and each name's type is well-formed, every run of the
-evaluator gives a value the type the check pass gave the whole holds, as a
-binding of it would, or is refused for a magnitude:
+expression, each name holds a value of its type (`Holds`, by `conforms`)
+and each name's type is well-formed, every run of the evaluator gives a
+value of the type the check pass gave the whole, or is refused for a
+magnitude:
 
 ```
 Holds tys vals → (∀ n t, tys.lookup n = some t → t.wf) → e.plain tys → (synth tys e).2 = false →
-  ∀ o ∈ evalAll tys vals e, o = .past ∨ ∃ v, o = .ok v ∧ holds v (synth tys e).1
+  ∀ o ∈ evalAll tys vals e, o = .past ∨ ∃ v, o = .ok v ∧ conforms v (synth tys e).1
 ```
 
-`evalAll` takes the names' types as well as their values: what an `if`, an
-index, a field and a call of a function make is held as the check pass's
-type for it (`heldAll`), as the evaluator does (`Env::made`). A side of a
-join makes what `conforms` to the join; held as it, that holds
-(`held_good`), the join being well-formed, which every type the check pass
-gives a plain expression of well-formed names is (`synth_wf`).
+No value is changed to fit a type: `if c { 1 } else { 2.5 }` makes a whole
+number one way and a bare number the other, both of its type, and a side of
+a join makes what conforms to the join. Every type the check pass gives a
+plain expression of well-formed names is well-formed (`synth_wf`), which the
+proofs of T2 ask of the types they take values of.
 
 "Every run": the model does not know whether a boolean is true or how big
 a number is, so `evalAll` has both arms of every `if`, both ways of every
@@ -307,11 +294,12 @@ of:
   cover these, and the others are the differential tests' (above);
 - what a field is asked of, what is indexed and an index
   are *settled*: not unknown, not one of several, not a number of unknown
-  unit;
+  unit; and an index is no `number`;
 - a record names each field once, as the parser holds it to, and a record
   type it is asked of names each once;
 - a list has an element: `[]` is a list of unknown elements;
-- a function's arguments are settled;
+- a function's arguments are settled, and none where a whole number is
+  wanted is a `number` (`wholesSure`);
 - a slot is named by a string of one known text, or by what is no string:
   `model[s]` of a string of unknown text is refused by design, since which
   slot it names is not known, though the one it names when it runs may be
@@ -319,6 +307,21 @@ of:
   of the type at the place (see the union below);
 - no hole of a string is a word no binding has, which the check pass says
   as a likely misspelling though it shows as itself.
+
+A `number` is any number with no unit, whole or not. Where a whole number
+is wanted -- an index, a count, `fixed`'s places, an `int` property, an
+id's index, a carve's `by` -- a `number` is a could-be: the normal check
+takes it and the frame checks that it is whole, and a complete check
+refuses it. T2 is said of every value of the names' types, and a name typed
+`number` may hold a whole number in every run, so the check pass cannot
+refuse a `number` index and keep T2: that is why it is a could-be. T1 is
+proved where no such could-be occurs, and there the normal and the
+complete check agree: the plain expressions have no `number` index or
+count, which `index_int`, `count_int`, `counts_int`, `fun_sound` and
+`fun_some` take as a hypothesis, and at a property the model's
+`satisfies .int` takes a `number`, as the normal check does, but
+`Ty.sure .int` is false of one. The model's `fits` is the complete
+check's.
 
 A function's rules are the most of any construct's -- which arguments are
 numbers, which are one quantity, which is a bare fraction, which are whole,
@@ -328,8 +331,8 @@ check pass's do, since each compares units, and a quantity has one.
 
 Where a part is said something of, the construct around it may be
 anything, since the part's refusal is the whole's. What is left out is
-the lenient: a part unknown, one of several types, or a number of unknown
-unit, of which the check pass lets through what could be right, by design.
+the lenient: a part unknown, one of several types, a number of unknown
+unit, or a `number` where a whole number is wanted, of which the check pass lets through what could be right, by design.
 
 **Nor raises a false alarm** (`expr_no_false_alarm`), T2 of the same
 expressions: where the check pass says anything of one, its names holding
@@ -341,10 +344,8 @@ has (records being exact, and naming each field once), an index that is
 not a whole number and what is not a list. A function's refusals are too: an argument no
 number, a count no whole number, an angle that is not one, two arguments of
 different quantities, a measured fraction, the wrong number of arguments.
-An index or a count of a bare number's type is refused for being no whole
-number, and of that type every run makes a bare number (`expr_faithful`):
-what it makes, its type holds, and a bare number's type holds no whole
-number (`holds_faith`).
+What T2 takes of a part is a faithful run (`expr_faithful`): one that
+makes a value of the part's type, with every list in it full.
 The empty list is excluded since indexing one is
 refused for its size whatever its type, and a run that never reaches the
 refused part is no evidence of it.
@@ -361,31 +362,28 @@ t.sure w → satisfies w t → conforms v t → accepts w v
 ```
 
 It is not sure where it lets through what could be right, by design: an
-unknown, a number of unknown unit, some word, a string where a setting's
-words are wanted (its text is not known), and any carve, a record or a list
-(how many a list holds is not known). A form, a gradient, a finish's or an
+unknown, a number of unknown unit, a `number` where a whole number is
+wanted, some word, a string where a setting's words are wanted (its text is
+not known), and any carve, a record or a list (how many a list holds is not
+known). A form, a gradient, a finish's or an
 edge's record, and a tuple where a pair, edges, corners, an outline or an
 id is wanted are sure where each argument's, field's or element's type is
 sure of its place's want. Where an `if` is written, each arm is checked at
-the want and the `if` makes its join held: the join of two arms it is sure
-of whole numbers at is whole there (`int_quiet`), and of an id's index too
-(`held_id`, by `quiet_of`), so its reader takes the held value as it takes
-an arm's.
+the want, and the `if` makes what an arm makes.
 With `expr_sound`, that gives
 `prop_sound`: where the check pass says nothing of a plain expression, nor
 of its type at the property, and is sure of it, every run is read, or is
 refused for a magnitude.
 
 Where it refuses a *simple* type (`Ty.simple`), the reader refuses every
-value a binding of the type holds (`satisfies_strict`, of `holds` rather
-than `conforms`), not only the witness `no_false_alarm` gives, but an empty
-list where a carve is wanted, which the carve reader takes as no carves and
-a run of the faithful kind does not make. Simple is no union, since a union
-is refused for a member some run need not make. A held value has no whole
-number where its type says a bare one, at any depth: a count reads a whole
-number, and so do an id's index, `(cell, i)`, and a carve's `by`, which no
-reader makes bare. A faithful run (`expr_faithful`) makes a value its type
-holds, so with it that gives `prop_no_false_alarm`:
+value of the type (`satisfies_strict`), not only the witness
+`no_false_alarm` gives, but an empty list where a carve is wanted, which
+the carve reader takes as no carves and a run of the faithful kind does not
+make. Simple is no union, since a union is refused for a member some run
+need not make. A `number` where a whole number is wanted, as a count or as
+an id's index, `(cell, i)`, a carve's `by` among them, is not refused,
+since it may be whole. A faithful run (`expr_faithful`) makes a value of
+its type, so with it that gives `prop_no_false_alarm`:
 where the check pass says anything of a plain expression or of its type at
 the property, some run is refused, or makes a value the reader refuses.
 Every list in the names' values has an element, as for
@@ -414,18 +412,12 @@ refuses every value with a value of the place's type there -- a union
 refused for a member, a list of a union for an element of that member, a
 tuple for the element in its place. `expr_reaches`, of `expr_faithful`: for every
 place in a plain expression's type, some values of the names' types make a
-run with a value of the place's type there, once the whole numbers the
-evaluator made bare holding an `if`'s, an index's, a field's or a call's
-value as its type are whole again (`Made`, by `Value.Widens`). The reader
-refuses a value with some whole numbers made bare as it refuses the value
-(`accepts_widens`): it reads every whole number as a bare one, but where a
-whole number is wanted, which holding never makes of what is not one. A name of a union holds a value
-of the member wanted; an `if` takes the arm whose type has the place
+run with a value of the place's type there (`Made`). A name of a union
+holds a value of the member wanted; an `if` takes the arm whose type has the place
 (`join_via`: a place in a join is a place in one side); a list, a record, a
 field, an index and `fill` reach through the part that has it. At a place
-with no step from it, `leaf_bad` holds the value as the place's type, which
-every reader but a count's, an id's and a carve's reads as it reads the
-value (`accepts_eq_widens`); those three refuse every value of a leaf type
+with no step from it, `leaf_bad` is `satisfies_strict` of the place's type,
+but for a count, an id and a carve, which refuse every value of a leaf type
 the check pass refuses there. An id's place is its name's, through unions
 (`names_path`), or its index's.
 
@@ -498,8 +490,8 @@ Holding whole documents to `Holds` found the model's premise false of the
 Rust: a `let` and a loop variable bound a whole number where their type
 said a bare number, `let n = if c { 1 } else { 2.5 }`, so that `n + 1`
 of the largest whole number was refused as past it. A prop and a slot held
-theirs as their type does; the two others now do too, by the type the
-check pass gave them (see
+theirs as their type did; the two others were made to as well, by the type
+the check pass gave them (see
 [Issues](issues.md#a-let-and-a-loop-variable-held-a-whole-number-of-a-bare-numbers-type)).
 
 Counting where `Ty.sure` left `satisfies` unsure found it trusting what
@@ -532,14 +524,23 @@ was typed a list of numbers and made a whole one (see
 
 Taking the evaluator's `if`s, indexes, fields and calls as holding what
 they make as their types made the model's two judgments of a value of a
-type one for every run: no theorem of a run speaks of `conforms` now, only
+type one for every run: no theorem of a run spoke of `conforms` then, only
 of `holds`, and `expr_bare`, which found of each part a run that took a
-join's bare side, and its lemmas, some 700 lines, are gone. It changed what
-the Rust does: `(if c { 9223372036854775807 } else { 0.5 }) + 1` was a
-whole number past an `i64` and refused, and is now a number (see
+join's bare side, and its lemmas, some 700 lines, went. It changed what
+the Rust did: `(if c { 9223372036854775807 } else { 0.5 }) + 1` was a
+whole number past an `i64` and refused, and became a number (see
 [Issues](issues.md#an-if-made-a-whole-number-where-its-type-said-a-bare-one)).
-`check_sound` at a count asks the `if`'s type be one a count is wanted as
-(`int_quiet`): a whole number held as it is whole (`held_int`).
+`check_sound` at a count asked the `if`'s type be one a count is wanted as
+(`int_quiet`): a whole number held as it was whole (`held_int`).
+
+Holding was later dropped altogether, in the Rust and the model: the type
+`number` became any number with no unit, whole or not, and no binding,
+`if`, index, field, call or list changes a value to fit its type.
+`holds`, `heldAs`, `Held.lean`, `Value.widened`, `Proofs/Widens.lean` and
+the lemmas holding needed went with it, and the declarations the axiom
+check counts fell from 2,669 to 2,393. A `number` index or count, which
+holding had made a refusal, is a could-be (see
+[What is proved](#what-is-proved)).
 
 Writing the model turned up three crashes in the Rust, each now fixed with
 a regression test in `tests/documents.rs`; see [Issues](issues.md#the-check-pass-and-the-evaluator-disagreed-about-types).
@@ -608,9 +609,11 @@ A union is sure where each member is, so `prop_sound` covers them.
 T2 of a count or an index of a bare number's type could not be proved, and
 was left out, while a name of that type could hold a whole number: a host
 writing `3` into a `number` slot had it index, where the check pass said a
-bare number is no index. Bindings now hold a whole number where a bare
-number is said as the bare number it widens to, and the exclusions are
-gone (see [Issues](issues.md#a-slot-typed-a-number-held-a-whole-number)).
+bare number is no index. Bindings were made to hold a whole number where a
+bare number is said as the bare number it widens to, and the exclusions
+went (see [Issues](issues.md#a-slot-typed-a-number-held-a-whole-number)).
+With holding dropped, a `number` index or count is a could-be, and the
+plain expressions leave it out again.
 
 Stating `satisfies_sound` found the check pass letting an edges record
 through by its fields' names alone: `padding = { left = "a", top = 1px,
@@ -641,21 +644,21 @@ just test-formal               # and hold the Rust to it, 200 seeds
 just test-formal 1000 5000     # 5000 seeds from 1000
 ```
 
-`test-formal` asks 1,850 questions a seed, of ten kinds: `binary` and `eval`
-for every operator, `fits`, `satisfies`, `accepts`, `holds`, `held`, `join`,
-`widened` and `of`. Besides values at random, each seed writes one as a
+`test-formal` asks 1,830 questions a seed, of nine kinds: `binary` and
+`eval` for every operator, `fits`, `satisfies`, `accepts`, `conforms`,
+`join`, `widened` and `of`. Besides values at random, each seed writes one as a
 motion, a profile, a finish or a material is written, right or wrong in a
 way the reader tells apart, and asks `satisfies` of its type and `accepts`
 of it, each magnitude one the reader takes. A second test, `expressions_agree`, writes ten expressions a seed over
-three names of generated types, each holding a value as a binding of its
-type does, over a model of two slots of generated types and a theme of one
+three names of generated types, each holding a value of its type, over a
+model of two slots of generated types and a theme of one
 entry, with `t`, `window`, `pressed`, `hovered` and a bare word among the
 names, and asks each field of a finish, whose `albedo` is a colour or a
 gradient and which random expressions seldom reach. A quarter of the
 expressions are joins a run makes one side of, an `if`, an element of a
 list of both and a field of one of two records, each side as often a
 whole or a bare number, or a list or a record of one, as anything: where
-the evaluator holds a whole number as a bare one. It has the Rust parse, type and evaluate each,
+a run makes a whole number of a bare number's type. It has the Rust parse, type and evaluate each,
 and asks the model's `synth` and `evalAll`: the type and whether it is
 refused must be the model's, and the Rust's outcome one of the model's, a
 refusal for either reason being `null` to both. A call of `fixed` or
@@ -678,8 +681,8 @@ cargo test -p fairlightui-formal-tests --test law_tests
 ```
 
 **Whole documents** (`tests/binding_tests.rs`, in `just test`). Every
-theorem starts from `Holds tys vals`: each name holds a value as a binding
-of its type does. The model has names and not the walk that binds them, so
+theorem starts from `Holds tys vals`: each name holds a value of its
+type. The model has names and not the walk that binds them, so
 the Rust is held to it here. Two thousand documents a run are generated,
 each with `let`s at the top and in the scene, loops over lists and counts
 with an index, an `if` with a `let` in an arm, and a component written in
@@ -689,7 +692,7 @@ join of whole and bare as not. Each the check pass loads without a word is
 drawn, and every binding the evaluator makes is matched with the type the
 check pass gave it, by the expression it binds, which both read from one
 AST: under the `formal` feature, `formal::recording` writes down both. The
-value must be held by the type (`check::conforms`, the model's `holds`),
+value must be of the type (`check::conforms`, the model's `conforms`),
 and every binding must have one. Seeds come from `FORMAL_DOCS_SEED` and
 `FORMAL_DOCS_COUNT`.
 
@@ -703,7 +706,7 @@ formal/.lake/build/bin/fairlight-oracle /tmp/q.jsonl
 
 ## Keeping it true
 
-A change to `check::Ty`, `fits`, `binary_ty`, `env::binary_values`, `Ty::join`, `Ty::widened`, `Ty::of`, `Ty::elem`, `conforms`, `held_as`, which expressions `Env::made` holds as their types,
+A change to `check::Ty`, `fits`, `binary_ty`, `env::binary_values`, `Ty::join`, `Ty::widened`, `Ty::of`, `Ty::elem`, `conforms`, `whole`,
 `satisfies` for a modelled want, or a reader in `props.rs` for one, changes
 the model too:
 
@@ -751,14 +754,6 @@ behind the `formal` feature, which only the test crate turns on.
   the refused member's, so `prop_no_false_alarm_some` says that some values
   of the names make a refused run, not all; `prop_no_false_alarm_every` has
   every value where only the expression makes unions.
-- **The model leaving a join unheld, in the differential tests.** Of
-  `if c { 1 } else { 2.0 }` the model has both arms' runs, so where its
-  `evalAll` failed to hold the first as a bare number, the Rust's bare
-  number would still be among its outcomes, the second arm's. The proofs
-  say it (`expr_sound` is of `holds`), and a Rust that failed to hold it is
-  caught by both tests; planted, a model holding no `if`, index or call is
-  caught only by the proofs, and one holding no field once in a hundred
-  seeds.
 - **The element-level checks**: an unsized `stack`, a slot written by its
   input's controller and the like. They are rules of thumb rather than
   rules of a type system.

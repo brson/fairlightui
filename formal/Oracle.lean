@@ -9,8 +9,7 @@ line, and writes one answer per line to stdout, in order:
 ```
 {"satisfies": [W, T]}  →  bool    (satisfies)
 {"accepts": [W, V]}    →  bool    (accepts)
-{"holds": [V, T]}      →  bool    (holds)
-{"held": [V, T]}       →  V       (heldAs)
+{"conforms": [V, T]}   →  bool    (conforms)
 {"join": [T, T]}       →  T       (Ty.join)
 {"widened": T}         →  T       (Ty.widened)
 {"of": V}              →  T       (Ty.of)
@@ -41,12 +40,9 @@ def answer (q : Json) : Except String Json := do
   | "accepts" =>
     let (w, x) ← pair v
     return Json.bool (accepts (← Want.fromJson w) (← Value.fromJson x))
-  | "holds" =>
+  | "conforms" =>
     let (x, t) ← pair v
-    return Json.bool (holds (← Value.fromJson x) (← Ty.fromJson t))
-  | "held" =>
-    let (x, t) ← pair v
-    return (heldAs (← Value.fromJson x) (← Ty.fromJson t)).toJson
+    return Json.bool (conforms (← Value.fromJson x) (← Ty.fromJson t))
   | "join" =>
     let (a, b) ← pair v
     return ((← Ty.fromJson a).join (← Ty.fromJson b)).toJson

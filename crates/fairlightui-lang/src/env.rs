@@ -78,7 +78,6 @@ impl Model {
     /// once, as any other repair is: whatever reads it then reads a value of
     /// the wrong type, and repairs that where it is read.
     pub fn set(&mut self, name: &str, v: Value) {
-        let v = self.held_value(name, v);
         if let Some((_, t)) = self.types.iter().find(|(k, _)| k == name)
             && !conforms(&v, t)
         {
@@ -97,7 +96,6 @@ impl Model {
     /// document's own declarations, and an instance's slot on its first
     /// write.
     pub(crate) fn store(&mut self, name: &str, v: Value) {
-        let v = self.held_value(name, v);
         match self.slot_mut(name) {
             Some(slot) => *slot = v,
             None => {
@@ -138,23 +136,10 @@ impl Model {
         self.types.iter().find(|(k, _)| k == name).map(|(_, t)| t)
     }
 
-    /// Hold a slot to a type: what the check pass took it to hold. What it
-    /// holds already is held as that type holds it.
+    /// Hold a slot to a type: what the check pass took it to hold.
     pub(crate) fn hold(&mut self, name: &str, ty: Ty) {
-        if let Some(slot) = self.slot_mut(name) {
-            *slot = crate::check::held_as(std::mem::replace(slot, Value::Nil), &ty);
-        }
         self.types.retain(|(k, _)| k != name);
         self.types.push((name.to_string(), ty));
-    }
-
-    /// A value as slot `name` holds it, by its type; see
-    /// [`crate::check::held_as`].
-    fn held_value(&self, name: &str, v: Value) -> Value {
-        match self.held(name) {
-            Some(t) => crate::check::held_as(v, t),
-            None => v,
-        }
     }
 
     /// Take the value of every slot `old` has that this model also has.
@@ -164,10 +149,9 @@ impl Model {
     /// whose declared type the edit changed to one the old value is not of.
     pub fn carry(&mut self, old: &Model) {
         for (k, v) in &old.slots {
-            let v = self.held_value(k, v.clone());
-            let fits = self.types.iter().find(|(n, _)| n == k).is_none_or(|(_, t)| conforms(&v, t));
+            let fits = self.types.iter().find(|(n, _)| n == k).is_none_or(|(_, t)| conforms(v, t));
             if fits && let Some(slot) = self.slot_mut(k) {
-                *slot = v;
+                *slot = v.clone();
             }
         }
     }
@@ -294,17 +278,7 @@ pub struct Env<'a> {
     /// Which scope this is, while tracing: each instance's is its own, and
     /// a copy of a scope is the same scope.
     scope: u64,
-    /// The type the check pass gave each `if`, index, field, call and list, by
-    /// module: what `eval` holds the value each makes as. Nothing while the
-    /// document loads, before the check pass has run, when what is
-    /// evaluated is a slot's first value, a material or the prelude's theme,
-    /// each held as its own type once there is one.
-    made: Option<Rc<[Made]>>,
 }
-
-/// The type the check pass gave each `if`, index, field, call and list in a
-/// module, by where it is written.
-pub type Made = FxHashMap<(usize, usize), Ty>;
 
 /// What the elements a pass is building have read from outside themselves.
 ///
@@ -727,20 +701,21 @@ impl Slot {
         }
     }
 
+    /// The type of the place it writes: the slot's, or its element's.
+    pub(crate) fn place_ty(&self) -> Option<&Ty> {
+        match (&self.held, self.index) {
+            (Some(t), None) => Some(t),
+            (Some(Ty::List(t)), Some(_)) => Some(&**t),
+            _ => None,
+        }
+    }
+
     /// Write the slot in `model`: the whole stored slot, or its element.
     ///
     /// A value the place it is stored in does not hold is a mistake, said or
     /// panicked on as `Model::set` does, and stored anyway.
     pub fn write(&self, model: &mut Model, v: Value) {
-        let held = match (&self.held, self.index) {
-            (Some(t), None) => Some(t),
-            (Some(Ty::List(t)), Some(_)) => Some(&**t),
-            _ => None,
-        };
-        let v = match held {
-            Some(t) => crate::check::held_as(v, t),
-            None => v,
-        };
+        let held = self.place_ty();
         if let Some(t) = held
             && !conforms(&v, t)
         {
@@ -816,7 +791,6 @@ impl<'a> Env<'a> {
             path: Path::default(),
             trace: None,
             scope: 0,
-            made: None,
         }
     }
 
@@ -1084,7 +1058,6 @@ impl<'a> Env<'a> {
             path: self.path,
             trace: self.trace,
             scope: self.trace.map_or(0, |t| t.fresh()),
-            made: self.made.clone(),
         }
     }
 
@@ -1194,27 +1167,6 @@ impl<'a> Env<'a> {
         self.theme = theme;
     }
 
-    /// Hold what each `if`, index, field, call and list makes as the check pass's
-    /// type for it.
-    pub fn set_made(&mut self, made: Rc<[Made]>) {
-        self.made = Some(made);
-    }
-
-    /// `v`, made by `e`, as the check pass's type for `e` holds it: each
-    /// whole number where the type says a bare number widened to one, as a
-    /// binding holds it, so that `if c { 1 } else { 2.5 }` makes a bare
-    /// number either way and `[1, 2.5][0]` makes the one its type says.
-    fn made(&self, e: &Expr, v: Value) -> Value {
-        if !v.holds_int() {
-            return v;
-        }
-        let Some(made) = &self.made else { return v };
-        let t = made[self.instance.module]
-            .get(&(e.span.start, e.span.end))
-            .expect("the check pass types every `if`, index, field, call and list a frame evaluates");
-        crate::check::held_as(v, t)
-    }
-
     pub fn set_materials(&mut self, materials: Rc<MaterialTable>) {
         self.materials = Some(materials);
     }
@@ -1298,6 +1250,15 @@ impl<'a> Env<'a> {
         match &self.instance.slots {
             None => self.has_stored(name).then(|| (name.to_string(), None)),
             Some(slots) => slots.iter().find(|s| s.name == name).map(|s| (s.stored.clone(), s.index)),
+        }
+    }
+
+    /// The type a model slot holds, by the name this scope knows it by: what
+    /// the model declares, or what the component that has it says.
+    pub(crate) fn slot_ty(&self, name: &str) -> Option<&Ty> {
+        match &self.instance.slots {
+            None => self.inputs.model.held(name),
+            Some(slots) => slots.iter().find(|s| s.name == name)?.ty.as_ref(),
         }
     }
 
@@ -1505,7 +1466,7 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                 }
                 d
             })?;
-            Ok(env.made(e, v))
+            Ok(v)
         }
 
         ExprKind::Index(base, idx) => {
@@ -1523,7 +1484,7 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                     Diag::new(idx.span, format!("no model slot named `{name}`"))
                         .did_you_mean(name.as_str(), env.slot_names())
                 })?;
-                return Ok(env.made(e, v));
+                return Ok(v);
             }
             let n = element_number(&i).map_err(|m| Diag::new(idx.span, m))?;
             // An element of a slot's list is read as that element, so a
@@ -1533,7 +1494,7 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                 && env.lookup("model").is_none()
                 && let Some(v) = env.slot_element(name, n)
             {
-                return Ok(env.made(e, v));
+                return Ok(v);
             }
             let b = eval(base, env)?;
             if let Value::Name(_) = &b {
@@ -1544,12 +1505,12 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                 return Err(Diag::new(e.span, "cannot index a tuple"));
             }
             let v = b.index(n).ok_or_else(|| Diag::new(e.span, format!("index {n} is past the end of {}", b.kind())))?;
-            Ok(env.made(e, v))
+            Ok(v)
         }
 
         ExprKind::List(xs) => {
             let vs: Result<Vec<Value>, Diag> = xs.iter().map(|x| eval(x, env)).collect();
-            Ok(env.made(e, Value::List(Arc::from(vs?))))
+            Ok(Value::List(Arc::from(vs?)))
         }
         ExprKind::Tuple(xs) => {
             let vs: Result<Vec<Value>, Diag> = xs.iter().map(|x| eval(x, env)).collect();
@@ -1582,10 +1543,10 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                 .as_bool()
                 .ok_or_else(|| Diag::new(e.span, format!("a condition is true or false, not {}", c.kind())))?;
             let v = eval(if taken { a } else { b }, env)?;
-            Ok(env.made(e, v))
+            Ok(v)
         }
 
-        ExprKind::Call(name, args) if FUNCTIONS.contains(&name.as_str()) => Ok(env.made(e, call(name, args, e.span, env)?)),
+        ExprKind::Call(name, args) if FUNCTIONS.contains(&name.as_str()) => Ok(call(name, args, e.span, env)?),
         ExprKind::Call(name, args) => call(name, args, e.span, env),
     }
 }
@@ -1675,7 +1636,6 @@ pub(crate) fn eval_alone(
     vars: &[(String, Value)],
     slots: &[(String, Value)],
     theme: &[(String, Value)],
-    made: Made,
     e: &Expr,
 ) -> Option<Value> {
     let mut m = Model::default();
@@ -1684,7 +1644,6 @@ pub(crate) fn eval_alone(
     }
     let mut env = Env::new(Inputs::at(&m, 0.0));
     env.set_theme(Rc::new(theme.to_vec()));
-    env.set_made(Rc::from([made]));
     for (n, v) in vars {
         env.push(n, v.clone());
     }

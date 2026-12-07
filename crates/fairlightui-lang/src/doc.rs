@@ -87,12 +87,8 @@ struct Module {
     defaults: Vec<(String, Value, ast::Flow, Option<crate::check::Ty>)>,
     /// The type the check pass took each of its props to have. One typed a
     /// finish is made one where it is bound, as a theme role and a palette
-    /// entry are, so that a record given for it answers as any finish does;
-    /// any other holds its value as its type holds it.
+    /// entry are, so that a record given for it answers as any finish does.
     prop_types: Vec<crate::check::Ty>,
-    /// The type the check pass gave each `let` and loop variable, by the
-    /// span of what binds it, which its value is held as, as a prop's is.
-    bound: rustc_hash::FxHashMap<(usize, usize), crate::check::Ty>,
     /// The materials it can name, each bound to its entry in the table: a
     /// component written inside a document's, then its own, a later one of
     /// a name shadowing an earlier. The prelude's are beneath every module,
@@ -133,10 +129,6 @@ struct Program {
     /// Where each material in the table is defined: its module, and its
     /// place in that module's `materials` block.
     material_defs: Vec<(MaterialId, usize, usize)>,
-    /// The type the check pass gave each `if`, index, field, call and list in
-    /// each module, which a frame holds what each makes as; nothing until
-    /// the check pass has run.
-    made: Option<Rc<[crate::env::Made]>>,
 }
 
 impl Program {
@@ -556,7 +548,6 @@ impl Document {
                 prelude_rig: Default::default(),
                 materials: Rc::new(MaterialTable::new()),
                 material_defs: Vec::new(),
-                made: None,
             },
             unwritten: RefCell::new(Vec::new()),
             instances: RefCell::new(Vec::new()),
@@ -936,8 +927,6 @@ impl Document {
             .zip(&shared)
             .map(|((m, defs), shared)| crate::check::interface(&m.ast, defs, shared))
             .collect();
-        let mut bound = Vec::new();
-        let mut made = Vec::new();
         for (mi, defs) in defs.iter().enumerate() {
             let m = &self.prog.modules[mi];
             let uses: Vec<(&str, &crate::check::Component<'_>)> = m
@@ -950,10 +939,7 @@ impl Document {
             for d in checked.said {
                 self.warn_in(mi, d.lowered());
             }
-            bound.push(checked.bound.into_iter().map(|(s, t)| ((s.start, s.end), t)).collect());
-            made.push(checked.made.into_iter().map(|(s, t)| ((s.start, s.end), t)).collect());
         }
-        self.prog.made = Some(Rc::from(made));
 
         // Every slot holds the type written on it, so what a host or a
         // controller writes is held to that.
@@ -965,12 +951,8 @@ impl Document {
         for (m, prop_types) in self.prog.modules.iter_mut().zip(prop_types) {
             m.prop_types = prop_types;
         }
-        for (m, bound) in self.prog.modules.iter_mut().zip(bound) {
-            m.bound = bound;
-        }
         for (m, types) in self.prog.modules.iter_mut().zip(slot_types) {
             for (d, t) in m.defaults.iter_mut().zip(types) {
-                d.1 = crate::check::held_as(std::mem::replace(&mut d.1, Value::Nil), &t);
                 d.3 = Some(t);
             }
         }
@@ -1580,17 +1562,6 @@ impl<'p> Pass<'p> {
         self.said.warnings.borrow_mut().push((self.said.current.get(), d));
     }
 
-    /// `v` as the binding by what is written at `site` in `module` holds it:
-    /// each whole number where the check pass's type for it says a bare
-    /// number widened to one, as a prop's and a slot's are.
-    fn held(&self, module: usize, site: Span, v: Value) -> Value {
-        if !v.holds_int() {
-            return v;
-        }
-        let t = self.prog.modules[module].bound.get(&(site.start, site.end));
-        crate::check::held_as(v, t.expect("the check pass types every binding before a frame evaluates one"))
-    }
-
     /// Push the palette and the document's `let`s into a frame's scope.
     ///
     /// The palette binds first, so a `let` may build on a named colour, and
@@ -1598,12 +1569,6 @@ impl<'p> Pass<'p> {
     fn bind_document(&self, env: &mut Env<'_>, module: usize, given: &[(String, Value)]) -> Result<(), Diag> {
         let ast = &self.prog.modules[module].ast;
         let view = self.prog.view(module, env.scheme());
-        // Not until the check pass has run: a slot's first value and the
-        // prelude's theme are bound while the document loads, and held by
-        // their bindings' types once there are some.
-        if let Some(made) = &self.prog.made {
-            env.set_made(made.clone());
-        }
         // Its materials first, which its theme and palette are made of.
         for (name, id) in &self.prog.modules[module].materials {
             env.push(name, Value::Material(*id));
@@ -1673,14 +1638,14 @@ impl<'p> Pass<'p> {
                     self.drain(&props);
                     Value::Finish(f, FinishLits::of(&v))
                 }
-                t => crate::check::held_as(v, t),
+                _ => v,
             };
             #[cfg(feature = "formal")]
             crate::formal::held(e, name, &v);
             env.push(name, v);
         }
         for (name, e) in &ast.lets {
-            let v = self.held(module, e.span, eval(e, env)?);
+            let v = eval(e, env)?;
             #[cfg(feature = "formal")]
             crate::formal::held(e, name, &v);
             env.push(name, v);
@@ -1944,7 +1909,6 @@ impl<'p> Pass<'p> {
             match item {
                 ast::Item::Let(name, e) => match eval(e, env) {
                     Ok(v) => {
-                        let v = self.held(env.instance.module, e.span, v);
                         #[cfg(feature = "formal")]
                         crate::formal::held(e, name, &v);
                         env.push(name, v)
@@ -1987,7 +1951,6 @@ impl<'p> Pass<'p> {
                         Ok(items) => {
                             let mut seen = Vec::new();
                             for (i, v) in items.into_iter().enumerate() {
-                                let v = self.held(env.instance.module, seq.span(), v);
                                 let inner = env.mark();
                                 if let Some(ix) = index {
                                     #[cfg(feature = "formal")]
@@ -2755,13 +2718,20 @@ impl<'p> Pass<'p> {
             _ => None,
         };
         // A control that writes no payload of its own is adjusted, and what
-        // adjusting it writes is a bare number from 0 to 1, which a slot of
-        // whole numbers cannot hold. A whole number is said as one here, as
-        // `check::bound` says it, rather than as what a reader reads it as.
-        if payload.is_none() && alt_payload.is_none() && e.name != "field" && !matches!(held, Value::Num(_, Unit::None)) {
-            let what = match held {
-                Value::Int(_) => "a whole number".to_string(),
-                _ => held.described(),
+        // adjusting it writes is a bare number from 0 to 1, which a slot
+        // typed `int` cannot hold; one typed `number` may hold a whole number
+        // now and a fraction later. A slot of whole numbers is said as one
+        // here, as `check::bound` says it.
+        let ty = match (env.slot_ty(&name), index) {
+            (Some(crate::check::Ty::List(each)), Some(_)) => Some(&**each),
+            (t, None) => t,
+            _ => None,
+        };
+        let whole = matches!(ty, Some(crate::check::Ty::Int));
+        if payload.is_none() && alt_payload.is_none() && e.name != "field" && (position.is_none() || whole) {
+            let what = match whole {
+                true => "a whole number".to_string(),
+                false => held.described(),
             };
             return Err(Diag::new(prop.value.span, adjusted_holds(&what)).about(what).help(ADJUSTED_HELP));
         }
@@ -3025,7 +2995,6 @@ fn add_module(
         uses: Vec::new(),
         defaults: Vec::new(),
         prop_types: Vec::new(),
-        bound: Default::default(),
         materials: Vec::new(),
         views,
     });
@@ -3273,10 +3242,6 @@ impl<'m> Scope<'m> {
                 "dropping the write, since an input is its caller's to write",
             );
         }
-        let v = match &s.ty {
-            Some(t) => crate::check::held_as(v, t),
-            None => v,
-        };
         if let Some(t) = &s.ty
             && !crate::check::conforms(&v, t)
         {

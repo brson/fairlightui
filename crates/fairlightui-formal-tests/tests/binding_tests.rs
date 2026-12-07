@@ -215,8 +215,7 @@ scene {{
 /// document the check pass loads without a word, every name the evaluator
 /// binds -- a `let`, a loop variable and its index, a component's prop --
 /// is bound to a value `check::conforms` holds of the type the check pass
-/// gave it, so no name typed `number` holds a whole number; and the check
-/// pass typed every binding the evaluator made.
+/// gave it; and the check pass typed every binding the evaluator made.
 #[test]
 fn every_binding_holds_its_value_as_its_type_does() {
     let mut loaded = 0;

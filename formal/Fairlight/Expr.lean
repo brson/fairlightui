@@ -1,6 +1,6 @@
 import Fairlight.Binary
 import Fairlight.Want
-import Fairlight.Held
+import Fairlight.Ty
 
 /-!
 # Expressions
@@ -21,12 +21,9 @@ makes a list: it is empty, of one, or too long. An outcome is
 a value, a refusal, or `past`: a refusal for a magnitude, which no type
 says.
 
-What an `if`, an index, a field, a call of a function and a list make is
-held as the check pass's type for it (`heldAll`, `Env::made`), as a binding
-holds its value: `if c { 1 } else { 2.5 }` makes a bare number either way,
-and `[1, 2.5]` a list of bare numbers, so
-an expression means the same written in place as bound to a name. So
-`evalAll` takes the names' types as well as their values.
+A value is never changed to fit a type: `if c { 1 } else { 2.5 }` makes a
+whole number one way and a bare number the other, both of its type, since a
+`number` is any number with no unit.
 
 The names the evaluator binds itself, `t`, `window`, `pressed` and
 `hovered`, are those names where no binding has them (`boundTy`,
@@ -161,9 +158,10 @@ def fieldTy (t : Ty) (k : String) : Ty × Bool :=
 or what may be one. -/
 def Ty.numberish (t : Ty) : Bool := t.numeric || t matches .unknown | .either _
 
-/-- A number of a known unit, which `check::whole` refuses as an index. -/
+/-- A number in a unit, which `check::whole` refuses as an index; one in
+none could be whole, and a normal check takes it. -/
 def Ty.measured : Ty → Bool
-  | .num (.known _) => true
+  | .num (.known u) => u != .none
   | _ => false
 
 /-- `synth`'s rule for `e[i]`, of the types of `e` and `i`. -/
@@ -440,12 +438,6 @@ evaluates them. -/
 def refusedUnseen (f : String) (n : Nat) : Bool :=
   (f == "fill" && n != 2) || ((f == "fixed" || f == "signed") && !(n == 2 || n == 3))
 
-/-- Each outcome's value as the type `t` holds it: what `env::eval` makes
-of an `if`, an index, a field, a call of a function and a list, held as the
-check pass's type for it, as a binding is (`Env::made`). -/
-def heldAll (t : Ty) (os : List (Outcome Value)) : List (Outcome Value) :=
-  os.map (·.map (heldAs · t))
-
 /-- Every outcome `env::eval` could have, of the names typed in `tys`
 holding the values in `env`. -/
 def evalAll (tys : List (String × Ty)) (env : List (String × Value)) : Expr → List (Outcome Value)
@@ -455,21 +447,18 @@ def evalAll (tys : List (String × Ty)) (env : List (String × Value)) : Expr �
   | .bool => [.ok .bool]
   | .hex => [.ok .colour]
   | .var n => [.ok ((env.lookup n).getD (boundVal n))]
-  | .list es => heldAll (synth tys (.list es)).1
-    ((outcomesOfList (es.attach.map fun ⟨e, _⟩ => evalAll tys env e)).map (·.map .list))
+  | .list es => ((outcomesOfList (es.attach.map fun ⟨e, _⟩ => evalAll tys env e)).map (·.map .list))
   | .tuple es =>
     (outcomesOfList (es.attach.map fun ⟨e, _⟩ => evalAll tys env e)).map (·.map .tuple)
   | .record fs =>
     (outcomesOfList (fs.attach.map fun ⟨p, _⟩ => (evalAll tys env p.2).map (·.map (p.1, ·)))).map (·.map .record)
-  | .field e k => heldAll (synth tys (.field e k)).1 ((evalAll tys env e).flatMap (·.bind (fieldVal · k)))
-  | .index e i => heldAll (synth tys (.index e i)).1
-    ((evalAll tys env i).flatMap (·.bind fun vi => match vi with
+  | .field e k => ((evalAll tys env e).flatMap (·.bind (fieldVal · k)))
+  | .index e i => ((evalAll tys env i).flatMap (·.bind fun vi => match vi with
       | .int => .past :: (evalAll tys env e).flatMap (·.bind indexVal)
       | _ => [.refused]))
   | .tag n args =>
     (outcomesOfList (args.attach.map fun ⟨e, _⟩ => evalAll tys env e)).map (·.map (.call n))
-  | .call f args => heldAll (synth tys (.call f args)).1
-    (if refusedUnseen f args.length then [.refused]
+  | .call f args => (if refusedUnseen f args.length then [.refused]
     else (outcomesOfList (args.attach.map fun ⟨e, _⟩ => evalAll tys env e)).flatMap (·.bind (funVal f)))
   | .unary op e => (evalAll tys env e).flatMap (·.bind fun v =>
       .ofOption (unaryVal op v) :: if op == "-" && v matches .int then [.past] else [])
@@ -481,10 +470,9 @@ def evalAll (tys : List (String × Ty)) (env : List (String × Value)) : Expr �
         else [.refused]
       else (evalAll tys env b).flatMap (·.bind fun vb =>
         .ofOption (evalBin op va vb) :: if overflows op va vb then [.past] else []))
-  | .cond c a b => heldAll (synth tys (.cond c a b)).1
-    ((evalAll tys env c).flatMap (·.bind fun vc => if vc matches .bool then evalAll tys env a ++ evalAll tys env b else [.refused]))
+  | .cond c a b => ((evalAll tys env c).flatMap (·.bind fun vc => if vc matches .bool then evalAll tys env a ++ evalAll tys env b else [.refused]))
   | .entry root k => [.ofOption (env.lookup (entryName root k))]
-  | .slotAt i => heldAll (synth tys (.slotAt i)).1 ((evalAll tys env i).flatMap (·.bind fun v => match v with
+  | .slotAt i => ((evalAll tys env i).flatMap (·.bind fun v => match v with
     | .str s => [.ofOption (env.lookup (entryName "model" s))]
     | _ => [.refused]))
   | .text hs => (outcomesOfList (hs.attach.map fun ⟨e, _⟩ => evalAll tys env e)).map (·.map fun _ => .str "")

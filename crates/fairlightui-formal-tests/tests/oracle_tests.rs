@@ -68,14 +68,9 @@ fn cases(seed: u64) -> Vec<Case> {
         }
         for (vj, v) in [(&vj, &v), (&xj, &x)] {
             out.push(Case {
-                query: json!({ "holds": [vj, ta] }),
+                query: json!({ "conforms": [vj, ta] }),
                 rust: json!(check::conforms(v, &a)),
-                what: fmt!("seed {seed}: holds {vj} {ta}"),
-            });
-            out.push(Case {
-                query: json!({ "held": [vj, ta] }),
-                rust: value_to_json(&check::held_as(v.clone(), &a)),
-                what: fmt!("seed {seed}: held {vj} {ta}"),
+                what: fmt!("seed {seed}: conforms {vj} {ta}"),
             });
             out.push(Case {
                 query: json!({ "of": vj }),
@@ -171,13 +166,11 @@ fn expressions_agree() {
                 _ => g.operand(1),
             };
             let types: Vec<Ty> = names.iter().map(|_| ty(&mut g)).collect();
-            // Each as a binding of its type holds it, as every name does, and
-            // each slot as the model holds it.
-            let values: Vec<Value> = types.iter().map(|t| check::held_as(g.value_of(t, 1), t)).collect();
+            let values: Vec<Value> = types.iter().map(|t| g.value_of(t, 1)).collect();
             let mut globals = formal::Globals::default();
             for &k in &SLOTS[..2] {
                 let t = ty(&mut g);
-                let v = check::held_as(g.value_of(&t, 1), &t);
+                let v = g.value_of(&t, 1);
                 globals.slots.push((k.to_string(), t, v));
             }
             globals.theme.push((THEME[0].to_string(), g.finish()));

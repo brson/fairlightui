@@ -27,6 +27,7 @@ rule is what it is.
 - [A quantity had two units that converted](#a-quantity-had-two-units-that-converted) -- fixed
 - [`format` was interpolation as a function](#format-was-interpolation-as-a-function) -- fixed
 - [Every property's whole numbers were widened, but five](#every-propertys-whole-numbers-were-widened-but-five) -- fixed
+- [A whole number was made bare to fit its binding](#a-whole-number-was-made-bare-to-fit-its-binding) -- fixed
 
 ## A component's root positioned its instances
 
@@ -901,4 +902,49 @@ written, `reads` takes `.int` where it takes a bare number, and
 count's, an id's and a carve's reads a value as it reads it widened. The
 harness reads every want through `w`. Removing the whole-number case from
 the bare-number reader gives 137 disagreements in 185,000 questions.
+
+## A whole number was made bare to fit its binding
+
+### What was wrong
+
+The type `number` meant a bare number and no whole one, so that the check
+pass could refuse a `number` as an index or a count at load and be right of
+every run (T2, which is of every value the names' types allow). For that
+to be so, a whole number had to be changed wherever it was stored as a
+`number`: `check::held_as` widened it in a slot, a prop, a `let` and a loop
+variable, and the evaluator held what an `if`, an index, a field, a call
+and a list made as the check pass's type for it (`Env::made`), which meant
+a table of types by span for each, kept from the check pass to the frame.
+The model carried it twice over: `holds` beside `conforms`, `heldAs`,
+`heldAll`, `Faith` and the bare clause it had, `Value.Widens` and a file of
+lemmas about it, `Made` as a value that widened to the run's, and a
+machinery of `intOk` and `idQuiet` to show that an `if` held as its type
+still read where a count or an id was wanted.
+
+### What was done
+
+A `number` is any number with no unit, whole or not, and no value is
+changed to fit a type. A whole number stored as a `number` stays whole. A
+`number` where a whole number is wanted could be one, so it is a could-be:
+a normal load takes it and the frame holds it to being one, and a complete
+load refuses it, in the words a normal one used to (`check::could_be`'s
+`maybe_fraction`, `check::whole` given the scope, `check::fits` given the
+mode). T2 still holds, since nothing said of a `number` there is a false
+alarm, and so does T1, since complete mode refuses the could-be. A control
+adjusted from 0 to 1 is refused on a slot typed `int` by the slot's type,
+not by the value it holds. A sum of whole numbers held as a `number` stays
+whole, and one past an `i64` is said where it runs, as one of the
+magnitudes no type says.
+
+Lost: a literal `lines = 0.6` is refused when the frame is built rather
+than at load, since its type is `number`; a complete load still refuses it
+at load. Rust lost `held_as`, `Value::widened`, `Value::holds_int`, the
+evaluator's `made` table and each module's `bound` table. The model lost
+`Held.lean` and `Proofs/Widens.lean`, and `Proofs/Check.lean` the holding
+lemmas; `Made` is `Via`, `Faith` is `conforms`, `Loose` is `Good`.
+`Expr.plain`, the fragment T1 is proved of, leaves out a `number` index or
+count, the could-be only complete mode refuses. The model went from 2,669
+declarations to 2,393. The regression tests are
+`a_whole_number_stays_whole_where_its_type_says_number` and
+`a_number_slot_holds_a_whole_number_as_written`.
 

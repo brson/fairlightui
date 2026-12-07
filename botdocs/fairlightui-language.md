@@ -257,20 +257,24 @@ member's shape up is `src/parse.rs`, and every node carries a span.
 **A whole number is a number**, and goes wherever a bare number does: `grow
 = 1` and `weight = 700` are whole numbers read as bare numbers. The other
 way does not hold. An index, `fill`'s count, a `for`'s count, an `id`'s
-index, a `seed`, `steps`, `lines` and `fixed`'s places are whole numbers,
-and a number is refused there, `xs[i / 2]` at load, even when it happens to
-be whole; `floor` and `round` make one. Whole numbers are worked out whole,
+index, a `seed`, `steps`, `lines` and `fixed`'s places are whole numbers. A
+`number` is any number with no unit, whole or not, so one there could be
+whole: a load takes it and the frame holds it to being one, and a complete
+load refuses it as it refuses any value it cannot vouch for. A value that
+is no whole number, `xs[i / 2]` when `i` is odd, is refused when it runs;
+`floor` and `round` make one. Whole numbers are worked out whole,
 as an `i64`: `+`, `-` and `*` of two are one, and one past the largest is a
 mistake said rather than a wrap. `/` is always a number, `7 / 2` being
 `3.5`. A whole number with a unit is that unit, `i * 20px`.
 
-Where a whole and a bare number meet, the bare one wins, and a whole number
-made there is made bare: `if c { 1 } else { 2.5 }` is a number either way,
-as are `[1, 2.5][0]` and a field one of two records has as a whole number
-and the other as a bare one, so `xs[if c { 1 } else { 2.5 }]` is refused,
-as `xs[i / 2]` is, whichever arm would run. An expression means the same written in
-place as bound to a name: what an `if`, a list, an index, a field or a call makes,
-and what a `let`, a loop variable, a prop or a slot holds, is of its type.
+Where a whole and a bare number meet, the bare one wins the type:
+`if c { 1 } else { 2.5 }` is a `number`, as are `[1, 2.5][0]` and a field
+one of two records has as a whole number and the other as a bare one. No
+value is changed to fit it: the first arm makes a whole number, which a
+`number` is, and a slot or a `let` typed `number` holds a whole number as
+it was written. So `xs[if c { 1 } else { 2.5 }]` loads, indexes when the
+first arm runs and is refused when the second does, and a sum of such a
+whole number past the largest is said where it runs.
 
 A bare name that is not bound is not an error where it is written: it is a
 `name`, and the property that receives it reads it as a setting
@@ -1060,7 +1064,7 @@ takes it.
 | `range` | `{lo: number, hi: number}`, the record a slider or knob labels its readout with |
 | `gradient` | `linear(angle, from, to)`, an albedo that is not one colour |
 | `albedo` | `colour \| gradient`, what a finish paints |
-| `number` | a bare number, whole or not; a whole number bound to one is held as a bare number, so it is no index or count |
+| `number` | any number with no unit, whole or not; where a whole number is wanted it could be one, which a complete load refuses |
 | `int` | a whole number |
 | `px`, `pct`, `db`, `deg`, `ms` | a number in that unit |
 | `word` | any word, which one not fixed: a setting its caller chooses |

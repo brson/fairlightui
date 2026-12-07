@@ -140,14 +140,16 @@ have can be written as a type; nothing is left that only inference can say.
   is `3.5`, as in Typst and Python. An `int` with a `number` is a `number`;
   an `int` with a unit is that unit, `i * 20px`.
 - **Widening.** An `int` goes wherever a bare `number` goes -- a property, a
-  `number` slot, a function's argument -- and is converted there. A
-  `number` never goes where an `int` must; `floor` and `round` make one,
-  and are `int`. Comparisons and `==` compare across the two:
-  `1 == 1.0`.
+  `number` slot, a function's argument -- and is not converted there: a
+  `number` is any number with no unit, whole or not. A `number` where an
+  `int` must go could be whole, so a normal check takes it and the frame
+  holds it to being one, and a complete check refuses it; `floor` and
+  `round` make one, and are `int`. Comparisons and `==` compare across the
+  two: `1 == 1.0`.
 - **Where an `int` must go**: an index, `fill`'s count, an `id`'s index, a
   `seed`, `steps`, `lines`, and `fixed`'s and `signed`'s places and width.
-  The checker says so at load; the run-time checks stay, for values the
-  checker could not type. A `for`'s count, `a .. b`, is held to whole
+  The checker refuses a number in a unit there at load, and a `number` in
+  a complete load; the run-time checks hold the rest. A `for`'s count, `a .. b`, is held to whole
   bounds when it runs, since its ends may be any number, and its variable,
   and a `for`'s index, are `int`.
 - **Functions.** `floor` and `round` of a bare number are `int`. `min`,

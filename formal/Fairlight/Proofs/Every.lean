@@ -48,7 +48,7 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
     simp only [Ty.via_nil, Option.some.injEq] at h
     subst h
     obtain ⟨v, hv, hf, -⟩ := expr_faithful tys vals henv htys hfull e hp hr
-    exact ⟨v, hv, .of (holds_faith hf)⟩
+    exact ⟨v, hv, .of (hf)⟩
   | .int, _, _, s :: q, b, h | .num _, _, _, s :: q, b, h | .str _, _, _, s :: q, b, h
   | .bool, _, _, s :: q, b, h | .hex, _, _, s :: q, b, h
   | .tag _ _, _, _, s :: q, b, h => by
@@ -92,12 +92,8 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
           · obtain ⟨v, hv, _⟩ := expr_some tys vals henv htys hfull y (hp.2 y hy) (by simpa using hr y hy)
             exact ⟨v, hv, fun h => absurd h hye⟩)
       obtain ⟨a, ha, hab⟩ := hb.left (x := ⟨e, he⟩) (List.mem_attach _ _)
-      obtain ⟨a', hw, hvia⟩ := hab rfl
-      obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 ha
-      obtain ⟨hset, hget⟩ := Value.WidensAll.set as hi hw
-      have hm : Made (.list as) (.elem :: q) b :=
-        ⟨.list (as.set i a'), .of_all hset, as.set i a', rfl, a', List.mem_of_getElem? hget, hcar a' hvia⟩
-      exact ⟨_, by simp only [evalAll]; exact ok_heldAll _ (List.mem_map.2 ⟨_, has, rfl⟩), hm.held _⟩
+      have hm : Made (.list as) (.elem :: q) b := ⟨as, rfl, a, ha, hcar a (hab rfl)⟩
+      exact ⟨_, by simp only [evalAll]; exact (List.mem_map.2 ⟨_, has, rfl⟩), hm⟩
   | .tuple es, hp, hr, s :: q, b, h => by
     simp only [Expr.plain, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true,
       List.mem_attach, forall_const, Subtype.forall] at hp
@@ -123,10 +119,7 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
             · obtain ⟨v, hv, _⟩ := expr_some tys vals henv htys hfull y (hp.2 y hy) (by simpa using hr y hy)
               exact ⟨v, hv, fun h => absurd h hye⟩)
         obtain ⟨a, ha, hab⟩ := hb.get? hai
-        obtain ⟨a', hw, hvia⟩ := hab rfl
-        obtain ⟨hset, hget⟩ := Value.WidensAll.set as ha hw
-        exact ⟨.tuple as, by simp only [evalAll, List.mem_map]; exact ⟨_, has, rfl⟩,
-          .tuple (as.set i a'), .of_tuple hset, as.set i a', a', rfl, hget, hvia⟩
+        exact ⟨.tuple as, by simp only [evalAll, List.mem_map]; exact ⟨_, has, rfl⟩, as, a, rfl, ha, hab rfl⟩
   | .record fs, hp, hr, s :: q, b, h => by
     simp only [Expr.plain, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_attach,
       forall_const, Subtype.forall] at hp
@@ -158,10 +151,7 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
           exact List.attach_map_val (l := fs) (f := Prod.fst)
         have hl := lookup_of_mem kvs (hkeys ▸ hp.1) kv hkv
         rw [hk] at hl
-        obtain ⟨x', hw, hvia⟩ := hkb rfl
-        obtain ⟨hrep, hlk⟩ := Value.WidensFields.replace hw kvs (hkeys ▸ hp.1) hl
-        exact ⟨.record kvs, by simp only [evalAll, List.mem_map]; exact ⟨_, has, rfl⟩,
-          _, .of_fields hrep, _, x', rfl, hlk, hvia⟩
+        exact ⟨.record kvs, by simp only [evalAll, List.mem_map]; exact ⟨_, has, rfl⟩, kvs, kv.2, rfl, hl, hkb rfl⟩
       · simp at h
   | .field e k, hp, hr, s :: q, b, h => by
     rcases hse : synth tys e with ⟨te, re⟩
@@ -178,14 +168,11 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
         simp only [Prod.mk.injEq] at hft
         obtain ⟨rfl, -⟩ := hft
         have h' : (synth tys e).1.via (.field k :: s :: q) = some b := by simp [hse, Ty.via, hu, h]
-        obtain ⟨v, hv, v', hw, fs', x', rfl, hx', hxb⟩ :=
+        obtain ⟨v, hv, fs, x, rfl, hx, hxb⟩ :=
           expr_reaches_every tys vals henv htys hfull hun e hp.1 (by simp [hse]) _ _ h'
-        obtain ⟨fs, rfl, hfs⟩ := Value.Widens.record_inv hw
-        obtain ⟨x, hx, hxw⟩ := hfs.lookup fs' fs hx'
         exact ⟨_, by
           simp only [evalAll]
-          exact ok_heldAll _ (List.mem_flatMap.2 ⟨_, hv, by simp [fieldVal, hx]⟩),
-          Made.held ⟨x', hxw, hxb⟩ _⟩
+          exact (List.mem_flatMap.2 ⟨_, hv, by simp [fieldVal, hx]⟩), hxb⟩
       · simp at hft
     | material =>
       simp only [fieldTy] at hft
@@ -200,8 +187,8 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
       rw [hse] at hcv
       cases v <;> simp only [conforms, Bool.false_eq_true] at hcv
       have hrun : ∀ x, .ok x ∈ fieldVal .finish k →
-          .ok (heldAs x (synth tys (.field e k)).1) ∈ evalAll tys vals (.field e k) := fun x hx => by
-        simp only [evalAll]; exact ok_heldAll _ (List.mem_flatMap.2 ⟨_, hv, by simpa using hx⟩)
+          .ok (x) ∈ evalAll tys vals (.field e k) := fun x hx => by
+        simp only [evalAll]; exact (List.mem_flatMap.2 ⟨_, hv, by simpa using hx⟩)
       simp only [fieldTy] at hft
       split at hft
       · rename_i hk
@@ -223,15 +210,15 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
                 simp only [Ty.via_nil, Option.some.injEq] at h
                 subst h
                 exact ⟨_, hrun _ (by simp [fieldVal]),
-                  Made.held (.of (v := .colour) (by simp [Value.Via, Faith, conforms])) _⟩
+                  (.of (v := .colour) (by simp [Value.Via, Faith, conforms]))⟩
             · cases q with
               | cons s q => cases s <;> simp [Ty.via, Ty.gradient] at h
               | nil =>
                 simp only [Ty.via_nil, Option.some.injEq] at h
                 subst h
                 exact ⟨_, hrun (.call "linear" [.num .deg, .colour, .colour]) (by simp [fieldVal]),
-                  Made.held (.of (v := .call "linear" [.num .deg, .colour, .colour])
-                    (by simp [Value.Via, Faith, conforms, Ty.gradient, argsConform])) _⟩
+                  .of (v := .call "linear" [.num .deg, .colour, .colour])
+                    (by simp [Value.Via, Faith, conforms, Ty.gradient, argsConform])⟩
           · simp at h
       · repeat' split at hft
         all_goals simp only [Prod.mk.injEq] at hft
@@ -252,15 +239,15 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
     rw [hit] at hsnd
     simp only [Bool.false_eq, Bool.or_eq_false_iff, Bool.not_eq_false'] at hsnd
     have hrun : ∀ v, .ok v ∈ evalAll tys vals e → ∀ x, .ok x ∈ indexVal v →
-        .ok (heldAs x (synth tys (.index e i)).1) ∈ evalAll tys vals (.index e i) :=
+        .ok (x) ∈ evalAll tys vals (.index e i) :=
       fun v hv x hx => by
         obtain ⟨vi, hvi, _⟩ := expr_some tys vals henv htys hfull i hp.1.2 (by simp [hsi])
         have hci := good_ok (expr_sound tys vals henv htys i hp.1.2 (by simp [hsi]) _ hvi)
         rw [hsi] at hci
-        have hint := index_int hc.2 (by simpa using hsnd.1) hci
+        have hint := index_int hc.1.2 (by simpa using hc.2) (by simpa using hsnd.1) hci
         subst hint
         simp only [evalAll]
-        refine ok_heldAll _ ?_
+        refine ?_
         simp only [List.mem_flatMap]
         exact ⟨_, hvi, by
           simp only [Outcome.bind_ok, List.mem_cons, List.mem_flatMap]
@@ -270,11 +257,9 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
       simp only [indexTy, Ty.elem, Prod.mk.injEq] at hit
       obtain ⟨rfl, -⟩ := hit
       have h' : (synth tys e).1.via (.elem :: s :: q) = some b := by simp [hse, Ty.via, h]
-      obtain ⟨v, hv, v', hw, xs', rfl, x', hx', hxb⟩ :=
+      obtain ⟨v, hv, xs, rfl, x, hx, hxb⟩ :=
         expr_reaches_every tys vals henv htys hfull hun e hp.1.1 (by simp [hse]) _ _ h'
-      obtain ⟨xs, rfl, hxs⟩ := Value.Widens.list_inv hw
-      obtain ⟨x, hx, hxw⟩ := hxs.mem hx'
-      exact ⟨_, hrun _ hv x (by simp [indexVal, hx]), Made.held ⟨x', hxw, hxb⟩ _⟩
+      exact ⟨_, hrun _ hv x (by simp [indexVal, hx]), hxb⟩
     | ident _ | word =>
       simp only [indexTy, Ty.elem, Prod.mk.injEq] at hit
       obtain ⟨rfl, -⟩ := hit
@@ -298,20 +283,19 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
       subst hx
       have hr0 : (synth tys e0).2 = false := by simpa using hr.1 e0 (by simp)
       have hr1 : (synth tys e1).2 = false := by simpa using hr.1 e1 (by simp)
-      obtain ⟨x0, hx0, x0', hw0, hxb⟩ := expr_reaches_every tys vals henv htys hfull hun e0 (hp.1 e0 (by simp)) hr0 q b hxq
+      obtain ⟨x0, hx0, hxb⟩ := expr_reaches_every tys vals henv htys hfull hun e0 (hp.1 e0 (by simp)) hr0 q b hxq
       obtain ⟨x1, hx1, _⟩ := expr_some tys vals henv htys hfull e1 (hp.1 e1 (by simp)) hr1
       have hc1 := good_ok (expr_sound tys vals henv htys e1 (hp.1 e1 (by simp)) hr1 _ hx1)
       have hw := (funTy_said hr.2).1
       simp only [List.map_cons, List.map_nil, argsWrong, numericArg, wholeArg] at hw
       simp only [List.map_cons, List.map_nil] at hok
       have hs1 : (synth tys e1).1.settled = true := by simp_all
-      have h1 := (count_int hs1 (by simp_all) (by simp_all) hc1).2
+      have h1 := (count_int hs1 (by simp_all [wholesSure, wholeArg]) (by simp_all) (by simp_all) hc1).2
       subst h1
-      have hm : Made (.list [x0]) (.elem :: q) b :=
-        ⟨.list [x0'], .of_all (by simp [Value.WidensAll, hw0]), [x0'], rfl, x0', by simp, hxb⟩
-      refine ⟨_, ?_, hm.held (synth tys (.call "fill" [e0, e1])).1⟩
+      have hm : Made (.list [x0]) (.elem :: q) b := ⟨[x0], rfl, x0, by simp, hxb⟩
+      refine ⟨_, ?_, hm⟩
       rw [evalAll_call, ite_eq_right (by simp [refusedUnseen])]
-      refine ok_heldAll _ (List.mem_flatMap.2 ⟨.ok [x0, .int], ?_, by simp [funVal]⟩)
+      refine (List.mem_flatMap.2 ⟨.ok [x0, .int], ?_, by simp [funVal]⟩)
       simp only [List.map_cons, List.map_nil, outcomesOfList, List.mem_flatMap]
       refine ⟨_, hx0, ?_⟩
       rw [Outcome.bind_ok]
@@ -359,19 +343,15 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
       have hcc := good_ok (expr_sound tys vals henv htys c hpc (by simp [hsc]) _ hvc)
       rw [hsc] at hcc
       obtain ⟨rfl, rfl⟩ := boolish_ab htc hbool hcc
-      obtain ⟨v', hw, hvb⟩ := hvb
       exact ⟨_, by
-        simp only [evalAll]; exact ok_heldAll _ (List.mem_flatMap.2 ⟨_, hvc, by simp [hv]⟩),
-        Made.held ⟨v', hw, hcar v' hvb⟩ _⟩
+        simp only [evalAll]; exact (List.mem_flatMap.2 ⟨_, hvc, by simp [hv]⟩), hcar v hvb⟩
     · obtain ⟨v, hv, hvb⟩ := expr_reaches_every tys vals henv htys hfull hun d hpb (by simp [hsb]) q' b' (by simp [hsb, hq'])
       obtain ⟨vc, hvc, _⟩ := expr_some tys vals henv htys hfull c hpc (by simp [hsc])
       have hcc := good_ok (expr_sound tys vals henv htys c hpc (by simp [hsc]) _ hvc)
       rw [hsc] at hcc
       obtain ⟨rfl, rfl⟩ := boolish_ab htc hbool hcc
-      obtain ⟨v', hw, hvb⟩ := hvb
       exact ⟨_, by
-        simp only [evalAll]; exact ok_heldAll _ (List.mem_flatMap.2 ⟨_, hvc, by simp [hv]⟩),
-        Made.held ⟨v', hw, hcar v' hvb⟩ _⟩
+        simp only [evalAll]; exact (List.mem_flatMap.2 ⟨_, hvc, by simp [hv]⟩), hcar v hvb⟩
   | .entry root k, _, hr, s :: q, b, h => by
     simp only [synth] at hr h
     cases ht : tys.lookup (entryName root k) with
@@ -390,7 +370,7 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
     rw [hsi] at hc
     obtain rfl := lit_value hc
     exact ⟨_, by
-      simp only [evalAll]; exact ok_heldAll _ (List.mem_flatMap.2 ⟨_, hx, by simp [hn]⟩), Made.held (.of hvia) _⟩
+      simp only [evalAll]; exact (List.mem_flatMap.2 ⟨_, hx, by simp [hn]⟩), (.of hvia)⟩
   | .text hs, hp, _, s :: q, b, h => by
     simp only [Expr.plain, Bool.and_eq_true, Bool.not_eq_true'] at hp
     rw [synth_text hp.2] at h
@@ -420,8 +400,8 @@ theorem prop_no_false_alarm_every (tys : List (String × Ty)) (vals : List (Stri
   cases h2 : (synth tys e).2
   · simp only [h2, Bool.false_eq_true, false_or] at h
     obtain ⟨q, b, hq, hb⟩ := satisfies_bad w _ hx (synth_wf tys htys e hp) h
-    obtain ⟨v, hv, v', hw, hvb⟩ := expr_reaches_every tys vals henv htys hfull hun e hp h2 q b hq
-    exact .inr ⟨v, hv, accepts_widens hw (hb v' hvb)⟩
+    obtain ⟨v, hv, hvb⟩ := expr_reaches_every tys vals henv htys hfull hun e hp h2 q b hq
+    exact .inr ⟨v, hv, hb v hvb⟩
   · exact .inl (expr_no_false_alarm tys vals henv htys hfull e hp h2)
 
 end Fairlight

@@ -51,6 +51,8 @@ where each edge's type is; a list of known length where each element's type
 is of its place's want. -/
 def Ty.sure (w : Want) : Ty → Bool
   | .unknown | .num .unknown | .word => false
+  -- A number with no unit could be whole, or not.
+  | .num (.known .none) => w != .int
   | .str => !w.isOneOf
   | .list _ => w != .carve
   | .tuple ts =>
@@ -477,7 +479,8 @@ theorem satisfies_sound (w : Want) (t : Ty) (hu : t.sure w = true) (hs : satisfi
       cases v <;> simp only [conforms, Bool.false_eq_true] at hc
       · rename_i u'
         cases u <;> cases u' <;> simp at hc <;>
-          cases w <;> simp_all [satisfies, isForm, satisfiesForm, numberIn, listed, accepts, reads, extentOk, isPx, dimOf]
+          cases w <;> simp_all [satisfies, isForm, satisfiesForm, numberIn, listed, accepts, reads, extentOk, isPx, dimOf,
+            Ty.sure]
       · simp only [beq_iff_eq] at hc; subst hc
         cases w <;> simp_all [satisfies, isForm, satisfiesForm, numberIn, listed, accepts, reads]
   | tagged n ts =>
@@ -571,13 +574,13 @@ theorem Fields.simple_of_mem {k : String} {t : Ty} : (fs : Fields) → fs.simple
     · exact Fields.simple_of_mem us hs.2 hm
 
 theorem allHold_cons (xs : List (String × Value)) (k : String) (t : Ty) (rest : Fields) :
-    allHold xs (.cons k t rest) = ((xs.lookup k).any (holds · t) && allHold xs rest) := by
-  rw [allHold]; cases xs.lookup k <;> rfl
+    allConform xs (.cons k t rest) = ((xs.lookup k).any (conforms · t) && allConform xs rest) := by
+  rw [allConform]; cases xs.lookup k <;> rfl
 
 /-- A record a type holds has the field of each name the type has, held as
 its type. -/
 theorem allHold_lookup (xs : List (String × Value)) (k : String) (u : Ty) :
-    (fb : Fields) → allHold xs fb = true → fb.lookup k = some u → (xs.lookup k).any (holds · u) = true
+    (fb : Fields) → allConform xs fb = true → fb.lookup k = some u → (xs.lookup k).any (conforms · u) = true
   | .nil, _, hl => by simp [Fields.lookup] at hl
   | .cons j t rest, ha, hl => by
     simp only [allHold_cons, Bool.and_eq_true] at ha
@@ -590,20 +593,20 @@ theorem allHold_lookup (xs : List (String × Value)) (k : String) (u : Ty) :
 
 /-- The field of `k` of a record a type holds, held as the type's field. -/
 theorem allHold_field {xs : List (String × Value)} {fs : Fields} {k : String} {u : Ty} {x : Value}
-    (ha : allHold xs fs = true) (hfl : fs.lookup k = some u) (hx : xs.lookup k = some x) : holds x u = true := by
+    (ha : allConform xs fs = true) (hfl : fs.lookup k = some u) (hx : xs.lookup k = some x) : conforms x u = true := by
   simpa [hx] using allHold_lookup xs k u fs ha hfl
 
-theorem argsHold_length : (xs : List Value) → (ts : Tys) → argsHold xs ts = true → xs.length = ts.length
+theorem argsHold_length : (xs : List Value) → (ts : Tys) → argsConform xs ts = true → xs.length = ts.length
   | [], .nil, _ => rfl
   | _ :: xs, .cons _ ts, h => by
-    simp only [argsHold, Bool.and_eq_true] at h
+    simp only [argsConform, Bool.and_eq_true] at h
     simp [Tys.length, argsHold_length xs ts h.2]
-  | [], .cons _ _, h | _ :: _, .nil, h => by simp [argsHold] at h
+  | [], .cons _ _, h | _ :: _, .nil, h => by simp [argsConform] at h
 
 /-- What a record a type holds conforms to of it. -/
-theorem record_conforms {xs : List (String × Value)} {fs : Fields} (h : holds (.record xs) (.record fs) = true) :
+theorem record_conforms {xs : List (String × Value)} {fs : Fields} (h : conforms (.record xs) (.record fs) = true) :
     xs.length = fs.length ∧ allConform xs fs = true := by
-  simpa [conforms] using holds_conforms _ _ h
+  simpa [conforms] using h
 
 /-- Of a record type a carve refuses, with no union in it, every value is
 no carve: the record's names are the type's, and each field is of its
@@ -611,9 +614,9 @@ type, `ih` being `satisfies_strict` of the fields. -/
 theorem carve_strict (fs : Fields) (hn : (fs.toList.map Prod.fst).Nodup ∧ fs.simple = true)
     (h : (fs.hasKey "by" && satisfiesCarve fs) = false)
     (ih : ∀ (w : Want) (t : Ty), sizeOf t < sizeOf (Ty.record fs) → t.simple = true → w ≠ .carve →
-      (w.isListed || w == .outline) = false → satisfies w t = false → ∀ v, holds v t = true → accepts w v = false)
+      (w.isListed || w == .outline) = false → satisfies w t = false → ∀ v, conforms v t = true → accepts w v = false)
     (xs : List (String × Value)) (hl : xs.length = fs.length) (ha : allConform xs fs = true)
-    (hh : allHold xs fs = true) : carveOne (.record xs) = false := by
+    (hh : allConform xs fs = true) : carveOne (.record xs) = false := by
   cases hb : fs.hasKey "by"
   · have hl' : fs.lookup "by" = none := by
       cases h' : fs.lookup "by" with
@@ -657,22 +660,22 @@ theorem carve_strict (fs : Fields) (hn : (fs.toList.map Prod.fst).Nodup ∧ fs.s
 every value is no carve. -/
 theorem carve_value_strict (e : Ty) (he : e.simple = true) (h : carveMembers e = false)
     (ih : ∀ (w : Want) (t : Ty), sizeOf t < sizeOf e → t.simple = true → w ≠ .carve →
-      (w.isListed || w == .outline) = false → satisfies w t = false → ∀ v, holds v t = true → accepts w v = false)
-    (x : Value) (hx : holds x e = true) : carveOne x = false := by
+      (w.isListed || w == .outline) = false → satisfies w t = false → ∀ v, conforms v t = true → accepts w v = false)
+    (x : Value) (hx : conforms x e = true) : carveOne x = false := by
   cases e with
   | record fs =>
     rw [carveMembers] at h
     cases x with
     | record xs =>
       have hc := record_conforms hx
-      simp only [holds, Bool.and_eq_true] at hx
+      simp only [conforms, Bool.and_eq_true] at hx
       simp only [Ty.simple, Bool.and_eq_true, decide_eq_true_eq] at he
       exact carve_strict fs he h ih xs hc.1 hc.2 hx.2
-    | _ => simp [holds] at hx
+    | _ => simp [conforms] at hx
   | either _ => simp [Ty.simple] at he
   | unknown => simp [carveMembers] at h
-  | num u => cases u <;> cases x <;> simp_all [holds, carveOne]
-  | _ => cases x <;> simp_all [holds, carveOne]
+  | num u => cases u <;> cases x <;> simp_all [conforms, carveOne]
+  | _ => cases x <;> simp_all [conforms, carveOne]
 
 /-- Of a simple type an edge's measure is not, no value is a measure. -/
 theorem measure_strict (t : Ty) (hn : t.simple = true) (hs : satisfiesMeasure t = false) (x : Value)
@@ -693,13 +696,13 @@ theorem measure_strict (t : Ty) (hn : t.simple = true) (hs : satisfiesMeasure t 
 
 /-- A form's arguments, one of a simple type its place's want refuses: that
 argument is refused by its want. -/
-theorem args_strict : (ws : List Want) → (ts : Tys) → (vs : List Value) → argsHold vs ts = true →
+theorem args_strict : (ws : List Want) → (ts : Tys) → (vs : List Value) → argsConform vs ts = true →
     satisfiesArgs ws ts = false → ts.simple = true →
     (∀ (w : Want) (t : Ty), t ∈ ts.toList → t.simple = true → w ∈ ws → satisfies w t = false →
-      ∀ x, holds x t = true → accepts w x = false) →
+      ∀ x, conforms x t = true → accepts w x = false) →
     ∃ p ∈ vs.zip ws, accepts p.2 p.1 = false
   | w :: ws, .cons t ts, v :: vs, hc, hs, hn, ih => by
-    simp only [argsHold, Bool.and_eq_true] at hc
+    simp only [argsConform, Bool.and_eq_true] at hc
     rw [satisfiesArgs] at hs
     simp only [Bool.and_eq_false_iff] at hs
     simp only [Tys.simple, Bool.and_eq_true] at hn
@@ -709,14 +712,14 @@ theorem args_strict : (ws : List Want) → (ts : Tys) → (vs : List Value) → 
       exact ⟨p, by simp [hp], ha⟩
   | [], _, _, _, hs, _, _ => by simp [satisfiesArgs] at hs
   | _ :: _, .nil, _, _, hs, _, _ => by simp [satisfiesArgs] at hs
-  | _ :: _, .cons _ _, [], hc, _, _, _ => by simp [argsHold] at hc
+  | _ :: _, .cons _ _, [], hc, _, _, _ => by simp [argsConform] at hc
 
 /-- Of a simple record type a finish refuses, every value: refused. -/
 theorem finish_strict (fs : Fields) (hn : (fs.toList.map Prod.fst).Nodup ∧ fs.simple = true)
     (hs : satisfiesFinish fs = false)
     (ih : ∀ (w : Want) (t : Ty), (∃ k, (k, t) ∈ fs.toList) → t.simple = true → w.part = true →
-      satisfies w t = false → ∀ x, holds x t = true → accepts w x = false)
-    (xs : List (String × Value)) (ha : allHold xs fs = true) : accepts .finish (.record xs) = false := by
+      satisfies w t = false → ∀ x, conforms x t = true → accepts w x = false)
+    (xs : List (String × Value)) (ha : allConform xs fs = true) : accepts .finish (.record xs) = false := by
   rw [satisfiesFinish_eq, List.all_eq_false] at hs
   obtain ⟨⟨k, t⟩, hm, hsk⟩ := hs
   have hfl : fs.lookup k = some t := by
@@ -743,9 +746,9 @@ theorem finish_strict (fs : Fields) (hn : (fs.toList.map Prod.fst).Nodup ∧ fs.
 theorem edge_strict (fs : Fields) (hn : (fs.toList.map Prod.fst).Nodup ∧ fs.simple = true)
     (hs : (satisfiesEdge fs && ["cove", "round", "meet"].all fs.hasKey) = false)
     (ih : ∀ (w : Want) (t : Ty), (∃ k, (k, t) ∈ fs.toList) → t.simple = true → w.part = true →
-      satisfies w t = false → ∀ x, holds x t = true → accepts w x = false)
+      satisfies w t = false → ∀ x, conforms x t = true → accepts w x = false)
     (xs : List (String × Value)) (hl : xs.length = fs.length) (ha : allConform xs fs = true)
-    (hh : allHold xs fs = true) : accepts .edge (.record xs) = false := by
+    (hh : allConform xs fs = true) : accepts .edge (.record xs) = false := by
   simp only [accepts, reads, edgeSide, Bool.and_eq_false_iff, List.all_eq_false]
   simp only [Bool.and_eq_false_iff] at hs
   rcases hs with hs | hs
@@ -764,7 +767,7 @@ theorem edge_strict (fs : Fields) (hn : (fs.toList.map Prod.fst).Nodup ∧ fs.si
       have htn := Fields.simple_of_mem fs hn.2 hm
       by_cases hme : edgeMeasure k = true
       · simp only [hme, ite_true] at hsk
-        simp [edgeField, hme, measure_strict t htn (by simpa using hsk) x (holds_conforms _ _ hxl)]
+        simp [edgeField, hme, measure_strict t htn (by simpa using hsk) x (hxl)]
       · simp only [hme, Bool.false_eq_true, ite_false] at hsk
         by_cases hka : k = "angle"
         · subst hka
@@ -800,9 +803,9 @@ theorem edge_strict (fs : Fields) (hn : (fs.toList.map Prod.fst).Nodup ∧ fs.si
 /-- Of a simple form's type its want refuses, every call: refused. -/
 theorem form_strict {w : Want} {forms : List String × List String} {n : String} {ts : Tys} {vs : List Value}
     (hs : satisfiesForm w forms (.tagged n ts) = false) (hn : ts.simple = true)
-    (hnone : forms.2.contains n = false → tagWants w n = none) (hc : argsHold vs ts = true)
+    (hnone : forms.2.contains n = false → tagWants w n = none) (hc : argsConform vs ts = true)
     (ih : ∀ (w : Want) (t : Ty), t ∈ ts.toList → t.simple = true → w.part = true → satisfies w t = false →
-      ∀ x, holds x t = true → accepts w x = false) :
+      ∀ x, conforms x t = true → accepts w x = false) :
     (tagWants w n).any (formOk n · vs) = false := by
   cases hk : tagWants w n with
   | none => rfl
@@ -839,14 +842,14 @@ theorem form_strict {w : Want} {forms : List String × List String} {n : String}
 
 /-- Of a simple gradient's type an albedo refuses, every gradient: refused. -/
 theorem gradient_strict {ts : Tys} {vs : List Value} (hs : satisfiesGradient ts = false) (hn : ts.simple = true)
-    (hc : argsHold vs ts = true)
+    (hc : argsConform vs ts = true)
     (ih : ∀ (w : Want) (t : Ty), t ∈ ts.toList → t.simple = true → w.part = true → satisfies w t = false →
-      ∀ x, holds x t = true → accepts w x = false) :
+      ∀ x, conforms x t = true → accepts w x = false) :
     albedoOk.gradientArgs vs = false := by
   have hl := argsHold_length vs ts hc
   rcases ts with _ | ⟨a, _ | ⟨f, _ | ⟨t, _ | ⟨_, _⟩⟩⟩⟩
   all_goals try (rcases vs with _ | ⟨x, _ | ⟨y, _ | ⟨z, _ | ⟨_, _⟩⟩⟩⟩ <;> simp_all [Tys.length, albedoOk.gradientArgs]; done)
-  rcases vs with _ | ⟨x, _ | ⟨y, _ | ⟨z, _ | ⟨_, _⟩⟩⟩⟩ <;> simp [argsHold] at hc
+  rcases vs with _ | ⟨x, _ | ⟨y, _ | ⟨z, _ | ⟨_, _⟩⟩⟩⟩ <;> simp [argsConform] at hc
   rw [satisfiesGradient] at hs
   simp only [Tys.simple, Bool.and_eq_true] at hn
   simp only [Bool.and_eq_false_iff] at hs
@@ -865,25 +868,25 @@ theorem gradient_strict {ts : Tys} {vs : List Value} (hs : satisfiesGradient ts 
 
 /-- Of a simple type that names no id, a value held as it names none. -/
 theorem names_strict {n : Ty} (hn : n.simple = true) (h : n.namesOne = false) {a : Value}
-    (ha : holds a n = true) : (a matches .name _ | .str _) = false := by
+    (ha : conforms a n = true) : (a matches .name _ | .str _) = false := by
   cases n with
   | either _ => simp [Ty.simple] at hn
   | ident _ | word | str | lit _ | unknown => simp [Ty.namesOne] at h
-  | num u => cases u <;> cases a <;> simp [holds] at ha ⊢
-  | _ => cases a <;> simp [holds] at ha ⊢
+  | num u => cases u <;> cases a <;> simp [conforms] at ha ⊢
+  | _ => cases a <;> simp [conforms] at ha ⊢
 
 /-- **`satisfies` refuses no value it need not.** Of a type with no union
 in it that it refuses, the reader refuses every value a binding of the type
 holds. -/
 theorem satisfies_strict (w : Want) (t : Ty) (hn : t.simple = true)
-    (hs : satisfies w t = false) (v : Value) (hh : holds v t = true) (hne : w = .carve → v ≠ .list []) :
+    (hs : satisfies w t = false) (v : Value) (hh : conforms v t = true) (hne : w = .carve → v ≠ .list []) :
     accepts w v = false := by
   cases t with
   | either ts => simp [Ty.simple] at hn
   | record fs =>
-    cases v <;> simp only [holds, Bool.false_eq_true] at hh
+    cases v <;> simp only [conforms, Bool.false_eq_true] at hh
     rename_i xs
-    have hc := record_conforms (show holds (.record xs) (.record fs) = true by simpa [holds] using hh)
+    have hc := record_conforms (show conforms (.record xs) (.record fs) = true by simpa [conforms] using hh)
     simp only [Bool.and_eq_true, beq_iff_eq] at hh
     simp only [Ty.simple, Bool.and_eq_true, decide_eq_true_eq] at hn
     cases w
@@ -934,7 +937,7 @@ theorem satisfies_strict (w : Want) (t : Ty) (hn : t.simple = true)
         exact satisfies_strict w t ht hst v hv (fun h => absurd h hwc)) xs hc.1 hc.2 hh.2
     all_goals simp [accepts, reads, albedoOk, extentOk, isPx, dimOf, idOk]
   | list e =>
-    cases v <;> simp only [holds, Bool.false_eq_true] at hh
+    cases v <;> simp only [conforms, Bool.false_eq_true] at hh
     rename_i xs
     simp only [List.all_eq_true] at hh
     have he : e.simple = true := by simpa [Ty.simple] using hn
@@ -952,11 +955,11 @@ theorem satisfies_strict (w : Want) (t : Ty) (hn : t.simple = true)
         simp [accepts, reads, hb]
     all_goals simp [accepts, reads, albedoOk, edgeSide, finishReads, extentOk, isPx, dimOf, idOk]
   | tuple ts =>
-    cases v <;> simp only [holds, Bool.false_eq_true] at hh
+    cases v <;> simp only [conforms, Bool.false_eq_true] at hh
     rename_i xs
     have hts : ts.simple = true := by simpa [Ty.simple] using hn
     have ih : ∀ (w : Want) (t : Ty), t ∈ ts.toList → w ≠ .carve →
-        satisfies w t = false → ∀ x, holds x t = true → accepts w x = false :=
+        satisfies w t = false → ∀ x, conforms x t = true → accepts w x = false :=
       fun w t hm hwc hst x hx => by
         have := Tys.sizeOf_lt_of_mem ts hm
         exact satisfies_strict w t (Tys.simple_of_mem ts hts hm) hst x hx (fun h => absurd h hwc)
@@ -977,7 +980,7 @@ theorem satisfies_strict (w : Want) (t : Ty) (hn : t.simple = true)
     case outline =>
       rcases xs with _ | ⟨x, _ | ⟨y, _ | ⟨_, _⟩⟩⟩
       all_goals try (simp [accepts, reads]; done)
-      rcases ts with _ | ⟨a, _ | ⟨f, _ | ⟨_, _⟩⟩⟩ <;> simp [argsHold] at hh
+      rcases ts with _ | ⟨a, _ | ⟨f, _ | ⟨_, _⟩⟩⟩ <;> simp [argsConform] at hh
       simp only [satisfies, Bool.and_eq_false_iff] at hs
       rcases hs with h | h
       · have := ih .length a (by simp) (by simp) h x hh.1
@@ -988,7 +991,7 @@ theorem satisfies_strict (w : Want) (t : Ty) (hn : t.simple = true)
     case ident =>
       rcases xs with _ | ⟨x, _ | ⟨y, _ | ⟨_, _⟩⟩⟩
       all_goals try (simp [accepts, reads, idOk]; done)
-      rcases ts with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> simp [argsHold] at hh
+      rcases ts with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> simp [argsConform] at hh
       simp only [satisfies, Bool.and_eq_false_iff] at hs
       simp only [accepts, reads]
       rcases hs with h | h
@@ -1004,23 +1007,26 @@ theorem satisfies_strict (w : Want) (t : Ty) (hn : t.simple = true)
   | num u =>
     cases u with
     | unknown =>
-      cases v <;> simp only [holds, Bool.false_eq_true] at hh <;>
+      cases v <;> simp only [conforms, Bool.false_eq_true] at hh <;>
         cases w <;> simp_all [satisfies, isForm, satisfiesForm, numberIn, listed, accepts, reads, albedoOk, edgeSide,
           finishReads, carveOne, idOk]
     | known u =>
-      cases v <;> simp only [holds, Bool.false_eq_true] at hh
-      rename_i u'
-      cases u <;> cases u' <;> simp at hh <;>
-        cases w <;> simp_all [satisfies, isForm, satisfiesForm, numberIn, listed, accepts, reads, albedoOk, edgeSide,
-          finishReads, extentOk, carveOne, isPx, dimOf, idOk]
+      cases v <;> simp only [conforms, Bool.false_eq_true] at hh
+      · rename_i u'
+        cases u <;> cases u' <;> simp at hh <;>
+          cases w <;> simp_all [satisfies, isForm, satisfiesForm, numberIn, listed, accepts, reads, albedoOk, edgeSide,
+            finishReads, extentOk, carveOne, isPx, dimOf, idOk]
+      · cases u <;> simp at hh <;>
+          cases w <;> simp_all [satisfies, isForm, satisfiesForm, numberIn, listed, accepts, reads, albedoOk, edgeSide,
+            finishReads, extentOk, carveOne, isPx, dimOf, idOk]
   | tagged n ts =>
-    cases v <;> simp only [holds, Bool.false_eq_true] at hh
+    cases v <;> simp only [conforms, Bool.false_eq_true] at hh
     rename_i g vs
     simp only [Bool.and_eq_true, beq_iff_eq] at hh
     obtain ⟨rfl, hc⟩ := hh
     have hts : ts.simple = true := by simpa [Ty.simple] using hn
     have ih : ∀ (w : Want) (t : Ty), t ∈ ts.toList → t.simple = true → w.part = true → satisfies w t = false →
-        ∀ x, holds x t = true → accepts w x = false := fun w t hm htn hw hst x hx => by
+        ∀ x, conforms x t = true → accepts w x = false := fun w t hm htn hw hst x hx => by
       have := Tys.sizeOf_lt_of_mem ts hm
       exact satisfies_strict w t htn hst x hx (fun h => absurd h (part_ne hw).2)
     cases w
@@ -1048,7 +1054,7 @@ theorem satisfies_strict (w : Want) (t : Ty) (hn : t.simple = true)
       simp_all [satisfies, isForm, numberIn, listed, accepts, reads,
         edgeSide, finishReads, extentOk, carveOne, isPx, dimOf, idOk]
   | _ =>
-    cases v <;> simp only [holds, Bool.false_eq_true] at hh <;>
+    cases v <;> simp only [conforms, Bool.false_eq_true] at hh <;>
       cases w <;> simp_all [Ty.simple, isForm, satisfiesForm, motionForms, profileForms, satisfies, satisfiesStr,
         numberIn, listed, accepts, reads, albedoOk, edgeSide, finishReads, extentOk, carveOne,
         Want.takesWord, isPx, dimOf, idOk]
@@ -1067,7 +1073,7 @@ theorem prop_sound (tys : List (String × Ty)) (vals : List (String × Value)) (
   intro o ho
   rcases expr_sound tys vals henv htys e hp h2 o ho with h | ⟨v, rfl, hc⟩
   · exact .inl h
-  · exact .inr ⟨v, rfl, satisfies_sound w _ hu hs v (holds_conforms _ _ hc)⟩
+  · exact .inr ⟨v, rfl, satisfies_sound w _ hu hs v (hc)⟩
 
 /-- **T2 at a property.** Where the check pass says something of a plain
 expression, or of its type at the property, some run is refused, or makes

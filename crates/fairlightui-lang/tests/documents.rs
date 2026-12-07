@@ -1756,50 +1756,19 @@ fn own_is_a_travels_distance_and_a_carve_needs_its_by() {
     assert!(read.contains("a carve needs a `by`"), "{read}");
 }
 
-/// A `let` and a loop variable hold their values as their types hold them,
-/// as a prop and a slot do: a whole number where the type says a bare
-/// number is the bare number it widens to. Held whole, the largest whole
-/// number a `let` of a number's type could be overflowed when one was added
-/// to it, where the type said a number, which does not.
+/// A whole number stays whole wherever it is bound or joined: a `number`
+/// is any number with no unit, whole or not. So a `number` where a whole
+/// number is wanted could be one, which a normal check takes and the frame
+/// holds to being one, and a complete check refuses.
 #[test]
-fn a_let_and_a_loop_variable_hold_a_bare_number_where_their_type_says_one() {
-    let src = "let n = if true { 9223372036854775807 } else { 0.5 }
-               scene { size = (100px, 20px)
-                 text { content = \"{n + 1}\" }
-                 for x in [9223372036854775807, 0.5] { text { content = \"{x + 1}\" } } }";
-    let doc = Document::parse_strict("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
-    let mut m = FixedMetrics::default();
-    doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(doc.take_warnings().concat(), "");
-}
-
-/// What an `if`, an index, a field and a call make is of their type, as
-/// what a binding holds is: a whole number where the type says a bare number
-/// is the bare number it widens to, so an expression means the same written
-/// in place as bound to a name. Made whole, each of these overflowed when one
-/// was added to it, where its type said a number, which does not.
-#[test]
-fn what_an_if_an_index_and_a_field_make_is_of_their_type() {
-    let big = "9223372036854775807";
-    for made in [
-        format!("(if true {{ {big} }} else {{ 0.5 }})"),
-        format!("[{big}, 0.5][0]"),
-        format!("(if true {{ {{ a = {big}, b = 1 }} }} else {{ {{ a = 0.5 }} }}).a"),
-    ] {
-        let src = format!(
-            "scene {{ size = (100px, 20px)
-               stack {{ w = 10px; h = 10px; grow = if true {{ 1 }} else {{ 0.5 }} }}
-               text {{ content = \"{{{made} + 1}}\" }} }}"
-        );
-        let doc = Document::parse_strict("t.fui", &src).unwrap_or_else(|e| panic!("{e}"));
-        let mut m = FixedMetrics::default();
-        doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{src}\n{e}"));
-        assert_eq!(doc.take_warnings().concat(), "", "{src}");
-    }
-    // A bare number is no index, whichever arm runs.
-    let src = "scene { size = (100px, 20px); let xs = [1, 2]; text { content = \"{xs[if true { 1 } else { 2.5 }]}\" } }";
-    let e = Document::parse_strict("t.fui", src).map(|_| ()).expect_err(src);
-    assert!(e.contains("an index is a whole number"), "{e}");
+fn a_whole_number_stays_whole_where_its_type_says_number() {
+    let src = |ix: &str| format!("scene {{ size = (100px, 20px); let xs = [1, 2, 3]; let n = if true {{ 1 }} else {{ 2.5 }}; text {{ content = \"{{xs[{ix}]}}\" }} }}");
+    assert_eq!(strictly(&src("n")), "");
+    assert!(completely(&src("n")).contains("an index is a whole number, and this is a bare number"), "{}", completely(&src("n")));
+    // Held whole, a sum past an `i64` is said where it runs, as one of the
+    // magnitudes no type says.
+    let src = "let n = if true { 9223372036854775807 } else { 0.5 }\nscene { size = (100px, 20px); text { content = \"{n + 1}\" } }";
+    assert!(strictly(src).contains("is past the largest"), "{}", strictly(src));
 }
 
 /// A form, a gradient and a record held in a binding are held to the want
@@ -3602,17 +3571,19 @@ fn a_prop_or_slot_that_says_no_type_is_refused() {
 }
 
 /// Only a whole number indexes, and the check pass knows which are: a loop's
-/// index is one, a slot declared `int` is one, and half of one is not.
+/// index is one, a slot declared `int` is one; a `number` could be one, and
+/// is held to being one when it runs, or by a complete check at load.
 #[test]
 fn the_check_pass_knows_a_whole_number() {
     let doc = |model: &str, ix: &str| format!("model {{ {model} }}\nscene {{ size = (40px, 40px); column {{ for i in 0 .. 3 {{ text {{ content = \"{{model.xs[{ix}]}}\" }} }} }} }}");
     for (model, ix) in [("xs: [int] = [1, 2, 3]", "i"), ("xs: [int] = [1, 2, 3]; k: int = 1", "model.k"), ("xs: [int] = [1, 2, 3]", "floor(i / 2)")] {
         assert_eq!(strictly(&doc(model, ix)), "", "{model}, {ix}");
     }
-    for (model, ix) in [("xs: [int] = [1, 2, 3]", "i / 2"), ("xs: [int] = [1, 2, 3]; k: number = 1", "model.k")] {
-        let said = strictly(&doc(model, ix));
-        assert!(said.contains("an index is a whole number, and this is a bare number"), "{model}, {ix}: {said}");
-    }
+    let said = strictly(&doc("xs: [int] = [1, 2, 3]", "i / 2"));
+    assert!(said.contains("an index is a whole number, and this is a bare number"), "{said}");
+    let k = doc("xs: [int] = [1, 2, 3]; k: number = 1", "model.k");
+    assert_eq!(strictly(&k), "");
+    assert!(completely(&k).contains("an index is a whole number, and this is a bare number"), "{}", completely(&k));
 }
 
 /// A slot declared `int` holds whole numbers, and a host writing a number
@@ -3759,9 +3730,11 @@ fn a_literal_pair_edges_or_corners_holds_as_many_as_it_takes() {
     }
 }
 
-/// A count written as a literal is checked at load, in the reader's words.
+/// A count written as a literal is refused in the reader's words: at load
+/// where the check pass can tell, and when it runs where a number with no
+/// unit could be whole.
 #[test]
-fn a_literal_count_that_is_not_one_is_refused_at_load() {
+fn a_literal_count_that_is_not_one_is_refused() {
     for (prop, said) in [
         ("lines = 0.6", "`lines` is a whole number, and this is a bare number"),
         ("lines = 0", "`lines` is a count of lines, and 0 is not one"),
@@ -3770,7 +3743,7 @@ fn a_literal_count_that_is_not_one_is_refused_at_load() {
         ("seed = -1", "`seed` picks a texture's variant, and -1 is not one"),
     ] {
         let src = format!("model {{ v: number = 0.5 }}\nscene {{ size = (40px, 40px); text {{ id = t1; bind = model.v; content = \"x\"; {prop} }} }}");
-        let e = Document::parse_strict("t.fui", src.as_str()).err().unwrap_or_else(|| panic!("{prop} was taken"));
+        let e = strictly(&src);
         assert!(e.contains(said), "{prop}: {e}");
     }
     for prop in ["lines = 2", "steps = 0", "steps = 5", "seed = 3"] {
@@ -4010,21 +3983,18 @@ fn an_edges_records_fields_are_lengths() {
     assert_eq!(strictly("scene { size = (40px, 40px); row { padding = { left = 1px, top = 1px, right = 1px, bottom = 1px } } }"), "");
 }
 
-/// A slot typed a bare number holds no whole number: what starts or is
-/// written as one is held as the bare number it widens to. The check pass
-/// says a bare number is no index and no count, which was not so of a slot
-/// a host wrote `3` into: it held the whole number, and indexed.
+/// A slot typed `number` holds a whole number as it was written or
+/// written into it, since a `number` is any number with no unit; one typed
+/// `int` holds only whole numbers.
 #[test]
-fn a_number_slot_holds_no_whole_number() {
-    let src = "model { n: number = 2; k: int = 2; xs: [number] = [1, 2]; r: { a: number } = { a = 1 } }\nscene { size = (40px, 40px) }";
+fn a_number_slot_holds_a_whole_number_as_written() {
+    let src = "model { n: number = 2; k: int = 2; xs: [number] = [1, 2.5] }\nscene { size = (40px, 40px) }";
     let mut doc = Document::parse("t.fui", src).unwrap();
-    let bare = |v: Option<&Value>| matches!(v, Some(Value::Num(_, u)) if *u == fairlightui_lang::unit::Unit::None);
-    assert!(bare(doc.model.get("n")), "{:?}", doc.model.get("n"));
-    assert!(matches!(doc.model.get("k"), Some(Value::Int(2))));
-    assert!(matches!(doc.model.get("xs"), Some(Value::List(xs)) if xs.iter().all(|x| bare(Some(x)))));
-    assert!(matches!(doc.model.get("r"), Some(Value::Record(fs)) if bare(Some(&fs[0].1))));
+    assert!(matches!(doc.model.get("n"), Some(Value::Int(2))));
+    assert!(matches!(doc.model.get("xs"), Some(Value::List(xs)) if matches!(xs[0], Value::Int(1))));
     doc.model.set("n", Value::Int(3));
-    assert!(matches!(doc.model.get("n"), Some(Value::Num(n, _)) if *n == 3.0));
+    assert!(matches!(doc.model.get("n"), Some(Value::Int(3))));
+    doc.model.set("n", Value::num(0.5));
     doc.model.set("k", Value::Int(3));
     assert!(matches!(doc.model.get("k"), Some(Value::Int(3))));
     assert!(doc.take_warnings().is_empty());
