@@ -251,7 +251,8 @@ member's shape up is `src/parse.rs`, and every node carries a span.
 | colour | `#3f3f3f` | a quantity of light and nothing else; it cannot paint on its own |
 | finish | `{ albedo = #3f3f3f, material = matte_plastic }` | one surface; see below |
 | range | `0.01 .. 200` | a value, so it can sit in a table; `.lo` and `.hi` read its ends; both ends are numbers |
-| list | `[1, 2, 3]`, `(40px, 40px)` | |
+| tuple | `(40px, 40px)` | as many as written, each its own type; not indexed |
+| list | `[1, 2, 3]` | any number, of one type |
 | record | `{ label = "ATK", unit = "ms" }` | fields by name, each named once |
 | name | `dome`, `center`, `input`, `cfg[i]` | a bare identifier no binding claims; indexed once, it is an id, which is not indexed again |
 
