@@ -63,7 +63,7 @@ element, so it is in `fairlightui-block-keywords'.")
 
 (defconst fairlightui-functions
   '("lerp" "clamp" "min" "max" "abs" "floor" "round" "sin" "cos" "sqrt"
-    "format" "fill" "fixed" "signed")
+    "fill" "fixed" "signed")
   "The closed list of functions an expression may call.")
 
 (defconst fairlightui-units

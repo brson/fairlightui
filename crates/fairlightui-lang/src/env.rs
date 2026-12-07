@@ -1367,8 +1367,8 @@ impl<'a> Env<'a> {
 
 /// The closed set of functions a document may call.
 pub const FUNCTIONS: &[&str] = &[
-    "lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "format",
-    "fill", "fixed", "signed",
+    "lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "fill", "fixed",
+    "signed",
 ];
 
 /// How many leading arguments of a function must be one quantity, and which
@@ -1827,18 +1827,8 @@ pub(crate) fn binary_values(op: &str, a: Value, b: Value, span: Span) -> Result<
 }
 
 fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, Diag> {
-    // `format` takes a string first and is variadic, so it is handled before
-    // the arity table.
-    if name == "format" {
-        let mut out = String::new();
-        for a in args {
-            out.push_str(&eval(a, env)?.display());
-        }
-        return Ok(Value::Str(Str::from(out)));
-    }
-
     // A number written with a fixed count of places, so a readout that changes
-    // every frame keeps its width: `fixed(12, 1)` is `12.0` where `format`
+    // every frame keeps its width: `fixed(12, 1)` is `12.0` where `"{12}"`
     // says `12`. `signed` always writes the sign. A third argument pads the
     // whole, sign included, to that many characters with leading zeros, so
     // `signed(12.34, 1, 6)` is `+012.3`, Rust's `{:+06.1}`.

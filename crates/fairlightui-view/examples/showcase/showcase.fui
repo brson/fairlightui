@@ -203,7 +203,7 @@ let missing = if not model.key { layers[0].does } else { if not model.amb { laye
 // Says what is missing, out of the table the row is built from. All off is not
 // "flat paint": with no key and no ambient there is no light at all, and what
 // is left is only the things that make their own.
-let caption = if off == 0 { "switch a layer off to see what it was doing" } else { if off == 6 { "no light at all; only what makes its own" } else { if off == 1 { "without " + missing } else { format(off, " layers off") } } }
+let caption = if off == 0 { "switch a layer off to see what it was doing" } else { if off == 6 { "no light at all; only what makes its own" } else { if off == 1 { "without " + missing } else { "{off} layers off" } } }
 
 // `theme.accent` is an indicator, which is six times diffuse white, so a
 // named strength is written as a fraction of it: `* (0.5 / 6)` is Emission::DIM

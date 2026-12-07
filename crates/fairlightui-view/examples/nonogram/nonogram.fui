@@ -83,7 +83,7 @@ scene {
         w = 440px; finish = tray; radius = 6px; padding = 14px; elevation = 2px; gap = 12px
         setting {
           label = "SIZE"
-          row { gap = 12px; for k in [5, 10] { choice { id = (size, k); slot = model.n; value = k; label = format(k, "x", k) } } }
+          row { gap = 12px; for k in [5, 10] { choice { id = (size, k); slot = model.n; value = k; label = "{k}x{k}" } } }
         }
         setting {
           label = "LEVEL"

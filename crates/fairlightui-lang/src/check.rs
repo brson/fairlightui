@@ -789,10 +789,10 @@ fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<
 
     let tys: Vec<Ty> = args.iter().map(|a| synth(scope, a, out)).collect();
     // Which arguments are numbers, in the evaluator's sentence for one that
-    // is not. `format` takes anything, `fill` repeats anything a number of
-    // times, and `sin` and `cos` take an angle, said below.
+    // is not. `fill` repeats anything a number of times, and `sin` and `cos`
+    // take an angle, said below.
     let numeric = |i: usize| match name {
-        "format" | "sin" | "cos" => false,
+        "sin" | "cos" => false,
         "fill" => i == 1,
         _ => true,
     };
@@ -825,7 +825,6 @@ fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<
         }
     };
     match name {
-        "format" => {}
         "fixed" | "signed" => {
             if !(2..=3).contains(&tys.len()) {
                 out.push(
@@ -840,7 +839,7 @@ fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<
     }
 
     match name {
-        "format" | "fixed" | "signed" => Ty::Str,
+        "fixed" | "signed" => Ty::Str,
         "fill" => match tys.first() {
             Some(t) => Ty::List(Box::new(t.clone())),
             None => Ty::Unknown,
@@ -1674,7 +1673,7 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
         Want::Angle => number(&[Unit::Deg], "an angle"),
         Want::Duration => number(&[Unit::Ms], "a time"),
         // Text is a string and only a string: a number is made one with
-        // `"{n}"`, `format`, `fixed` or `signed`, and a word is quoted.
+        // `"{n}"`, `fixed` or `signed`, and a word is quoted.
         Want::Str => match ty {
             Ty::Str => Ok(()),
             _ => no("a string"),

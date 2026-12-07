@@ -25,6 +25,7 @@ rule is what it is.
 - [A name indexed was an id](#a-name-indexed-was-an-id) -- fixed
 - [A range was a kind of value of its own](#a-range-was-a-kind-of-value-of-its-own) -- fixed
 - [A quantity had two units that converted](#a-quantity-had-two-units-that-converted) -- fixed
+- [`format` was interpolation as a function](#format-was-interpolation-as-a-function) -- fixed
 
 ## A component's root positioned its instances
 
@@ -851,4 +852,25 @@ The model lost `Unit.quantity`, `Unit.sameQuantity`, `Unit.mixedWith`, the
 three lemmas relating quantities, and the conversion in the arithmetic's
 rule; a statement that two units were one quantity is that they are
 equal.
+
+## `format` was interpolation as a function
+
+### What was wrong
+
+`format(a, b, …)` joined its arguments as interpolation writes them, so
+`format(k, "x", k)` was `"{k}x{k}"` written another way. It was the one
+function of any number of arguments of any type, so the check pass, the
+evaluator, the model and its proofs each had a case for it: no arity, no
+argument held to be a number, and the theorems' condition on a call's
+arguments (`callOk`) excused it.
+
+### What was done
+
+`format` is gone; a string is built by interpolation and joined by `+`.
+Its fourteen uses were rewritten as interpolated strings, `format(fixed(db,
+1), " dB")` as `"{fixed(db, 1)} dB"`. A call of `format` is now a tagged
+value, as a call of any name not a function is, which a property wanting
+a string refuses. The model and its proofs lost its cases, and `callOk`,
+which only `format` made more than "the arguments are settled", went with
+it.
 

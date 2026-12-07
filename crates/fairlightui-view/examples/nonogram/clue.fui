@@ -21,13 +21,13 @@ scene {
     row {
       w = 30px; h = 96px; gap = 8px; justify = end; align = center
       dim = if done { 0.35 } else { 1 }
-      for n in numbers { text { content = format(n); size = 13px; weight = 700; finish = theme.text_label } }
+      for n in numbers { text { content = "{n}"; size = 13px; weight = 700; finish = theme.text_label } }
     }
   } else {
     column {
       w = 30px; h = 96px; gap = 2px; justify = end; align = center
       dim = if done { 0.35 } else { 1 }
-      for n in numbers { text { content = format(n); size = 13px; weight = 700; finish = theme.text_label } }
+      for n in numbers { text { content = "{n}"; size = 13px; weight = 700; finish = theme.text_label } }
     }
   }
 }

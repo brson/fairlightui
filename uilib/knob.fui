@@ -27,7 +27,7 @@ let db = range.lo + model.slot * (range.hi - range.lo)
 // The pointer sweeps 300 degrees, from 240 back from the positive x axis,
 // between two radii of the body's own box.
 let angle = -240deg + model.slot * 300deg
-let pointer = format("M ", fixed(0.5 + cos(angle) * 0.21, 6), ",", fixed(0.5 + sin(angle) * 0.21, 6), " L ", fixed(0.5 + cos(angle) * 0.42, 6), ",", fixed(0.5 + sin(angle) * 0.42, 6))
+let pointer = "M {fixed(0.5 + cos(angle) * 0.21, 6)},{fixed(0.5 + sin(angle) * 0.21, 6)} L {fixed(0.5 + cos(angle) * 0.42, 6)},{fixed(0.5 + sin(angle) * 0.42, 6)}"
 
 scene {
   size = (128px, 150px)
@@ -37,14 +37,14 @@ scene {
 
     // `+ 0` so that a value just under zero reads `+0`, not `-0`.
     text {
-      content = format(signed(round(db) + 0, 0), " dB"); size = diameter * 0.14; weight = 500
+      content = "{signed(round(db) + 0, 0)} dB"; size = diameter * 0.14; weight = 500
       align = center; finish = accent * 0.5
     }
 
     row {
       justify = center
       stack {
-        id = hit; bind = model.slot; role = knob; label = label; readout = format(fixed(db, 1), " dB")
+        id = hit; bind = model.slot; role = knob; label = label; readout = "{fixed(db, 1)} dB"
         travel = vertical(200px); wheel = 0.01
         size = (diameter, diameter); radius = diameter / 2
         finish = theme.knob_surface

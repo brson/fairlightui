@@ -356,7 +356,8 @@ before the scene is built, through `App::pointer`, and no controller hears of th
 
 ### Functions
 
-The list is closed, and every function but `format` is arity-checked.
+The list is closed, and every function is arity-checked. Text is built by
+interpolation, `"{a} of {b}"`, and joined by `+`.
 
 | function | gives |
 | --- | --- |
@@ -367,7 +368,6 @@ The list is closed, and every function but `format` is arity-checked.
 | `floor(v)`, `round(v)` | of a bare number, a whole number; of a measured one, that unit |
 | `sin(angle)`, `cos(angle)` | a bare number; the argument must be an angle |
 | `sqrt(v)` | a bare number |
-| `format(a, b, …)` | every argument as interpolation writes it, joined |
 | `fixed(v, places)`, `fixed(v, places, width)` | `v` with exactly `places` decimals, zero-padded to `width`, without its unit |
 | `signed(v, places)`, `signed(v, places, width)` | the same, always signed: `signed(12.34, 1, 6)` is `+012.3` |
 | `fill(value, count)` | a list of `count` copies, a whole number from 0 to 65536: `cells = fill(0, 100)` |
@@ -375,7 +375,7 @@ The list is closed, and every function but `format` is arity-checked.
 The numeric functions bar `sin`, `cos` and `sqrt` return the unit of the first
 argument that has one, so `lerp(-180deg, 180deg, model.az)` is an angle.
 Places and widths are whole numbers from 0 to 32.
-Interpolation and `format` write a number with at most three decimals and no
+Interpolation writes a number with at most three decimals and no
 trailing zeros, so `"{5.0} ms"` is `5 ms`; `fixed` is for a readout that
 should keep its width.
 
@@ -1100,7 +1100,7 @@ A slot is read as `model.x`, or by a computed name as `model[p.slot]`; a slot
 the model does not have is an error with a suggestion. The name is a string
 the file writes, such as a table's `{ slot = "atk" }`, so the check pass knows
 which slots it may be; one whose text is not known, a `str` slot's or one
-built by `format`, is refused, and a family of like values is a list slot,
+built by interpolation, is refused, and a family of like values is a list slot,
 `model.cells[i]`, instead. Used as a component,
 the model is the interface, and `in` and `out` mark which way a slot carries
 state.

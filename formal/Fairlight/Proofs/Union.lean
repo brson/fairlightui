@@ -1570,7 +1570,7 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
         have hc1 := good_ok (expr_sound tys vals henv htys e1 (hp.1 e1 (by simp)) hr1 _ hx1)
         have hw := (funTy_said hr.2).1
         simp only [List.map_cons, List.map_nil, argsWrong, numericArg, wholeArg] at hw
-        simp only [callOk, List.map_cons, List.map_nil] at hok
+        simp only [List.map_cons, List.map_nil] at hok
         have hs1 : (synth tys e1).1.settled = true := by simp_all
         have h1 := (count_int hs1 (by simp_all) (by simp_all) hc1).2
         subst h1

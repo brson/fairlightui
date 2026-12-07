@@ -30,7 +30,7 @@ operand is a number of a known unit, a whole number or true or false; what
 is indexed, what an index is and what a field is asked of
 are neither unknown nor one of several; a record names each field
 once, as the parser holds it to; and a list has an element, the empty one
-being unknown elements. A function's arguments, but `format`'s, are
+being unknown elements. A function's arguments are
 settled. A slot is named by a string of one known text, or by what is no
 string; and no hole of a string is a word no binding has, which the check
 pass says as a likely misspelling though it runs. Where a part
@@ -169,11 +169,6 @@ def Ty.distinct : Ty → Bool
   | .record fs => decide (fs.toList.map Prod.fst).Nodup
   | _ => true
 
-/-- What the theorems ask of a call's arguments: of `format`, anything; of
-the rest, settled, and no count a bare number. -/
-def callOk (f : String) (tys : List Ty) : Bool :=
-  f == "format" || tys.all Ty.settled
-
 /-- The expressions the theorems are of: see the module's doc. -/
 def Expr.plain (env : List (String × Ty)) : Expr → Bool
   | .int | .num _ | .str _ | .bool | .hex | .var _ => true
@@ -189,7 +184,7 @@ def Expr.plain (env : List (String × Ty)) : Expr → Bool
   | .tag _ args => args.attach.all fun ⟨e, _⟩ => e.plain env
   | .call f args =>
     let rs := args.attach.map fun ⟨e, _⟩ => synth env e
-    (args.attach.all fun ⟨e, _⟩ => e.plain env) && (rs.any (·.2) || callOk f (rs.map (·.1)))
+    (args.attach.all fun ⟨e, _⟩ => e.plain env) && (rs.any (·.2) || (rs.map (·.1)).all Ty.settled)
   | .unary _ e =>
     let (t, r) := synth env e
     e.plain env && (r || t.ab)
@@ -862,7 +857,7 @@ theorem angle_refused {t : Ty} {v : Value} (hs : t.settled = true) (ha : satisfi
 
 
 /-- The functions with no case of their own: those of numbers. -/
-def generic (f : String) : Bool := !(["format", "fixed", "signed", "fill", "sin", "cos"].contains f)
+def generic (f : String) : Bool := !(["fixed", "signed", "fill", "sin", "cos"].contains f)
 
 theorem funTy_said {f : String} {tys : List Ty} (h : (funTy f tys).2 = false) :
     argsWrong f 0 tys = false ∧ arityWrong f tys.length = false := by
@@ -900,13 +895,13 @@ theorem generic_sound {f : String} {tys : List Ty} {vs : List Value} (hg : gener
     (hb : Both (fun t v => conforms v t = true) tys vs) : ∀ o ∈ funVal f vs, Loose (funTy f tys).1 o := by
   simp only [generic, List.contains_cons, List.contains_nil, Bool.or_false, Bool.not_or, Bool.and_eq_true,
     Bool.not_eq_true'] at hg
-  obtain ⟨e1', e2', e3', e4', e5', e6'⟩ := hg
+  obtain ⟨e2', e3', e4', e5', e6'⟩ := hg
   obtain ⟨hw, ha⟩ := funTy_said hn
-  have hnum := argsWrong_numeric (fun i => by simp [numericArg, e1', e4', e5', e6']) 0 tys hw
+  have hnum := argsWrong_numeric (fun i => by simp [numericArg, e4', e5', e6']) 0 tys hw
   have hna : Both NumArg tys vs := hb.mem fun t ht v hv => numArg (hs t ht) (hnum t ht) hv
   have hlen : vs.length = arity f := by
     rw [← hb.length_eq']
-    simp only [arityWrong, e1', e2', e3', e4', Bool.false_or] at ha
+    simp only [arityWrong, e2', e3', e4', Bool.false_or] at ha
     unfold arity
     by_cases h1 : f = "lerp" ∨ f = "clamp" <;> by_cases h2 : f = "min" ∨ f = "max" <;> simp_all
   have hpos : 0 < arity f := by unfold arity; split <;> (try split) <;> simp
@@ -950,7 +945,7 @@ theorem generic_sound {f : String} {tys : List Ty} {vs : List Value} (hg : gener
         funTy f (t0 :: ts) = (.num (.known p0), false) := by
     intro h1 h2 h3
     revert hn
-    simp only [funTy, e1', e2', e3', e4', e5', e6', Bool.false_or, Bool.or_false, List.map_cons, hp0, hps,
+    simp only [funTy, e2', e3', e4', e5', e6', Bool.false_or, Bool.or_false, List.map_cons, hp0, hps,
       List.head?_cons, Option.bind_some, ht0q, hw, ha]
     repeat' split
     all_goals first
@@ -1033,18 +1028,15 @@ theorem generic_sound {f : String} {tys : List Ty} {vs : List Value} (hg : gener
     have hab : (f == "abs") = false := by simpa using fun h => hmn (.inr (.inr (.inl h)))
     have hcl : (f == "clamp") = false := by simpa using fun h => hmn (.inr (.inr (.inr h)))
     have hsq' : (f == "sqrt") = false := by simpa using hsq
-    simp [funVal, e1', e2', e3', e4', e5', e6', hfl, hro, hmi, hma, hab, hcl, hsq', hm, hnone', hq0,
+    simp [funVal, e2', e3', e4', e5', e6', hfl, hro, hmi, hma, hab, hcl, hsq', hm, hnone', hq0,
       hlen, Loose, conforms, ← hs0]
 
 /-- **A function** the check pass says nothing of, of arguments it is sure
 of holding values of their types, gives a value of the type it says, or is
 past a bound. -/
-theorem fun_sound {f : String} {tys : List Ty} {vs : List Value} (hok : callOk f tys = true)
+theorem fun_sound {f : String} {tys : List Ty} {vs : List Value} (hok : ∀ t ∈ tys, t.settled = true)
     (hn : (funTy f tys).2 = false) (hb : Both (fun t v => conforms v t = true) tys vs) :
     ∀ o ∈ funVal f vs, Loose (funTy f tys).1 o := by
-  by_cases hfo : f = "format"
-  · subst hfo; simp [funVal, funTy, Loose, conforms]
-  simp only [callOk, Bool.or_eq_true, beq_iff_eq, hfo, false_or, List.all_eq_true] at hok
   have hs := hok
   obtain ⟨hw, ha⟩ := funTy_said hn
   by_cases hfx : f = "fixed" ∨ f = "signed"
@@ -1064,8 +1056,7 @@ theorem fun_sound {f : String} {tys : List Ty} {vs : List Value} (hok : callOk f
         (fun t ht => hs t (List.mem_cons_of_mem _ ht)) b
       intro o ho
       have hfx' : (f == "fixed" || f == "signed") = true := by rcases hfx with rfl | rfl <;> rfl
-      have hfo' : (f == "format") = false := by simpa using hfo
-      simp only [funVal, hfo', hfx', hq, Bool.false_eq_true, ite_false, ite_true, List.mem_map] at ho
+      simp only [funVal, hfx', hq, ite_true, List.mem_map] at ho
       obtain ⟨o', ho', rfl⟩ := ho
       rcases wholes_ok vs' hints o' ho' with rfl | rfl
       · exact .inl rfl
@@ -1147,13 +1138,13 @@ theorem generic_refuses {f : String} {tys : List Ty} {vs : List Value} (hg : gen
     (hb : Both (fun t v => conforms v t = true) tys vs) : .refused ∈ funVal f vs := by
   simp only [generic, List.contains_cons, List.contains_nil, Bool.or_false, Bool.not_or, Bool.and_eq_true,
     Bool.not_eq_true'] at hg
-  obtain ⟨e1', e2', e3', e4', e5', e6'⟩ := hg
+  obtain ⟨e2', e3', e4', e5', e6'⟩ := hg
   -- Refused for a value no number, or for the number of them, before it
   -- reaches the rest.
   have hbase : mixedVals f ((vs.head?.bind Value.quantity).getD .none) 0 vs = true ∨
       vs.any (·.quantity.isNone) = true ∨ vs.length ≠ arity f → .refused ∈ funVal f vs := by
     intro h
-    simp only [funVal, e1', e2', e3', e4', e5', e6', Bool.false_or, Bool.false_eq_true, ite_false]
+    simp only [funVal, e2', e3', e4', e5', e6', Bool.false_or, Bool.false_eq_true, ite_false]
     rcases h with h | h | h
     · simp [h]
     · simp [h]
@@ -1170,20 +1161,20 @@ theorem generic_refuses {f : String} {tys : List Ty} {vs : List Value} (hg : gen
     simp only [List.any_eq_true, not_exists, not_and, Option.isNone_iff_eq_none] at hnq
     cases h : v.quantity <;> simp_all
   have hw : argsWrong f 0 tys = false :=
-    argsWrong_numbers (fun i => by simp [numericArg, e1', e4', e5', e6'])
+    argsWrong_numbers (fun i => by simp [numericArg, e4', e5', e6'])
       (fun i => by simp [wholeArg, e2', e3', e4']) 0 tys hnum
   have hlen := hb.length_eq'
   by_cases har : arityWrong f tys.length = true
   · refine hbase (.inr (.inr ?_))
     rw [← hlen]
-    simp only [arityWrong, e1', e2', e3', e4', Bool.false_or, Bool.false_eq_true, ite_false] at har
+    simp only [arityWrong, e2', e3', e4', Bool.false_or, Bool.false_eq_true, ite_false] at har
     unfold arity
     by_cases h1 : f = "lerp" ∨ f = "clamp" <;> by_cases h2 : f = "min" ∨ f = "max" <;> simp_all
   have hna : Both NumArg tys vs := hb.mem fun t ht v hv => numArg (hs t ht) (hnum t ht) hv
   cases hna with
   | nil =>
     exfalso; apply har
-    simp only [arityWrong, e1', e2', e3', e4', Bool.false_or, Bool.false_eq_true, ite_false, List.length_nil]
+    simp only [arityWrong, e2', e3', e4', Bool.false_or, Bool.false_eq_true, ite_false, List.length_nil]
     repeat' split
     all_goals simp
   | @cons t0 v0 ts vs' h0 hna' =>
@@ -1202,7 +1193,7 @@ theorem generic_refuses {f : String} {tys : List Ty} {vs : List Value} (hg : gen
   have hmT : mixedTys f (some p0) 0 (.num (.known p0) :: ps.map fun p => .num (.known p)) = true := by
     revert hr
     simp only [Bool.not_eq_true] at har
-    simp only [funTy, e1', e2', e3', e4', e5', e6', Bool.false_or, Bool.or_false, List.map_cons, hp0, hps,
+    simp only [funTy, e2', e3', e4', e5', e6', Bool.false_or, Bool.or_false, List.map_cons, hp0, hps,
       List.head?_cons, Option.bind_some, ht0q, hw, har]
     repeat' split
     all_goals simp_all [Ty.isNum]
@@ -1210,16 +1201,10 @@ theorem generic_refuses {f : String} {tys : List Ty} {vs : List Value} (hg : gen
 
 /-- **A function the check pass refuses**, of arguments it is sure of
 holding values of their types, is refused. -/
-theorem fun_refuses {f : String} {tys : List Ty} {vs : List Value} (hok : callOk f tys = true)
+theorem fun_refuses {f : String} {tys : List Ty} {vs : List Value} (hok : ∀ t ∈ tys, t.settled = true)
     (hr : (funTy f tys).2 = true) (hf : Both Faith tys vs)
     (hu : refusedUnseen f vs.length = false) : .refused ∈ funVal f vs := by
-  by_cases hfo : f = "format"
-  · subst hfo
-    simp [funTy, arityWrong, argsWrong_free (f := "format") (fun i => by simp [numericArg])
-      (fun i => by simp [wholeArg])] at hr
-  simp only [callOk, Bool.or_eq_true, beq_iff_eq, hfo, false_or, List.all_eq_true] at hok
   have hs := hok
-  have hfo' : (f == "format") = false := by simpa using hfo
   have hb : Both (fun t v => conforms v t = true) tys vs := hf.imp fun _ _ h => h.1
   have hlen := hb.length_eq'
   by_cases hfx : f = "fixed" ∨ f = "signed"
@@ -1230,7 +1215,7 @@ theorem fun_refuses {f : String} {tys : List Ty} {vs : List Value} (hok : callOk
     | nil => simp at hn
     | @cons t0 v0 ts vs' h0 b =>
       have h0 := h0.1
-      simp only [funVal, hfo', hfx', Bool.false_eq_true, ite_false, ite_true]
+      simp only [funVal, hfx', ite_true]
       cases hq : v0.quantity.isSome
       · simp
       simp only [ite_true, List.mem_map]
@@ -1283,7 +1268,7 @@ theorem fun_refuses {f : String} {tys : List Ty} {vs : List Value} (hok : callOk
   have hfi' : (f == "fill") = false := by simpa using hfi
   by_cases hsc : f = "sin" ∨ f = "cos"
   · have hsc' : (f == "sin" || f == "cos") = true := by rcases hsc with rfl | rfl <;> rfl
-    simp only [funVal, hfo', hfx', hfi', hsc', Bool.false_eq_true, ite_false, ite_true]
+    simp only [funVal, hfx', hfi', hsc', Bool.false_eq_true, ite_false, ite_true]
     cases hb with
     | nil => simp
     | @cons t0 v0 _ _ h0 b =>
@@ -1310,8 +1295,6 @@ theorem wholes_some_or : (vs : List Value) → .ok true ∈ wholes vs ∨ .refus
 theorem funVal_some_or (f : String) (vs : List Value) (hfull : ∀ v ∈ vs, v.Full) :
     (∃ v, .ok v ∈ funVal f vs ∧ v.Full) ∨ .refused ∈ funVal f vs := by
   unfold funVal
-  split
-  · refine .inl ⟨_, List.mem_singleton_self _, ?_⟩; exact .other rfl
   split
   · split
     · rename_i v rest
@@ -1345,7 +1328,7 @@ theorem funVal_some_or (f : String) (vs : List Value) (hfull : ∀ v ∈ vs, v.F
 /-- A function the check pass says nothing of, of arguments it is sure of
 holding values of their types with an element in every list, has a value,
 with the same. -/
-theorem fun_some {f : String} {tys : List Ty} {vs : List Value} (hok : callOk f tys = true)
+theorem fun_some {f : String} {tys : List Ty} {vs : List Value} (hok : ∀ t ∈ tys, t.settled = true)
     (hn : (funTy f tys).2 = false) (hb : Both (fun t v => conforms v t = true) tys vs)
     (hfull : ∀ v ∈ vs, v.Full) : ∃ v, .ok v ∈ funVal f vs ∧ v.Full := by
   rcases funVal_some_or f vs hfull with h | h
@@ -1360,7 +1343,7 @@ theorem synth_call (env : List (String × Ty)) (f : String) (args : List Expr) :
 
 theorem plain_call (env : List (String × Ty)) (f : String) (args : List Expr) :
     (Expr.call f args).plain env = (args.all (Expr.plain env) &&
-      (args.any (fun e => (synth env e).2) || callOk f (args.map fun e => (synth env e).1))) := by
+      (args.any (fun e => (synth env e).2) || (args.map fun e => (synth env e).1).all Ty.settled)) := by
   rw [Expr.plain]
   simp [Function.comp_def]
 
@@ -1373,7 +1356,7 @@ theorem evalAll_call (tys : List (String × Ty)) (vals : List (String × Value))
 theorem unseen_of_arity {f : String} {n : Nat} (h : arityWrong f n = false) : refusedUnseen f n = false := by
   unfold arityWrong at h
   unfold refusedUnseen
-  by_cases h1 : f = "format" <;> by_cases h2 : f = "fixed" <;> by_cases h3 : f = "signed" <;>
+  by_cases h2 : f = "fixed" <;> by_cases h3 : f = "signed" <;>
     by_cases h4 : f = "fill" <;> simp_all <;> omega
 
 /-! ## Names the evaluator resolves -/

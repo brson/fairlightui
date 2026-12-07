@@ -23,7 +23,7 @@ model {
   slot: number = 0.3
 }
 
-let shown = format(round((range.lo + model.slot * (range.hi - range.lo)) * 10) / 10, unit)
+let shown = "{round((range.lo + model.slot * (range.hi - range.lo)) * 10) / 10}{unit}"
 
 scene {
   size = (200px, 23px)

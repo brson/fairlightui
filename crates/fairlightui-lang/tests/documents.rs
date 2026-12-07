@@ -2263,7 +2263,7 @@ fn text_is_a_string_and_only_a_string() {
         };
         assert!(e.contains(&format!("`content` is a string, and this is {got}")), "{e}");
     }
-    for value in ["\"{5}\"", "format(5, \"ms\")", "fixed(5, 1)", "signed(5, 1)"] {
+    for value in ["\"{5}\"", "\"{5}ms\"", "fixed(5, 1)", "signed(5, 1)"] {
         let src = format!("scene {{ size = (40px, 40px); text {{ content = {value} }} }}");
         let doc = Document::parse_strict("t.fui", src.as_str()).unwrap_or_else(|e| panic!("{src}\n{e}"));
         doc.scene(0.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("{src}\n{e}"));
@@ -3240,7 +3240,7 @@ fn a_bound_slot_holds_what_its_control_writes() {
 fn a_slot_is_named_by_text_the_file_writes() {
     for body in [
         "stack { visible = model[model.k] }",
-        "for i in 0 .. 2 { stack { visible = model[format(\"o\", i)] } }",
+        "for i in 0 .. 2 { stack { visible = model[\"o{i}\"] } }",
     ] {
         let src = in_scene("", body);
         let e = Document::parse_strict("t.fui", &src).map(|_| ()).expect_err(&src);
@@ -3661,7 +3661,7 @@ fn a_functions_numbers_are_numbers() {
         let said = strictly(&src);
         assert!(said.contains("expected a number, found"), "{call}\n{said}");
     }
-    for call in ["format(1, true, \"x\")", "fill(\"x\", 3)", "lerp(0, 1, 0.5)"] {
+    for call in ["\"{1}{true}x\"", "fill(\"x\", 3)", "lerp(0, 1, 0.5)"] {
         let src = format!("scene {{ size = (40px, 40px); let x = {call} }}");
         assert_eq!(strictly(&src), "", "{call}");
     }
@@ -3876,11 +3876,11 @@ fn a_component_is_given_its_callers_material() {
 /// which is not a setting.
 #[test]
 fn a_name_is_not_indexed_and_an_id_is_a_name_and_an_index() {
-    for body in ["row { stack { id = cell[1]; w = 4px; h = 4px } }", "text { content = format(cell[0]) }"] {
+    for body in ["row { stack { id = cell[1]; w = 4px; h = 4px } }", "text { content = \"{cell[0]}\" }"] {
         let e = Document::parse_strict("t.fui", in_scene("", body)).err().unwrap_or_else(|| panic!("`{body}` should be refused"));
         assert!(e.contains("cannot index a name") && e.contains("`(cell, i)`"), "`{body}`: {e}");
     }
-    let src = "model { x: bool = false }\nscene { size = (40px, 40px); if model.x { text { content = format(cfg[0]) } } }\n";
+    let src = "model { x: bool = false }\nscene { size = (40px, 40px); if model.x { text { content = \"{cfg[0]}\" } } }\n";
     let said = Document::parse("t.fui", src).unwrap_or_else(|d| panic!("{d}")).take_warnings().join("\n");
     assert!(said.contains("cannot index a name"), "{said}");
     let e = Document::parse_strict("t.fui", in_scene("", "column { align = (center, 0); stack { w = 4px; h = 4px } }")).err().unwrap();

@@ -109,7 +109,7 @@ scene {
               size = (wide, tall); radius = 6px; finish = slab_high; elevation = rise
               profile = edge({ cove = 4px, round = 6px, meet = 40pct, angle = a * 1deg })
             }
-            text { content = format(a, "DEG"); size = 6px; finish = ink }
+            text { content = "{a}DEG"; size = 6px; finish = ink }
           }
         }
       }

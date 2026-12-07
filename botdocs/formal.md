@@ -282,7 +282,7 @@ a number is, so `evalAll` has both arms of every `if`, both ways of every
 and its overflow. An outcome is a value, a refusal, or `past`: refused for
 a magnitude, which no type says, an index past the end or below zero, a
 whole number past an `i64`, a count or a number of places past its bound,
-or `floor` or `round` of what no `i64` holds, such as the root of a negative number. The text `format`, `fixed` and
+or `floor` or `round` of what no `i64` holds, such as the root of a negative number. The text `fixed` and
 `signed` write is a number's digits, which the model does not have: theirs
 is any string, given as the empty one. How long `fill` makes a list is its
 count: the model's list is empty, of one, or too long. That is the one exception T1 makes, and the
@@ -296,7 +296,7 @@ operators, `if`, strings with holes, and `theme.x`, `model.x` and
 and the model's slots are among the names, as `theme.x` and `model.x`,
 which no binding can be called since no name the parser takes has a dot;
 `model[i]` is the slot `model.s` of the text `s` that `i` makes. A string
-with holes is any text, given as the empty one, as `format`'s is. *Plain*
+with holes is any text, given as the empty one, as `fixed`'s is. *Plain*
 (`Expr.plain`) is where the parts of each are of the types its rule is sure
 of:
 
@@ -309,7 +309,7 @@ of:
 - a record names each field once, as the parser holds it to, and a record
   type it is asked of names each once;
 - a list has an element: `[]` is a list of unknown elements;
-- a function's arguments, but `format`'s, are settled;
+- a function's arguments are settled;
 - a slot is named by a string of one known text, or by what is no string:
   `model[s]` of a string of unknown text is refused by design, since which
   slot it names is not known, though the one it names when it runs may be
@@ -657,7 +657,7 @@ whole or a bare number, or a list or a record of one, as anything: where
 the evaluator holds a whole number as a bare one. It has the Rust parse, type and evaluate each,
 and asks the model's `synth` and `evalAll`: the type and whether it is
 refused must be the model's, and the Rust's outcome one of the model's, a
-refusal for either reason being `null` to both. A call of `format`, `fixed` or
+refusal for either reason being `null` to both. A call of `fixed` or
 `signed` is written only as a whole expression; where one is, or a string
 with holes, no string's text in the outcome is compared; and `fill` only with a count written out, `0`, `1` or one no
 whole number: the model knows neither the text nor the length. A
@@ -730,7 +730,7 @@ behind the `formal` feature, which only the test crate turns on.
 - **Operators on all but numbers**, and expressions with a part not plain,
   are held to the model by the differential tests only; see above.
 - **A string's text where the model has none**: of a string with holes,
-  of `format`, `fixed` and `signed`, and of a material's `name`, which only
+  of `fixed` and `signed`, and of a material's `name`, which only
   the table knows. The model gives each as the empty text, which is of the
   type the check pass gives it, `str`; no rule of the model reads a
   string's text but `model[i]`, which the plain expressions hold to a

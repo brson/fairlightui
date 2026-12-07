@@ -126,7 +126,7 @@ scene {
             text { content = "WALL"; size = 6px; finish = ink }
           } else {
             stack { size = (long, short); radius = 16px; finish = rod_high; elevation = rise; profile = cylinder(horizontal, a * 1deg) }
-            text { content = format(a, "DEG"); size = 6px; finish = ink }
+            text { content = "{a}DEG"; size = 6px; finish = ink }
           }
         }
       }

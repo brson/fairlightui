@@ -64,7 +64,7 @@ scene {
             finish = plate_high
             elevation = d * 1px; profile = plate_profile
           }
-          text { content = format("+", d, "px"); size = 6px; finish = ink }
+          text { content = "+{d}px"; size = 6px; finish = ink }
         }
       }
     }
@@ -82,7 +82,7 @@ scene {
             finish = plate_low
             elevation = d * -1px; profile = plate_profile
           }
-          text { content = format("-", d, "px"); size = 6px; finish = ink }
+          text { content = "-{d}px"; size = 6px; finish = ink }
         }
       }
     }

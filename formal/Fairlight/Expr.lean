@@ -15,7 +15,7 @@ whether an index is past the end, or whether a sum of whole numbers is past
 an `i64`: `evalAll` is every outcome some run could have, both arms of an
 `if`, `and` and `or` both deciding and not, every element of a list
 indexed and none, and every whole-number sum and its overflow. Nor does it
-know what text `format`, `fixed` and `signed` write, which is a number's
+know what text `fixed` and `signed` write, which is a number's
 digits: theirs is any text, given as the empty one; or how long `fill`
 makes a list: it is empty, of one, or too long. An outcome is
 a value, a refusal, or `past`: a refusal for a magnitude, which no type
@@ -34,7 +34,7 @@ The names the evaluator binds itself, `t`, `window`, `pressed` and
 `model`, are entries the names have as `theme.x` and `model.x`, which no
 binding can be called (`entryName`); `model[i]` is the slot `model.s` of the
 text `s` that `i` makes. A string with holes is any text, given as the empty
-one, as `format`'s is.
+one, as `fixed`'s is.
 -/
 
 namespace Fairlight
@@ -42,7 +42,7 @@ namespace Fairlight
 /-- `env::FUNCTIONS`: a call of one of these is the function, and of any
 other name a tagged value. -/
 def functions : List String :=
-  ["lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "format", "fill", "fixed", "signed"]
+  ["lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "fill", "fixed", "signed"]
 
 inductive Expr where
   | int
@@ -195,7 +195,7 @@ def mixedTys (f : String) (first : Option Unit) : Nat → List Ty → Bool
 
 /-- Whether `check::call` holds argument `i` of `f` to be a number. -/
 def numericArg (f : String) (i : Nat) : Bool :=
-  if f == "format" || f == "sin" || f == "cos" then false
+  if f == "sin" || f == "cos" then false
   else if f == "fill" then i == 1
   else true
 
@@ -211,8 +211,7 @@ def argsWrong (f : String) : Nat → List Ty → Bool
 
 /-- Whether `check::call` says `f` was given the wrong number of arguments. -/
 def arityWrong (f : String) (n : Nat) : Bool :=
-  if f == "format" then false
-  else if f == "fixed" || f == "signed" then !(2 ≤ n && n ≤ 3)
+  if f == "fixed" || f == "signed" then !(2 ≤ n && n ≤ 3)
   else if f == "lerp" || f == "clamp" then n != 3
   else if f == "min" || f == "max" || f == "fill" then n != 2
   else n != 1
@@ -230,7 +229,7 @@ def Ty.isNum : Ty → Bool
 whether it says anything is wrong. -/
 def funTy (f : String) (tys : List Ty) : Ty × Bool :=
   let said := argsWrong f 0 tys || arityWrong f tys.length
-  if f == "format" || f == "fixed" || f == "signed" then (.str, said)
+  if f == "fixed" || f == "signed" then (.str, said)
   else if f == "fill" then ((tys.head?.map Ty.list).getD .unknown, said)
   else if f == "sin" || f == "cos" then
     (.num (.known .none), said || (tys.head?.map (!satisfies .angle ·)).getD false)
@@ -415,8 +414,7 @@ def arity (f : String) : Nat :=
 
 /-- `env::call` of a function, of its arguments' values. -/
 def funVal (f : String) (vs : List Value) : List (Outcome Value) :=
-  if f == "format" then [.ok (.str "")]
-  else if f == "fixed" || f == "signed" then match vs with
+  if f == "fixed" || f == "signed" then match vs with
     | v :: rest => if v.quantity.isSome then (wholes rest).map (·.map fun _ => .str "") else [.refused]
     | [] => [.refused]
   else if f == "fill" then match vs with

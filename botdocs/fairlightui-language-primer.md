@@ -316,7 +316,7 @@ scene {
 
 | property | takes | default |
 | --- | --- | --- |
-| `content` | a string; a number is made one with `"{n}"`, `format`, `fixed` or `signed` | required |
+| `content` | a string; a number is made one with `"{n}"`, `fixed` or `signed` | required |
 | `size` | a length: the type size, never the box | 12px |
 | `weight` | 100 to 900; mono stops at 700 | 400 |
 | `tracking` | a length | 0px |
@@ -475,7 +475,6 @@ The list is closed, and every call is arity-checked:
 | `abs(x)`, `floor(x)`, `round(x)` | in `x`'s unit |
 | `sqrt(x)` | a bare number |
 | `sin(a)`, `cos(a)` | a bare number; `a` must be an angle, so `sin(t * 90deg)` |
-| `format(a, b, …)` | the arguments' display forms run together; `12.0` displays as `12` |
 | `fixed(v, places)`, `fixed(v, places, width)` | `v` with exactly that many places, padded with zeros to `width`: a readout that keeps its width |
 | `signed(v, places)`, `signed(v, places, width)` | the same, always with a sign: `signed(12.34, 1, 6)` is `+012.3` |
 | `fill(v, n)` | a list of `n` copies of `v`: `fill(0, 100)` |

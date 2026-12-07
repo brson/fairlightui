@@ -66,7 +66,7 @@ let box_w = 80px + model.width * 480px
 
 // A readout animating every frame. Roboto's figures share one advance, so
 // neither line jitters sideways as it changes.
-let readout = format(signed(sin(t * 97.4028deg + 57.2958deg) * 48 + sin(t * 303.6676deg) * 11, 1, 6), " dB")
+let readout = "{signed(sin(t * 97.4028deg + 57.2958deg) * 48 + sin(t * 303.6676deg) * 11, 1, 6)} dB"
 
 // Shaped as one run, and set one character per node, which is what text was
 // before shaping. The second has no kerning, no ligatures and no marks placed

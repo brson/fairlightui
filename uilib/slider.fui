@@ -27,7 +27,7 @@ model {
 
 // What the readout says, and what is announced: the value in the range's
 // terms, to a tenth.
-let shown = format(round((range.lo + model.slot * (range.hi - range.lo)) * 10) / 10, unit)
+let shown = "{round((range.lo + model.slot * (range.hi - range.lo)) * 10) / 10}{unit}"
 
 scene {
   size = (240px, 18px)

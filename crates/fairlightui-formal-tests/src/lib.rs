@@ -700,11 +700,11 @@ impl Gen {
         }
     }
 
-    /// A call of `format`, `fixed` or `signed`, whose text is a number's
+    /// A call of `fixed` or `signed`, whose text is a number's
     /// digits, which the model has not: its text is any, so a test compares
     /// it only as a string.
     pub fn text_call(&mut self, depth: u32, vars: &[String]) -> (String, Json) {
-        let f = self.pick(&["format", "fixed", "signed"]);
+        let f = self.pick(&["fixed", "signed"]);
         let n = self.rng.random_range(0..=3);
         let (srcs, asts): (Vec<String>, Vec<Json>) = (0..n).map(|_| self.expr(depth, vars)).unzip();
         (fmt!("{f}({})", srcs.join(", ")), json!({ "call": [f, asts] }))
