@@ -1956,7 +1956,7 @@ fn a_carve_names_the_node_it_cuts_out() {
             "scene {{ size = (100px, 100px)
                stack {{ at = (0px, 0px); size = (60px, 60px); finish = theme.bg_panel; {written} }}
                stack {{ id = knob; at = (40px, 40px); size = (20px, 20px); radius = 10px; finish = theme.bg_panel }}
-               for i in [0, 1] {{ stack {{ id = dot[i]; at = (0px, 50px); size = (4px, 4px) }} }} }}"
+               for i in [0, 1] {{ stack {{ id = (dot, i); at = (0px, 50px); size = (4px, 4px) }} }} }}"
         );
         let doc = Document::parse_strict("t.fui", &src).unwrap_or_else(|e| panic!("{written}: {e}"));
         let mut m = FixedMetrics::default();
@@ -1967,7 +1967,7 @@ fn a_carve_names_the_node_it_cuts_out() {
     assert!(snap.contains(" cut=(38.00, 38.00) 24.00x24.00/r=12.00\n"), "{snap}");
     let snap = cuts("carve = { by = knob, fillet = 4px }");
     assert!(snap.contains(" cut=(40.00, 40.00) 20.00x20.00/r=10.00/fillet=4.00\n"), "{snap}");
-    let snap = cuts("carve = [{ by = knob, edge = { cove = 0px, round = 3px, meet = 0pct } }, { by = dot[1] }]");
+    let snap = cuts("carve = [{ by = knob, edge = { cove = 0px, round = 3px, meet = 0pct } }, { by = (dot, 1) }]");
     assert!(snap.contains(" cut=(40.00, 40.00) 20.00x20.00/r=10.00/edge=0.00/3.00/0.00% cut=(0.00, 50.00) 4.00x4.00\n"), "{snap}");
 
     for (written, wanted) in [
@@ -2485,7 +2485,7 @@ scene {
       let s = model.cells[i]
       stack {
         size = (40px, 40px); finish = theme.bg_panel
-        id = cell[i]; bind = model.cells[i]; role = button; strokable
+        id = (cell, i); bind = model.cells[i]; role = button; strokable
         value = if s == 1 { 0 } else { 1 }
         alt_value = if s == 2 { 0 } else { 2 }
       }
@@ -3457,9 +3457,10 @@ fn a_host_writes_an_untyped_slot_the_type_it_starts_as() {
 /// is writing its type.
 #[test]
 fn a_slot_started_as_an_indexed_id_takes_another() {
-    let mut doc = Document::parse_strict("t.fui", "model { sel: id = cell[0] }\nscene { size = (40px, 40px) }").unwrap();
-    doc.model.set("sel", Value::Indexed("cell".into(), 1));
-    assert!(matches!(doc.model.get("sel"), Some(Value::Indexed(n, 1)) if &**n == "cell"));
+    let mut doc = Document::parse_strict("t.fui", "model { sel: (word, int) = (cell, 0) }\nscene { size = (40px, 40px) }").unwrap();
+    let id = |i| Value::Tuple([Value::Name("cell".into()), Value::Int(i)].into());
+    doc.model.set("sel", id(1));
+    assert_eq!(doc.model.get("sel"), Some(&id(1)));
 }
 
 /// A list of lists, one of them mixed, holds its own value: the mixed one's
@@ -3510,7 +3511,7 @@ fn an_index_is_a_whole_number_from_0() {
         assert!(text.contains(found), "{ix}: {text}");
         let slot = strictly(&format!("model {{ xs: [number] = [10, 20, 30] }}\nscene {{ size = (40px, 40px); text {{ content = \"{{model.xs[{ix}]}}\" }} }}"));
         assert!(slot.contains(found), "{ix}: {slot}");
-        let id = strictly(&format!("scene {{ size = (40px, 40px); stack {{ id = cell[{ix}]; size = (10px, 10px) }} }}"));
+        let id = strictly(&format!("scene {{ size = (40px, 40px); stack {{ id = (cell, {ix}); size = (10px, 10px) }} }}"));
         assert!(id.contains(found), "{ix}: {id}");
     }
     assert_eq!(strictly("model { xs: [number] = [10, 20, 30] }\nscene { size = (40px, 40px); text { content = \"{model.xs[2]}\" } }"), "");
@@ -3870,18 +3871,21 @@ fn a_component_is_given_its_callers_material() {
     assert!(said.contains("takes no word"), "{said}");
 }
 
-/// A bare name indexed is an id, `cell[0]`, and no longer the word it was, so
-/// it is not a setting or a material.
+/// A name has no elements, so indexing one is refused, at load and when it
+/// runs, and a repeated control's id is a name and an index, `(cell, i)`,
+/// which is not a setting.
 #[test]
-fn an_indexed_name_is_an_id_and_no_word() {
-    for (body, says) in [
-        ("column { align = center[0]; stack { w = 4px; h = 4px } }", "`align` is a name, and this is an indexed id"),
-        ("stack { w = 4px; h = 4px; finish = { albedo = #808080, material = glass[1] } }", "this is an indexed id"),
-    ] {
-        let e = Document::parse_strict("t.fui", &in_scene("", body)).err().unwrap_or_else(|| panic!("`{body}` should be refused"));
-        assert!(e.contains(says), "`{body}`: {e}");
+fn a_name_is_not_indexed_and_an_id_is_a_name_and_an_index() {
+    for body in ["row { stack { id = cell[1]; w = 4px; h = 4px } }", "text { content = format(cell[0]) }"] {
+        let e = Document::parse_strict("t.fui", in_scene("", body)).err().unwrap_or_else(|| panic!("`{body}` should be refused"));
+        assert!(e.contains("cannot index a name") && e.contains("`(cell, i)`"), "`{body}`: {e}");
     }
-    assert_eq!(completely(&in_scene("", "row { stack { id = cell[1]; w = 4px; h = 4px } }")), "");
+    let src = "model { x: bool = false }\nscene { size = (40px, 40px); if model.x { text { content = format(cfg[0]) } } }\n";
+    let said = Document::parse("t.fui", src).unwrap_or_else(|d| panic!("{d}")).take_warnings().join("\n");
+    assert!(said.contains("cannot index a name"), "{said}");
+    let e = Document::parse_strict("t.fui", in_scene("", "column { align = (center, 0); stack { w = 4px; h = 4px } }")).err().unwrap();
+    assert!(e.contains("this is a tuple of 2"), "{e}");
+    assert_eq!(completely(&in_scene("", "row { stack { id = (cell, 1); w = 4px; h = 4px }; stack { id = (\"cell\", 2); w = 4px; h = 4px } }")), "");
 }
 
 /// A model slot holds plain data, the state a document shares with its host,
@@ -3978,17 +3982,6 @@ fn a_finish_answers_its_albedo_as_written() {
     assert_eq!(halved, Some((Color::hex(0x202020).scale(0.5), Color::hex(0x404040).scale(0.5))));
     let stop = completely(&src("stack { w = 4px; h = 4px; finish = { albedo = linear(0deg, knob.albedo, #000000) } }"));
     assert_ne!(stop, "", "a stop is a colour");
-}
-
-/// An id indexed again is refused by the evaluator, which indexes a bare
-/// name and nothing else, and so by the check pass, which took `cfg[0][1]`
-/// for an id.
-#[test]
-fn an_id_is_not_indexed_again() {
-    let src = |e: &str| format!("model {{ x: bool = false }}\nscene {{ size = (40px, 40px); if model.x {{ text {{ content = format({e}) }} }} }}\n");
-    let said = |e: &str| Document::parse("t.fui", src(e).as_str()).unwrap_or_else(|d| panic!("{d}")).take_warnings().join("\n");
-    assert_eq!(said("cfg[0]"), "");
-    assert!(said("cfg[0][1]").contains("cannot index a name"), "{}", said("cfg[0][1]"));
 }
 
 /// A range's ends are numbers, which the evaluator refused and the check

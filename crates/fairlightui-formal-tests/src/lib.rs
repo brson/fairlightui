@@ -76,7 +76,6 @@ pub fn ty_to_json(t: &Ty) -> Json {
         Ty::Finish => json!("finish"),
         Ty::Range => json!("range"),
         Ty::Word => json!("word"),
-        Ty::Indexed => json!("indexed"),
         Ty::Material => json!("material"),
         Ty::Unknown => json!("unknown"),
         Ty::List(t) => json!({ "list": ty_to_json(t) }),
@@ -103,7 +102,6 @@ pub fn value_to_json(v: &Value) -> Json {
         Value::Tuple(xs) => json!({ "tuple": xs.iter().map(value_to_json).collect::<Vec<_>>() }),
         Value::Record(fs) => json!({ "record": fs.iter().map(|(k, x)| json!([k, value_to_json(x)])).collect::<Vec<_>>() }),
         Value::Name(n) => json!({ "name": &**n }),
-        Value::Indexed(n, _) => json!({ "indexed": &**n }),
         Value::Call(n, args) => json!({ "call": [&**n, args.iter().map(value_to_json).collect::<Vec<_>>()] }),
         Value::Nil => json!("nil"),
     }
@@ -265,7 +263,7 @@ impl Gen {
             6 => Ty::Range,
             7 => Ty::Ident(self.name()),
             8 => Ty::Word,
-            9 => Ty::Indexed,
+            9 => Ty::Tuple(vec![Ty::Word, Ty::Int]),
             10 => Ty::Material,
             11 => Ty::Lit(self.name()),
             12 => Ty::Unknown,
@@ -768,7 +766,7 @@ impl Gen {
             5 => Value::Material(MaterialId(0)),
             6 => Value::Range(0.0, 1.0),
             7 => Value::Name(self.name().into()),
-            8 => Value::Indexed(self.name().into(), 0),
+            8 => Value::Tuple([Value::Name(self.name().into()), Value::Int(0)].into()),
             9 => Value::Nil,
             11 => {
                 let n = self.rng.random_range(0..=4);
@@ -928,7 +926,7 @@ impl Gen {
     fn carve(&mut self) -> Value {
         let mut fs: Vec<(String, Value)> = Vec::new();
         if self.rng.random_range(0..5) != 0 {
-            let by = self.pick(&[Value::Name("knob".into()), Value::Str("knob".into()), Value::Indexed("dot".into(), 1), Value::Num(0.5, Unit::Px)]);
+            let by = self.pick(&[Value::Name("knob".into()), Value::Str("knob".into()), Value::Tuple([Value::Name("dot".into()), Value::Int(1)].into()), Value::Tuple([Value::Str("dot".into()), Value::Num(1.0, Unit::None)].into()), Value::Num(0.5, Unit::Px)]);
             fs.push(("by".into(), by));
         }
         for k in ["gap", "fillet", "edge", "a"] {

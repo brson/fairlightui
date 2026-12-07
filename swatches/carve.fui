@@ -65,10 +65,10 @@ scene {
             size = (110px, 100px)
             stack {
               at = (20px, 20px); size = (70px, 60px); radius = 6px; finish = theme.bg_panel; elevation = 6px
-              profile = o.profile; carve = { by = orbit[o.n], gap = 3px, edge = o.edge, fillet = o.fillet }
+              profile = o.profile; carve = { by = (orbit, o.n), gap = 3px, edge = o.edge, fillet = o.fillet }
             }
             stack {
-              id = orbit[o.n]; at = (40px + 36px * cos(spin), 35px + 30px * sin(spin)); size = 30px; radius = 15px
+              id = (orbit, o.n); at = (40px + 36px * cos(spin), 35px + 30px * sin(spin)); size = 30px; radius = 15px
               finish = theme.knob_surface; elevation = 8px; profile = dome
             }
           }
@@ -110,10 +110,10 @@ scene {
             size = (110px, 80px)
             stack {
               at = (10px, 6px); size = (76px, 58px); radius = 6px; finish = theme.bg_panel; elevation = 6px
-              profile = edge(ogee); carve = { by = corner[c.n], gap = 3px, edge = c.edge, fillet = c.fillet }
+              profile = edge(ogee); carve = { by = (corner, c.n), gap = 3px, edge = c.edge, fillet = c.fillet }
             }
             stack {
-              id = corner[c.n]; at = (64px, 42px); size = 34px; radius = 17px
+              id = (corner, c.n); at = (64px, 42px); size = 34px; radius = 17px
               finish = theme.knob_surface; elevation = 8px; profile = dome
             }
           }
@@ -130,15 +130,15 @@ scene {
       stack {
         pin = 0px; radius = 8px; finish = theme.bg_panel; elevation = 4px; profile = edge(lip)
         carve = [
-          { by = key[0], gap = 3px, edge = cove },
-          { by = key[1], gap = 3px, edge = cove },
-          { by = key[2], gap = 3px, edge = cove },
-          { by = key[3], gap = 3px, edge = cove },
+          { by = (key, 0), gap = 3px, edge = cove },
+          { by = (key, 1), gap = 3px, edge = cove },
+          { by = (key, 2), gap = 3px, edge = cove },
+          { by = (key, 3), gap = 3px, edge = cove },
         ]
       }
       for i in [0, 1, 2, 3] {
         stack {
-          id = key[i]; at = (24px + i * 88px, 16px); size = (68px, 44px); radius = 5px
+          id = (key, i); at = (24px + i * 88px, 16px); size = (68px, 44px); radius = 5px
           finish = theme.knob_surface; profile = edge(lip); transition = spring(120ms)
           elevation = if sin(phase * 2.4rad - i * 1.5708rad) .> 0.75 { 1px } else { 7px }
         }
@@ -153,14 +153,14 @@ scene {
       stack {
         at = (0px, 18px); size = (380px, 52px); radius = 6px; finish = theme.bg_panel; elevation = 5px; profile = edge(ogee)
         carve = [
-          { by = bite[0], gap = 3px, edge = lip, fillet = 4px },
-          { by = bite[1], gap = 3px, edge = lip, fillet = 4px },
-          { by = bite[2], gap = 3px, edge = lip, fillet = 4px },
+          { by = (bite, 0), gap = 3px, edge = lip, fillet = 4px },
+          { by = (bite, 1), gap = 3px, edge = lip, fillet = 4px },
+          { by = (bite, 2), gap = 3px, edge = lip, fillet = 4px },
         ]
       }
       for i in [0, 1, 2] {
         stack {
-          id = bite[i]; at = (60px + i * 116px, 2px + 4px * sin(phase * 1.2rad + i * 2.1rad)); size = 32px; radius = 16px
+          id = (bite, i); at = (60px + i * 116px, 2px + 4px * sin(phase * 1.2rad + i * 2.1rad)); size = 32px; radius = 16px
           finish = theme.knob_surface; elevation = 8px; profile = dome
         }
       }

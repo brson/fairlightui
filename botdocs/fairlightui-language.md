@@ -254,7 +254,7 @@ member's shape up is `src/parse.rs`, and every node carries a span.
 | tuple | `(40px, 40px)` | as many as written, each its own type; not indexed |
 | list | `[1, 2, 3]` | any number, of one type |
 | record | `{ label = "ATK", unit = "ms" }` | fields by name, each named once |
-| name | `dome`, `center`, `input`, `cfg[i]` | a bare identifier no binding claims; indexed once, it is an id, which is not indexed again |
+| name | `dome`, `center`, `input` | a bare identifier no binding claims; it has no elements, so indexing one is refused |
 
 **A whole number is a number**, and goes wherever a bare number does: `grow
 = 1` and `weight = 700` are whole numbers read as bare numbers. The other
@@ -277,8 +277,9 @@ and what a `let`, a loop variable, a prop or a slot holds, is of its type.
 A bare name that is not bound is not an error where it is written: it is a
 `name`, and the property that receives it reads it as a setting
 (`align = center`), a material (`material = lens`), a profile
-(`profile = dome`) or an identity (`id = input`). A subscripted name,
-`cfg[i]`, is only ever an id. Where a name is wrong, the property says so.
+(`profile = dome`) or an identity (`id = input`). A repeated control's id
+is a name and its index, `id = (cfg, i)`: a tuple, the index a whole number.
+Where a name is wrong, the property says so.
 
 ### Units, and checked arithmetic
 
@@ -643,7 +644,7 @@ scene {
 
 | property | takes | absent |
 | --- | --- | --- |
-| `id` | a name, or a name indexed by a whole number, `cfg[i]` | none: not a control |
+| `id` | a name or a string, or either and a whole number, `(cfg, i)` | none: not a control |
 | `bind` | a model slot, or an element of a list slot | unbound |
 | `role` | one of the roles below | `none` |
 | `label` | a string: what the control is called | none |
@@ -1066,7 +1067,6 @@ takes it.
 | `int` | a whole number |
 | `px`, `pct`, `db`, `deg`, `rad`, `ms`, `s` | a number in that unit; `deg` and `rad` are one quantity, as are `ms` and `s` |
 | `word` | any word, which one not fixed: a setting its caller chooses |
-| `id` | a name indexed, `cell[i]`: an id |
 | `name(T, …)` | a tagged value of that name and of arguments of those types: `bevel(px)` |
 | a name starting with a capital, `T` | a type variable, below |
 | any other name | that word: `center` |
@@ -1172,13 +1172,13 @@ scene {
   row {
     gap = 4px
     stack { id = input; bind = model.input; role = knob; travel = vertical(200px); w = 20px; h = 20px }
-    stack { id = cfg[0]; bind = model[p.slot]; role = slider; travel = horizontal(own); w = 40px; h = 20px }
+    stack { id = (cfg, 0); bind = model[p.slot]; role = slider; travel = horizontal(own); w = 40px; h = 20px }
     for i in 0 .. 3 {
-      stack { id = btn[i]; bind = model.tab; value = i; role = button; w = 20px; h = 20px }
+      stack { id = (btn, i); bind = model.tab; value = i; role = button; w = 20px; h = 20px }
     }
     stack { id = byp; bind = model.bypass; value = not model.bypass; role = button; w = 20px; h = 20px }
     stack {
-      id = c[1]; bind = model.cells[1]; value = 1; alt_value = 0; role = button; w = 20px; h = 20px
+      id = (c, 1); bind = model.cells[1]; value = 1; alt_value = 0; role = button; w = 20px; h = 20px
       elevation = if pressed { -0.5px } else { 1px }
     }
   }
@@ -1211,9 +1211,10 @@ button's slot holds its payload's type, so `value = 2` on a slot that starts
 that holds a number.
 
 **`id` is identity, `bind` is storage.** The id is what a gesture holds onto
-across frames, `Id::new` hashed FNV-1a; `cfg[i]` is
+across frames, `Id::new` hashed FNV-1a; `(cfg, i)` is
 `Id::new("cfg").indexed(i)`, and inside a component instance with `id = board`
-the same control is `Id::new("board/cfg").indexed(i)`.
+the same control is `Id::new("board/cfg").indexed(i)`. A slot that holds an
+id is typed `(word, int)`.
 
 A host and a component's controller write the model too; the rule is about the
 document. Which slots a controller may write is what `in` and `out` say.
@@ -1268,7 +1269,7 @@ now sits there. `key` names each repetition instead, by a number, a string, a
 boolean or a name, so a row that moves keeps its motion and its texture. Two
 repetitions with one key are reported and the second is keyed by its place. A
 key does not reach a component instance's state, which is kept under the `id`
-written on it: `id = cells[i]` still follows the index.
+written on it: `id = (cells, i)` still follows the index.
 
 A list of records plus a `for` is how a document carries a table, and covers
 much of what a component would otherwise be for. The same subtree in two
@@ -1384,7 +1385,7 @@ it alone. A mistake in a component is reported against the component's file,
 and a host watching a document watches every file it uses.
 
 **`id = self`.** A control inside a component written `id = self` has the
-instance's own id instead of a name under it: `pad { id = tab[1] }` presses as
+instance's own id instead of a name under it: `pad { id = (tab, 1) }` presses as
 `Id::new("tab").indexed(1)`, as the control written out in place would, so
 moving a control into a component, or the component into a file, changes no
 id a host or a test uses. It is one id, so a second `self`, or one inside a
@@ -1557,7 +1558,7 @@ scene {
 
         for (i, p) in params {
           lib_slider {
-            id = cfg[i]; slot = model[p.slot]
+            id = (cfg, i); slot = model[p.slot]
             label = p.label; unit = p.unit; range = p.range
           }
         }
@@ -1571,7 +1572,7 @@ scene {
   row {
     at = (6px, 300px); gap = 4px
     for (i, name) in ["MAIN", "CONFIG", "FX"] {
-      lib_button { id = btn[i]; slot = model.tab; value = i; label = name }
+      lib_button { id = (btn, i); slot = model.tab; value = i; label = name }
     }
   }
 }
@@ -1981,8 +1982,8 @@ The viewer's full set of flags is `crates/fairlightui-view/src/flags.txt`.
   not: that trades the slow decay for a jump at every wrap.
 - **A `for` key that reaches component state.** An instance inside a keyed
   `for` keeps its state under its `id`, and an id indexes only by number, so
-  `id = cells[i]` moves state to its neighbour when the list reorders. An id
-  indexed by the key, `cells[c.id]`, would close it.
+  `id = (cells, i)` moves state to its neighbour when the list reorders. An id
+  indexed by the key would close it.
 - **Drawing a document that will not parse.** An unclosed brace or a member
   that will not read still refuses the whole file; bcts's brace matcher and
   line splitter already recover, and `parse.rs` reads neither.

@@ -75,7 +75,6 @@ def holds (v : Value) : Ty → Bool
     | .name n => n == m
     | _ => false
   | .word => (v matches .name _)
-  | .indexed => (v matches .indexed _)
   | .tagged g ts => match v with
     | .call f xs => f == g && argsHold xs ts
     | _ => false

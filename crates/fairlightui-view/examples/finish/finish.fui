@@ -156,7 +156,7 @@ scene {
 
             for (i, p) in pages {
               lib_switch {
-                id = page[i]; h = row; slot = model.page; value = i; label = p
+                id = (page, i); h = row; slot = model.page; value = i; label = p
                 w = (side - 2 * pad - 2 * tight - (tabs_across - 1) * tight) / tabs_across
               }
             }
@@ -213,7 +213,7 @@ scene {
             for (i, p) in model.params {
               if model.visible[i] {
                 lib_stacked_slider {
-                  id = param[i]; slot = model.vals[i]
+                  id = (param, i); slot = model.vals[i]
                   label = p.label; unit = p.unit; range = p.lo .. p.hi
                 }
               }
@@ -225,7 +225,7 @@ scene {
 
                 for (i, m) in model.presets {
                   lib_switch {
-                    id = preset[i]; w = (side - 2 * pad - 2 * inner - tight) / 2; h = row
+                    id = (preset, i); w = (side - 2 * pad - 2 * inner - tight) / 2; h = row
                     slot = model.preset; value = i; active = false; label = m.label
                   }
                 }

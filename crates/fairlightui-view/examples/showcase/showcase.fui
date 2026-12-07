@@ -241,7 +241,7 @@ scene {
     // pressed, since a button lights when its slot already holds its value.
     lib_bar {
       for (i, name) in pages {
-        lib_button { id = page[i]; slot = model.page; value = i; label = name }
+        lib_button { id = (page, i); slot = model.page; value = i; label = name }
       }
     }
     // One switch per layer of the shading chain, each writing the negation
@@ -263,7 +263,7 @@ scene {
 
         for (i, l) in layers {
           lib_switch {
-            id = layer[i]; slot = model[l.slot]; value = not model[l.slot]
+            id = (layer, i); slot = model[l.slot]; value = not model[l.slot]
             active = model[l.slot]; label = l.name
           }
         }
@@ -906,7 +906,7 @@ scene {
 
                     for (i, p) in params {
                       lib_slider {
-                        id = cfg[i]; slot = model[p.slot]
+                        id = (cfg, i); slot = model[p.slot]
                         label = p.label; unit = p.unit
                         range = 0 .. p.max
                       }

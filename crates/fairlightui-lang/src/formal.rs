@@ -89,11 +89,14 @@ pub fn of(v: &Value) -> Ty {
 /// has not, so the tests write none.
 ///
 /// The value is put in a property of the want's kind, since `Props::new`
-/// widens a whole number for every property but a count's: a `seed` for
-/// `Int`, and `w` for the rest.
+/// widens a whole number for every property but a count's, an id's and a
+/// carve's: a `seed` for `Int`, `id` and `carve` for theirs, and `w` for the
+/// rest.
 pub fn accepts(want: Want, v: &Value) -> bool {
     let prop = match want {
         Want::Int => Prop::Seed,
+        Want::Ident => Prop::Id,
+        Want::Carve => Prop::Carve,
         // A travel is read by `Props::control`, which finds it by its name.
         Want::Travel => Prop::Travel,
         _ => Prop::W,

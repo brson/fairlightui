@@ -168,7 +168,7 @@ scene {
       row { text { content = "{model.cells[i]}" } }
     }
     for i in 0 .. 3 {
-      row { stack { id = cell[i]; bind = model.cells[i]; value = 9; w = 4px; h = 4px } }
+      row { stack { id = (cell, i); bind = model.cells[i]; value = 9; w = 4px; h = 4px } }
     }
   }
 }

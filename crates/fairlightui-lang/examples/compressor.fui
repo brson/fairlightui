@@ -123,7 +123,7 @@ scene {
 
         for (i, p) in params {
           lib_slider {
-            id = cfg[i]; slot = model[p.slot]
+            id = (cfg, i); slot = model[p.slot]
             label = p.label; unit = p.unit; range = p.range
           }
         }
@@ -137,7 +137,7 @@ scene {
   row {
     at = (6px, 300px); gap = 4px
     for (i, name) in ["MAIN", "CONFIG", "FX"] {
-      lib_button { id = btn[i]; slot = model.tab; value = i; label = name }
+      lib_button { id = (btn, i); slot = model.tab; value = i; label = name }
     }
   }
 }

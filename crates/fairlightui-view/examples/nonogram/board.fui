@@ -142,7 +142,7 @@ scene {
                         let to_mark = if s == 2 { 0 } else { 2 }
                         stack {
                           size = (cell, cell); radius = 3px
-                          id = cells[i]; bind = model.cells[i]; role = button; strokable
+                          id = (cells, i); bind = model.cells[i]; role = button; strokable
                           value = if model.marking { to_mark } else { to_fill }
                           alt_value = if model.marking { to_fill } else { to_mark }
                           finish = if s == 1 { ink } else { hole }

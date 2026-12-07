@@ -181,7 +181,7 @@ scene {
                 for (i, p) in model.f_params {
                   if p.albedo {
                     lib_stacked_slider {
-                      id = fparam[i]; slot = model.f_vals[i]
+                      id = (fparam, i); slot = model.f_vals[i]
                       label = p.label; unit = p.unit; range = p.lo .. p.hi
                     }
                   }
@@ -201,7 +201,7 @@ scene {
                 for (i, p) in model.f_params {
                   if not p.albedo {
                     lib_stacked_slider {
-                      id = fparam[i]; slot = model.f_vals[i]
+                      id = (fparam, i); slot = model.f_vals[i]
                       label = p.label; unit = p.unit; range = p.lo .. p.hi
                     }
                   }
@@ -237,7 +237,7 @@ scene {
 
                   for i in r {
                     lib_switch {
-                      id = tab[i]; grow = 1; h = row
+                      id = (tab, i); grow = 1; h = row
                       slot = model.tab; value = i; label = model.tabs[i]
                     }
                   }
@@ -261,7 +261,7 @@ scene {
 
                     for c in [0, 1, 2] {
                       lib_toggle {
-                        id = layer[r + c]; grow = 1; h = row
+                        id = (layer, r + c); grow = 1; h = row
                         slot = model.layers[r + c]; label = model.layer_names[r + c]
                       }
                     }
@@ -281,7 +281,7 @@ scene {
                 for (i, p) in model.params {
                   if p.tab == model.tab {
                     lib_stacked_slider {
-                      id = param[i]; slot = model.vals[i]
+                      id = (param, i); slot = model.vals[i]
                       label = p.label; unit = p.unit; range = p.lo .. p.hi
                     }
                   }

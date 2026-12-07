@@ -141,7 +141,8 @@ theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
     simp only [evalAll]
     refine refused_heldAll _ ?_
     cases hri : ri
-    · obtain ⟨vi, hvi, ⟨hci, hfi⟩, _⟩ := expr_faithful tys vals henv htys hfull i hp.1.2 (by simp [hsi, hri])
+    · obtain ⟨vi, hvi, hfa, _⟩ := expr_faithful tys vals henv htys hfull i hp.1.2 (by simp [hsi, hri])
+      obtain ⟨hci, hfi⟩ := holds_faith hfa
       rw [hsi] at hci hfi
       refine flatMap_ok hvi ?_
       cases vi
@@ -211,7 +212,7 @@ theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
         (R := fun e a => Faith (synth tys e).1 a) (evalAll tys vals) args
         (fun e he => by
           obtain ⟨v, hv, hf, _⟩ := expr_faithful tys vals henv htys hfull e (hp.1 e he) (hc e he)
-          exact ⟨v, hv, hf⟩)
+          exact ⟨v, hv, holds_faith hf⟩)
       refine flatMap_ok hvs (fun_refuses hok hrf (Both.map_left (g := fun e => (synth tys e).1) hb) ?_)
       rw [hb.length_eq]
       simpa using hu

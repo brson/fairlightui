@@ -2260,7 +2260,7 @@ impl<'p> Pass<'p> {
         let ctor_name = props.element;
         let written = self.said.sources.get().then(|| {
             let id = e.props.iter().find(|p| p.name == "id").and_then(|p| eval(&p.value, env).ok());
-            let id = id.map(|v| format!("{}{}", env.instance.prefix, v.display()));
+            let id = id.and_then(|v| crate::props::id_text(&v, "an `id`").ok()).map(|n| format!("{}{n}", env.instance.prefix));
             let fields = e.props.iter().map(|p| self.field(env_module, &p.name, &p.value, env)).collect();
             self.write_down(env_module, e.span, &e.name, None, id, fields, b.tree().len())
         });
@@ -2924,10 +2924,7 @@ fn id_segment(v: &Value, span: Span) -> Result<String, Diag> {
     match v {
         Value::Name(n) if &**n == "self" => Err(Diag::new(span, "an instance's `id` is a name of its own")
             .note("`self` is for a control inside a component, which then has the instance's id")),
-        Value::Name(n) => Ok(n.to_string()),
-        Value::Str(s) => Ok(s.as_str().to_string()),
-        Value::Indexed(n, i) => Ok(format!("{n}[{i}]")),
-        other => Err(Diag::new(span, format!("an `id` is a name, found {}", other.kind()))),
+        other => crate::props::id_text(other, "an `id`").map_err(|m| Diag::new(span, m)),
     }
 }
 
@@ -4066,7 +4063,7 @@ mod tests {
                      stack { id = t; bind = model.x; role = knob } }");
         drawn(&d);
         let ws = d.take_warnings().concat();
-        assert!(ws.contains("`id` is a name, and this is a bare number"), "{ws}");
+        assert!(ws.contains("`id` is a name, or a name and an index, and this is a bare number"), "{ws}");
     }
 
     /// An element that could not be built records no binding.

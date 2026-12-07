@@ -210,7 +210,8 @@ Each step leaves the suite passing and is committed alone.
    example in the docs and the generator's output given its types. Done.
    A prop or slot with no type says so (`check::untyped`), with help naming
    the type its default makes it. `id` joined the type names, for a slot
-   holding `cell[i]`. The highlighter and the emacs mode show a
+   holding `cell[i]`; it left them when an indexed id became a tuple,
+   `(cell, i)`, of type `(word, int)`. The highlighter and the emacs mode show a
    declaration's name as a property and leave its type alone, where they
    took the type's last word for the property.
 5. **No recovery.** A prop or slot with no type is a parse error, in every

@@ -333,6 +333,15 @@ the run T2 takes of a part is, so that a count or an index the check pass
 refuses for being a bare number is one. -/
 def Faith (t : Ty) (v : Value) : Prop := conforms v t = true ∧ (t = .num (.known .none) → v = .num .none)
 
+/-- A value a bare number's type holds is a bare number. -/
+theorem holds_bare {v : Value} (h : holds v (.num (.known .none)) = true) : v = .num .none := by
+  cases v with
+  | num u => cases u <;> simp_all [holds, Unit.sameQuantity, Unit.quantity]
+  | _ => simp [holds] at h
+
+theorem holds_faith {v : Value} {t : Ty} (hv : holds v t = true) : Faith t v :=
+  ⟨holds_conforms _ _ hv, fun hb => by subst hb; exact holds_bare hv⟩
+
 /-- An outcome of the type: a value of it, as a binding of it holds it, or
 a refusal for a magnitude. -/
 def Good (t : Ty) (o : Outcome Value) : Prop := o = .past ∨ ∃ v, o = .ok v ∧ holds v t = true
@@ -480,7 +489,7 @@ theorem field_refuses {t : Ty} {k : String} {v : Value} (hs : t.settled = true)
 
 /-- What may be indexed without a complaint. -/
 def Ty.indexable (t : Ty) : Bool :=
-  t.elem.isSome || (t matches .ident _ | .word | .unknown | .either _)
+  t.elem.isSome || (t matches .unknown | .either _)
 
 theorem indexTy_snd (t i : Ty) : (indexTy t i).2 = ((!i.numberish || i.measured) || !t.indexable) := by
   unfold indexTy Ty.indexable
@@ -531,7 +540,6 @@ theorem index_sound {t i : Ty} {v : Value} (hs : t.settled = true)
     rcases ho with ⟨x, hx, rfl⟩ | rfl
     · exact .inr ⟨x, rfl, by simpa [indexTy, Ty.elem] using hv x hx⟩
     · exact .inl rfl
-  | ident _ | word => cases v <;> simp_all [conforms, indexVal, indexTy, Loose, Ty.elem]
   | either _ | unknown => simp [Ty.settled] at hs
   | _ => simp [Ty.indexable, Ty.elem] at hb
 
@@ -1874,7 +1882,6 @@ theorem index_some {t : Ty} {v : Value} (hs : t.settled = true) (hb : t.indexabl
       obtain ⟨x, hx⟩ := List.exists_mem_of_ne_nil _ hne
       exact ⟨x, by simp [indexVal, hx], h x hx⟩
     | other h => simp [Value.isCompound] at h
-  | ident _ | word => cases v <;> simp_all [conforms, indexVal] <;> exact .other rfl
   | either _ | unknown => simp [Ty.settled] at hs
   | _ => simp [Ty.indexable, Ty.elem] at hb
 

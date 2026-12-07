@@ -34,7 +34,7 @@ scene {
       // Three on one slot are a tab row: each lights while the slot holds
       // its own value.
       for (i, name) in tabs {
-        lib_button { id = tab[i]; slot = model.tab; value = i; label = name }
+        lib_button { id = (tab, i); slot = model.tab; value = i; label = name }
       }
       // A momentary one, counting its presses, so it never stays lit.
       lib_button { id = go; slot = model.go; value = model.go + 1; active = false; label = "GO" }

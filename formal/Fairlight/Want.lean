@@ -166,6 +166,27 @@ def isForm (forms : List String × List String) : Ty → Bool
 
 mutual
 
+/-- `check::names_one`: whether a type is of what names an id, a name, a
+word or a string. -/
+def Ty.namesOne : Ty → Bool
+  | .ident _ | .word | .str | .lit _ | .unknown => true
+  | .either ts => Tys.allNameOne ts
+  | _ => false
+
+def Tys.allNameOne : Tys → Bool
+  | .nil => true
+  | .cons t ts => t.namesOne && Tys.allNameOne ts
+
+end
+
+/-- `props::id_parts`: a name or a string, or either with a whole number. -/
+def idOk : Value → Bool
+  | .name _ | .str _ => true
+  | .tuple [.name _, .int] | .tuple [.str _, .int] => true
+  | _ => false
+
+mutual
+
 /-- Whether the check pass lets a type through where `w` is wanted.
 
 The order is the Rust's: an unknown is silence, a word is any word, a union
@@ -194,7 +215,11 @@ def satisfies (w : Want) (t : Ty) : Bool :=
       | t => listed .edges t
     | .corners => listed .corners t
     | .list => (t matches .list _)
-    | .ident => (t matches .ident _ | .str | .indexed)
+    -- An id is a name or a string, or either with an index, `(cell, i)`.
+    | .ident => match t with
+      | .ident _ | .str => true
+      | .tuple (.cons n (.cons i .nil)) => n.namesOne && satisfies .int i
+      | _ => false
     | .oneOf names => match t with
       | .ident n => names.contains n
       | .str => true
@@ -400,9 +425,6 @@ decreasing_by
 @[simp] theorem Value.widened_name (n : String) : (Value.name n).widened = .name n := by
   simp [Value.widened]
 
-@[simp] theorem Value.widened_indexed (n : String) : (Value.indexed n).widened = .indexed n := by
-  simp [Value.widened]
-
 @[simp] theorem Value.widened_bool : Value.bool.widened = .bool := by simp [Value.widened]
 @[simp] theorem Value.widened_colour : Value.colour.widened = .colour := by simp [Value.widened]
 @[simp] theorem Value.widened_finish : Value.finish.widened = .finish := by simp [Value.widened]
@@ -474,7 +496,7 @@ def partReads (w : Want) (v : Value) : Bool :=
   | .albedo => albedoOk v
   | .material => (v matches .material)
   | .extent => extentOk v
-  | .ident => (v matches .name _ | .str _ | .indexed _)
+  | .ident => idOk v
   | _ => false
 
 /-- A form's arguments as its reader reads them: one at least, no more than
@@ -522,7 +544,7 @@ def reads (w : Want) (v : Value) : Bool :=
   | .str => (v matches .str _)
   | .bool => (v matches .bool)
   | .list => (v matches .list _)
-  | .ident => (v matches .name _ | .str _ | .indexed _)
+  | .ident => idOk v
   | .oneOf names => match v with
     | .name n => names.contains n
     | .str s => names.contains s
@@ -572,6 +594,31 @@ the value `Props::new` keeps, whole numbers widened for all but a count. -/
 def accepts (w : Want) (v : Value) : Bool :=
   match w with
   | .int => reads .int v
+  | .ident => reads .ident v
+  | .carve => reads .carve v
   | w => reads w v.widened
+
+/-! ## What widening does not change -/
+
+theorem isPx_widened (v : Value) : isPx v.widened = isPx v := by
+  cases v <;> simp [isPx]
+
+theorem edgeField_widened (k : String) (v : Value) : edgeField k v.widened = edgeField k v := by
+  cases v <;> simp [edgeField, Value.isMeasure, Value.isAngle, isPx, Unit.isAngle]
+
+theorem edgeSide_widened (v : Value) : edgeSide v.widened = edgeSide v := by
+  cases v <;> simp [edgeSide, edgeField_widened, Function.comp_def]
+
+/-- A carve's field other than its `by` reads a value as it reads it widened:
+a length, or an edge's measures and angle, none of which is a bare number. -/
+theorem carveField_widened {k : String} (hk : k ≠ "by") (v : Value) :
+    carveField k v.widened = carveField k v := by
+  have hk' : (k == "by") = false := by simpa using hk
+  simp only [carveField, carveWant, hk', Bool.false_eq_true, ite_false]
+  by_cases hg : (k == "gap" || k == "fillet") = true
+  · simp [hg, partReads, isPx_widened]
+  · by_cases he : (k == "edge") = true
+    · simp [hg, he, partReads, edgeSide_widened]
+    · simp [hg, he]
 
 end Fairlight

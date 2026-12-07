@@ -530,7 +530,7 @@ impl Gen {
         let id = format!("c{}", self.fresh);
         self.fresh += 1;
         let id = match self.loops.last() {
-            Some(i) => format!("{id}[{i}]"),
+            Some(i) => format!("({id}, {i})"),
             None => id,
         };
         let (w, h) = (self.rng.random_range(2..=8) * 5, self.rng.random_range(2..=8) * 5);
@@ -779,7 +779,7 @@ impl Gen {
         let id = format!("u{}", self.fresh);
         self.fresh += 1;
         let id = match self.loops.last() {
-            Some(i) => format!("{id}[{i}]"),
+            Some(i) => format!("({id}, {i})"),
             None => id,
         };
         writeln!(out, "{pad}{name} {{").unwrap();

@@ -71,8 +71,6 @@ pub enum Ty {
     Word,
     /// `bevel(2px)`, `vertical(own)`, `linear(90deg)`.
     Tagged(String, Vec<Ty>),
-    /// A bare name indexed, `cell[i]`: an id, and no word.
-    Indexed,
     /// A material: a reference to a definition, which a material's name is
     /// bound to.
     Material,
@@ -178,7 +176,6 @@ impl Ty {
             Ty::Record(_) => "a record".into(),
             Ty::Ident(n) => format!("`{n}`"),
             Ty::Word => "a word".into(),
-            Ty::Indexed => "an indexed id".into(),
             Ty::Tagged(n, _) => format!("`{n}(…)`"),
             Ty::Unknown => "something this pass cannot work out".into(),
         }
@@ -220,7 +217,7 @@ impl Ty {
             Ty::List(_) => "a list",
             Ty::Tuple(_) => "a tuple",
             Ty::Record(_) => "a record",
-            Ty::Ident(_) | Ty::Word | Ty::Indexed => "a name",
+            Ty::Ident(_) | Ty::Word => "a name",
             Ty::Tagged(..) => "a call",
             Ty::Unknown => "something this pass cannot work out",
         }
@@ -261,7 +258,6 @@ impl Ty {
             }
             Ty::Ident(n) => n.clone(),
             Ty::Word => "word".into(),
-            Ty::Indexed => "id".into(),
             Ty::Tagged(n, args) if args.is_empty() => format!("{n}(…)"),
             Ty::Tagged(n, args) => format!("{n}({})", args.iter().map(Ty::written).collect::<Vec<_>>().join(", ")),
             Ty::Either(ts) => ts.iter().map(Ty::written).collect::<Vec<_>>().join(" | "),
@@ -285,7 +281,6 @@ impl Ty {
             Value::Tuple(xs) => Ty::Tuple(xs.iter().map(|x| Ty::of(x).widened()).collect()),
             Value::Record(fs) => Ty::Record(fs.iter().map(|(k, v)| (k.clone(), Ty::of(v).widened())).collect()),
             Value::Name(n) => Ty::Ident(n.to_string()),
-            Value::Indexed(..) => Ty::Indexed,
             Value::Call(n, args) => Ty::Tagged(n.to_string(), args.iter().map(|a| Ty::of(a).widened()).collect()),
             Value::Nil => Ty::Unknown,
         }
@@ -687,10 +682,8 @@ fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
                 return each;
             }
             match t {
-                // A bare name subscripted is an id, `cfg[i]`, and no longer
-                // the word it was.
-                Ty::Ident(_) | Ty::Word => Ty::Indexed,
                 Ty::Unknown | Ty::Either(_) => Ty::Unknown,
+                Ty::Ident(_) | Ty::Word => refused(scope, out, Diag::new(e.span, "cannot index a name").about(t.describe()).note(INDEXED_ID)),
                 other => refused(scope, out, Diag::new(e.span, format!("cannot index {}", other.kind())).about(other.describe())),
             }
         }
@@ -1618,6 +1611,18 @@ pub const LINE_WEIGHT: &str = "an icon's `weight` is grid units, `2`, or pixels,
 
 /// What an edge property is, said of a record that is not the four edges;
 /// `props` says it in the same words, so the two are one warning.
+/// How a repeated control's id is written, for where a name is indexed.
+pub const INDEXED_ID: &str = "a name has no elements; a repeated control's id is written `(cell, i)`";
+
+/// Whether `t` is of what names an id: a name, a word or a string.
+fn names_one(t: &Ty) -> bool {
+    match t {
+        Ty::Ident(_) | Ty::Word | Ty::Str | Ty::Lit(_) | Ty::Unknown => true,
+        Ty::Either(ts) => ts.iter().all(names_one),
+        _ => false,
+    }
+}
+
 pub const EDGES_RECORD: &str = "edge lengths, or a record of `left`, `top`, `right` and `bottom`";
 
 /// Whether a record's fields are the four edges, as `window.inset`'s are:
@@ -1783,11 +1788,15 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
             Ty::Str => Err(crate::props::material_string(span, "name")),
             _ => no("a material"),
         },
-        // `props::identifier` takes a string as readily as a name, and an
-        // indexed one.
+        // `props::identifier` takes a string as readily as a name, and
+        // either with a whole number, `(cell, i)`.
         Want::Ident => match ty {
-            Ty::Ident(_) | Ty::Str | Ty::Indexed => Ok(()),
-            _ => no("a name"),
+            Ty::Ident(_) | Ty::Str => Ok(()),
+            Ty::Tuple(ts) => match &ts[..] {
+                [n, i] if names_one(n) => satisfies(&Want::Int, i, "an index", span),
+                _ => no(crate::props::AN_ID),
+            },
+            _ => no(crate::props::AN_ID),
         },
         Want::OneOf(names) => match ty {
             Ty::Ident(n) if names.contains(&n.as_str()) => Ok(()),
@@ -2104,7 +2113,6 @@ pub fn declared(t: &ast::TypeExpr) -> Ty {
             "number" => Ty::num(Unit::None),
             "int" => Ty::Int,
             "word" => Ty::Word,
-            "id" => Ty::Indexed,
             n => match Unit::from_suffix(n) {
                 Some(u) => Ty::num(u),
                 None => Ty::Ident(n.to_string()),
@@ -2162,7 +2170,6 @@ pub fn conforms(v: &crate::value::Value, t: &Ty) -> bool {
         }
         (Value::Name(n), Ty::Ident(m)) => **n == **m,
         (Value::Name(_), Ty::Word) => true,
-        (Value::Indexed(..), Ty::Indexed) => true,
         // A call of the name, of as many arguments, each of its type.
         (Value::Call(f, xs), Ty::Tagged(g, ts)) => {
             **f == **g && xs.len() == ts.len() && xs.iter().zip(ts).all(|(x, t)| conforms(x, t))

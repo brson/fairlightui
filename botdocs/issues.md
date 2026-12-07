@@ -22,6 +22,7 @@ rule is what it is.
 - [A list held in a binding was not held to how many it had](#a-list-held-in-a-binding-was-not-held-to-how-many-it-had) -- fixed
 - [An `if` made a whole number where its type said a bare one](#an-if-made-a-whole-number-where-its-type-said-a-bare-one) -- fixed
 - [A pair and a list were one kind of value](#a-pair-and-a-list-were-one-kind-of-value) -- fixed
+- [A name indexed was an id](#a-name-indexed-was-an-id) -- fixed
 
 ## A component's root positioned its instances
 
@@ -751,4 +752,42 @@ as it does an `if`'s, so `[1, 2.5]` is a list of bare numbers.
 `showcase.fui` wrote seventeen tables and loops' lists in parentheses,
 now brackets. The regression test is
 `a_tuple_is_written_in_parentheses_and_a_list_in_brackets`.
+
+## A name indexed was an id
+
+### What was wrong
+
+`cell[i]` meant two things by what `cell` was. Of a list it was an
+element; of a name no binding claims it was an id, a kind of value of its
+own (`Value::Indexed`, `Ty::Indexed`, and a type name, `id`, for a slot
+holding one). So indexing a name was no mistake: `cfg[0]` loaded wherever
+it was written, `format(cfg[0])` wrote `cfg[0]`, and `cfg[0][1]` was
+refused only because an id is not indexed again. The check pass, the
+evaluator, the model and the readers each carried the case.
+
+### What was done
+
+An indexed id is a tuple of a name, or a string, and a whole number:
+`id = (cell, i)`, of type `(word, int)`. Indexing a name is refused, at load
+and at a frame, with a note saying how an id is written; an `id` and a
+carve's `by` read the tuple, its index from 0. The id is the one it was,
+`Id::new("cell").indexed(i)`, and a path writes it `cell[i]`.
+`Props::new` widens a whole number to a bare one for every property but a
+count's and a payload's; now an id's and a carve's too, which hold an
+index.
+
+Seventy-seven ids in the documents, tests and docs were rewritten.
+
+The model lost `Ty.indexed` and `Value.indexed` and gained an id reader
+(`idOk`). Its proofs needed more than the cases: the lemma that the reader
+refuses every value of a type the check pass refuses took values of the
+type, and a value of `(word, number)` may be `(cell, 1)`, which an id
+takes. It takes held values now (`holds`), whose numbers are bare where the
+type says so at any depth, which is what every run makes; the special case
+it had for a count went with it. An `if` at an id needed what one at a
+count had: a join of arms whose indexes are whole is whole at its index
+(`held_id`). The differential tests caught the harness reading every
+value through `w`, which widened an id's index; it reads an id through
+`id` and a carve through `carve` now. The regression test is
+`a_name_is_not_indexed_and_an_id_is_a_name_and_an_index`.
 

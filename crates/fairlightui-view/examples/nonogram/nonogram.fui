@@ -83,14 +83,14 @@ scene {
         w = 440px; finish = tray; radius = 6px; padding = 14px; elevation = 2px; gap = 12px
         setting {
           label = "SIZE"
-          row { gap = 12px; for k in [5, 10] { choice { id = size[k]; slot = model.n; value = k; label = format(k, "x", k) } } }
+          row { gap = 12px; for k in [5, 10] { choice { id = (size, k); slot = model.n; value = k; label = format(k, "x", k) } } }
         }
         setting {
           label = "LEVEL"
           row {
             gap = 12px
             for (i, name) in ["EASY", "MEDIUM", "HARD", "EXPERT"] {
-              choice { id = level[i]; slot = model.level; value = i; label = name; offered = model.offered[i] }
+              choice { id = (level, i); slot = model.level; value = i; label = name; offered = model.offered[i] }
             }
           }
         }
@@ -101,7 +101,7 @@ scene {
               gap = 12px
               for c in [0, 1, 2, 3] {
                 let i = r * 4 + c
-                choice { id = picture[i]; slot = model.pattern; value = i; label = pictures[i] }
+                choice { id = (picture, i); slot = model.pattern; value = i; label = pictures[i] }
               }
             }
           }

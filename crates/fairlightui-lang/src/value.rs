@@ -56,10 +56,6 @@ pub enum Value {
     /// A bare identifier that named no binding: `dome`, `own`, `center`.
     /// What it means is the receiving property's business.
     Name(Arc<str>),
-    /// A bare name subscripted, which is only ever an id: the language doc
-    /// defines `cfg[i]` as `Id::new("cfg").indexed(i)`. Kept distinct from a list
-    /// index because a name has no elements to index into.
-    Indexed(Arc<str>, usize),
     /// `bevel(2px)`, `vertical(200px)` -- a name applied to arguments, kept
     /// unevaluated in the same sense: the property decides.
     Call(Arc<str>, Arc<[Value]>),
@@ -137,7 +133,6 @@ impl PartialEq for Value {
             (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => Arc::ptr_eq(a, b) || a[..] == b[..],
             (Value::Record(a), Value::Record(b)) => Arc::ptr_eq(a, b) || a[..] == b[..],
             (Value::Name(a), Value::Name(b)) => a == b,
-            (Value::Indexed(a, i), Value::Indexed(b, j)) => a == b && i == j,
             (Value::Call(f, a), Value::Call(g, b)) => f == g && (Arc::ptr_eq(a, b) || a[..] == b[..]),
             (Value::Nil, Value::Nil) => true,
             _ => false,
@@ -227,7 +222,7 @@ impl Value {
             Value::List(_) => "a list",
             Value::Tuple(_) => "a tuple",
             Value::Record(_) => "a record",
-            Value::Name(_) | Value::Indexed(..) => "a name",
+            Value::Name(_) => "a name",
             Value::Call(..) => "a call",
             Value::Nil => "nothing",
         }
@@ -308,7 +303,6 @@ impl Value {
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Colour(a, _), Value::Colour(b, _)) => a == b,
             (Value::Name(a), Value::Name(b)) => a == b,
-            (Value::Indexed(a, i), Value::Indexed(b, j)) => a == b && i == j,
             (Value::Nil, Value::Nil) => true,
             (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.equals(y))
@@ -363,7 +357,6 @@ impl Value {
             }
             Value::Range(a, b) => format!("{} .. {}", format_num(*a), format_num(*b)),
             Value::Name(n) => n.to_string(),
-            Value::Indexed(n, i) => format!("{n}[{i}]"),
             Value::List(xs) => {
                 let parts: Vec<String> = xs.iter().map(|x| x.display()).collect();
                 format!("[{}]", parts.join(" "))

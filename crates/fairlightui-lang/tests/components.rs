@@ -133,7 +133,7 @@ fn instances_nest_and_their_paths_with_them() {
             "main.fui",
             r#"
 use "parts/pair.fui" as pair
-scene { size = (100px, 100px); column { for i in 0 .. 2 { pair { id = row[i] } } } }
+scene { size = (100px, 100px); column { for i in 0 .. 2 { pair { id = (row, i) } } } }
 "#,
         ),
         // Relative to the file that says it, which is in `parts/`.
@@ -561,8 +561,8 @@ scene {
   size = (100px, 100px)
   column {
     for i in 0 .. 2 {
-      stack { id = go[i]; bind = model.asks[i]; value = model.asks[i] + 1; role = button }
-      echo { id = e[i]; ask = model.asks[i]; said = model.says[i] }
+      stack { id = (go, i); bind = model.asks[i]; value = model.asks[i] + 1; role = button }
+      echo { id = (e, i); ask = model.asks[i]; said = model.says[i] }
     }
   }
 }
@@ -782,7 +782,7 @@ scene {
   size = (100px, 20px)
   row {
     for i in 0 .. 4 {
-      stack { size = (20px, 20px); id = c[i]; bind = model.cells[i]; value = model.cells[i] + 1; role = button }
+      stack { size = (20px, 20px); id = (c, i); bind = model.cells[i]; value = model.cells[i] + 1; role = button }
     }
   }
 }
@@ -822,7 +822,7 @@ fn a_components_slot_may_be_passed_one_element_of_a_list() {
         (
             "main.fui",
             "use \"counter.fui\" as counter\nmodel { xs: [number] = fill(0, 2) }\n\
-             scene { size = (100px, 100px); column { for i in 0 .. 2 { counter { id = c[i]; count = model.xs[i] } } } }\n",
+             scene { size = (100px, 100px); column { for i in 0 .. 2 { counter { id = (c, i); count = model.xs[i] } } } }\n",
         ),
         ("counter.fui", COUNTER),
     ]);
@@ -1005,10 +1005,10 @@ component pad {
 fn a_control_that_is_self_has_the_instances_id() {
     let inline = r#"
 model { tab: number = 0 }
-scene { size = (100px, 100px); row { for i in 0 .. 3 { stack { id = tab[i]; bind = model.tab; value = i; role = button; w = 20px; h = 20px } } } }
+scene { size = (100px, 100px); row { for i in 0 .. 3 { stack { id = (tab, i); bind = model.tab; value = i; role = button; w = 20px; h = 20px } } } }
 "#;
     let pads = format!(
-        "{PAD}\nmodel {{ tab: number = 0 }}\nscene {{ size = (100px, 100px); row {{ for i in 0 .. 3 {{ pad {{ id = tab[i]; slot = model.tab; value = i }} }} }} }}\n"
+        "{PAD}\nmodel {{ tab: number = 0 }}\nscene {{ size = (100px, 100px); row {{ for i in 0 .. 3 {{ pad {{ id = (tab, i); slot = model.tab; value = i }} }} }} }}\n"
     );
     let inline = Document::parse_strict("main.fui", inline).unwrap_or_else(|e| panic!("{e}"));
     let mut pads = Document::parse_strict("main.fui", pads).unwrap_or_else(|e| panic!("{e}"));

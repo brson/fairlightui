@@ -337,14 +337,14 @@ refused for what a value is. The construct the check pass refuses is
 refused of every value of its parts' types, so the run that reaches it is
 refused, whatever the parts around it make: a field no record of the type
 has (records being exact, and naming each field once), an index that is
-not a whole number, what is not a list or a name indexed, a range of
+not a whole number, what is not a list, a range of
 something not a number. A function's refusals are too: an argument no
 number, a count no whole number, an angle that is not one, two arguments of
 different quantities, a measured fraction, the wrong number of arguments.
 An index or a count of a bare number's type is refused for being no whole
 number, and of that type every run makes a bare number (`expr_faithful`):
 what it makes, its type holds, and a bare number's type holds no whole
-number (`holds_bare`).
+number (`holds_faith`).
 The empty list is excluded since indexing one is
 refused for its size whatever its type, and a run that never reaches the
 refused part is no evidence of it.
@@ -362,25 +362,30 @@ t.sure w → satisfies w t → conforms v t → accepts w v
 
 It is not sure where it lets through what could be right, by design: an
 unknown, a number of unknown unit, some word, a string where a setting's
-words are wanted (its text is not known), and a list of any length where a
-carve is wanted (how many it holds is not known). A form, a gradient, a
-finish's or an edge's record, and a tuple where a pair, edges, corners or
-an outline is wanted are sure where each argument's, field's or element's
-type is sure of its place's want.
+words are wanted (its text is not known), and any carve, a record or a list
+(how many a list holds is not known). A form, a gradient, a finish's or an
+edge's record, and a tuple where a pair, edges, corners, an outline or an
+id is wanted are sure where each argument's, field's or element's type is
+sure of its place's want. Where an `if` is written, each arm is checked at
+the want and the `if` makes its join held: the join of two arms it is sure
+of whole numbers at is whole there (`int_quiet`), and of an id's index too
+(`held_id`, by `quiet_of`), so its reader takes the held value as it takes
+an arm's.
 With `expr_sound`, that gives
 `prop_sound`: where the check pass says nothing of a plain expression, nor
 of its type at the property, and is sure of it, every run is read, or is
 refused for a magnitude.
 
 Where it refuses a *simple* type (`Ty.simple`), the reader refuses every
-value of it (`satisfies_strict`), not only the witness `no_false_alarm`
-gives, but an empty list where a carve is wanted, which the carve reader
-takes as no carves and a run of the faithful kind does not make. Simple is no union, since a union is refused for a member some run
-need not make; a
-whole number of a bare number's type, which a count reads, is left out too.
-A faithful run (`expr_faithful`) of an expression of a bare number's type
-makes a bare number, which a count does not read, so with it that gives
-`prop_no_false_alarm`:
+value a binding of the type holds (`satisfies_strict`, of `holds` rather
+than `conforms`), not only the witness `no_false_alarm` gives, but an empty
+list where a carve is wanted, which the carve reader takes as no carves and
+a run of the faithful kind does not make. Simple is no union, since a union
+is refused for a member some run need not make. A held value has no whole
+number where its type says a bare one, at any depth: a count reads a whole
+number, and so do an id's index, `(cell, i)`, and a carve's `by`, which no
+reader makes bare. A faithful run (`expr_faithful`) makes a value its type
+holds, so with it that gives `prop_no_false_alarm`:
 where the check pass says anything of a plain expression or of its type at
 the property, some run is refused, or makes a value the reader refuses.
 Every list in the names' values has an element, as for
@@ -417,7 +422,12 @@ refuses a value with some whole numbers made bare as it refuses the value
 whole number is wanted, which holding never makes of what is not one. A name of a union holds a value
 of the member wanted; an `if` takes the arm whose type has the place
 (`join_via`: a place in a join is a place in one side); a list, a record, a
-field, an index and `fill` reach through the part that has it.
+field, an index and `fill` reach through the part that has it. At a place
+with no step from it, `leaf_bad` holds the value as the place's type, which
+every reader but a count's, an id's and a carve's reads as it reads the
+value (`accepts_eq_widens`); those three refuse every value of a leaf type
+the check pass refuses there. An id's place is its name's, through unions
+(`names_path`), or its index's.
 
 **A union the expression makes** (`Proofs/Every.lean`). Where no name's
 type has a union (`Ty.unionless`), every union in an expression's type is

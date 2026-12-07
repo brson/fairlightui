@@ -79,7 +79,7 @@ scene {
         // Three on one slot are a tab row; the fourth is momentary.
         lib_bar {
           for (i, name) in tabs {
-            lib_button { id = tab[i]; slot = model.tab; value = i; label = name }
+            lib_button { id = (tab, i); slot = model.tab; value = i; label = name }
           }
         }
         lib_button { id = go; slot = model.go; value = model.go + 1; active = false; label = "GO" }

@@ -174,7 +174,6 @@ def indexTy (t i : Ty) : Ty × Bool :=
   match t.elem with
   | some u => (u, ri)
   | none => match t with
-    | .ident _ | .word => (.indexed, ri)
     | .unknown | .either _ => (.unknown, ri)
     | _ => (.unknown, true)
 
@@ -399,7 +398,6 @@ def fieldVal (v : Value) (k : String) : List (Outcome Value) :=
 /-- `e[i]` of `e`'s value, `i` being a whole number from 0. -/
 def indexVal : Value → List (Outcome Value)
   | .list xs => xs.map .ok ++ [.past]
-  | .name n => [.ok (.indexed n)]
   | _ => [.refused]
 
 /-- Counts and places, each a whole number from 0 to some bound: each in

@@ -146,7 +146,7 @@ theorem Ty.elem_wf : (t : Ty) → t.wf = true → ∀ u, t.elem = some u → u.w
   | .num _, _, _, h | .int, _, _, h | .str, _, _, h | .bool, _, _, h | .colour, _, _, h | .finish, _, _, h
   | .range, _, _, h | .record _, _, _, h | .ident _, _, _, h | .word, _, _, h | .tagged _ _, _, _, h
   | .tuple _, _, _, h
-  | .indexed, _, _, h | .material, _, _, h | .lit _, _, _, h | .unknown, _, _, h => by simp [Ty.elem] at h
+  | .material, _, _, h | .lit _, _, _, h | .unknown, _, _, h => by simp [Ty.elem] at h
 
 theorem Tys.elems_wf : (ts : Tys) → ts.wf = true → ∀ es, Tys.elems ts = some es → ∀ e ∈ es, e.wf = true
   | .nil, _, es, h => by simp only [Tys.elems, Option.some.injEq] at h; subst h; simp

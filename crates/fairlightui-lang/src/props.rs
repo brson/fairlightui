@@ -190,9 +190,12 @@ impl Props {
         let table = crate::schema::element_table(element)
             .unwrap_or_else(|| panic!("`{element}` is built, so it is an element"));
         // A whole number goes where a number goes, and is one there: every
-        // reader but a count's and a control's payload sees a bare number.
+        // reader but a count's, a control's payload's and an id's, alone or
+        // a carve's `by`, sees a bare number.
         for e in &mut entries {
-            if e.value.holds_int() && table.prop(e.prop).is_some_and(|p| !matches!(p.want, Want::Int | Want::Slot | Want::Payload)) {
+            if e.value.holds_int()
+                && table.prop(e.prop).is_some_and(|p| !matches!(p.want, Want::Int | Want::Slot | Want::Payload | Want::Ident | Want::Carve))
+            {
                 e.value = e.value.widened();
             }
         }
@@ -1193,7 +1196,10 @@ impl Props {
         let Some(e) = self.find(name) else { return Ok(None) };
         match scoped_id(&e.value, self.prefix(), self.this) {
             Some(id) => Ok(Some(id)),
-            None => Err(self.wrong(e, "a name")),
+            None => Err(match id_parts(&e.value) {
+                Err(Some(m)) => Diag::new(e.span, m),
+                _ => self.wrong(e, AN_ID),
+            }),
         }
     }
 
@@ -1589,10 +1595,52 @@ pub fn scoped_id(v: &Value, prefix: &str, this: This) -> Option<Id> {
             This::Unnamed => None,
             This::Id(id) => Some(id),
         },
-        Value::Name(n) => Some(Id::new(&format!("{prefix}{n}"))),
-        Value::Str(s) => Some(Id::new(&format!("{prefix}{s}"))),
-        Value::Indexed(n, i) => Some(Id::new(&format!("{prefix}{n}")).indexed(*i)),
-        _ => None,
+        _ => {
+            let (n, i) = id_parts(v).ok()?;
+            let id = Id::new(&format!("{prefix}{n}"));
+            Some(match i {
+                Some(i) => id.indexed(i),
+                None => id,
+            })
+        }
+    }
+}
+
+/// What a `Want::Ident` position is said to take.
+pub const AN_ID: &str = "a name, or a name and an index";
+
+/// An id's name and its index if it has one: `cell`, `"cell"` or `(cell, i)`.
+///
+/// What is wrong with an index, when one is the only thing wrong, or nothing
+/// for what is no id at all.
+pub fn id_parts(v: &Value) -> Result<(&str, Option<usize>), Option<String>> {
+    fn name(n: &Value) -> Option<&str> {
+        match n {
+            Value::Name(n) => Some(n),
+            Value::Str(s) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+    match v {
+        Value::Tuple(xs) => match &xs[..] {
+            [n, i] => {
+                let n = name(n).ok_or(None)?;
+                Ok((n, Some(crate::env::element_number(i).map_err(Some)?)))
+            }
+            _ => Err(None),
+        },
+        n => Ok((name(n).ok_or(None)?, None)),
+    }
+}
+
+/// An id as it is written in a path, `board` or `cells[3]`, or what is
+/// wrong with it as an id, said of `subject`.
+pub fn id_text(v: &Value, subject: &str) -> Result<String, String> {
+    match id_parts(v) {
+        Ok((n, Some(i))) => Ok(format!("{n}[{i}]")),
+        Ok((n, None)) => Ok(n.to_string()),
+        Err(Some(m)) => Err(m),
+        Err(None) => Err(format!("{subject} is {AN_ID}, found {}", v.kind())),
     }
 }
 

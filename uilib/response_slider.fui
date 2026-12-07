@@ -5,7 +5,7 @@
 //     lib_response_slider { id = resp; slot = model.response }
 //
 // The slot holds 0 to 1. The control inside is `hit`, the travel the thumb
-// covers; the dots are `dot[0]` to `dot[4]`, nodes with ids rather than marks
+// covers; the dots are `(dot, 0)` to `(dot, 4)`, nodes with ids rather than marks
 // painted on the track. It fills the width its caller gives it, 20px in from
 // each side, and is 40px tall.
 
@@ -41,7 +41,7 @@ scene {
         stack {
           pin_x = (8px, 8px); h = 16px
           stack {
-            id = dot[i]
+            id = (dot, i)
             at = (i / 4 * 100pct, 2px); size = (12px, 12px); margin = (-6px, 0px, 0px, 0px)
             radius = 6px; finish = theme.bg_panel
             elevation = style.up; profile = dome

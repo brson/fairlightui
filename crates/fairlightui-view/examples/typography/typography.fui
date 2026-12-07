@@ -119,7 +119,7 @@ scene {
     lib_bar {
       gap = 6px
       for (i, name) in pages {
-        lib_button { id = page[i]; slot = model.page; value = i; label = name }
+        lib_button { id = (page, i); slot = model.page; value = i; label = name }
       }
       stack { grow = 1 }
       text {
@@ -259,7 +259,7 @@ scene {
               row {
                 gap = 4px
                 for (i, a) in aligns {
-                  lib_switch { id = align[i]; slot = model.align; value = i; label = a.name; w = 74px }
+                  lib_switch { id = (align, i); slot = model.align; value = i; label = a.name; w = 74px }
                 }
               }
             }
@@ -268,7 +268,7 @@ scene {
               row {
                 gap = 4px
                 for (i, c) in caps {
-                  lib_switch { id = cap[i]; slot = model.cap; value = i; label = c.name; w = 74px }
+                  lib_switch { id = (cap, i); slot = model.cap; value = i; label = c.name; w = 74px }
                 }
               }
               text {

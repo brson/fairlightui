@@ -48,7 +48,7 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
     simp only [Ty.via_nil, Option.some.injEq] at h
     subst h
     obtain ⟨v, hv, hf, -⟩ := expr_faithful tys vals henv htys hfull e hp hr
-    exact ⟨v, hv, .of hf⟩
+    exact ⟨v, hv, .of (holds_faith hf)⟩
   | .int, _, _, s :: q, b, h | .num _, _, _, s :: q, b, h | .str _, _, _, s :: q, b, h
   | .bool, _, _, s :: q, b, h | .hex, _, _, s :: q, b, h | .range _ _, _, _, s :: q, b, h
   | .tag _ _, _, _, s :: q, b, h => by
@@ -426,7 +426,7 @@ theorem prop_no_false_alarm_every (tys : List (String × Ty)) (vals : List (Stri
     .refused ∈ evalAll tys vals e ∨ ∃ v, .ok v ∈ evalAll tys vals e ∧ accepts w v = false := by
   cases h2 : (synth tys e).2
   · simp only [h2, Bool.false_eq_true, false_or] at h
-    obtain ⟨q, b, hq, hb⟩ := satisfies_bad w _ hx h
+    obtain ⟨q, b, hq, hb⟩ := satisfies_bad w _ hx (synth_wf tys htys e hp) h
     obtain ⟨v, hv, v', hw, hvb⟩ := expr_reaches_every tys vals henv htys hfull hun e hp h2 q b hq
     exact .inr ⟨v, hv, accepts_widens hw (hb v' hvb)⟩
   · exact .inl (expr_no_false_alarm tys vals henv htys hfull e hp h2)

@@ -52,7 +52,7 @@ theorem Value.Widens.refl : (v : Value) → v.Widens v
   | .tuple xs => Value.WidensAll.refl xs
   | .record fs => Value.WidensFields.refl fs
   | .call _ xs => ⟨rfl, Value.WidensAll.refl xs⟩
-  | .num _ | .str _ | .bool | .colour | .finish | .material | .range | .name _ | .indexed _ | .nil => rfl
+  | .num _ | .str _ | .bool | .colour | .finish | .material | .range | .name _ | .nil => rfl
 
 theorem Value.WidensAll.refl : (xs : List Value) → Value.WidensAll xs xs
   | [] => trivial
@@ -109,7 +109,7 @@ theorem Value.Widens.trans : (u v w : Value) → u.Widens v → v.Widens w → u
     exact ⟨rfl, Value.WidensAll.trans xs ys zs h1' h2'⟩
   | .num _, v, w, h1, h2 | .str _, v, w, h1, h2 | .bool, v, w, h1, h2 | .colour, v, w, h1, h2
   | .finish, v, w, h1, h2 | .material, v, w, h1, h2 | .range, v, w, h1, h2 | .name _, v, w, h1, h2
-  | .indexed _, v, w, h1, h2 | .nil, v, w, h1, h2 => by
+  | .nil, v, w, h1, h2 => by
     simp only [Value.Widens] at h1; subst h1; exact h2
 
 theorem Value.WidensAll.trans : (xs ys zs : List Value) → Value.WidensAll xs ys → Value.WidensAll ys zs →
@@ -147,7 +147,7 @@ theorem Value.Widens.widened : (v w : Value) → v.Widens w → v.widened = w.wi
     obtain ⟨ys, rfl, h'⟩ := Value.Widens.call_inv h
     simp [Value.WidensAll.widened xs ys h']
   | .num _, w, h | .str _, w, h | .bool, w, h | .colour, w, h | .finish, w, h | .material, w, h | .range, w, h
-  | .name _, w, h | .indexed _, w, h | .nil, w, h => by simp only [Value.Widens] at h; subst h; rfl
+  | .name _, w, h | .nil, w, h => by simp only [Value.Widens] at h; subst h; rfl
 
 theorem Value.WidensAll.widened : (xs ys : List Value) → Value.WidensAll xs ys →
     xs.map Value.widened = ys.map Value.widened
@@ -170,6 +170,100 @@ end
 theorem Value.Widens.int {v : Value} (h : v.Widens .int) : v = .int := by
   cases v <;> simp_all [Value.Widens]
 
+theorem Value.Widens.name {v : Value} {n : String} (h : v.Widens (.name n)) : v = .name n := by
+  cases v <;> simp_all [Value.Widens]
+
+theorem Value.Widens.str {v : Value} {s : String} (h : v.Widens (.str s)) : v = .str s := by
+  cases v <;> simp_all [Value.Widens]
+
+theorem Value.Widens.to_list {v : Value} {ys : List Value} (h : v.Widens (.list ys)) :
+    ∃ xs, v = .list xs ∧ Value.WidensAll xs ys := by
+  cases v <;> simp_all [Value.Widens]
+
+theorem Value.Widens.to_tuple {v : Value} {ys : List Value} (h : v.Widens (.tuple ys)) :
+    ∃ xs, v = .tuple xs ∧ Value.WidensAll xs ys := by
+  cases v <;> simp_all [Value.Widens]
+
+theorem Value.Widens.to_record {v : Value} {gs : List (String × Value)} (h : v.Widens (.record gs)) :
+    ∃ fs, v = .record fs ∧ Value.WidensFields fs gs := by
+  cases v <;> simp_all [Value.Widens]
+
+theorem idOk_tuple {ys : List Value} (h : idOk (.tuple ys) = true) :
+    ∃ c, ys = [c, .int] ∧ (c matches .name _ | .str _) = true := by
+  match ys, h with
+  | [c, d], h => cases c <;> cases d <;> simp [idOk] at h ⊢
+  | [], h | [_], h | _ :: _ :: _ :: _, h => simp [idOk] at h
+
+/-- An id made of a value is an id made of it with no whole number made
+bare: its index is whole, and nothing else in it is a number. -/
+theorem idOk_widens {v u : Value} (h : v.Widens u) (hu : idOk u = true) : idOk v = true := by
+  cases u with
+  | name n => rw [Value.Widens.name h]; rfl
+  | str s => rw [Value.Widens.str h]; rfl
+  | tuple ys =>
+    obtain ⟨c, rfl, hc⟩ := idOk_tuple hu
+    obtain ⟨xs, rfl, hxs⟩ := Value.Widens.to_tuple h
+    match xs, hxs with
+    | [a, b], ⟨ha, hb, _⟩ =>
+      rw [Value.Widens.int hb]
+      cases c <;> simp at hc
+      all_goals first | (obtain rfl := Value.Widens.str ha; rfl) | (obtain rfl := Value.Widens.name ha; rfl)
+    | [], hxs | [_], hxs | _ :: _ :: _ :: _, hxs => simp [Value.WidensAll] at hxs
+  | _ => simp [idOk] at hu
+
+theorem carveField_widens {k : String} {x y : Value} (h : x.Widens y) (hy : carveField k y = true) :
+    carveField k x = true := by
+  by_cases hk : k = "by"
+  · subst hk
+    simp only [carveField, carveWant, partReads] at hy ⊢
+    exact idOk_widens h hy
+  · rw [← carveField_widened hk, Value.Widens.widened x y h, carveField_widened hk]; exact hy
+
+theorem carveFields_widens : (fs gs : List (String × Value)) → Value.WidensFields fs gs →
+    gs.all (fun p => carveField p.1 p.2) = true →
+      fs.all (fun p => carveField p.1 p.2) = true ∧ fs.any (·.1 == "by") = gs.any (·.1 == "by")
+  | [], [], _, _ => ⟨rfl, rfl⟩
+  | (k, x) :: fs, (j, y) :: gs, h, hg => by
+    obtain ⟨rfl, hx, h⟩ := h
+    simp only [List.all_cons, Bool.and_eq_true] at hg
+    obtain ⟨ih1, ih2⟩ := carveFields_widens fs gs h hg.2
+    simp only [List.all_cons, List.any_cons, carveField_widens hx hg.1, ih1, ih2, Bool.true_and, and_self]
+  | [], _ :: _, h, _ | _ :: _, [], h, _ => by simp [Value.WidensFields] at h
+
+theorem carveOne_widens {v u : Value} (h : v.Widens u) (hu : carveOne u = true) : carveOne v = true := by
+  cases u with
+  | record gs =>
+    obtain ⟨fs, rfl, hfs⟩ := Value.Widens.to_record h
+    simp only [carveOne, Bool.and_eq_true] at hu ⊢
+    obtain ⟨h1, h2⟩ := carveFields_widens fs gs hfs hu.1
+    exact ⟨h1, h2 ▸ hu.2⟩
+  | _ => simp [carveOne] at hu
+
+theorem carveAll_widens : (xs ys : List Value) → Value.WidensAll xs ys →
+    ys.all carveOne = true → xs.all carveOne = true ∧ xs.length = ys.length
+  | [], [], _, _ => ⟨rfl, rfl⟩
+  | x :: xs, y :: ys, h, hy => by
+    obtain ⟨hx, h⟩ := h
+    simp only [List.all_cons, Bool.and_eq_true] at hy
+    obtain ⟨ih1, ih2⟩ := carveAll_widens xs ys h hy.2
+    simp only [List.all_cons, carveOne_widens hx hy.1, ih1, Bool.true_and, List.length_cons, ih2, and_self]
+  | [], _ :: _, h, _ | _ :: _, [], h, _ => by simp [Value.WidensAll] at h
+
+/-- A carve, or a list of them, made of a value is one made of it with no
+whole number made bare. -/
+theorem reads_carve_widens {v u : Value} (h : v.Widens u) (hu : reads .carve u = true) : reads .carve v = true := by
+  cases u with
+  | list ys =>
+    obtain ⟨xs, rfl, hxs⟩ := Value.Widens.to_list h
+    simp only [reads, Bool.and_eq_true, decide_eq_true_eq] at hu ⊢
+    obtain ⟨h1, h2⟩ := carveAll_widens xs ys hxs hu.2
+    exact ⟨h2 ▸ hu.1, h1⟩
+  | record gs =>
+    obtain ⟨fs, rfl, _⟩ := Value.Widens.to_record h
+    simp only [reads] at hu ⊢
+    exact carveOne_widens h hu
+  | _ => simp [reads, carveOne] at hu
+
 /-- **What the reader refuses, it refuses with whole numbers made bare.** -/
 theorem accepts_widens {w : Want} {v u : Value} (h : v.Widens u) (ha : accepts w v = false) :
     accepts w u = false := by
@@ -178,6 +272,16 @@ theorem accepts_widens {w : Want} {v u : Value} (h : v.Widens u) (ha : accepts w
     simp only [accepts, reads] at ha ⊢
     cases u <;> simp_all
     exact absurd (Value.Widens.int h) (by intro e; subst e; simp at ha)
+  case ident =>
+    simp only [accepts] at ha ⊢
+    cases hu : reads .ident u
+    · rfl
+    · simp only [reads] at hu ha; rw [idOk_widens h hu] at ha; exact ha
+  case carve =>
+    simp only [accepts] at ha ⊢
+    cases hu : reads .carve u
+    · rfl
+    · rw [reads_carve_widens h hu] at ha; exact ha
   all_goals simpa [accepts, Value.Widens.widened v u h] using ha
 
 /-! ## Into a value -/

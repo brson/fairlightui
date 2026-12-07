@@ -4,8 +4,8 @@
 The check pass's types and the evaluator's values, as
 `crates/fairlightui-lang/src/check.rs` and `value.rs` have them, with what
 no rule here reads left out: a number's magnitude, a colour's channels, a
-boolean's truth, a finish's fields, which material, a range's ends and an
-indexed name's index. Each rule modelled answers the same of any of those.
+boolean's truth, a finish's fields, which material and a range's ends.
+Each rule modelled answers the same of any of those.
 
 | Lean | Rust |
 |------|------|
@@ -75,7 +75,6 @@ inductive Ty where
   | ident (n : String)
   | word
   | tagged (n : String) (args : Tys)
-  | indexed
   | material
   | lit (text : String)
   | either (ts : Tys)
@@ -112,7 +111,6 @@ inductive Value where
   | tuple (xs : List Value)
   | record (fs : List (String × Value))
   | name (n : String)
-  | indexed (n : String)
   | call (n : String) (args : List Value)
   | nil
   deriving Repr
@@ -305,7 +303,6 @@ def Ty.of : Value → Ty
   | .tuple xs => .tuple (Tys.ofList (xs.attach.map fun ⟨x, _⟩ => (Ty.of x).widened))
   | .record fs => .record (Fields.ofList (fs.attach.map fun ⟨p, _⟩ => (p.1, (Ty.of p.2).widened)))
   | .name n => .ident n
-  | .indexed _ => .indexed
   | .call n args => .tagged n (Tys.ofList (args.attach.map fun ⟨x, _⟩ => (Ty.of x).widened))
   | .nil => .unknown
 decreasing_by
@@ -354,7 +351,6 @@ def conforms (v : Value) : Ty → Bool
     | .name n => n == m
     | _ => false
   | .word => (v matches .name _)
-  | .indexed => (v matches .indexed _)
   | .tagged g ts => match v with
     | .call f xs => f == g && argsConform xs ts
     | _ => false

@@ -94,7 +94,7 @@ scene {
     lib_bar {
       gap = 6px
       for (i, name) in ["ICONS", "EMOJI"] {
-        lib_button { id = tab[i]; slot = model.tab; value = i; label = name }
+        lib_button { id = (tab, i); slot = model.tab; value = i; label = name }
       }
       stack { w = 12px }
       lib_button {
@@ -135,7 +135,7 @@ scene {
                 if k .< model.on_page {
                   let it = model.items[k]
                   column {
-                    id = cell[k]; bind = model.pick[model.tab]; value = model.first + k
+                    id = (cell, k); bind = model.pick[model.tab]; value = model.first + k
                     role = button; label = it.label
                     size = (66px, 68px); align = center; justify = center; gap = 3px; radius = 4px
                     finish = if model.pick[model.tab] == model.first + k { picked } else { if hovered { theme.bg_panel } else { theme.bg_inset } }
@@ -175,7 +175,7 @@ scene {
           row {
             gap = 4px
             for (i, f) in finishes {
-              lib_switch { id = finish[i]; slot = model.finish; value = i; label = f; w = 0px; grow = 1; h = 20px }
+              lib_switch { id = (finish, i); slot = model.finish; value = i; label = f; w = 0px; grow = 1; h = 20px }
             }
           }
           lib_slider { id = size; slot = model.size; label = "SIZE"; unit = "px"; range = 16 .. 48 }

@@ -77,7 +77,7 @@ scene {
           row {
             justify = center
             lib_knob {
-              id = gain[i]; slot = model.gain[i]
+              id = (gain, i); slot = model.gain[i]
               label = "GAIN"; accent = s.accent
               diameter = 64px; range = -60db .. 12db
             }
@@ -91,12 +91,12 @@ scene {
             lib_meter { accent = s.accent; level = model.right[i]; width = 16px }
           }
 
-          lib_slider { id = pan[i]; slot = model.pan[i]; label = "PAN"; range = -100 .. 100 }
+          lib_slider { id = (pan, i); slot = model.pan[i]; label = "PAN"; range = -100 .. 100 }
 
           row {
             justify = center
             lib_button {
-              id = mute[i]; slot = model.muted[i]; label = "MUTE"
+              id = (mute, i); slot = model.muted[i]; label = "MUTE"
               value = not model.muted[i]; active = model.muted[i]
             }
           }

@@ -295,7 +295,7 @@ and each leaf's own:
 | `wheel` | a bare number | 0; one notch, as a fraction of the range |
 | `strokable` | flag | off; §6 |
 | `cursor` | `arrow`, `pointer`, `text`, `resize_x`, `resize_y` | `arrow`; what the pointer looks like over a control, and while it is held |
-| `id` | a name, or a name indexed | none; identity for gestures |
+| `id` | a name, or a name and an index, `(tab, i)` | none; identity for gestures |
 | `bind` | a model place | none; the slot a control reads and writes |
 | `value`, `alt_value` | anything | what a click and a right click write |
 
@@ -726,7 +726,7 @@ scene {
     pin = 6px; gap = 6px
     for i in 0 .. 3 {
       stack {
-        w = 30px; id = tab[i]; bind = model.tab; value = i; role = button
+        w = 30px; id = (tab, i); bind = model.tab; value = i; role = button
         finish = if model.tab == i { theme.accent * 0.35 } else { theme.bg_inset }
       }
     }
@@ -754,7 +754,7 @@ assembled by hand.
 
 | on the box | is |
 | --- | --- |
-| `id` | identity: what a gesture holds on to while the scene is rebuilt. `tab[i]` is an indexed id |
+| `id` | identity: what a gesture holds on to while the scene is rebuilt. `(tab, i)` is an indexed id |
 | `bind` | storage: `model.x`, `model[name]`, or one element of a list, `model.cells[i]` |
 | `value`, `alt_value` | what a click, a right click, writes |
 | `travel`, `wheel`, `steps` | how a drag, a notch, reach the value |
@@ -882,7 +882,7 @@ scene {
   column {
     pin = 8px; gap = 6px
     for (i, p) in params {
-      lib_slider { id = cfg[i]; slot = model[p.slot]; label = p.label; unit = p.unit; range = p.range }
+      lib_slider { id = (cfg, i); slot = model[p.slot]; label = p.label; unit = p.unit; range = p.range }
     }
   }
 }
@@ -1143,7 +1143,7 @@ everything that uses it.
 
 **`id = self`** gives a control inside a component the instance's own id,
 rather than a name under it: in a `pad` with `id = self` on its button,
-`pad { id = tab[1] }` is pressed as `tab[1]`, which is just what the button
+`pad { id = (tab, 1) }` is pressed as `tab[1]`, `Id::new("tab").indexed(1)`, which is just what the button
 would be written out in place. So making a control into a component changes
 nothing a test or a host addresses it by. Only one control in a component
 can be `self`, and not inside a `for`; an instance whose component has one
@@ -1168,7 +1168,7 @@ model { tab: int = 0 }
 
 scene {
   size = (320px, 48px)
-  row { for (i, name) in ["ONE", "TWO"] { pad { id = tab[i]; slot = model.tab; value = i; label = name; grow = 1 } } }
+  row { for (i, name) in ["ONE", "TWO"] { pad { id = (tab, i); slot = model.tab; value = i; label = name; grow = 1 } } }
 }
 ```
 
@@ -1366,7 +1366,7 @@ one.
 - **Namespaced materials.** Two components cannot both define one name.
 - **Keyed component state.** A `for`'s `key` names its repetitions but not
   the state of an instance inside one, which is kept under its `id`:
-  `id = cells[i]` follows the index, so a list that reorders moves state
+  `id = (cells, i)` follows the index, so a list that reorders moves state
   between instances.
 
 A document is a *view*; anything that wants more is Rust, computed into the

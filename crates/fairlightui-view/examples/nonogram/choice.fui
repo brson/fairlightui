@@ -1,7 +1,7 @@
 // One choice on the options screen: a button in a slot of fixed width, so a
 // row of them lines up with the rows above and below it.
 //
-//     choice { id = level[i]; slot = model.level; value = i; label = name; offered = model.offered[i] }
+//     choice { id = (level, i); slot = model.level; value = i; label = name; offered = model.offered[i] }
 //
 // A choice that is not on offer is its label, dimmed, and cannot be pressed.
 // The button is `pick`, so the one above is pressed as `level[2]/pick/hit`.

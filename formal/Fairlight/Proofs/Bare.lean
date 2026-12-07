@@ -5,10 +5,10 @@ import Fairlight.Proofs.Fits
 # A faithful run
 
 Every run of a plain expression the check pass says nothing of makes a
-value its type holds (`expr_sound`), and a value a bare number's type holds
-is a bare number (`holds_bare`). So the run T2 takes of a part, of a type a
-bare number, makes a bare number and not a whole one (`expr_faithful`): a
-join of a whole and a bare number is held as the bare one.
+value its type holds (`expr_sound`), and some run makes one with every list
+in it full (`expr_faithful`): the run T2 takes of a part. A value a type
+holds has a bare number where the type says one, a join of a whole and a
+bare number being held as the bare one (`holds_faith`).
 -/
 
 namespace Fairlight
@@ -26,12 +26,6 @@ theorem argsHold_get? : (xs : List Value) → (ts : Tys) → argsHold xs ts = tr
     exact argsHold_get? xs ts h.2 hu
   | [], .nil, _, _, _, hu | _ :: _, .nil, _, _, _, hu => by simp at hu
   | [], .cons _ _, h, _, _, _ => by simp [argsHold] at h
-
-/-- A value a bare number's type holds is a bare number. -/
-theorem holds_bare {v : Value} (h : holds v (.num (.known .none)) = true) : v = .num .none := by
-  cases v with
-  | num u => cases u <;> simp_all [holds, Unit.sameQuantity, Unit.quantity]
-  | _ => simp [holds] at h
 
 theorem Fields.joinWith_lookup (k : String) (fb : Fields) : (fa : Fields) →
     (fa.joinWith fb).lookup k = (fa.lookup k).map fun t => t.join ((fb.lookup k).getD .unknown)
@@ -60,16 +54,12 @@ theorem mem_of_lookup' {β} {l : List (String × β)} {k : String} {b : β} (h :
   simp
 
 /-- **A faithful run.** A plain part the check pass says nothing of has a
-run that makes a value of its type, and a bare number where its type says
-one. -/
+run that makes a value its type holds, with every list in it full. -/
 theorem expr_faithful (tys : List (String × Ty)) (vals : List (String × Value)) (henv : Holds tys vals)
     (htys : ∀ n t, tys.lookup n = some t → t.wf = true)
     (hfull : ∀ n v, vals.lookup n = some v → v.Full) (e : Expr) (hp : e.plain tys = true)
-    (hr : (synth tys e).2 = false) : ∃ v, .ok v ∈ evalAll tys vals e ∧ Faith (synth tys e).1 v ∧ v.Full := by
+    (hr : (synth tys e).2 = false) : ∃ v, .ok v ∈ evalAll tys vals e ∧ holds v (synth tys e).1 = true ∧ v.Full := by
   obtain ⟨v, hv, hf⟩ := expr_some tys vals henv htys hfull e hp hr
-  have hh := good_holds (expr_sound tys vals henv htys e hp hr _ hv)
-  refine ⟨v, hv, ⟨holds_conforms _ _ hh, fun hb => ?_⟩, hf⟩
-  rw [hb] at hh
-  exact holds_bare hh
+  exact ⟨v, hv, good_holds (expr_sound tys vals henv htys e hp hr _ hv), hf⟩
 
 end Fairlight

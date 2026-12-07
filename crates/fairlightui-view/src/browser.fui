@@ -148,7 +148,7 @@ scene {
 
                 for (i, r) in model.rows {
                   lib_tree_row {
-                    id = line[i]; w = 100pct; h = tree_row_h; select = model.sel; toggle = model.toggle; index = i
+                    id = (line, i); w = 100pct; h = tree_row_h; select = model.sel; toggle = model.toggle; index = i
                     depth = r.depth; open = r.open; label = r.label; note = r.note; selected = r.selected
                   }
                 }

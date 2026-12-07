@@ -384,7 +384,7 @@ theorem intOk_text : (t : Ty) → t.wf = true → t.intOk → t.isText = false
   | .int, _, _ => rfl
   | .str, _, h | .lit _, _, h | .num _, _, h | .bool, _, h | .colour, _, h | .finish, _, h | .range, _, h
   | .list _, _, h | .tuple _, _, h | .record _, _, h | .ident _, _, h | .word, _, h | .tagged _ _, _, h
-  | .indexed, _, h | .material, _, h | .unknown, _, h => by
+  | .material, _, h | .unknown, _, h => by
     rcases intOk_cases h with h' | ⟨_, h', _⟩ <;> cases h'
 termination_by t => sizeOf t
 decreasing_by all_goals (simp_wf; omega)
@@ -437,16 +437,20 @@ theorem held_int : (t : Ty) → t.intOk → heldAs .int t = .int
   | .int, _ => by simp [heldAs, Value.holdsInt]
   | .str, h | .lit _, h | .num _, h | .bool, h | .colour, h | .finish, h | .range, h
   | .list _, h | .tuple _, h | .record _, h | .ident _, h | .word, h | .tagged _ _, h
-  | .indexed, h | .material, h | .unknown, h => by
+  | .material, h | .unknown, h => by
     rcases intOk_cases h with h' | ⟨_, h', _⟩ <;> cases h'
 termination_by t => sizeOf t
 decreasing_by all_goals (simp_wf; omega)
 
-/-- An expression the check pass says nothing of where a whole number is
-wanted, and is sure of, is of a type a whole number is wanted as. -/
-theorem int_quiet (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n = some t → t.wf = true) :
-    (e : Expr) → e.plain tys = true → checkAt tys .int e = false → e.sureAt tys .int = true →
-      (synth tys e).1.intOk
+/-- An expression the check pass says nothing of where a whole number or an
+id is wanted, and is sure of, is of a type `P` says of: `P` said of every
+type the check pass lets through there and is sure of, and of a join of two
+well-formed ones it says of. -/
+theorem quiet_of (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n = some t → t.wf = true)
+    (w : Want) (hw : w = .int ∨ w = .ident) (P : Ty → Prop)
+    (hP : ∀ t, satisfies w t = true → t.sure w = true → P t)
+    (hj : ∀ a b : Ty, a.wf = true → b.wf = true → P a → P b → P (a.join b)) :
+    (e : Expr) → e.plain tys = true → checkAt tys w e = false → e.sureAt tys w = true → P (synth tys e).1
   | .cond c a b, hp, hc, hu => by
     rw [checkAt_cond] at hc
     rw [sureAt_cond] at hu
@@ -455,44 +459,330 @@ theorem int_quiet (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n = so
     have hpa : a.plain tys = true := by simp only [Expr.plain, Bool.and_eq_true] at hp; exact hp.1.1.2
     have hpb : b.plain tys = true := by simp only [Expr.plain, Bool.and_eq_true] at hp; exact hp.1.2
     simp only [synth]
-    exact intOk_join (synth_wf tys htys a hpa) (synth_wf tys htys b hpb)
-      (int_quiet tys htys a hpa hc.1.2 hu.1) (int_quiet tys htys b hpb hc.2 hu.2)
+    exact hj _ _ (synth_wf tys htys a hpa) (synth_wf tys htys b hpb)
+      (quiet_of tys htys w hw P hP hj a hpa hc.1.2 hu.1) (quiet_of tys htys w hw P hP hj b hpb hc.2 hu.2)
   | .var n, _, hc, hu => by
     rw [checkAt_var] at hc
     rw [sureAt_var] at hu
-    exact ⟨(typeSays_false hc).2, hu⟩
+    rcases hw with rfl | rfl <;> exact hP _ (typeSays_false hc).2 hu
   | .tag g args, _, hc, hu => by
-    have hw : ¬(Want.int = .profile ∨ Want.int = .motion ∨ Want.int = .travel) := by simp
-    have hg : ¬(Want.int = .albedo ∧ g = "linear") := by simp
-    rw [checkAt_tag_other _ _ _ _ hw hg] at hc
-    rw [sureAt_tag_other _ _ _ _ hw hg] at hu
-    exact ⟨(typeSays_false hc).2, hu⟩
+    have hw' : ¬(w = .profile ∨ w = .motion ∨ w = .travel) := by rcases hw with rfl | rfl <;> simp
+    have hg : ¬(w = .albedo ∧ g = "linear") := by rcases hw with rfl | rfl <;> simp
+    rw [checkAt_tag_other _ _ _ _ hw' hg] at hc
+    rw [sureAt_tag_other _ _ _ _ hw' hg] at hu
+    exact hP _ (typeSays_false hc).2 hu
   | .record fs, _, hc, hu => by
-    rw [checkAt_record_other _ _ _ (by simp)] at hc
-    rw [sureAt_record_other _ _ _ (by simp)] at hu
-    exact ⟨(typeSays_false hc).2, hu⟩
+    rw [checkAt_record_other _ _ _ (by rcases hw with rfl | rfl <;> simp)] at hc
+    rw [sureAt_record_other _ _ _ (by rcases hw with rfl | rfl <;> simp)] at hu
+    exact hP _ (typeSays_false hc).2 hu
   | .tuple xs, _, hc, hu => by
     rw [checkAt_tuple] at hc
     rw [sureAt_tuple] at hu
-    simp only [Want.isListed, Bool.false_eq_true, ite_false, show (Want.int == .outline) = false from rfl] at hc hu
-    exact ⟨(typeSays_false hc).2, hu⟩
+    rcases hw with rfl | rfl
+    · simp only [Want.isListed, Bool.false_eq_true, ite_false, show (Want.int == .outline) = false from rfl] at hc hu
+      exact hP _ (typeSays_false hc).2 hu
+    · simp only [Want.isListed, Bool.false_eq_true, ite_false, show (Want.ident == .outline) = false from rfl] at hc hu
+      exact hP _ (typeSays_false hc).2 hu
   | .list xs, _, hc, hu => by
     rw [checkAt_list] at hc
     rw [sureAt_list] at hu
-    simp only [show (Want.int == .list) = false from rfl, show (Want.int == .carve) = false from rfl,
-      Bool.false_and, Bool.false_eq_true, ite_false] at hc hu
-    exact ⟨(typeSays_false hc).2, hu⟩
+    rcases hw with rfl | rfl
+    · simp only [show (Want.int == .list) = false from rfl, show (Want.int == .carve) = false from rfl,
+        Bool.false_and, Bool.false_eq_true, ite_false] at hc hu
+      exact hP _ (typeSays_false hc).2 hu
+    · simp only [show (Want.ident == .list) = false from rfl, show (Want.ident == .carve) = false from rfl,
+        Bool.false_and, Bool.false_eq_true, ite_false] at hc hu
+      exact hP _ (typeSays_false hc).2 hu
   | .int, _, hc, hu | .num _, _, hc, hu | .str _, _, hc, hu | .bool, _, hc, hu | .hex, _, hc, hu
   | .field _ _, _, hc, hu | .index _ _, _, hc, hu | .range _ _, _, hc, hu | .call _ _, _, hc, hu
   | .unary _ _, _, hc, hu | .binary _ _ _, _, hc, hu | .entry _ _, _, hc, hu | .slotAt _, _, hc, hu
   | .text _, _, hc, hu => by
     rw [checkAt_other _ _ _ rfl] at hc
     rw [sureAt_other _ _ _ rfl] at hu
-    exact ⟨(typeSays_false hc).2, hu⟩
+    exact hP _ (typeSays_false hc).2 hu
 
-/-- Where a whole number is not what is wanted, the reader takes a value
-held as a type as it takes the value: widened, they are one. -/
-theorem accepts_heldAs {w : Want} (hw : w ≠ .int) (v : Value) (t : Ty) : accepts w (heldAs v t) = accepts w v := by
+/-- An expression the check pass says nothing of where a whole number is
+wanted, and is sure of, is of a type a whole number is wanted as. -/
+theorem int_quiet (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n = some t → t.wf = true) :
+    (e : Expr) → e.plain tys = true → checkAt tys .int e = false → e.sureAt tys .int = true →
+      (synth tys e).1.intOk :=
+  quiet_of tys htys .int (.inl rfl) Ty.intOk (fun _ hs hu => ⟨hs, hu⟩) fun _ _ hwa hwb ha hb => intOk_join hwa hwb ha hb
+
+/-! ### Where an id is wanted -/
+
+/-- A type that names an id, and is sure of it: a name, a string, or a union
+of such. -/
+def Ty.nameQuiet (t : Ty) : Prop := t.namesOne = true ∧ t.sure .ident = true
+
+/-- A type the check pass lets through where an id is wanted, and is sure of
+there: a name, a string, a name and a whole number, or a union of such. -/
+def Ty.idQuiet (t : Ty) : Prop := satisfies .ident t = true ∧ t.sure .ident = true
+
+theorem Tys.allNameOne_of : (ts : Tys) → (∀ m ∈ ts.toList, m.namesOne = true) → Tys.allNameOne ts = true
+  | .nil, _ => rfl
+  | .cons t ts, h => by
+    simp only [Tys.allNameOne, Bool.and_eq_true]
+    exact ⟨h t (by simp), Tys.allNameOne_of ts fun m hm => h m (by simp [hm])⟩
+
+theorem nameQuiet_cases {t : Ty} (h : t.nameQuiet) :
+    (∃ n, t = .ident n) ∨ t = .str ∨ (∃ s, t = .lit s) ∨ ∃ ts, t = .either ts ∧ ∀ m ∈ ts.toList, m.nameQuiet := by
+  obtain ⟨hn, hu⟩ := h
+  cases t with
+  | ident n => exact .inl ⟨n, rfl⟩
+  | str => exact .inr (.inl rfl)
+  | lit s => exact .inr (.inr (.inl ⟨s, rfl⟩))
+  | either ts =>
+    exact .inr (.inr (.inr ⟨ts, rfl, fun m hm =>
+      ⟨Tys.allNameOne_mem ts (by simpa [Ty.namesOne] using hn) hm, Tys.sure_of_mem ts hu hm⟩⟩))
+  | num u => cases u <;> simp_all [Ty.namesOne]
+  | _ => simp_all [Ty.namesOne, Ty.sure]
+
+theorem nameQuiet_members {t : Ty} (h : t.nameQuiet) : ∀ m ∈ t.members.toList, m.nameQuiet := by
+  rcases nameQuiet_cases h with ⟨n, rfl⟩ | rfl | ⟨s, rfl⟩ | ⟨ts, rfl, hm⟩
+  all_goals first | exact hm | (intro m hm; simp [Ty.members] at hm; subst hm; exact h)
+
+theorem nameQuiet_either {ts : Tys} (h : ∀ m ∈ ts.toList, m.nameQuiet) : (Ty.either ts).nameQuiet :=
+  ⟨by simpa [Ty.namesOne] using Tys.allNameOne_of ts fun m hm => (h m hm).1,
+    by simpa [Ty.sure] using Tys.sure_of_all ts fun m hm => (h m hm).2⟩
+
+/-- A join of types that name an id surely names one surely. -/
+theorem nameQuiet_join {a b : Ty} (ha : a.nameQuiet) (hb : b.nameQuiet) : (a.join b).nameQuiet := by
+  have hu : ∀ m ∈ (a.union b).toList, m.nameQuiet := fun m hm => by
+    rcases (Tys.mem_addAll m _ _).1 hm with hm | hm
+    · exact nameQuiet_members ha m hm
+    · exact nameQuiet_members hb m hm
+  have hany : ∀ t : Ty, t.nameQuiet → t.isAnything = false := fun t h => by
+    rcases nameQuiet_cases h with ⟨_, rfl⟩ | rfl | ⟨_, rfl⟩ | ⟨_, rfl, _⟩ <;> rfl
+  have hrest : (a.joinRest b).nameQuiet := by
+    unfold Ty.joinRest
+    split
+    · exact ⟨rfl, rfl⟩
+    · split
+      · exact nameQuiet_either hu
+      · rename_i h; simp [hany a ha, hany b hb] at h
+  rw [Ty.join.eq_def]
+  split
+  · exact ha
+  · rcases nameQuiet_cases ha with ⟨_, rfl⟩ | rfl | ⟨_, rfl⟩ | ⟨_, rfl, _⟩ <;>
+      rcases nameQuiet_cases hb with ⟨_, rfl⟩ | rfl | ⟨_, rfl⟩ | ⟨_, rfl, _⟩ <;> exact hrest
+
+theorem idQuiet_cases {t : Ty} (h : t.idQuiet) :
+    t.nameQuiet ∨ (∃ n i, t = .tuple (.cons n (.cons i .nil)) ∧ n.nameQuiet ∧ i.intOk) ∨
+      ∃ ts, t = .either ts ∧ ∀ m ∈ ts.toList, m.idQuiet := by
+  obtain ⟨hs, hu⟩ := h
+  cases t with
+  | ident _ | str | lit _ => exact .inl ⟨rfl, hu⟩
+  | either ts =>
+    refine .inr (.inr ⟨ts, rfl, fun m hm => ⟨?_, Tys.sure_of_mem ts hu hm⟩⟩)
+    rw [satisfies, satisfiesAll_eq, List.all_eq_true] at hs
+    exact hs m hm
+  | tuple ts =>
+    match ts, hs, hu with
+    | .cons n (.cons i .nil), hs, hu =>
+      simp only [satisfies, Bool.and_eq_true] at hs
+      simp [Ty.sure, Want.isListed, Tys.sureWith] at hu
+      exact .inr (.inl ⟨n, i, rfl, ⟨hs.1, hu.1⟩, ⟨hs.2, hu.2⟩⟩)
+    | .nil, hs, _ | .cons _ .nil, hs, _ | .cons _ (.cons _ (.cons _ _)), hs, _ => simp [satisfies] at hs
+  | num u => cases u <;> simp_all [satisfies]
+  | word | unknown => simp [Ty.sure] at hu
+  | _ => simp_all [satisfies]
+
+/-- The shapes a type an id is wanted as takes. -/
+theorem idQuiet_shape {t : Ty} (h : t.idQuiet) : (t matches .ident _ | .str | .lit _ | .tuple _ | .either _) = true := by
+  rcases idQuiet_cases h with hn | ⟨_, _, rfl, -, -⟩ | ⟨_, rfl, _⟩
+  · rcases nameQuiet_cases hn with ⟨_, rfl⟩ | rfl | ⟨_, rfl⟩ | ⟨_, rfl, _⟩ <;> rfl
+  all_goals rfl
+
+theorem idQuiet_of_name : (t : Ty) → t.nameQuiet → t.idQuiet
+  | .either ts, h => by
+    have hm : ∀ m ∈ ts.toList, m.nameQuiet := by simpa [Ty.members] using nameQuiet_members h
+    refine ⟨?_, h.2⟩
+    rw [satisfies, satisfiesAll_eq, List.all_eq_true]
+    intro m hm'
+    have := Tys.sizeOf_lt_of_mem ts hm'
+    exact (idQuiet_of_name m (hm m hm')).1
+  | .ident _, h => ⟨by simp [satisfies], h.2⟩
+  | .str, h => ⟨by simp [satisfies], h.2⟩
+  | .lit _, h => ⟨by simp [satisfies, satisfiesStr], h.2⟩
+  | .num _, h | .int, h | .bool, h | .colour, h | .finish, h | .range, h | .list _, h | .tuple _, h
+  | .record _, h | .word, h | .tagged _ _, h | .material, h | .unknown, h => by
+    rcases nameQuiet_cases h with ⟨_, he⟩ | he | ⟨_, he⟩ | ⟨_, he, _⟩ <;> cases he
+termination_by t => sizeOf t
+decreasing_by simp_wf; omega
+
+theorem idQuiet_members {t : Ty} (h : t.idQuiet) : ∀ m ∈ t.members.toList, m.idQuiet := by
+  rcases idQuiet_cases h with hn | ⟨n, i, rfl, -, -⟩ | ⟨ts, rfl, hm⟩
+  · exact fun m hm => idQuiet_of_name _ (nameQuiet_members hn m hm)
+  · intro m hm; simp [Ty.members] at hm; subst hm; exact h
+  · exact hm
+
+theorem idQuiet_either {ts : Tys} (h : ∀ m ∈ ts.toList, m.idQuiet) : (Ty.either ts).idQuiet := by
+  refine ⟨?_, ?_⟩
+  · rw [satisfies, satisfiesAll_eq, List.all_eq_true]; exact fun m hm => (h m hm).1
+  · simp only [Ty.sure]
+    exact Tys.sure_of_all ts fun m hm => (h m hm).2
+
+/-- A join of well-formed types an id is wanted as is one too. -/
+theorem idQuiet_join {a b : Ty} (hwa : a.wf = true) (hwb : b.wf = true) (ha : a.idQuiet) (hb : b.idQuiet) :
+    (a.join b).idQuiet := by
+  have hu : ∀ m ∈ (a.union b).toList, m.idQuiet := fun m hm => by
+    rcases (Tys.mem_addAll m _ _).1 hm with hm | hm
+    · exact idQuiet_members ha m hm
+    · exact idQuiet_members hb m hm
+  have hany : ∀ t : Ty, t.idQuiet → t.isAnything = false := fun t h => by
+    rcases idQuiet_cases h with hn | ⟨_, _, rfl, -, -⟩ | ⟨_, rfl, _⟩
+    · rcases nameQuiet_cases hn with ⟨_, rfl⟩ | rfl | ⟨_, rfl⟩ | ⟨_, rfl, _⟩ <;> rfl
+    all_goals rfl
+  have hrest : (a.joinRest b).idQuiet := by
+    unfold Ty.joinRest
+    split
+    · exact ⟨by simp [satisfies], rfl⟩
+    · split
+      · exact idQuiet_either hu
+      · rename_i h; simp [hany a ha, hany b hb] at h
+  rw [Ty.join.eq_def]
+  split
+  · exact ha
+  · rcases idQuiet_cases ha with hna | ⟨n, i, rfl, hn, hi⟩ | ⟨_, rfl, _⟩
+    · rcases nameQuiet_cases hna with ⟨_, rfl⟩ | rfl | ⟨_, rfl⟩ | ⟨_, rfl, _⟩ <;>
+        rcases idQuiet_cases hb with hnb | ⟨_, _, rfl, -, -⟩ | ⟨_, rfl, _⟩ <;>
+        (try rcases nameQuiet_cases hnb with ⟨_, rfl⟩ | rfl | ⟨_, rfl⟩ | ⟨_, rfl, _⟩) <;> exact hrest
+    · rcases idQuiet_cases hb with hnb | ⟨n', i', rfl, hn', hi'⟩ | ⟨_, rfl, _⟩
+      · rcases nameQuiet_cases hnb with ⟨_, rfl⟩ | rfl | ⟨_, rfl⟩ | ⟨_, rfl, _⟩ <;> exact hrest
+      · simp only [Tys.length, beq_self_eq_true, ite_true, Tys.zipJoin]
+        have hw1 := (Ty.wf_tuple_iff _).1 hwa
+        have hw2 := (Ty.wf_tuple_iff _).1 hwb
+        have hnq := nameQuiet_join hn hn'
+        have hiq := intOk_join (hw1.2 i (by simp)) (hw2.2 i' (by simp)) hi hi'
+        refine ⟨?_, ?_⟩
+        · simp only [satisfies, Bool.and_eq_true]; exact ⟨hnq.1, hiq.1⟩
+        · simp [Ty.sure, Want.isListed, Tys.sureWith, hnq.2, hiq.2]
+      · exact hrest
+    · exact hrest
+
+theorem idOk_int {v : Value} (h : idOk v = true) (hi : v.holdsInt = true) :
+    ∃ a, v = .tuple [a, .int] ∧ a.holdsInt = false := by
+  unfold idOk at h
+  split at h
+  · simp [Value.holdsInt] at hi
+  · simp [Value.holdsInt] at hi
+  · exact ⟨_, rfl, by simp [Value.holdsInt]⟩
+  · exact ⟨_, rfl, by simp [Value.holdsInt]⟩
+  · simp at h
+
+theorem heldAs_noInt {v : Value} (t : Ty) (h : v.holdsInt = false) : heldAs v t = v := by
+  rw [heldAs.eq_def]; simp [h]
+
+/-- An id held as a union an id is wanted as, of members each of which
+holds it as an id, is an id. -/
+theorem held_id_either {ts : Tys} {a : Value} (hv : idOk (.tuple [a, .int]) = true)
+    (hm : ∀ m ∈ ts.toList, idOk (heldAs (.tuple [a, .int]) m) = true) :
+    idOk (heldAs (.tuple [a, .int]) (.either ts)) = true := by
+  have hi : (Value.tuple [a, .int]).holdsInt = true := by simp [Value.holdsInt]
+  rw [heldAs.eq_def]
+  simp only [hi, Bool.not_true, Bool.false_eq_true, ite_false]
+  split
+  · exact hv
+  · cases hw : heldAsAny (.tuple [a, .int]) ts (.either ts) with
+    | none => simpa using hv
+    | some w =>
+      obtain ⟨m, hmem, rfl⟩ := heldAsAny_eq _ _ ts w hw
+      simpa using hm m hmem
+
+/-- An id held as a type an id is wanted as is an id: its name is held as it
+is, and a whole number where a whole number is wanted is whole. -/
+theorem held_id : (t : Ty) → t.idQuiet → (v : Value) → idOk v = true → idOk (heldAs v t) = true
+  | .either ts, h, v, hv => by
+    have hm : ∀ m ∈ ts.toList, m.idQuiet := by simpa [Ty.members] using idQuiet_members h
+    cases hi : v.holdsInt
+    · rw [heldAs_noInt _ hi]; exact hv
+    obtain ⟨a, rfl, -⟩ := idOk_int hv hi
+    exact held_id_either hv fun m hmem => by
+      have := Tys.sizeOf_lt_of_mem ts hmem
+      exact held_id m (hm m hmem) _ hv
+  | .tuple ts, h, v, hv => by
+    cases hi : v.holdsInt
+    · rw [heldAs_noInt _ hi]; exact hv
+    obtain ⟨a, rfl, ha⟩ := idOk_int hv hi
+    rcases idQuiet_cases h with hn | ⟨n, i, he, -, hiq⟩ | ⟨_, he, _⟩
+    · rcases nameQuiet_cases hn with ⟨_, he⟩ | he | ⟨_, he⟩ | ⟨_, he, _⟩ <;> cases he
+    · cases he
+      rw [heldAs.eq_def]
+      simp only [hi, Bool.not_true, Bool.false_eq_true, ite_false, List.length_cons, List.length_nil,
+        Tys.length, beq_self_eq_true, ite_true, heldAsArgs, heldAs_noInt n ha, held_int i hiq]
+      exact hv
+    · cases he
+  | .ident _, _, v, hv | .str, _, v, hv | .lit _, _, v, hv => by
+    cases hi : v.holdsInt
+    · rw [heldAs_noInt _ hi]; exact hv
+    obtain ⟨a, rfl, -⟩ := idOk_int hv hi
+    rw [heldAs.eq_def]; simpa [hi] using hv
+  | .num _, h, _, _ | .int, h, _, _ | .bool, h, _, _ | .colour, h, _, _ | .finish, h, _, _ | .range, h, _, _
+  | .list _, h, _, _ | .record _, h, _, _ | .word, h, _, _ | .tagged _ _, h, _, _ | .material, h, _, _
+  | .unknown, h, _, _ => by simpa using idQuiet_shape h
+termination_by t => sizeOf t
+decreasing_by simp_wf; omega
+
+/-- The check pass is sure of no type it lets through where a carve is
+wanted: of a record, a list or an unknown it is never sure. -/
+theorem carve_unsure : (t : Ty) → t.wf = true → satisfies .carve t = true → t.sure .carve = true → False
+  | .either ts, hw, hs, hu => by
+    obtain ⟨hne, hall⟩ := (Ty.wf_either ts).1 hw
+    obtain ⟨m, hm⟩ := List.exists_mem_of_ne_nil _ hne
+    have := Tys.sizeOf_lt_of_mem ts hm
+    rw [satisfies, satisfiesAll_eq, List.all_eq_true] at hs
+    exact carve_unsure m (hall m hm) (hs m hm) (Tys.sure_of_mem ts (by simpa [Ty.sure] using hu) hm)
+  | .num u, _, hs, _ => by cases u <;> simp [satisfies] at hs
+  | .int, _, hs, _ | .str, _, hs, _ | .bool, _, hs, _ | .colour, _, hs, _ | .finish, _, hs, _
+  | .range, _, hs, _ | .tuple _, _, hs, _ | .ident _, _, hs, _ | .tagged _ _, _, hs, _
+  | .material, _, hs, _ | .lit _, _, hs, _ => by simp [satisfies, satisfiesStr] at hs
+  | .word, _, hs, _ => by simp [satisfies, Want.takesWord] at hs
+  | .list _, _, _, hu | .record _, _, _, hu | .unknown, _, _, hu => by simp [Ty.sure] at hu
+termination_by t => sizeOf t
+decreasing_by simp_wf; omega
+
+/-- Nor of an expression. -/
+theorem carve_never (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n = some t → t.wf = true) :
+    (e : Expr) → e.plain tys = true → checkAt tys .carve e = false → e.sureAt tys .carve = true → False
+  | .cond c a b, hp, hc, hu => by
+    rw [checkAt_cond] at hc
+    rw [sureAt_cond] at hu
+    simp only [Bool.or_eq_false_iff] at hc
+    simp only [Bool.and_eq_true] at hu
+    have hpa : a.plain tys = true := by simp only [Expr.plain, Bool.and_eq_true] at hp; exact hp.1.1.2
+    exact carve_never tys htys a hpa hc.1.2 hu.1
+  | .var n, hp, hc, hu => by
+    rw [checkAt_var] at hc
+    rw [sureAt_var] at hu
+    exact carve_unsure _ (synth_wf tys htys _ hp) (typeSays_false hc).2 hu
+  | .tag g args, hp, hc, hu => by
+    have hw' : ¬(Want.carve = .profile ∨ Want.carve = .motion ∨ Want.carve = .travel) := by simp
+    have hg : ¬(Want.carve = .albedo ∧ g = "linear") := by simp
+    rw [checkAt_tag_other _ _ _ _ hw' hg] at hc
+    rw [sureAt_tag_other _ _ _ _ hw' hg] at hu
+    exact carve_unsure _ (synth_wf tys htys _ hp) (typeSays_false hc).2 hu
+  | .record fs, hp, hc, hu => by
+    rw [sureAt_record_other _ _ _ (by simp)] at hu
+    simp [synth, Ty.sure] at hu
+  | .tuple xs, hp, hc, hu => by
+    rw [sureAt_tuple] at hu
+    simp [Want.isListed, synth, Ty.sure] at hu
+  | .list xs, hp, hc, hu => by
+    rw [sureAt_list] at hu
+    simp [synth, Ty.sure] at hu
+  | .int, hp, hc, hu | .num _, hp, hc, hu | .str _, hp, hc, hu | .bool, hp, hc, hu | .hex, hp, hc, hu
+  | .field _ _, hp, hc, hu | .index _ _, hp, hc, hu | .range _ _, hp, hc, hu | .call _ _, hp, hc, hu
+  | .unary _ _, hp, hc, hu | .binary _ _ _, hp, hc, hu | .entry _ _, hp, hc, hu | .slotAt _, hp, hc, hu
+  | .text _, hp, hc, hu => by
+    rw [checkAt_other _ _ _ rfl] at hc
+    rw [sureAt_other _ _ _ rfl] at hu
+    exact carve_unsure _ (synth_wf tys htys _ hp) (typeSays_false hc).2 hu
+
+/-- Where a whole number, an id or a carve is not what is wanted, the
+reader takes a value held as a type as it takes the value: widened, they
+are one. -/
+theorem accepts_heldAs {w : Want} (hw : ¬(w = .int ∨ w = .ident ∨ w = .carve)) (v : Value) (t : Ty) :
+    accepts w (heldAs v t) = accepts w v := by
   cases w <;> simp_all [accepts, heldAs_widened]
 
 /-- **T1 where a want is.** Where the check pass says nothing of a plain
@@ -509,12 +799,16 @@ theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) 
     -- wanted, the arms', and so the `if`'s, are whole.
     have hheld : ∀ v, accepts w v = true → accepts w (heldAs v (synth tys (.cond c a b)).1) = true := by
       intro v hv
-      by_cases hw : w = .int
-      · subst hw
-        have : v = .int := by cases v <;> simp_all [accepts, reads]
-        subst this
-        rw [held_int _ (int_quiet tys htys _ hp hc hu)]
-        exact hv
+      by_cases hw : w = .int ∨ w = .ident ∨ w = .carve
+      · rcases hw with rfl | rfl | rfl
+        · have : v = .int := by cases v <;> simp_all [accepts, reads]
+          subst this
+          rw [held_int _ (int_quiet tys htys _ hp hc hu)]
+          exact hv
+        · simp only [accepts, reads] at hv ⊢
+          exact held_id _ (quiet_of tys htys .ident (.inr rfl) Ty.idQuiet (fun _ hs hu => ⟨hs, hu⟩)
+            (fun _ _ hwa hwb ha hb => idQuiet_join hwa hwb ha hb) _ hp hc hu) v hv
+        · exact (carve_never tys htys _ hp hc hu).elim
       · rwa [accepts_heldAs hw]
     rw [checkAt_cond] at hc
     rw [sureAt_cond] at hu
@@ -1380,7 +1674,7 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
       rw [Bad, hev]
       rcases parts_any (evalAll tys vals) xs hall with ⟨as, has, hlen⟩ | hr
       · refine .inr ⟨_, ok_heldAll _ (List.mem_map.2 ⟨_, has, rfl⟩), accepts_widens (widens_heldAs _ _) ?_⟩
-        simp only [accepts, Value.widened_list, reads, List.length_map, hlen, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+        simp only [accepts, reads, hlen, Bool.and_eq_false_iff, decide_eq_false_iff_not]
         exact .inl (by omega)
       · exact .inl (refused_heldAll _ (List.mem_map.2 ⟨_, hr, rfl⟩))
     · exact type_no_false_alarm henv htys hfull hp hn hc

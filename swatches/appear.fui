@@ -78,7 +78,7 @@ scene {
           gap = 6px; align = center
           text { content = "TABS"; size = heading; weight = 700; tracking = 1px; finish = theme.text_label; grow = 1 }
           for (i, name) in tabs {
-            lib_button { id = page[i]; slot = model.tab; value = i; active = tab == i; label = name; w = 52px; h = 20px }
+            lib_button { id = (page, i); slot = model.tab; value = i; active = tab == i; label = name; w = 52px; h = 20px }
           }
         }
         stack {

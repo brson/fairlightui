@@ -10,12 +10,12 @@ How `Oracle.lean` reads and writes the model's terms, which
 
 - a unit is its suffix, `"px"`, or `"none"` for none;
 - a type is `"str"`, `"bool"`, `"colour"`, `"finish"`, `"range"`, `"word"`,
-  `"indexed"`, `"material"` or `"unknown"`, or one of `{"num": unit or null}`,
+  `"material"` or `"unknown"`, or one of `{"num": unit or null}`,
   `{"list": T}`, `{"tuple": [T, ...]}`, `{"record": [[name, T], ...]}`, `{"ident": name}`,
   `{"tagged": [name, [T, ...]]}`, `{"lit": text}` and `{"either": [T, ...]}`;
 - a value is `"bool"`, `"colour"`, `"finish"`, `"material"`, `"range"` or
   `"nil"`, or one of `{"num": unit}`, `{"str": text}`, `{"list": [V, ...]}`,
-  `{"record": [[name, V], ...]}`, `{"name": name}`, `{"indexed": name}` and
+  `{"record": [[name, V], ...]}`, `{"name": name}` and
   `{"call": [name, [V, ...]]}`;
 - a want is its name in lower case, or `{"oneOf": [name, ...]}`;
 - an expression is `"int"`, `"bool"` or `"hex"`, or one of `{"num": unit}`,
@@ -67,7 +67,7 @@ partial def Ty.fromJson (j : Json) : Except String Ty := do
     return ← match s with
       | "str" => pure .str | "bool" => pure .bool | "colour" => pure .colour
       | "finish" => pure .finish | "range" => pure .range | "word" => pure .word
-      | "indexed" => pure .indexed | "material" => pure .material | "unknown" => pure .unknown
+      | "material" => pure .material | "unknown" => pure .unknown
       | "int" => pure .int
       | s => throw s!"no type `{s}`"
   let (k, v) ← single j
@@ -101,7 +101,7 @@ partial def Ty.toJson : Ty → Json
   | .num .unknown => Json.mkObj [("num", Json.null)]
   | .num (.known u) => Json.mkObj [("num", u.name)]
   | .str => "str" | .bool => "bool" | .colour => "colour" | .finish => "finish"
-  | .range => "range" | .word => "word" | .indexed => "indexed"
+  | .range => "range" | .word => "word"
   | .material => "material" | .unknown => "unknown" | .int => "int"
   | .list t => Json.mkObj [("list", t.toJson)]
   | .tuple ts => Json.mkObj [("tuple", Tys.toJson ts)]
@@ -144,7 +144,6 @@ partial def Value.fromJson (j : Json) : Except String Value := do
       return ((← k.getStr?), (← Value.fromJson x))
     return .record fs
   | "name" => return .name (← v.getStr?)
-  | "indexed" => return .indexed (← v.getStr?)
   | "call" => do
     let (n, args) ← pair v
     return .call (← n.getStr?) (← (← args.getArr?).toList.mapM Value.fromJson)
@@ -160,7 +159,6 @@ partial def Value.toJson : Value → Json
   | .tuple xs => Json.mkObj [("tuple", Json.arr (xs.map Value.toJson).toArray)]
   | .record fs => Json.mkObj [("record", Json.arr (fs.map fun (k, x) => Json.arr #[k, x.toJson]).toArray)]
   | .name n => Json.mkObj [("name", n)]
-  | .indexed n => Json.mkObj [("indexed", n)]
   | .call n xs => Json.mkObj [("call", Json.arr #[n, Json.arr (xs.map Value.toJson).toArray])]
 
 partial def Expr.fromJson (j : Json) : Except String Expr := do

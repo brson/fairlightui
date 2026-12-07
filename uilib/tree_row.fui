@@ -3,7 +3,7 @@
 //
 //     use "../uilib/tree_row.fui" as lib_tree_row
 //     lib_tree_row {
-//       id = row[i]; select = model.sel; toggle = model.toggle; index = i
+//       id = (row, i); select = model.sel; toggle = model.toggle; index = i
 //       depth = 2; open = 1; label = "stack"; note = "#knob"; selected = false
 //     }
 //

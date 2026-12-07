@@ -195,7 +195,7 @@ scene {
       row {
         gap = 8px; h = phone.target
         for (i, name) in tabs {
-          pad { id = tab[i]; slot = model.tab; value = i; label = name; grow = 1 }
+          pad { id = (tab, i); slot = model.tab; value = i; label = name; grow = 1 }
         }
         pad {
           id = tap; slot = model.taps; value = model.taps + 1; label = "TAP {fixed(model.taps, 0)}"
@@ -207,7 +207,7 @@ scene {
       row {
         grow = 1; gap = 16px; justify = center
         for (i, name) in ["L", "R"] {
-          fader { id = fader[i]; slot = model.faders[i]; label = name }
+          fader { id = (fader, i); slot = model.faders[i]; label = name }
         }
       }
     }
@@ -225,7 +225,7 @@ scene {
           w = 100pct
           for i in 0 .. rows {
             pick_row {
-              id = row[i]; slot = model.picked; value = i
+              id = (row, i); slot = model.picked; value = i
               label = "ROW {fixed(i + 1, 0)}"; even = floor(i / 2) * 2 == i
             }
           }

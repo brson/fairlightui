@@ -1536,11 +1536,8 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                 return Ok(env.made(e, v));
             }
             let b = eval(base, env)?;
-            // Subscripting a bare name is an id rather than a lookup: a name
-            // has no elements, and `cfg[i]` is how a repeated control is
-            // addressed. See `botdocs/fairlightui-language.md`.
-            if let Value::Name(text) = &b {
-                return Ok(Value::Indexed(text.clone(), n));
+            if let Value::Name(_) = &b {
+                return Err(Diag::new(e.span, "cannot index a name").note(crate::check::INDEXED_ID));
             }
             // The check pass's sentence: a tuple's places are its own.
             if let Value::Tuple(_) = &b {
