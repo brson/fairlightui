@@ -196,11 +196,6 @@ theorem carveOne_of_accepts {x : Value} (h : accepts .carve x = false) : carveOn
   | list xs => simp [carveOne]
   | _ => simpa [accepts, reads] using h
 
-theorem mem_widened {xs : List (String × Value)} {k : String} {x : Value} (h : xs.lookup k = some x) :
-    (k, x.widened) ∈ xs.map fun p => (p.1, p.2.widened) := by
-  obtain ⟨l₁, l₂, he, _⟩ := List.lookup_eq_some_iff.1 h
-  rw [he]; simp
-
 /-- A place among a type's members is no bigger than the type. -/
 theorem via_sizeOf : (q : List Pick) → q.all Pick.isMember = true → (t m : Ty) → t.via q = some m →
     sizeOf m ≤ sizeOf t
@@ -300,7 +295,7 @@ decreasing_by simp_wf; omega
 
 /-- A value of a type that is no union and no edge's measure: no measure. -/
 theorem measure_leaf {m : Ty} {x : Value} (hne : ∀ ts, m ≠ .either ts) (h : satisfiesMeasure m = false)
-    (hx : conforms x m = true) : x.widened.isMeasure = false := by
+    (hx : conforms x m = true) : x.isMeasure = false := by
   cases m with
   | either ts => exact absurd rfl (hne ts)
   | unknown => simp [satisfiesMeasure] at h
@@ -314,12 +309,6 @@ theorem measure_leaf {m : Ty} {x : Value} (hne : ∀ ts, m ≠ .either ts) (h : 
       | int => simp [Value.isMeasure]
       | _ => simp [conforms] at hx
   | _ => cases x <;> simp_all [conforms, Value.isMeasure]
-
-/-- Every reader but a count's, an id's and a carve's reads a value with
-its whole numbers made bare, so reads one so made as it reads it. -/
-theorem accepts_eq_widens {w : Want} {v u : Value} (h : v.Widens u) (hw : ¬(w = .int ∨ w = .ident ∨ w = .carve)) :
-    accepts w v = accepts w u := by
-  cases w <;> simp_all [accepts, Value.Widens.widened v u h]
 
 /-- A type with no step from it, but no union: every value of it is what
 `satisfies_strict` says of it, of the value a binding of it holds; and a
@@ -364,8 +353,8 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hw : t.wf = tru
       cases he : isEdges fs
       · refine ⟨[], _, rfl, fun v hv => ?_⟩
         obtain ⟨xs, rfl, hl, ha⟩ := hleaf v hv
-        simp only [accepts, Value.widened_record, reads, Bool.and_eq_false_iff, List.all_eq_false,
-          lookup_widened]
+        simp only [accepts, reads, Bool.and_eq_false_iff, List.all_eq_false,
+          ]
         simp only [isEdges, Bool.and_eq_false_iff, beq_eq_false_iff_ne, ne_eq, List.all_eq_false] at he
         rcases he with he | ⟨n, hn', hk⟩
         · exact .inl (.inl (by simpa [hl] using he))
@@ -386,8 +375,8 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hw : t.wf = tru
         refine ⟨.field k :: q, b, by simp [Ty.via, hfl, hq], fun v hv => ?_⟩
         obtain ⟨xs, x, rfl, hxl, hxv⟩ := hv
         have ha := hb x hxv
-        simp only [accepts, Value.widened_record, reads, Bool.and_eq_false_iff, List.all_eq_false,
-          lookup_widened]
+        simp only [accepts, reads, Bool.and_eq_false_iff, List.all_eq_false,
+          ]
         refine .inr ⟨k, edge_of_isEdges he hm, ?_⟩
         simpa [hxl, accepts, reads] using ha
     case finish =>
@@ -396,10 +385,10 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hw : t.wf = tru
       obtain ⟨⟨k, t⟩, hm, hsk⟩ := hs
       have hfl : fs.lookup k = some t := by
         rw [Fields.lookup_eq]; exact lookup_of_mem _ hx.1 _ hm
-      have hrec : ∀ xs : List (String × Value), ∀ x, xs.lookup k = some x → finishField k x.widened = false →
+      have hrec : ∀ xs : List (String × Value), ∀ x, xs.lookup k = some x → finishField k x = false →
           accepts .finish (.record xs) = false := fun xs x hxk hb => by
-        simp only [accepts, Value.widened_record, reads, finishReads, List.all_eq_false]
-        exact ⟨_, mem_widened hxk, by simpa using hb⟩
+        simp only [accepts, reads, finishReads, List.all_eq_false]
+        exact ⟨(k, x), mem_of_lookup hxk, by simpa using hb⟩
       cases hk : finishWant k with
       | none =>
         refine ⟨[], _, rfl, fun v hv => ?_⟩
@@ -420,10 +409,10 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hw : t.wf = tru
         simpa [finishField, hk] using this
     case edge =>
       simp only [satisfies, Bool.and_eq_false_iff] at hs
-      have hrec : ∀ xs : List (String × Value), ∀ k x, xs.lookup k = some x → edgeField k x.widened = false →
+      have hrec : ∀ xs : List (String × Value), ∀ k x, xs.lookup k = some x → edgeField k x = false →
           accepts .edge (.record xs) = false := fun xs k x hxk hb => by
-        simp only [accepts, Value.widened_record, reads, edgeSide, Bool.and_eq_false_iff, List.all_eq_false]
-        exact .inl ⟨_, mem_widened hxk, by simpa using hb⟩
+        simp only [accepts, reads, edgeSide, Bool.and_eq_false_iff, List.all_eq_false]
+        exact .inl ⟨(k, x), mem_of_lookup hxk, by simpa using hb⟩
       rcases hs with hs | hs
       · rw [satisfiesEdge_eq, List.all_eq_false] at hs
         obtain ⟨⟨k, t⟩, hm, hsk⟩ := hs
@@ -447,7 +436,7 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hw : t.wf = tru
             have := hb' x hxv
             simp only [accepts, reads] at this
             refine hrec xs "angle" x hxl ?_
-            cases h : x.widened <;> simp_all [edgeField, edgeMeasure, Value.isAngle]
+            cases x <;> simp_all [edgeField, edgeMeasure, Value.isAngle]
           · by_cases hkr : k = "plateau_radius"
             · subst hkr
               simp only [beq_self_eq_true, ite_true, show ("plateau_radius" == "angle") = false from rfl,
@@ -457,7 +446,7 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hw : t.wf = tru
               obtain ⟨xs, x, rfl, hxl, hxv⟩ := hv
               have := hb' x hxv
               simp only [accepts, reads] at this
-              exact hrec xs "plateau_radius" x hxl (by simp [edgeField, edgeMeasure, this])
+              exact hrec xs "plateau_radius" x hxl (by simpa [edgeField, edgeMeasure] using this)
             · refine ⟨[], _, rfl, fun v hv => ?_⟩
               obtain ⟨xs, rfl, hl, ha⟩ := hleaf v hv
               have hxl := allConform_lookup xs k t fs ha hfl
@@ -479,7 +468,7 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hw : t.wf = tru
         have hno' : ∀ p ∈ xs, p.1 ≠ k := fun p hp hk' => by
           have := List.lookup_eq_none_iff.1 hxk p hp
           simp_all
-        simp only [accepts, Value.widened_record, reads, edgeSide, Bool.and_eq_false_iff, List.all_eq_false]
+        simp only [accepts, reads, edgeSide, Bool.and_eq_false_iff, List.all_eq_false]
         right
         refine ⟨k, hk, ?_⟩
         simpa [List.any_map, Function.comp_def, List.any_eq_false] using fun x hx => hno' (k, x) hx rfl

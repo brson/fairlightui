@@ -405,7 +405,7 @@ pub(crate) fn outline_of(p: &Props, v: &Value, span: Span, name: Prop) -> Result
     }
     let width = match &xs[0] {
         Value::Num(v, Unit::Px) => *v,
-        Value::Num(..) => {
+        Value::Num(..) | Value::Int(_) => {
             return Err(Diag::new(span, format!("`{name}`'s width is a length"))
                 .note(format!("write the unit: `{name} = (1px, theme.bg_panel)`")));
         }
@@ -723,7 +723,8 @@ fn columns(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result
         // unordered, every positive sample asked for a negative height and
         // collapsed to `MIN_COLUMN_SPAN`: half of a waveform was a hairline.
         match v {
-            Value::Num(n, _) => {
+            Value::Num(..) | Value::Int(_) => {
+                let n = v.as_num().expect("a number");
                 let far = 0.5 - n / 2.0;
                 values.push(Column::new(0.5f32.min(far), 0.5f32.max(far)))
             }
@@ -786,6 +787,7 @@ fn icon(b: &mut Builder, p: &Props, _bound: &Bound, _kids: Kids<'_>) -> Result<N
     match p.raw(Prop::Weight) {
         None => {}
         Some(Value::Num(w, Unit::None)) => look = look.weight(*w),
+        Some(Value::Int(w)) => look = look.weight(*w as f32),
         Some(Value::Num(w, Unit::Px)) => look = look.pixels(*w),
         Some(_) => {
             return Err(Diag::new(

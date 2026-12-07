@@ -8,9 +8,10 @@ its type (`heldAs`), which makes some whole numbers in it bare and nothing
 else (`widens_heldAs`). `Widens v w` says `w` is `v` so: each whole number in
 `v` whole or bare in `w`, everything else alike.
 
-The reader reads a value with every whole number made bare, but where a
-whole number is wanted, so a value it refuses it refuses with some whole
-numbers made bare too (`accepts_widens`). That is what lets T2 find, of a
+Every reader but a count's, an id's and a carve's takes a whole number as a
+bare one (`reads_widened`), and those three are held to whole numbers made
+bare as they are to any other value, so a value the reader refuses it
+refuses with some whole numbers made bare too (`accepts_widens`). That is what lets T2 find, of a
 run, a value of the place's type at the place in the value before it was
 held, and say the run is refused.
 -/
@@ -264,6 +265,15 @@ theorem reads_carve_widens {v u : Value} (h : v.Widens u) (hu : reads .carve u =
     exact carveOne_widens h hu
   | _ => simp [reads, carveOne] at hu
 
+/-- Every reader but a count's, an id's and a carve's reads a value with
+its whole numbers made bare, so reads one so made as it reads it. -/
+theorem accepts_eq_widens {w : Want} {v u : Value} (h : v.Widens u) (hw : ¬(w = .int ∨ w = .ident ∨ w = .carve)) :
+    accepts w v = accepts w u := by
+  have hw' : w ≠ .int ∧ w ≠ .ident ∧ w ≠ .carve :=
+    ⟨fun e => hw (.inl e), fun e => hw (.inr (.inl e)), fun e => hw (.inr (.inr e))⟩
+  simp only [accepts]
+  rw [← reads_widened hw' v, Value.Widens.widened v u h, reads_widened hw' u]
+
 /-- **What the reader refuses, it refuses with whole numbers made bare.** -/
 theorem accepts_widens {w : Want} {v u : Value} (h : v.Widens u) (ha : accepts w v = false) :
     accepts w u = false := by
@@ -282,7 +292,7 @@ theorem accepts_widens {w : Want} {v u : Value} (h : v.Widens u) (ha : accepts w
     cases hu : reads .carve u
     · rfl
     · rw [reads_carve_widens h hu] at ha; exact ha
-  all_goals simpa [accepts, Value.Widens.widened v u h] using ha
+  all_goals rwa [← accepts_eq_widens h (by simp)]
 
 /-! ## Into a value -/
 

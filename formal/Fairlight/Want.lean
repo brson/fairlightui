@@ -380,7 +380,8 @@ def isPx : Value → Bool
   | _ => false
 
 /-- `Value::widened`: every whole number in it a bare number, which is what
-`Props::new` makes of a value bound for any property but a count's. -/
+a binding of a bare number's type holds of one. Every reader but a count's,
+an id's and a carve's reads a value as it reads this (`reads_widened`). -/
 def Value.widened : Value → Value
   | .int => .num .none
   | .list xs => .list (xs.attach.map fun ⟨x, _⟩ => x.widened)
@@ -487,7 +488,7 @@ def partReads (w : Want) (v : Value) : Bool :=
   | .length => isPx v
   | .angle => v.isAngle
   | .duration => v.isTime
-  | .ratio => (v matches .num Unit.none)
+  | .ratio => (v matches .num Unit.none | .int)
   | .oneOf names => match v with
     | .name n => names.contains n
     | .str s => names.contains s
@@ -532,7 +533,7 @@ def carveOne : Value → Bool
 /-- Whether a reader takes a value, once it reaches the reader. -/
 def reads (w : Want) (v : Value) : Bool :=
   match w with
-  | .ratio => (v matches .num Unit.none)
+  | .ratio => (v matches .num Unit.none | .int)
   | .int => (v matches .int)
   | .length => isPx v
   | .dim => dimOf v
@@ -587,13 +588,9 @@ def reads (w : Want) (v : Value) : Bool :=
     | v => carveOne v
 
 /-- Whether the reader takes a value where `w` is wanted: `Props::read`, of
-the value `Props::new` keeps, whole numbers widened for all but a count. -/
-def accepts (w : Want) (v : Value) : Bool :=
-  match w with
-  | .int => reads .int v
-  | .ident => reads .ident v
-  | .carve => reads .carve v
-  | w => reads w v.widened
+the value as it was written, a whole number being a bare one to every reader
+of numbers but a count's. -/
+def accepts (w : Want) (v : Value) : Bool := reads w v
 
 /-! ## What widening does not change -/
 
@@ -618,4 +615,131 @@ theorem carveField_widened {k : String} (hk : k ≠ "by") (v : Value) :
     · simp [hg, he, partReads, edgeSide_widened]
     · simp [hg, he]
 
+/-! ## What the readers read alike widened
+
+Every reader of a number takes a whole number as a bare one, but a count's,
+an id's index and a carve's `by`, so a value and the value with its whole
+numbers made bare are read alike by every other. -/
+
+theorem Value.isAngle_widened (v : Value) : v.widened.isAngle = v.isAngle := by
+  cases v <;> simp [Value.isAngle]
+
+theorem Value.isTime_widened (v : Value) : v.widened.isTime = v.isTime := by
+  cases v <;> simp [Value.isTime]
+
+theorem dimOf_widened (v : Value) : dimOf v.widened = dimOf v := by
+  cases v <;> simp [dimOf]
+
+theorem extentOk_widened (v : Value) : extentOk v.widened = extentOk v := by
+  cases v with
+  | call f args =>
+    rcases args with _ | ⟨a, _ | ⟨b, rest⟩⟩ <;> simp [extentOk]
+    cases a <;> simp
+  | _ => simp [extentOk]
+
+theorem albedoOk_widened (v : Value) : albedoOk v.widened = albedoOk v := by
+  cases v with
+  | call g args =>
+    rcases args with _ | ⟨a, _ | ⟨f, _ | ⟨t, _ | ⟨_, _⟩⟩⟩⟩ <;> simp [albedoOk, albedoOk.gradientArgs]
+    cases a <;> cases f <;> cases t <;> simp [Value.isAngle]
+  | _ => simp [albedoOk]
+
+theorem partReads_widened {w : Want} (hw : w ≠ .ident) (v : Value) : partReads w v.widened = partReads w v := by
+  cases w <;> simp at hw <;> simp only [partReads]
+  case length => exact isPx_widened v
+  case angle => exact Value.isAngle_widened v
+  case duration => exact Value.isTime_widened v
+  case edge => exact edgeSide_widened v
+  case albedo => exact albedoOk_widened v
+  case extent => exact extentOk_widened v
+  all_goals cases v <;> simp
+
+theorem formOk_widened {g : String} {ws : List Want} (hws : ∀ w ∈ ws, w ≠ .ident) (vs : List Value) :
+    formOk g ws (vs.map Value.widened) = formOk g ws vs := by
+  simp only [formOk, List.isEmpty_map, List.length_map, List.zip_map_left, List.all_map]
+  congr 1
+  rw [Bool.eq_iff_iff, List.all_eq_true, List.all_eq_true]
+  refine forall_congr' fun p => imp_congr_right fun hp => ?_
+  simp only [Function.comp_def, Prod.map, id]
+  rw [partReads_widened (hws p.2 (List.of_mem_zip hp).2) p.1]
+
+theorem tagWants_ident {w : Want} {g : String} {ws : List Want} (h : tagWants w g = some ws) :
+    ∀ x ∈ ws, x ≠ .ident := by
+  unfold tagWants at h
+  repeat' split at h
+  all_goals first | (cases h; simp) | simp at h
+
+theorem finishReads_widened (v : Value) : finishReads v.widened = finishReads v := by
+  cases v with
+  | record fs =>
+    simp only [Value.widened_record, finishReads, List.all_map]
+    refine List.all_congr rfl fun p => ?_
+    simp only [finishField, Function.comp_def]
+    cases hk : finishWant p.1 with
+    | none => rfl
+    | some w =>
+      refine partReads_widened ?_ p.2
+      unfold finishWant at hk
+      repeat' split at hk
+      all_goals first | (cases hk; simp) | simp at hk
+  | _ => simp [finishReads]
+
+theorem lookup_widened (k : String) : (xs : List (String × Value)) →
+    (xs.map fun p => (p.1, p.2.widened)).lookup k = (xs.lookup k).map Value.widened
+  | [] => rfl
+  | (j, x) :: xs => by
+    by_cases h : k = j
+    · subst h; simp
+    · have h' : (k == j) = false := beq_false_of_ne h
+      simp [List.lookup_cons, h', lookup_widened k xs]
+
+theorem any_isPx_widened (o : Option Value) : (o.map Value.widened).any isPx = o.any isPx := by
+  cases o <;> simp [isPx_widened]
+
+/-- **Every reader but a count's, an id's and a carve's reads a value as it
+reads it with its whole numbers made bare.** -/
+theorem reads_widened {w : Want} (hw : w ≠ .int ∧ w ≠ .ident ∧ w ≠ .carve) (v : Value) :
+    reads w v.widened = reads w v := by
+  obtain ⟨hi, hd, hc⟩ := hw
+  cases w <;> simp at hi hd hc
+  case length => exact isPx_widened v
+  case dim => exact dimOf_widened v
+  case finish => exact finishReads_widened v
+  case albedo => exact albedoOk_widened v
+  case edge => exact edgeSide_widened v
+  case extent => exact extentOk_widened v
+  case pair =>
+    cases v with
+    | tuple xs =>
+      rcases xs with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> simp [reads, dimOf_widened]
+    | num u => simp [reads]
+    | int => simp [reads, dimOf]
+    | _ => simp [reads]
+  case edges =>
+    cases v with
+    | tuple xs => simp [reads, List.all_map, Function.comp_def, isPx_widened]
+    | record fs => simp [reads, List.any_map, Function.comp_def, lookup_widened, any_isPx_widened]
+    | int => simp [reads, isPx]
+    | _ => simp [reads]
+  case corners =>
+    cases v with
+    | tuple xs => simp [reads, List.all_map, Function.comp_def, isPx_widened]
+    | int => simp [reads, isPx]
+    | _ => simp [reads]
+  case outline =>
+    cases v with
+    | tuple xs =>
+      rcases xs with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> simp [reads, isPx_widened, finishReads_widened]
+    | _ => simp [reads]
+  case motion | profile | travel =>
+    cases v with
+    | call n args =>
+      simp only [Value.widened_call, reads]
+      cases h : tagWants _ n with
+      | none => rfl
+      | some ws => simp [formOk_widened (tagWants_ident h)]
+    | _ => simp [reads]
+  all_goals cases v <;> simp [reads]
+
 end Fairlight
+

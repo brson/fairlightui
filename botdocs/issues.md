@@ -26,6 +26,7 @@ rule is what it is.
 - [A range was a kind of value of its own](#a-range-was-a-kind-of-value-of-its-own) -- fixed
 - [A quantity had two units that converted](#a-quantity-had-two-units-that-converted) -- fixed
 - [`format` was interpolation as a function](#format-was-interpolation-as-a-function) -- fixed
+- [Every property's whole numbers were widened, but five](#every-propertys-whole-numbers-were-widened-but-five) -- fixed
 
 ## A component's root positioned its instances
 
@@ -873,4 +874,31 @@ value, as a call of any name not a function is, which a property wanting
 a string refuses. The model and its proofs lost its cases, and `callOk`,
 which only `format` made more than "the arguments are settled", went with
 it.
+
+## Every property's whole numbers were widened, but five
+
+### What was wrong
+
+`Props::new` made every whole number in a property's value a bare number
+before any reader saw it, except where the property's want was a count, a
+slot, a payload, an id or a carve. The list grew with each want that
+needed a whole number to stay whole: an id's index widened to a bare
+number was a bug until `Ident` joined it, and a carve until `Carve` did,
+for its `by`. The model carried the same list in `accepts`, and the
+differential harness had to read each want through a property of its
+kind, or the widening that property's want did would show.
+
+### What was done
+
+Nothing is widened on the way in. A reader of a number takes a whole
+number as a bare one by `Value::quantity`, which already says so: the
+bare-number reader, a spring's bounce, an icon's weight, an outline's
+width, the length and angle readers whose complaints name the unit, and a
+column's height. The others refuse a whole number as they refuse a bare
+one, in the same words. The model's `accepts` is `reads` of the value as
+written, `reads` takes `.int` where it takes a bare number, and
+`reads_widened` proves what the list used to say: every reader but a
+count's, an id's and a carve's reads a value as it reads it widened. The
+harness reads every want through `w`. Removing the whole-number case from
+the bare-number reader gives 137 disagreements in 185,000 questions.
 

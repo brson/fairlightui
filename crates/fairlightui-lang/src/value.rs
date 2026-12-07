@@ -157,8 +157,8 @@ impl Value {
         }
     }
 
-    /// This, with every whole number in it a bare number: what an `int`
-    /// becomes where a number goes, a property that measures.
+    /// This, with every whole number in it a bare number: what a binding of
+    /// a bare number's type holds of one, by `check::held_as`.
     pub fn widened(&self) -> Value {
         match self {
             Value::Int(n) => Value::num(*n as f32),

@@ -151,11 +151,7 @@ edges. -/
 theorem refused_edges_record (fs : Fields) (h : isEdges fs = false) :
     accepts .edges (.record fs.sample) = false := by
   simp only [isEdges, Bool.and_eq_false_iff] at h
-  have hl : (fs.sample.map fun p => (p.1, p.2.widened)).length = fs.length := by
-    simp [Fields.sample_length]
-  have hk : ∀ n, (fs.sample.map fun p => (p.1, p.2.widened)).any (·.1 == n) = fs.hasKey n := by
-    intro n; simp [List.any_map, Function.comp_def, ← Fields.sample_hasKey n fs]
-  simp only [accepts, Value.widened_record, reads, hl, hk, Bool.and_eq_false_iff]
+  simp only [accepts, reads, Fields.sample_length, Fields.sample_hasKey, Bool.and_eq_false_iff]
   rcases h with h | h
   · exact .inl (.inl h)
   · exact .inl (.inr h)
@@ -214,7 +210,7 @@ theorem Fields.sampleWith_hasKey (n : String) (v : Value) (m : String) :
 
 theorem Fields.sampleWith_lookup (n : String) (v : Value) :
     (fs : Fields) → fs.hasKey n = true →
-      ((fs.sampleWith n v).map fun p => (p.1, p.2.widened)).lookup n = some v.widened
+      (fs.sampleWith n v).lookup n = some v
   | .nil, h => by simp [Fields.hasKey] at h
   | .cons k _ fs, h => by
     by_cases hk : k = n
@@ -273,9 +269,8 @@ def Want.part : Want → Bool
 theorem partReads_eq {w : Want} (hw : w.part = true) (v : Value) : partReads w v = reads w v := by
   cases w <;> simp [Want.part] at hw <;> cases v <;> rfl
 
-theorem accepts_part {w : Want} (hw : w.part = true) (v : Value) : accepts w v = partReads w v.widened := by
-  rw [partReads_eq hw]
-  cases w <;> simp_all [Want.part, accepts]
+theorem accepts_part {w : Want} (hw : w.part = true) (v : Value) : accepts w v = partReads w v := by
+  rw [partReads_eq hw, accepts]
 
 theorem tagWants_part {w : Want} {g : String} {ws : List Want} (h : tagWants w g = some ws) :
     ∀ aw ∈ ws, aw.part = true := by
@@ -305,7 +300,7 @@ theorem carveField_accepts {k : String} {w : Want} (h : carveWant k = some w) (v
   unfold carveWant at h
   repeat' split at h
   all_goals first
-    | (cases h; simp [partReads, accepts, reads, isPx_widened, edgeSide_widened])
+    | (cases h; simp [partReads, accepts, reads])
     | simp at h
 
 /-- A record with a field a carve refuses is no carve. -/
@@ -450,20 +445,19 @@ theorem args_bad : (ws : List Want) → (ts : Tys) → ts.wf = true → satisfie
 
 /-- A form's arguments with one its reader refuses at its place: refused. -/
 theorem formOk_bad {g : String} {ws : List Want} (hp : ∀ w ∈ ws, w.part = true) {vs : List Value}
-    (h : ∃ p ∈ vs.zip ws, accepts p.2 p.1 = false) : formOk g ws (vs.map Value.widened) = false := by
+    (h : ∃ p ∈ vs.zip ws, accepts p.2 p.1 = false) : formOk g ws vs = false := by
   obtain ⟨⟨x, w⟩, hm, ha⟩ := h
   simp only [formOk, Bool.and_eq_false_iff, List.all_eq_false]
   right
-  refine ⟨(x.widened, w), ?_, ?_⟩
-  · rw [List.zip_map_left]; exact List.mem_map.2 ⟨_, hm, rfl⟩
-  · rw [accepts_part (hp w (List.of_mem_zip hm).2)] at ha
-    simpa using ha
+  refine ⟨(x, w), hm, ?_⟩
+  rw [accepts_part (hp w (List.of_mem_zip hm).2)] at ha
+  simpa using ha
 
 /-- A record of a type with `x` at its field `k`. -/
 theorem record_with (fs : Fields) (hw : fs.wf = true) {k : String} {t : Ty} (hm : (k, t) ∈ fs.toList) {x : Value}
     (hx : conforms x t = true) :
     conforms (.record (fs.sampleWith k x)) (.record fs) = true ∧
-      (k, x.widened) ∈ (fs.sampleWith k x).map (fun p => (p.1, p.2.widened)) := by
+      (k, x) ∈ fs.sampleWith k x := by
   have hn := Fields.nodup_of_wf fs hw
   have hkey : fs.hasKey k = true := by
     rw [Fields.hasKey_eq, List.any_eq_true]; exact ⟨(k, t), hm, by simp⟩
@@ -474,12 +468,11 @@ theorem record_with (fs : Fields) (hw : fs.wf = true) {k : String} {t : Ty} (hm 
     have h2 := lookup_of_mem _ hn _ hm
     simp only at h1 h2
     rw [h1] at h2; cases h2; exact hx
-  · obtain ⟨l₁, l₂, he, _⟩ := List.lookup_eq_some_iff.1 (Fields.sampleWith_lookup k x fs hkey)
-    rw [he]; simp
+  · exact Fields.mem_sampleWith k x fs hkey
 
 /-- Of a type an edge's measure is not, a value no length nor percentage. -/
 theorem measure_bad : (t : Ty) → t.wf = true → satisfiesMeasure t = false →
-    ∃ x, conforms x t = true ∧ x.widened.isMeasure = false
+    ∃ x, conforms x t = true ∧ x.isMeasure = false
   | .either ts, hw, h => by
     rw [satisfiesMeasure] at h
     obtain ⟨m, hm, hm'⟩ := measure_all ts h
@@ -543,12 +536,12 @@ theorem finish_record_bad (fs : Fields) (hw : (Ty.record fs).wf = true) (h : sat
   rw [satisfiesFinish_eq, List.all_eq_false] at h
   obtain ⟨⟨k, t⟩, hm, hs⟩ := h
   have htw := Fields.wf_of_mem fs hfw hm
-  have hbad : ∀ x, conforms x t = true → finishField k x.widened = false →
+  have hbad : ∀ x, conforms x t = true → finishField k x = false →
       ∃ v, conforms v (.record fs) = true ∧ accepts .finish v = false := fun x hx hf => by
     obtain ⟨hc, hmem⟩ := record_with fs hfw hm hx
     refine ⟨_, hc, ?_⟩
-    simp only [accepts, Value.widened_record, reads, finishReads, List.all_eq_false]
-    exact ⟨_, hmem, by simpa using hf⟩
+    simp only [accepts, reads, finishReads, List.all_eq_false]
+    exact ⟨(k, x), hmem, by simpa using hf⟩
   cases hk : finishWant k with
   | none => exact hbad t.sample (conforms_sample t htw) (by simp [finishField, hk])
   | some w =>
@@ -571,12 +564,12 @@ theorem edge_record_bad (fs : Fields) (hw : (Ty.record fs).wf = true)
   · rw [satisfiesEdge_eq, List.all_eq_false] at h
     obtain ⟨⟨k, t⟩, hm, hs⟩ := h
     have htw := Fields.wf_of_mem fs hfw hm
-    have hbad : ∀ x, conforms x t = true → edgeField k x.widened = false →
+    have hbad : ∀ x, conforms x t = true → edgeField k x = false →
         ∃ v, conforms v (.record fs) = true ∧ accepts .edge v = false := fun x hx hf => by
       obtain ⟨hc, hmem⟩ := record_with fs hfw hm hx
       refine ⟨_, hc, ?_⟩
-      simp only [accepts, Value.widened_record, reads, edgeSide, Bool.and_eq_false_iff, List.all_eq_false]
-      exact .inl ⟨_, hmem, by simpa using hf⟩
+      simp only [accepts, reads, edgeSide, Bool.and_eq_false_iff, List.all_eq_false]
+      exact .inl ⟨(k, x), hmem, by simpa using hf⟩
     have := Fields.sizeOf_lt_of_mem fs hm
     by_cases hme : edgeMeasure k = true
     · simp only [hme, ite_true] at hs
@@ -601,7 +594,7 @@ theorem edge_record_bad (fs : Fields) (hw : (Ty.record fs).wf = true)
       obtain ⟨k, hk, hno⟩ := h
       exact ⟨k, hk, by simpa using hno⟩
     refine ⟨_, conforms_sample _ hw, ?_⟩
-    simp only [Ty.sample, accepts, Value.widened_record, reads, edgeSide, Bool.and_eq_false_iff, List.all_eq_false]
+    simp only [Ty.sample, accepts, reads, edgeSide, Bool.and_eq_false_iff, List.all_eq_false]
     right
     refine ⟨k, hk, ?_⟩
     have := Fields.sample_hasKey k fs
@@ -619,7 +612,7 @@ theorem form_bad {w : Want} {forms : List String × List String} {n : String} {t
     (h : satisfiesForm w forms (.tagged n ts) = false) (hc : forms.2.contains n = false → tagWants w n = none)
     (ih : ∀ (w : Want) (t : Ty), t ∈ ts.toList → t.wf = true → satisfies w t = false →
       ∃ v, conforms v t = true ∧ accepts w v = false) :
-    ∃ vs, argsConform vs ts = true ∧ (tagWants w n).any (formOk n · (vs.map Value.widened)) = false := by
+    ∃ vs, argsConform vs ts = true ∧ (tagWants w n).any (formOk n · vs) = false := by
   cases hk : tagWants w n with
   | none => exact ⟨ts.sample, args_sample ts hw, rfl⟩
   | some ws =>
@@ -635,8 +628,8 @@ theorem form_bad {w : Want} {forms : List String × List String} {n : String} {t
     · obtain ⟨vs, hvs, hb⟩ := args_bad ws ts hw ha ih
       exact ⟨vs, hvs, formOk_bad (tagWants_part hk) hb⟩
     · refine ⟨ts.sample, args_sample ts hw, ?_⟩
-      have hl : (ts.sample.map Value.widened).length = ts.length := by simp [Tys.sample_length]
-      have hne : (ts.sample.map Value.widened).isEmpty = (ts.length == 0) := by
+      have hl : ts.sample.length = ts.length := by simp [Tys.sample_length]
+      have hne : ts.sample.isEmpty = (ts.length == 0) := by
         cases ts <;> simp [Tys.sample, Tys.length]
       simp only [Bool.not_eq_false] at ha
       simp only [ha] at h
@@ -656,7 +649,7 @@ theorem form_bad {w : Want} {forms : List String × List String} {n : String} {t
 theorem gradient_bad {ts : Tys} (hw : ts.wf = true) (h : satisfiesGradient ts = false)
     (ih : ∀ (w : Want) (t : Ty), t ∈ ts.toList → t.wf = true → satisfies w t = false →
       ∃ v, conforms v t = true ∧ accepts w v = false) :
-    ∃ vs, argsConform vs ts = true ∧ albedoOk.gradientArgs (vs.map Value.widened) = false := by
+    ∃ vs, argsConform vs ts = true ∧ albedoOk.gradientArgs vs = false := by
   match ts, hw, h, ih with
   | .cons a (.cons f (.cons t .nil)), hw, h, ih =>
     simp only [Tys.wf, Bool.and_eq_true] at hw
@@ -686,10 +679,10 @@ theorem listed_bad {w : Want} (hl : w.isListed = true) {as : List Value}
     accepts w (.tuple as) = false := by
   cases w <;> simp [Want.isListed] at hl
   case pair =>
-    simp only [accepts, Value.widened_tuple, reads]
+    simp only [accepts, reads]
     match as, h with
     | [x, y], h =>
-      simp only [List.map_cons, List.map_nil, Bool.and_eq_false_iff]
+      simp only [Bool.and_eq_false_iff]
       rcases h with ⟨a, ha, hb⟩ | h
       · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
         simp only [Want.each, accepts, reads] at hb
@@ -697,18 +690,16 @@ theorem listed_bad {w : Want} (hl : w.isListed = true) {as : List Value}
       · simp [Want.counts] at h
     | [], _ | [_], _ | _ :: _ :: _ :: _, _ => simp
   case edges =>
-    simp only [accepts, Value.widened_tuple, reads, Bool.and_eq_false_iff, List.all_eq_false, List.mem_map,
-      List.length_map]
+    simp only [accepts, reads, Bool.and_eq_false_iff, List.all_eq_false]
     rcases h with ⟨a, ha, hb⟩ | h
     · simp only [Want.each, accepts, reads] at hb
-      exact .inl ⟨_, ⟨a, ha, rfl⟩, by simpa using hb⟩
+      exact .inl ⟨a, ha, by simpa using hb⟩
     · exact .inr (by simpa [Want.counts] using h)
   case corners =>
-    simp only [accepts, Value.widened_tuple, reads, Bool.and_eq_false_iff, List.all_eq_false, List.mem_map,
-      List.length_map]
+    simp only [accepts, reads, Bool.and_eq_false_iff, List.all_eq_false]
     rcases h with ⟨a, ha, hb⟩ | h
     · simp only [Want.each, accepts, reads] at hb
-      exact .inr ⟨_, ⟨a, ha, rfl⟩, by simpa using hb⟩
+      exact .inr ⟨a, ha, by simpa using hb⟩
     · exact .inl (by simpa [Want.counts] using h)
 
 /-- A tuple's value with `x` in the place of a member `t`, the plainest
@@ -833,7 +824,7 @@ theorem no_false_alarm (w : Want) (t : Ty) (hw : t.wf = true) (h : satisfies w t
       · have hk := edge_of_isEdges he hm
         have hkey : fs.hasKey k = true := by
           rw [Fields.hasKey_eq, List.any_eq_true]; exact ⟨(k, t), hm, by simp⟩
-        simp only [accepts, Value.widened_record, reads, Bool.and_eq_false_iff, List.all_eq_false]
+        simp only [accepts, reads, Bool.and_eq_false_iff, List.all_eq_false]
         refine .inr ⟨k, hk, ?_⟩
         rw [Fields.sampleWith_lookup k v fs hkey]
         simpa [accepts, reads] using ha

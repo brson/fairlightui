@@ -186,19 +186,9 @@ impl Props {
         }
     }
 
-    pub fn new(element: &str, span: Span, mut entries: Vec<Entry>, materials: Rc<MaterialTable>) -> Self {
+    pub fn new(element: &str, span: Span, entries: Vec<Entry>, materials: Rc<MaterialTable>) -> Self {
         let table = crate::schema::element_table(element)
             .unwrap_or_else(|| panic!("`{element}` is built, so it is an element"));
-        // A whole number goes where a number goes, and is one there: every
-        // reader but a count's, a control's payload's and an id's, alone or
-        // a carve's `by`, sees a bare number.
-        for e in &mut entries {
-            if e.value.holds_int()
-                && table.prop(e.prop).is_some_and(|p| !matches!(p.want, Want::Int | Want::Slot | Want::Payload | Want::Ident | Want::Carve))
-            {
-                e.value = e.value.widened();
-            }
-        }
         let written = entries.iter().fold(0, |w, e| w | 1 << e.prop as u32);
         Props { entries, written, table: Some(table), ..Props::bare(table.spec.name, span, materials) }
     }
@@ -682,15 +672,15 @@ impl Props {
     /// range. A unit here is as wrong as a missing one on a length.
     fn bare_number(&self, name: Prop) -> Result<Option<f32>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
-        match &e.value {
-            Value::Num(v, Unit::None) => Ok(Some(*v)),
-            Value::Num(_, u) => Err(Diag::new(
+        match e.value.quantity() {
+            Some((v, Unit::None)) => Ok(Some(v)),
+            Some((_, u)) => Err(Diag::new(
                 e.span,
-                format!("`{name}` is a number with no unit, and this is {}", written_as(*u)),
+                format!("`{name}` is a number with no unit, and this is {}", written_as(u)),
             )
-            .about(written_as(*u))
+            .about(written_as(u))
             .help(format!("write it as a bare number: `{name} = 1`"))),
-            _ => Err(self.wrong(e, "a number")),
+            None => Err(self.wrong(e, "a number")),
         }
     }
 
@@ -709,10 +699,10 @@ impl Props {
     /// tells them, and it made `grow = 1` and `gap = 1` look alike.
     fn pixels(&self, name: Prop) -> Result<Option<f32>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
-        match &e.value {
-            Value::Num(v, Unit::Px) => Ok(Some(*v)),
-            Value::Num(v, u) => Err(self.wrong_unit(name, e.span, *v, *u)),
-            _ => Err(self.wrong(e, "a length")),
+        match e.value.quantity() {
+            Some((v, Unit::Px)) => Ok(Some(v)),
+            Some((v, u)) => Err(self.wrong_unit(name, e.span, v, u)),
+            None => Err(self.wrong(e, "a length")),
         }
     }
 
@@ -723,14 +713,14 @@ impl Props {
     /// An angle, written in degrees, in radians.
     fn radians(&self, name: Prop) -> Result<Option<f32>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
-        match &e.value {
-            Value::Num(v, Unit::Deg) => Ok(Some(v.to_radians())),
-            Value::Num(_, u) => Err(Diag::new(
+        match e.value.quantity() {
+            Some((v, Unit::Deg)) => Ok(Some(v.to_radians())),
+            Some((_, u)) => Err(Diag::new(
                 e.span,
-                format!("`{name}` is an angle, and this is {}", written_as(*u)),
+                format!("`{name}` is an angle, and this is {}", written_as(u)),
             )
             .help("an angle is written in degrees, `55deg`")),
-            _ => Err(self.wrong(e, "an angle")),
+            None => Err(self.wrong(e, "an angle")),
         }
     }
 
@@ -787,13 +777,13 @@ impl Props {
     /// One radius for every corner, or four in CSS order.
     fn corner_lengths(&self, name: Prop) -> Result<Option<Corners>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
-        let px = |v: &Value| match v {
-            Value::Num(x, Unit::Px) => Ok(*x),
-            Value::Num(v, u) => Err(self.wrong_unit(name, e.span, *v, *u)),
-            _ => Err(self.wrong(e, "corner radii")),
+        let px = |v: &Value| match v.quantity() {
+            Some((x, Unit::Px)) => Ok(x),
+            Some((v, u)) => Err(self.wrong_unit(name, e.span, v, u)),
+            None => Err(self.wrong(e, "corner radii")),
         };
         Ok(Some(match &e.value {
-            Value::Num(..) => Corners::uniform(px(&e.value)?),
+            Value::Num(..) | Value::Int(_) => Corners::uniform(px(&e.value)?),
             Value::Tuple(xs) if xs.len() == 4 => Corners { tl: px(&xs[0])?, tr: px(&xs[1])?, br: px(&xs[2])?, bl: px(&xs[3])? },
             Value::Tuple(xs) => {
                 return Err(Diag::new(e.span, format!("`{name}` takes one length or four, given {}", xs.len()))
@@ -805,13 +795,13 @@ impl Props {
 
     fn edge_lengths(&self, name: Prop) -> Result<Option<Edges>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
-        let px = |v: &Value| match v {
-            Value::Num(x, Unit::Px) => Ok(*x),
-            Value::Num(v, u) => Err(self.wrong_unit(name, e.span, *v, *u)),
-            _ => Err(self.wrong(e, "edge lengths")),
+        let px = |v: &Value| match v.quantity() {
+            Some((x, Unit::Px)) => Ok(x),
+            Some((v, u)) => Err(self.wrong_unit(name, e.span, v, u)),
+            None => Err(self.wrong(e, "edge lengths")),
         };
         let n: Vec<f32> = match &e.value {
-            Value::Num(..) => vec![px(&e.value)?],
+            Value::Num(..) | Value::Int(_) => vec![px(&e.value)?],
             Value::Tuple(xs) => {
                 let mut out = Vec::with_capacity(xs.len());
                 for x in xs.iter() {
@@ -858,9 +848,12 @@ impl Props {
             // means -- but a number is not automatically a length. `size = 40`
             // is the mistake this language exists to catch, and it used to
             // reach an `expect` here and take the process with it.
-            Value::Num(v, u) => match dim_of(&e.value) {
+            Value::Num(..) | Value::Int(_) => match dim_of(&e.value) {
                 Some(d) => Ok(Some((d, d))),
-                None => Err(self.wrong_unit(name, e.span, *v, *u)),
+                None => {
+                    let (v, u) = e.value.quantity().expect("a number");
+                    Err(self.wrong_unit(name, e.span, v, u))
+                }
             },
             // Both left to the layout, which is what leaving it out means, so
             // that an `if` can leave it out in one arm.
@@ -1055,10 +1048,10 @@ impl Props {
                     return Err(Diag::new(e.span, "a spring takes longer than no time at all")
                         .help("`spring(150ms)`, or `none` to change at once"));
                 }
-                let bounce = match args.get(1) {
+                let bounce = match args.get(1).map(|b| (b, b.quantity())) {
                     None => 0.0,
-                    Some(Value::Num(b, Unit::None)) => *b,
-                    Some(other) => return Err(argument(e.span, "a spring's bounce", "a number with no unit", other)),
+                    Some((_, Some((b, Unit::None)))) => b,
+                    Some((other, _)) => return Err(argument(e.span, "a spring's bounce", "a number with no unit", other)),
                 };
                 if !(0.0..=Spring::MAX_BOUNCE).contains(&bounce) {
                     return Err(Diag::new(e.span, format!("a spring's bounce is from 0 to {}", Spring::MAX_BOUNCE))

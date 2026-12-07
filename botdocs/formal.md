@@ -89,17 +89,18 @@ Each Lean definition names the Rust it transcribes.
 | `holds`, `heldAs`, `Value.holdsInt` | `check::conforms`, what a binding holds; `check::held_as`; `Value::holds_int` | `Fairlight/Held.lean` |
 | `Want` | `schema::Want`, the wants below | `Fairlight/Want.lean` |
 | `satisfies` | `check::satisfies`, whether it is `Ok` | `Fairlight/Want.lean` |
-| `Value.widened` | `Value::widened`, as `Props::new` applies it | `Fairlight/Want.lean` |
-| `reads`, `accepts` | `Props::read`, whether it is `Ok`, of the value `Props::new` keeps | `Fairlight/Want.lean` |
+| `Value.widened` | `Value::widened`, as `check::held_as` applies it to a binding of a bare number's type | `Fairlight/Want.lean` |
+| `reads`, `accepts` | `Props::read`, whether it is `Ok`, of the value as it was written | `Fairlight/Want.lean` |
 | `tagWants`, `formOk`, `partReads` | `check::tagged`'s table of a form's arguments, which the profile and motion readers read by; the readers of a form's argument and a finish's field | `Fairlight/Want.lean` |
 | `checkAt` | `check::check`, whether it says anything of an expression where a want is | `Fairlight/Check.lean` |
 
 A `Value` keeps only what a modelled rule reads: a number's unit and not its
 magnitude, that a whole number is one, a string's text, a list's, a
-tuple's and a record's contents, a name. A whole number reaches every
-reader but a count's, an id's and a carve's as a bare number, since
-`Props::new` widens it on the way in; `accepts` is `reads` of the value so
-widened. Every
+tuple's and a record's contents, a name. A whole number reaches a reader
+as it was written, and every reader of a number but a count's, an id's
+index and a carve's `by` takes it as a bare one, so each of those reads a
+value as it reads it with its whole numbers made bare (`reads_widened`).
+Every
 rule modelled answers the same of any colour or finish, and of any
 magnitude but where noted below.
 

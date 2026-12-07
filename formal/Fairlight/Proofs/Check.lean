@@ -330,10 +330,8 @@ theorem form_reads {tys : List (String × Ty)} {ws : List Want} {args : List Exp
     (hws : ∀ aw ∈ ws, aw.part = true)
     (hargs : ∀ p ∈ args.zip ws, satisfies p.2 (synth tys p.1).1 = true ∧ (synth tys p.1).1.sure p.2 = true)
     (hb : Both (fun a x => conforms x (synth tys a).1 = true) args as) :
-    ∀ q ∈ (as.map Value.widened).zip ws, partReads q.2 q.1 = true := by
-  intro q hq
-  rw [List.zip_map_left, List.mem_map] at hq
-  obtain ⟨⟨x, aw⟩, hm, rfl⟩ := hq
+    ∀ q ∈ as.zip ws, partReads q.2 q.1 = true := by
+  rintro ⟨x, aw⟩ hm
   obtain ⟨a, ha, hc⟩ := hb.zip_right ws (x, aw) hm
   obtain ⟨hs, hu⟩ := hargs _ ha
   have := satisfies_sound aw _ hu hs x hc
@@ -782,8 +780,8 @@ theorem carve_never (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n = 
 reader takes a value held as a type as it takes the value: widened, they
 are one. -/
 theorem accepts_heldAs {w : Want} (hw : ¬(w = .int ∨ w = .ident ∨ w = .carve)) (v : Value) (t : Ty) :
-    accepts w (heldAs v t) = accepts w v := by
-  cases w <;> simp_all [accepts, heldAs_widened]
+    accepts w (heldAs v t) = accepts w v :=
+  (accepts_eq_widens (widens_heldAs v t) hw).symm
 
 /-- **T1 where a want is.** Where the check pass says nothing of a plain
 expression written where `w` is wanted, and is sure of each type it holds
@@ -913,9 +911,9 @@ theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) 
         have hl : as.length = args.length := hb.length_eq
         have hread := form_reads (tagWants_part hwg)
           (fun p hp' => ⟨(typeSays_false (hts p hp').1).2, (hts p hp').2⟩) hb
-        have hok : formOk g ws (as.map Value.widened) = true := by
+        have hok : formOk g ws as = true := by
           simp only [formOk, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, ne_eq,
-            List.map_eq_nil_iff, List.length_map, decide_eq_true_eq, List.all_eq_true]
+            decide_eq_true_eq, List.all_eq_true]
           refine ⟨⟨⟨?_, by omega⟩, ?_⟩, hread⟩
           · intro h
             subst h
@@ -982,7 +980,7 @@ theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) 
       simp only [evalAll, List.mem_map] at ho
       obtain ⟨o', ho', rfl⟩ := ho
       rcases outcomesOfList_good
-        (R := fun (x : {p // p ∈ fs}) (q : String × Value) => q.1 = x.1.1 ∧ finishField q.1 q.2.widened = true)
+        (R := fun (x : {p // p ∈ fs}) (q : String × Value) => q.1 = x.1.1 ∧ finishField q.1 q.2 = true)
         (fun x => (evalAll tys vals x.1.2).map (·.map (x.1.1, ·))) fs.attach
         (fun ⟨p, hpm⟩ _ o ho => by
           simp only [List.mem_map] at ho
@@ -996,8 +994,8 @@ theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) 
         o' ho' with rfl | ⟨kvs, rfl, h⟩
       · exact .inl rfl
       · refine .inr ⟨_, rfl, ?_⟩
-        simp only [accepts, Value.widened_record, reads, finishReads, List.all_eq_true, List.mem_map]
-        rintro _ ⟨kv, hkv, rfl⟩
+        simp only [accepts, reads, finishReads, List.all_eq_true]
+        intro kv hkv
         obtain ⟨x, -, hx⟩ := h.right hkv
         exact hx.2
     · rw [checkAt_record_other _ _ _ hw] at hc
@@ -1238,8 +1236,8 @@ theorem Fields.namesNoMaterial_mem : (fs : Fields) → fs.namesNoMaterial = true
 string: the finish reader refuses it. -/
 theorem finish_named {kvs : List (String × Value)} {x : Value} (hm : ("material", x) ∈ kvs)
     (hx : (∃ n, x = .name n) ∨ ∃ s, x = .str s) : accepts .finish (.record kvs) = false := by
-  simp only [accepts, Value.widened_record, reads, finishReads, List.all_eq_false, List.mem_map]
-  refine ⟨_, ⟨_, hm, rfl⟩, ?_⟩
+  simp only [accepts, reads, finishReads, List.all_eq_false]
+  refine ⟨_, hm, ?_⟩
   rcases hx with ⟨n, rfl⟩ | ⟨s, rfl⟩ <;> simp [finishField, finishWant, partReads]
 
 /-- **T2 of an expression `check` types.** Where the check pass says
@@ -1371,9 +1369,9 @@ theorem synth_record_ty (tys : List (String × Ty)) (fs : List (String × Expr))
 
 /-- A record whose field the finish reader refuses: refused. -/
 theorem finish_field_bad {kvs : List (String × Value)} {kv : String × Value} (hm : kv ∈ kvs)
-    (h : finishField kv.1 kv.2.widened = false) : accepts .finish (.record kvs) = false := by
-  simp only [accepts, Value.widened_record, reads, finishReads, List.all_eq_false, List.mem_map]
-  exact ⟨_, ⟨kv, hm, rfl⟩, by simpa using h⟩
+    (h : finishField kv.1 kv.2 = false) : accepts .finish (.record kvs) = false := by
+  simp only [accepts, reads, finishReads, List.all_eq_false]
+  exact ⟨kv, hm, by simpa using h⟩
 
 /-- **T2 where a want is.** Where the check pass says something of a plain
 expression written where `w` is wanted, and each type it holds to a want
@@ -1465,7 +1463,7 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
     by_cases hw : w = .profile ∨ w = .motion ∨ w = .travel
     · rw [checkAt_form _ _ hw] at hc
       rw [simpleAt_form _ _ hw] at hn
-      have hread : ∀ as, accepts w (.call g as) = (tagWants w g).any (formOk g · (as.map Value.widened)) := by
+      have hread : ∀ as, accepts w (.call g as) = (tagWants w g).any (formOk g · as) := by
         intro as; rcases hw with rfl | rfl | rfl <;> simp [accepts, reads]
       cases hwg : tagWants w g with
       | none =>
@@ -1481,7 +1479,7 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
           | (rcases hany with ⟨as, has, hl⟩ | hr
              · refine .inr ⟨_, has, ?_⟩
                simp only [hread, hwg, Option.any_some, formOk, Bool.and_eq_false_iff, Bool.not_eq_false',
-                 List.isEmpty_iff, List.length_map, hl]
+                 List.isEmpty_iff, hl]
                simp_all
              · exact .inl hr)
           | skip
@@ -1500,15 +1498,13 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
             rw [accepts_part hpart] at hvb
             have := hvb rfl
             simp only [hread, hwg, Option.any_some, formOk, Bool.and_eq_false_iff, List.all_eq_false]
-            refine .inr ⟨(v.widened, aw), ?_, by simpa using this⟩
-            rw [List.zip_map_left]
-            exact List.mem_map.2 ⟨_, hv, rfl⟩
+            exact .inr ⟨(v, aw), hv, by simpa using this⟩
           · exact .inl hr
     by_cases hg : w = .albedo ∧ g = "linear"
     · obtain ⟨rfl, rfl⟩ := hg
       rw [checkAt_gradient] at hc
       rw [simpleAt_gradient] at hn
-      have hread : ∀ as, accepts .albedo (.call "linear" as) = albedoOk.gradientArgs (as.map Value.widened) := by
+      have hread : ∀ as, accepts .albedo (.call "linear" as) = albedoOk.gradientArgs as := by
         intro as; simp [accepts, reads, albedoOk]
       match hm : args, hpa, hc, hn, hbad, hany with
       | [a, f, t], hpa, hc, hn, hbad, _ =>
@@ -1518,7 +1514,7 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
         have key : ∀ e ∈ [a, f, t], ∀ ew : Want, e.plain tys = true → e.simpleAt tys ew = true →
             checkAt tys ew e = true →
             (∀ as : List Value, Both (fun x v => x = e → accepts ew v = false) [a, f, t] as →
-              albedoOk.gradientArgs (as.map Value.widened) = false) →
+              albedoOk.gradientArgs as = false) →
             Bad tys vals .albedo (.tag "linear" [a, f, t]) := by
           intro e he ew hpe hne hce hga
           rcases check_no_false_alarm tys vals henv htys hfull ew e hpe hne hce with hr | ⟨x, hx, hxb⟩
@@ -1530,11 +1526,11 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
             · exact .inr ⟨_, has, by rw [hread]; exact hga as hb⟩
             · exact .inl hr
         have hgr : ∀ (x y z : Value), (accepts .angle x = false ∨ accepts .colour y = false ∨ accepts .colour z = false) →
-            albedoOk.gradientArgs ([x, y, z].map Value.widened) = false := by
+            albedoOk.gradientArgs [x, y, z] = false := by
           intro x y z h
           rw [accepts_part rfl, accepts_part rfl, accepts_part rfl] at h
           simp only [partReads] at h
-          simp only [List.map_cons, List.map_nil, albedoOk.gradientArgs, Bool.and_eq_false_iff]
+          simp only [albedoOk.gradientArgs, Bool.and_eq_false_iff]
           rcases h with h | h | h <;> simp [h]
         rcases hc with (hca | hcf) | hct
         · refine key a (by simp) .angle (hpa a (by simp)) hna hca fun as hb => ?_
