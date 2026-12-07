@@ -2,7 +2,7 @@
 //!
 //! `mandocs/` is the root of the site and holds the posts, which pipeliner
 //! also publishes as `posts.xml` for readers and `posts.json` for
-//! megaspace.dev to syndicate. `botdocs/` is published under `bot/`.
+//! megaspace.dev to syndicate. `botdocs/` is published under `botdocs/`.
 //!
 //! What pipeliner does not do is done here, around it:
 //!
@@ -73,7 +73,10 @@ const WEB_MODULE: &[&str] = &["fairlightui_web.js", "fairlightui_web_bg.wasm", "
 ///
 /// A `production` build is the one deployed, and its pages carry the
 /// analytics tracker, which their templates add.
-pub fn build(root: &Path, output_dir: &Path, web_dir: &Path, production: bool) -> AnyResult<()> {
+///
+/// `deployed_with` are directories deployed at the site's root beside it,
+/// such as the API docs under `code/`, whose files links are checked against.
+pub fn build(root: &Path, output_dir: &Path, web_dir: &Path, production: bool, deployed_with: &[&Path]) -> AnyResult<()> {
     let mandocs_dir = root.join("mandocs");
     let botdocs_dir = root.join("botdocs");
     // Under `target/` so that it is ignored, and apart from the output, which
@@ -122,7 +125,7 @@ pub fn build(root: &Path, output_dir: &Path, web_dir: &Path, production: bool) -
         },
         DocSet {
             input_dir: &botdocs_dir,
-            mount: "bot",
+            mount: "botdocs",
             static_assets: &[],
             extra_context: &page_context,
             link_context: &[
@@ -145,7 +148,7 @@ pub fn build(root: &Path, output_dir: &Path, web_dir: &Path, production: bool) -
         },
     ];
 
-    Site { output_dir, doc_sets: &doc_sets, deployed_with: &[] }.build()?;
+    Site { output_dir, doc_sets: &doc_sets, deployed_with }.build()?;
 
     highlight_site(output_dir)?;
     demo_site(root, output_dir, web_dir)?;
@@ -381,7 +384,8 @@ mod tests {
     fn builds() {
         let root = repo_root().unwrap();
         let out = root.join("target/www-test");
-        build(&root, &out, &stand_in_web(&root, "target/www-test-web"), false).unwrap();
+        let code = stand_in_code(&root, "target/www-test-code");
+        build(&root, &out, &stand_in_web(&root, "target/www-test-web"), false, &[&code]).unwrap();
         assert_eq!(tracked_pages(&out), (html_pages(&out), 0));
         for name in WEB_MODULE {
             assert!(out.join("web").join(name).exists(), "{name} is missing");
@@ -389,7 +393,7 @@ mod tests {
 
         // The live demos page, its canvases, and their bundles: the document,
         // and the components it uses, by their paths from the root.
-        let live = fs::read_to_string(out.join("bot/live.html")).unwrap();
+        let live = fs::read_to_string(out.join("botdocs/live.html")).unwrap();
         assert!(live.contains("data-fui-demo=\"../web/demos/swatches-library.json\""), "{live}");
         assert!(live.contains("src=\"../web/embed.js\""));
         let bundle: serde_json::Value =
@@ -400,7 +404,7 @@ mod tests {
         assert!(bundle["files"].as_object().unwrap().keys().all(|k| !k.ends_with("prelude.fui")));
 
         assert!(out.join("index.html").exists());
-        assert!(out.join("bot/index.html").exists());
+        assert!(out.join("botdocs/index.html").exists());
         assert!(out.join("posts.html").exists());
         assert!(out.join("posts.json").exists());
 
@@ -413,7 +417,7 @@ mod tests {
         }
         assert!(fonts >= 2);
 
-        let language = fs::read_to_string(out.join("bot/fairlightui-language.html")).unwrap();
+        let language = fs::read_to_string(out.join("botdocs/fairlightui-language.html")).unwrap();
         assert!(language.contains("<span class=\"hl-element\">"));
     }
 
@@ -422,7 +426,8 @@ mod tests {
     fn production_pages_are_tracked() {
         let root = repo_root().unwrap();
         let out = root.join("target/www-test-production");
-        build(&root, &out, &stand_in_web(&root, "target/www-test-production-web"), true).unwrap();
+        let code = stand_in_code(&root, "target/www-test-production-code");
+        build(&root, &out, &stand_in_web(&root, "target/www-test-production-web"), true, &[&code]).unwrap();
         let pages = html_pages(&out);
         assert!(pages > 0);
         assert_eq!(tracked_pages(&out), (pages, pages));
@@ -436,6 +441,14 @@ mod tests {
             fs::write(web.join(name), name).unwrap();
         }
         web
+    }
+
+    /// A stand-in for the API docs `just doc-code` builds, deployed at `code/`.
+    fn stand_in_code(root: &Path, dir: &str) -> PathBuf {
+        let deployed = root.join(dir);
+        fs::create_dir_all(deployed.join("code")).unwrap();
+        fs::write(deployed.join("code/index.html"), "<html><head></head><body></body></html>").unwrap();
+        deployed
     }
 
     fn html_pages(out: &Path) -> usize {

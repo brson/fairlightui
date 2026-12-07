@@ -11,7 +11,7 @@ fairlightui-core.path = "../fairlightui-core"
 fairlightui-icons.path = "../fairlightui-icons"
 fairlightui-lang.path = "../fairlightui-lang"
 fairlightui-text.path = "../fairlightui-text"
-megaspace-pipeliner = "0.7.0"
+megaspace-pipeliner = "0.7.1"
 
 [[bin]]
 name = "fairlightui"

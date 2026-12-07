@@ -87,14 +87,40 @@ web: web-module
 web-serve: web
     python3 -m http.server -d target/web 8000
 
-# Build the website into docs/, from mandocs and botdocs, with the web module
-# its live demos run on. See botdocs/website.md.
+# The website into docs/, from mandocs and botdocs, with the web module its
+# live demos run on, and a stub page in place of the API docs and source
+# browser under docs/code/, which `doc-full` builds. See botdocs/website.md.
 doc: web-module
-    cargo run -p fairlightui-cli -- docs --web target/web
+    mkdir -p target/site-code-stub/code
+    printf '%s\n' {{CODE_STUB}} > target/site-code-stub/code/index.html
+    cargo run -p fairlightui-cli -- docs --web target/web --deployed-with target/site-code-stub
+    cp -r target/site-code-stub/code docs/code
 
-# Build the website into docs/ for deployment, with analytics.
-doc-production: web-module
-    cargo run -p fairlightui-cli -- docs --production --web target/web
+# The docs, and the API docs and source browser under docs/code/.
+doc-full: web-module doc-code
+    cargo run -p fairlightui-cli -- docs --web target/web --deployed-with target/site-code
+    cp -r target/site-code/code docs/code
+
+# Build the full docs into docs/ for deployment, with analytics.
+#
+# The site's own pages get the tracker from their templates; the pages
+# rustmax writes get it after, inserted before the first `</head>`.
+doc-production: web-module doc-code
+    cargo run -p fairlightui-cli -- docs --production --web target/web --deployed-with target/site-code
+    cp -r target/site-code/code docs/code
+    find docs/code -name '*.html' -exec sed -i '0,/<\/head>/s||{{GOATCOUNTER}}</head>|' {} +
+
+# The API docs and source browser, from `rustmax rmxdoc-browse`, in
+# target/site-code/code/, outside docs/ since building the docs clears it.
+# Slow: it indexes the workspace with rust-analyzer. Needs rustmax-cli,
+# rust-analyzer, and the nightly rustmax names for rustdoc JSON.
+doc-code:
+    rm -rf target/site-code
+    rustmax rmxdoc-browse -o target/site-code/code --no-deps
+
+CODE_STUB := "'<!DOCTYPE html><html><head><title>Not built</title></head><body><p>The API docs and source browser are built by <code>just doc-full</code>.</p></body></html>'"
+
+GOATCOUNTER := '<script data-goatcounter="https://fairlightui.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>'
 
 # `just doc`, served at http://localhost:8000, which the demos need: a page
 # opened as a file cannot load a module.

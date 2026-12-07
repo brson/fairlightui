@@ -1,7 +1,7 @@
 # Bot docs
 
 Documentation maintained by Claude sessions,
-published under `bot/` on the website.
+published under `botdocs/` on the website.
 The hand-written docs are in [mandocs](../mandocs/README.md).
 
 ## Learning the toolkit

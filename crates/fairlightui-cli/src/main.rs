@@ -3,7 +3,7 @@
 use rmx::prelude::*;
 
 use rmx::clap::{self, Parser as _};
-use rmx::std::path::PathBuf;
+use rmx::std::path::{Path, PathBuf};
 
 mod docs;
 
@@ -52,6 +52,11 @@ struct DocsCommand {
     /// Where `just web` put the web module. Defaults to `target/web`.
     #[arg(long)]
     web: Option<PathBuf>,
+    /// A directory deployed at the site's root beside the docs.
+    ///
+    /// Links into it are checked against its files, which are not copied.
+    #[arg(long)]
+    deployed_with: Vec<PathBuf>,
 }
 
 impl Cli {
@@ -76,7 +81,8 @@ impl DocsCommand {
         let root = docs::repo_root()?;
         let out = self.out.clone().unwrap_or_else(|| root.join("docs"));
         let web = self.web.clone().unwrap_or_else(|| root.join("target/web"));
-        docs::build(&root, &out, &web, self.production)?;
+        let deployed_with: Vec<&Path> = self.deployed_with.iter().map(PathBuf::as_path).collect();
+        docs::build(&root, &out, &web, self.production, &deployed_with)?;
         println!("site built in {}", out.display());
         Ok(())
     }

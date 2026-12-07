@@ -13,16 +13,28 @@ The site is deployed on Netlify as fairlightui.netlify.app, which runs
 `just doc-production` for the production deploy and `just doc` for deploy
 previews. The production build, `fairlightui docs --production`, adds the
 goatcounter tracker to every page, from the `{% if production == "true" %}`
-block in each template. The other megaspace sites, datalove among them, are
-built the same way.
+block in each template; the pages under `code/` get it from a `sed` in the
+recipe, since rustmax writes them. The other megaspace sites, datalove among
+them, are built the same way.
+
+## API docs and source browser
+
+`just doc-code` builds them with `rustmax rmxdoc-browse` into
+`target/site-code/code/`, which the site is deployed with at `code/`, so the
+links into it are checked without copying it. It is slow, indexing the
+workspace with rust-analyzer, and needs rustmax-cli, rust-analyzer and the
+nightly rustmax reads rustdoc JSON with, which the Netlify script installs
+for the production build. `just doc-full` and `just doc-production` build
+it; `just doc` publishes a stub page in its place.
 
 ## Layout
 
 | source | published at | what |
 |---|---|---|
 | `mandocs/` | `/` | hand-written docs, the posts, `style.css` |
-| `botdocs/` | `/bot/` | docs maintained by Claude sessions |
+| `botdocs/` | `/botdocs/` | docs maintained by Claude sessions |
 | `target/www-staging/` | `/assets/` | fonts and the font and icon licences, staged by the build |
+| `target/site-code/code/` | `/code/` | API docs and source browser, from `just doc-code` |
 
 Each of `mandocs/` and `botdocs/` has a `template.html` and a `nav.md`, the
 sidebar; `mandocs/` also has `posts-template.html` and `post-template.html`.
