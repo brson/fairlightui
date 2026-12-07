@@ -263,10 +263,10 @@ either crate's trait should be made to both.
 
 ## Open questions
 
-- **`@` or something else.** `@uilib/knob.fui` is a string the language
-  passes to the filesystem unchanged, so the syntax is free. A `use` form
-  of its own, `use lib knob as lib_knob`, would let the checker say which
-  libraries exist, but takes more grammar and an emacs-mode change.
+- **`@` or something else.** Settled in `plan-modules.md`: a library
+  module is written as datalove writes one, `use uilib/knob as lib_knob`,
+  and the parser hands the filesystem `@uilib/knob.fui`. The `@` form below
+  the parser stays as described here.
 - **Applications' own libraries.** A host can mount more than uilib, so an
   application could embed its own `.fui` files the same way, through its own
   `build.rs`. A small helper crate, or a function in `fairlightui-uilib`'s
