@@ -105,7 +105,7 @@ mutual
 
 theorem conforms_sample (t : Ty) (hw : t.wf = true) : conforms t.sample t = true := by
   cases t with
-  | num u => cases u <;> simp [Ty.sample, conforms, Unit.sameQuantity]
+  | num u => cases u <;> simp [Ty.sample, conforms]
   | record fs =>
     simp only [Ty.sample, conforms, Fields.sample_length, beq_self_eq_true, Bool.true_and]
     exact fields_sample fs (by simpa [Ty.wf] using hw)
@@ -811,7 +811,7 @@ theorem no_false_alarm (w : Want) (t : Ty) (hw : t.wf = true) (h : satisfies w t
           albedoOk, isPx, dimOf, isForm, satisfiesForm, carveOne]⟩
   | num u =>
     cases u <;> cases w <;> exact ⟨_, conforms_sample _ hw, by
-      simp_all [satisfies, listed, numberIn, accepts, reads, albedoOk, edgeSide, finishReads, extentOk, carveOne, Ty.sample, isPx, dimOf, Unit.isAngle, Unit.isTime, idOk]⟩
+      simp_all [satisfies, listed, numberIn, accepts, reads, albedoOk, edgeSide, finishReads, extentOk, carveOne, Ty.sample, isPx, dimOf, idOk]⟩
   | record fs =>
     cases w with
     | edges =>
@@ -892,8 +892,7 @@ theorem no_false_alarm (w : Want) (t : Ty) (hw : t.wf = true) (h : satisfies w t
           Ty.sample, isPx, dimOf, isForm, idOk]⟩
   | _ =>
     cases w <;> exact ⟨_, conforms_sample _ hw, by
-      simp_all [satisfies, satisfiesStr, listed, numberIn, accepts, reads, albedoOk, edgeSide, finishReads, extentOk, carveOne, Ty.sample, isPx, dimOf, Want.takesWord, idOk,
-        Unit.isAngle, Unit.isTime, isForm, motionForms, profileForms, satisfiesForm]⟩
+      simp_all [satisfies, satisfiesStr, listed, numberIn, accepts, reads, albedoOk, edgeSide, finishReads, extentOk, carveOne, Ty.sample, isPx, dimOf, Want.takesWord, idOk, isForm, motionForms, profileForms, satisfiesForm]⟩
 termination_by sizeOf t
 decreasing_by all_goals (subst_vars; simp <;> omega)
 

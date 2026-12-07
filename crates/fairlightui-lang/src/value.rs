@@ -282,12 +282,10 @@ impl Value {
     /// comparisons get the answer.
     pub fn equals(&self, other: &Value) -> bool {
         match (self, other) {
-            // An angle in degrees against one in radians is converted, as it
-            // is for `.<`.
             (Value::Int(a), Value::Int(b)) => a == b,
             (Value::Num(..) | Value::Int(_), Value::Num(..) | Value::Int(_)) => {
                 let ((a, u), (b, v)) = (self.quantity().expect("a number"), other.quantity().expect("a number"));
-                u.same_quantity(v) && a == v.convert(b, u)
+                u == v && a == b
             }
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Bool(a), Value::Bool(b)) => a == b,
@@ -319,7 +317,7 @@ impl Value {
         match (self, other) {
             (Value::Num(..) | Value::Int(_), Value::Num(..) | Value::Int(_)) => {
                 let ((_, u), (_, v)) = (self.quantity().expect("a number"), other.quantity().expect("a number"));
-                (!u.same_quantity(v)).then_some((u, v))
+                (u != v).then_some((u, v))
             }
             (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => pairs(a, b),
             (Value::Call(f, a), Value::Call(g, b)) if f == g => pairs(a, b),
@@ -420,18 +418,11 @@ mod tests {
     fn a_mismatch_is_found_wherever_it_sits() {
         let px = |v| Value::Num(v, Unit::Px);
         assert_eq!(px(1.0).mismatch(&Value::num(1.0)), Some((Unit::Px, Unit::None)));
-        assert_eq!(Value::Num(1.0, Unit::Rad).mismatch(&Value::Num(1.0, Unit::Deg)), None);
         let list = |xs: Vec<Value>| Value::List(xs.into());
         assert_eq!(list(vec![px(1.0), px(2.0)]).mismatch(&list(vec![px(1.0), Value::num(2.0)])), Some((Unit::Px, Unit::None)));
         let rec = |v| Value::Record([("a".to_string(), v)].into_iter().collect());
         assert_eq!(rec(px(1.0)).mismatch(&rec(Value::Num(1.0, Unit::Deg))), Some((Unit::Px, Unit::Deg)));
         assert_eq!(Value::Str("a".into()).mismatch(&Value::num(1.0)), None);
-    }
-
-    #[test]
-    fn equality_converts_between_units_of_one_quantity() {
-        assert!(Value::Num(0.5, Unit::S).equals(&Value::Num(500.0, Unit::Ms)));
-        assert!(!Value::Num(1.0, Unit::Deg).equals(&Value::Num(1.0, Unit::Rad)));
     }
 
     #[test]

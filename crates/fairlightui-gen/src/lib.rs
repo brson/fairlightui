@@ -163,7 +163,7 @@ const CURVES: &[&str] = &[
     "M 0,0.5 Q 0.25,0 0.5,0.5 Q 0.75,1 1,0.5",
 ];
 
-const MOTIONS: &[&str] = &["none", "spring(120ms)", "spring(300ms, 0.2)", "spring(0.2s)"];
+const MOTIONS: &[&str] = &["none", "spring(120ms)", "spring(300ms, 0.2)", "spring(200ms)"];
 
 /// What a `let` binds, so one is only used where its value is wanted.
 #[derive(Clone, Copy, PartialEq)]

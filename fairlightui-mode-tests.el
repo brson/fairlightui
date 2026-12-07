@@ -71,9 +71,8 @@
     (should (eq (fui--face-of src "px") 'font-lock-type-face))
     (should (eq (fui--face-of src "pct") 'font-lock-type-face))
     (should (eq (fui--face-of src "db") 'font-lock-type-face)))
-  (let ((src "lighting { key_azimuth = -25deg; phase = 1.5rad }\n"))
-    (should (eq (fui--face-of src "deg") 'font-lock-type-face))
-    (should (eq (fui--face-of src "rad") 'font-lock-type-face)))
+  (let ((src "lighting { key_azimuth = -25deg; phase = 90deg }\n"))
+    (should (eq (fui--face-of src "deg") 'font-lock-type-face)))
   (let ((src "stack { transition = spring(150ms) }\n"))
     (should (eq (fui--face-of src "ms") 'font-lock-type-face))))
 

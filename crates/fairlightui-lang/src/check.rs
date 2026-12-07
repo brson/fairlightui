@@ -115,7 +115,7 @@ impl Ty {
             (Ty::Either(ts), y) => ts.iter().find_map(|t| t.mismatch(y)),
             (x, Ty::Either(ts)) => ts.iter().find_map(|t| x.mismatch(t)),
             (x, y) if x.numeric() && y.numeric() => match (x.quantity(), y.quantity()) {
-                (Some(UnitOf::Known(p)), Some(UnitOf::Known(q))) if !p.same_quantity(q) => Some((p, q)),
+                (Some(UnitOf::Known(p)), Some(UnitOf::Known(q))) if p != q => Some((p, q)),
                 _ => None,
             },
             (Ty::List(a), Ty::List(b)) => a.mismatch(b),
@@ -851,7 +851,7 @@ fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<
             if let (Some(a), Some(ty)) = (args.first(), tys.first())
                 && let Err(d) = satisfies(&Want::Angle, ty, &format!("`{name}`'s argument"), a.span)
             {
-                out.push(d.help("an angle is written `55deg` or `1.5rad`"));
+                out.push(d.help("an angle is written in degrees, `55deg`"));
             }
             Ty::num(Unit::None)
         }
@@ -877,7 +877,6 @@ fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<
                     && i < measured
                     && let Some(p) = first
                     && u != p
-                    && !(u != Unit::None && p != Unit::None && u.same_quantity(p))
                 {
                     out.push(
                         Diag::new(a.span, mixed_args(name, p, u))
@@ -1051,14 +1050,6 @@ pub(crate) fn binary_ty(scope: &Scope<'_>, op: &str, x: Ty, y: Ty, span: Span, a
     if x == Ty::Int && y == Ty::Int && matches!(op, "+" | "-" | "*") {
         return Ty::Int;
     }
-    // One quantity in two units is one quantity, and the right side is
-    // converted to the left's, as `env::binary` does: `10deg - 1rad` is in
-    // degrees.
-    let uy = match (ux, uy) {
-        (UnitOf::Known(p), UnitOf::Known(q)) if p != Unit::None && q != Unit::None && p.same_quantity(q) => ux,
-        _ => uy,
-    };
-
     match op {
         // A comparison is between two of the same thing, as a sum is:
         // `10px .< 5deg` and `10px == 5` have no answer worth giving.
@@ -1571,7 +1562,7 @@ fn tagged(
             let mut d = Diag::new(span, d.message).and(a.span, ty.describe());
             match arg_want {
                 Want::Length => d = d.help("a length is written `2px`"),
-                Want::Angle => d = d.help("an angle is written `55deg` or `1.5rad`"),
+                Want::Angle => d = d.help("an angle is written in degrees, `55deg`"),
                 Want::Duration => d = d.help("a time is written `150ms` or `0.15s`"),
                 _ => {}
             }
@@ -1680,8 +1671,8 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
             Ty::Ident(n) if n == "auto" => Ok(()),
             _ => number(&[Unit::Px, Unit::Pct], "a length"),
         },
-        Want::Angle => number(&[Unit::Deg, Unit::Rad], "an angle"),
-        Want::Duration => number(&[Unit::Ms, Unit::S], "a time"),
+        Want::Angle => number(&[Unit::Deg], "an angle"),
+        Want::Duration => number(&[Unit::Ms], "a time"),
         // Text is a string and only a string: a number is made one with
         // `"{n}"`, `format`, `fixed` or `signed`, and a word is quoted.
         Want::Str => match ty {
@@ -2133,7 +2124,7 @@ pub fn conforms(v: &crate::value::Value, t: &Ty) -> bool {
     match (v, t) {
         (_, Ty::Unknown) => true,
         (_, Ty::Either(ts)) => ts.iter().any(|t| conforms(v, t)),
-        (Value::Num(_, u), Ty::Num(UnitOf::Known(w))) => u.same_quantity(*w),
+        (Value::Num(_, u), Ty::Num(UnitOf::Known(w))) => u == w,
         (Value::Num(..), Ty::Num(UnitOf::Unknown)) => true,
         // A binding typed a bare number holds a whole number widened; see
         // `held_as`.
@@ -2618,7 +2609,7 @@ pub(crate) fn fits(got: &Ty, declared: &Ty) -> bool {
         (Ty::Unknown, _) | (_, Ty::Unknown) => true,
         (Ty::Either(ts), _) => ts.iter().all(|t| fits(t, declared)),
         (_, Ty::Either(ts)) => ts.iter().any(|t| fits(got, t)),
-        (Ty::Num(UnitOf::Known(a)), Ty::Num(UnitOf::Known(b))) => a.same_quantity(*b),
+        (Ty::Num(UnitOf::Known(a)), Ty::Num(UnitOf::Known(b))) => a == b,
         (Ty::Num(_), Ty::Num(_)) => true,
         (Ty::Int, Ty::Int | Ty::Num(UnitOf::Known(Unit::None) | UnitOf::Unknown)) => true,
         // A number of unknown unit may be a whole one when it runs.
@@ -3264,7 +3255,7 @@ mod tests {
         assert!(found(
             "model { pos: number = 0.35, az: number = 0.5 }\n\
              let angle = -240deg + model.pos * 300deg\n\
-             let level = sin(t * 0.6rad) * 0.5 + 0.5\n\
+             let level = sin(t * 34.3775deg) * 0.5 + 0.5\n\
              lighting { key_azimuth = lerp(-180deg, 180deg, model.az) }\n\
              scene {\n\
              \x20   size = (30px, 30px)\n\
@@ -3457,16 +3448,16 @@ mod tests {
         assert!(out.contains("`seed` picks a texture's variant, and -1 is not one"), "{out}");
     }
 
-    /// Degrees and radians are one quantity, so they convert rather than
-    /// being refused, here as in `env::binary`.
+    /// Each quantity has one unit, so an angle is in degrees and a time in
+    /// milliseconds, and radians and seconds are no units at all.
     #[test]
-    fn degrees_and_radians_mix() {
-        let all = said(
-            "let a = 10deg - 1rad\n\
-             scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; profile = dome(80deg - 1rad) }\n  \
-             text { content = \"{sin(a)} {1rad .< 30deg} {min(1rad, 10deg)}\" } }\n",
-        );
-        assert!(all.is_empty(), "{}", all.join("\n"));
+    fn a_quantity_has_one_unit() {
+        for (src, says) in [("1.5rad", "`1rad` is `57.2958deg`"), ("0.2s", "`1s` is `1000ms`")] {
+            let Err(d) = crate::parse::parse(&format!("let a = {src}\nscene {{ size = (10px, 10px) }}\n")) else {
+                panic!("{src} parsed");
+            };
+            assert!(d.message.contains("is not a unit") && d.helps.iter().any(|h| h.contains(says)), "{d:?}");
+        }
     }
 
     /// A length plus a bare number is refused by both layers, in one
@@ -3500,7 +3491,7 @@ mod tests {
         assert!(out.contains("`.<` needs both sides"), "{out}");
         let out = said_once("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; visible = 10px .> 5 } }\n");
         assert!(out.contains("a length and a bare number"), "{out}");
-        assert!(said("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; visible = 1rad .> 30deg } }\n").is_empty());
+        assert!(said("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; visible = 57.2958deg .> 30deg } }\n").is_empty());
     }
 
     #[test]
@@ -3510,7 +3501,7 @@ mod tests {
         assert!(out.contains("`==` needs both sides"), "{out}");
         let out = said_once("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; visible = [1px] != [1deg] } }\n");
         assert!(out.contains("a length and an angle"), "{out}");
-        assert!(said("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; visible = 0.5s == 500ms } }\n").is_empty());
+        assert!(said("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; visible = 500ms == 500ms } }\n").is_empty());
     }
 
     /// What `min`, `max`, `clamp` and `lerp` compare or blend between is one

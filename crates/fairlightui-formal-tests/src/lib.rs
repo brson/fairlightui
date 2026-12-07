@@ -172,7 +172,7 @@ pub const KEYS: &[&str] = &["left", "top", "right", "bottom", "a", "b", "albedo"
 /// dark or too bright to be, which is a magnitude the model has not.
 pub const GREY: Color = Color::hex(0x808080);
 
-pub const UNITS: &[Unit] = &[Unit::None, Unit::Px, Unit::Pct, Unit::Db, Unit::Deg, Unit::Rad, Unit::Ms, Unit::S];
+pub const UNITS: &[Unit] = &[Unit::None, Unit::Px, Unit::Pct, Unit::Db, Unit::Deg, Unit::Ms];
 
 /// The wants the model has.
 pub fn wants() -> Vec<Want> {
@@ -826,7 +826,7 @@ impl Gen {
                 call(self.pick(&["spring", "bevel", "groove", "dome", "cylinder", "edge", "linear"]), args)
             }
             2 => {
-                let mut args = vec![num(self.pick(&[Unit::Ms, Unit::S, Unit::Px]))];
+                let mut args = vec![num(self.pick(&[Unit::Ms, Unit::Px]))];
                 if self.rng.random_range(0..2) == 0 {
                     args.push(self.pick(&[num(Unit::None), num(Unit::Pct), Value::Int(0)]));
                 }
@@ -835,7 +835,7 @@ impl Gen {
             3 => {
                 let mut args = vec![n(self.pick(&["horizontal", "vertical", "a"]))];
                 if self.rng.random_range(0..2) == 0 {
-                    args.push(self.pick(&[num(Unit::Deg), num(Unit::Rad), num(Unit::Px)]));
+                    args.push(self.pick(&[num(Unit::Deg), num(Unit::Px)]));
                 }
                 call("cylinder", args)
             }

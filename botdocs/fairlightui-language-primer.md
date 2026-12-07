@@ -398,7 +398,7 @@ so it is placed by wrapping it.
 | kind | written |
 | --- | --- |
 | number | `4`, `0.85`, `-1` |
-| measurement | `200px`, `50pct`, `-36db`, `55deg`, `1.5rad`, `120ms`, `0.3s` |
+| measurement | `200px`, `50pct`, `-36db`, `55deg`, `120ms` |
 | string | `"ATK"`, `"{model.gain} dB"` |
 | bool | `true`, `false` |
 | colour | `#3f3f3f`, always six hex digits |
@@ -425,8 +425,8 @@ this is the list:
 | `px` | logical pixels | every length |
 | `pct` | a fraction of the parent's inner box | `w`, `h`, a box's `size`, `min_*`, `max_*`, `at`, `pin_x` only |
 | `db` | decibels | a knob's or slider's `range`, as a label |
-| `deg`, `rad` | an angle | rig angles, `dome(angle)`, gradients, grain, `sin`, `cos` |
-| `ms`, `s` | a time | `spring(time)` |
+| `deg` | an angle, the only unit of one | rig angles, `dome(angle)`, gradients, grain, `sin`, `cos` |
+| `ms` | a time, the only unit of one | `spring(time)` |
 
 ### Arithmetic
 
@@ -440,7 +440,6 @@ A unit survives arithmetic, so `size * 1.28` stays pixels and
 | `20px / 2` | `10px` |
 | `20px / 2px` | `10`, a ratio |
 | `(i + 1) / 4` | a bare number |
-| `180deg - 1rad` | about `122.7deg`: one quantity, in the left side's unit |
 | `10px + 5deg`, `50pct + 10px`, `10px + 5` | refused: not the same quantity |
 | `10px .< 5deg`, `10px == 5` | refused: a comparison is of one quantity too |
 | `min(10px, 5deg)`, `max(4px, 1)`, `lerp(0px, 8px, 2px)` | refused: a function compares and blends one quantity, by a bare fraction |
@@ -475,7 +474,7 @@ The list is closed, and every call is arity-checked:
 | `min(a, b)`, `max(a, b)` | both one quantity |
 | `abs(x)`, `floor(x)`, `round(x)` | in `x`'s unit |
 | `sqrt(x)` | a bare number |
-| `sin(a)`, `cos(a)` | a bare number; `a` must be an angle, so `sin(t * 0.6rad)` |
+| `sin(a)`, `cos(a)` | a bare number; `a` must be an angle, so `sin(t * 90deg)` |
 | `format(a, b, …)` | the arguments' display forms run together; `12.0` displays as `12` |
 | `fixed(v, places)`, `fixed(v, places, width)` | `v` with exactly that many places, padded with zeros to `width`: a readout that keeps its width |
 | `signed(v, places)`, `signed(v, places, width)` | the same, always with a sign: `signed(12.34, 1, 6)` is `+012.3` |
@@ -853,7 +852,7 @@ A `let` is not a variable: there is no assignment, and it is evaluated again
 every frame like everything else, which is why this animates:
 
 ```fui
-let level = sin(t * 1.5rad) * 0.5 + 0.5
+let level = sin(t * 90deg) * 0.5 + 0.5
 scene {
   size = (200px, 30px)
   finish = theme.bg_inset

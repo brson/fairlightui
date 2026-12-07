@@ -265,7 +265,7 @@ theorem heldAs_holds (v : Value) (t : Ty) (hw : t.wf = true) (h : conforms v t =
     exact argsHold_heldAs ts (fun t ht x hx => by
       have := Tys.sizeOf_lt_of_mem ts ht
       exact heldAs_holds x t (Tys.wf_of_mem ts htw ht) hx) xs h
-  | num u => cases u <;> cases v <;> simp_all [heldAs, holds, conforms, Unit.sameQuantity]
+  | num u => cases u <;> cases v <;> simp_all [heldAs, holds, conforms]
   | _ => cases v <;> simp_all [heldAs, holds, conforms]
 termination_by sizeOf t
 decreasing_by all_goals (subst_vars; simp <;> omega)

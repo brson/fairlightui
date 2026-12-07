@@ -205,8 +205,8 @@ def satisfies (w : Want) (t : Ty) : Bool :=
     | .int => (t matches .int | .num .unknown)
     | .length => numberIn [.px] t
     | .dim => t == .ident "auto" || numberIn [.px, .pct] t
-    | .angle => numberIn [.deg, .rad] t
-    | .duration => numberIn [.ms, .s] t
+    | .angle => numberIn [.deg] t
+    | .duration => numberIn [.ms] t
     | .str => t == .str
     | .bool => t == .bool
     | .pair => t == .ident "auto" || listed .pair t
@@ -431,12 +431,14 @@ decreasing_by
 @[simp] theorem Value.widened_material : Value.material.widened = .material := by simp [Value.widened]
 @[simp] theorem Value.widened_nil : Value.nil.widened = .nil := by simp [Value.widened]
 
+/-- An angle, which is in degrees. -/
 def Value.isAngle : Value → Bool
-  | .num u => u.isAngle
+  | .num .deg => true
   | _ => false
 
+/-- A time, which is in milliseconds. -/
 def Value.isTime : Value → Bool
-  | .num u => u.isTime
+  | .num .ms => true
   | _ => false
 
 /-- A length or a percentage, which an edge's measure is. -/
@@ -534,12 +536,8 @@ def reads (w : Want) (v : Value) : Bool :=
   | .int => (v matches .int)
   | .length => isPx v
   | .dim => dimOf v
-  | .angle => match v with
-    | .num u => u.isAngle
-    | _ => false
-  | .duration => match v with
-    | .num u => u.isTime
-    | _ => false
+  | .angle => (v matches .num .deg)
+  | .duration => (v matches .num .ms)
   | .str => (v matches .str _)
   | .bool => (v matches .bool)
   | .list => (v matches .list _)
@@ -603,7 +601,7 @@ theorem isPx_widened (v : Value) : isPx v.widened = isPx v := by
   cases v <;> simp [isPx]
 
 theorem edgeField_widened (k : String) (v : Value) : edgeField k v.widened = edgeField k v := by
-  cases v <;> simp [edgeField, Value.isMeasure, Value.isAngle, isPx, Unit.isAngle]
+  cases v <;> simp [edgeField, Value.isMeasure, Value.isAngle, isPx]
 
 theorem edgeSide_widened (v : Value) : edgeSide v.widened = edgeSide v := by
   cases v <;> simp [edgeSide, edgeField_widened, Function.comp_def]

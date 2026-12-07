@@ -24,31 +24,11 @@ Each rule modelled answers the same of any of those.
 
 namespace Fairlight
 
-/-- What a number is measured in. -/
+/-- What a number is measured in: one unit per quantity, so two numbers
+are one quantity just when they are in one unit. -/
 inductive Unit where
-  | none | px | pct | db | deg | rad | ms | s
+  | none | px | pct | db | deg | ms
   deriving DecidableEq, Repr, Inhabited
-
-/-- What a unit measures, `Unit::quantity`, as a number rather than its
-sentence: two units are one quantity just when the Rust's sentences are
-equal. -/
-def Unit.quantity : Unit → Nat
-  | .none => 0
-  | .px => 1
-  | .pct => 2
-  | .db => 3
-  | .deg | .rad => 4
-  | .ms | .s => 5
-
-def Unit.sameQuantity (a b : Unit) : Bool := a.quantity == b.quantity
-
-def Unit.isAngle : Unit → Bool
-  | .deg | .rad => true
-  | _ => false
-
-def Unit.isTime : Unit → Bool
-  | .ms | .s => true
-  | _ => false
 
 /-- What a number is known to be measured in. -/
 inductive UnitOf where
@@ -321,7 +301,7 @@ def conforms (v : Value) : Ty → Bool
   | .unknown => true
   | .either ts => anyConforms v ts
   | .num (.known w) => match v with
-    | .num u => u.sameQuantity w
+    | .num u => u == w
     | .int => w == .none
     | _ => false
   | .num .unknown => (v matches .num _ | .int)

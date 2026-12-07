@@ -182,11 +182,6 @@ def measuredArgs (f : String) : Nat × Option Nat :=
   else if f == "lerp" then (2, some 2)
   else (0, none)
 
-/-- Of a measured argument in `u`, the first being in `first`: whether the
-two are of different quantities, in the Rust's words for it. -/
-def Unit.mixedWith (u first : Unit) : Bool :=
-  u != first && !(u != .none && first != .none && u.sameQuantity first)
-
 /-- `check::call`'s complaint about an argument of a function's measured
 ones, numbered from `i`, of these types, the first in `first`. -/
 def mixedTys (f : String) (first : Option Unit) : Nat → List Ty → Bool
@@ -194,7 +189,7 @@ def mixedTys (f : String) (first : Option Unit) : Nat → List Ty → Bool
   | i, t :: ts =>
     (match t with
       | .num (.known u) =>
-        (0 < i && i < (measuredArgs f).1 && first.any (u.mixedWith ·)) ||
+        (0 < i && i < (measuredArgs f).1 && first.any (u != ·)) ||
           ((measuredArgs f).2 == some i && u != .none)
       | _ => false) || mixedTys f first (i + 1) ts
 
@@ -406,7 +401,7 @@ def mixedVals (f : String) (unit : Unit) : Nat → List Value → Bool
   | _, [] => false
   | i, v :: vs =>
     (match v.quantity with
-      | some u => (0 < i && i < (measuredArgs f).1 && u.mixedWith unit) || ((measuredArgs f).2 == some i && u != .none)
+      | some u => (0 < i && i < (measuredArgs f).1 && u != unit) || ((measuredArgs f).2 == some i && u != .none)
       | none => false) || mixedVals f unit (i + 1) vs
 
 def Value.isInt : Value → Bool
@@ -428,7 +423,7 @@ def funVal (f : String) (vs : List Value) : List (Outcome Value) :=
     | [v, .int] => [.past, .ok (.list []), .ok (.list [v])]
     | _ => [.refused]
   else if f == "sin" || f == "cos" then match vs with
-    | [.num u] => if u.isAngle then [.ok (.num .none)] else [.refused]
+    | [.num u] => if u == .deg then [.ok (.num .none)] else [.refused]
     | _ => [.refused]
   else
     let unit := (vs.head?.bind Value.quantity).getD .none

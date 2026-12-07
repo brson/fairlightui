@@ -36,7 +36,7 @@ def arithOps : List String := ["+", "-", "*", "/", "<", "<=", ">", ">=", "==", "
 
 /-- A value of an arithmetic type: a number of its quantity, or whole. -/
 theorem arith_value {x : Ty} {a : Value} (hx : x.arith = true) (ha : conforms a x = true) :
-    (∃ p u, x = .num (.known p) ∧ a = .num u ∧ u.sameQuantity p = true) ∨
+    (∃ p u, x = .num (.known p) ∧ a = .num u ∧ u = p) ∨
     (∃ p, x = .num (.known p) ∧ a = .int ∧ p = .none) ∨ (x = .int ∧ a = .int) := by
   cases x with
   | num ux =>
@@ -115,11 +115,11 @@ theorem arith_no_false_alarm (op : String) (hop : op ∈ arithOps) (x y : Ty)
   simp only [alarmAt, hb, Bool.not_true, Bool.false_or, Option.isNone_iff_eq_none] at h
   refine ⟨x.arithSample, y.arithSample, ?_, ?_, h⟩
   · cases x with
-    | num ux => cases ux <;> simp_all [Ty.arith, Ty.arithSample, conforms, Unit.sameQuantity]
+    | num ux => cases ux <;> simp_all [Ty.arith, Ty.arithSample, conforms]
     | int => simp [Ty.arithSample, conforms]
     | _ => simp [Ty.arith] at hx
   · cases y with
-    | num uy => cases uy <;> simp_all [Ty.arith, Ty.arithSample, conforms, Unit.sameQuantity]
+    | num uy => cases uy <;> simp_all [Ty.arith, Ty.arithSample, conforms]
     | int => simp [Ty.arithSample, conforms]
     | _ => simp [Ty.arith] at hy
 

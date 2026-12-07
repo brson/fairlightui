@@ -181,7 +181,7 @@ pub enum Want {
     Length,
     /// A length the layout resolves: pixels or a percentage of the parent.
     Dim,
-    /// An angle, however it is written: `55deg` or `1.5rad`.
+    /// An angle, in degrees: `55deg`.
     Angle,
     /// A time, however it is written: `150ms` or `0.15s`.
     Duration,

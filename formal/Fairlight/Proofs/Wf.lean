@@ -231,7 +231,6 @@ theorem unaryTy_wf (op : String) (t : Ty) : (unaryTy op t).1.wf = true := by
 
 theorem numericTy_wf (op : String) (x y : Ty) (ux uy : UnitOf) : (numericTy op x y ux uy).1.wf = true := by
   unfold numericTy
-  dsimp only
   repeat' split
   all_goals rfl
 

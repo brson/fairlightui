@@ -3823,8 +3823,8 @@ fn rig_value(want: schema::Want, v: &Value, name: Prop, span: Span) -> Result<Ri
         (schema::Want::Ratio, _) => no("a number with no unit"),
         (schema::Want::Int, Value::Int(n)) if *n >= 0 => Ok(RigValue::Num(*n as f32)),
         (schema::Want::Int, _) => no("a whole number, 0 or more"),
-        (schema::Want::Angle, Value::Num(x, u)) if u.is_angle() => {
-            Ok(RigValue::Num(u.to_degrees(*x)))
+        (schema::Want::Angle, Value::Num(x, Unit::Deg)) => {
+            Ok(RigValue::Num(*x))
         }
         (schema::Want::Angle, _) => no("an angle"),
         (schema::Want::Length, Value::Num(x, Unit::Px)) => Ok(RigValue::Num(*x)),
@@ -3880,11 +3880,11 @@ fn grain_of(v: &Value, span: Span) -> Result<Grain, Diag> {
         Value::Name(n) if &**n == "radial" => Ok(Grain::Radial),
         Value::Name(n) if &**n == "linear" => Ok(Grain::Linear(0.0)),
         Value::Call(n, a) if &**n == "linear" => match a.first() {
-            Some(Value::Num(x, u)) if u.is_angle() => Ok(Grain::Linear(u.to_radians(*x))),
+            Some(Value::Num(x, Unit::Deg)) => Ok(Grain::Linear(x.to_radians())),
             None => Ok(Grain::Linear(0.0)),
             _ => Err(Diag::new(span, "a grain's direction is an angle")
                 .about("not an angle")
-                .help("an angle is written `55deg` or `1.5rad`")),
+                .help("an angle is written `55deg` or `85.9437deg`")),
         },
         _ => Err(Diag::new(span, "`grain` is `radial` or `linear(angle)`").about("not a grain")),
     }

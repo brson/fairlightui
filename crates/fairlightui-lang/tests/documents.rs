@@ -1582,7 +1582,7 @@ fn a_dome_may_be_given_the_angle_its_rim_meets_the_plane_at() {
     let Profile::Dome(Some(a)) = profile("dome(25deg)") else { panic!("a capped dome") };
     assert!((a - 25f32.to_radians()).abs() < 1e-5, "{a}");
     // An angle is an angle however it is written, as everywhere else.
-    let Profile::Dome(Some(b)) = profile("dome(0.4rad)") else { panic!("a capped dome") };
+    let Profile::Dome(Some(b)) = profile("dome(22.9183deg)") else { panic!("a capped dome") };
     assert!((b - 0.4).abs() < 1e-5, "{b}");
 
     // And the refusals, each naming what it wanted. The first and third are
@@ -2811,7 +2811,7 @@ fn a_transition_is_a_spring_and_everything_inside_moves_with_it() {
         "scene { size = (100px, 40px)\n\
            stack { pin = 0px; finish = theme.bg_panel; transition = spring(150ms)\n\
              stack { size = (10px, 10px); finish = theme.bg_inset }\n\
-             stack { size = (10px, 10px); finish = theme.bg_inset; transition = spring(0.3s, 0.25) }\n\
+             stack { size = (10px, 10px); finish = theme.bg_inset; transition = spring(300ms, 0.25) }\n\
              stack { size = (10px, 10px); finish = theme.bg_inset; transition = none }\n\
            } }",
     );
@@ -3389,7 +3389,7 @@ model {
   d: { w: px, on: bool } = { w = 1px, on = true }
   e: "one" | "two" = "one"
   f: colour = #ffffff
-  g: [{ k: [deg] }] = [{ k = [1deg, 2rad] }]
+  g: [{ k: [deg] }] = [{ k = [1deg, 114.5916deg] }]
 }
 props { align: start | center | end = center }
 scene { size = (40px, 40px) }
@@ -3529,7 +3529,7 @@ fn a_comparison_of_lists_holds_their_numbers_to_one_quantity() {
     for e in ["[1px] == [1deg]", "{ a = 1px } == { a = 2deg }", "[[1px]] != [[1]]"] {
         assert!(checked(e).contains("are not the same quantity"), "{e}: {}", checked(e));
     }
-    for e in ["[1px] == [2px]", "[1px] == []", "{ a = 1px } == { b = 2deg }", "[true] == [1px]", "90deg == 1rad"] {
+    for e in ["[1px] == [2px]", "[1px] == []", "{ a = 1px } == { b = 2deg }", "[true] == [1px]", "90deg == 57.2958deg"] {
         assert_eq!(checked(e), "", "{e}");
     }
 }
@@ -4053,7 +4053,7 @@ fn a_join_of_different_types_is_a_union() {
     // Where every member will do, nothing is said.
     for (lets, body) in [
         ("let x = if model.on { 1px } else { 2pct }", "stack { w = x }"),
-        ("let x = if model.on { 1deg } else { 1rad }", "stack { w = 10px; h = 10px; profile = dome(x) }"),
+        ("let x = if model.on { 1deg } else { 57.2958deg }", "stack { w = 10px; h = 10px; profile = dome(x) }"),
     ] {
         assert_eq!(strictly(&doc(lets, body)), "", "{lets}");
     }

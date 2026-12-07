@@ -31,7 +31,7 @@ let cove = { cove = 4px, round = 2px, meet = 80pct, plateau_radius = 3px }
 
 // A knob's way round a slab: centred on the slab's centre, wider than it is
 // tall, so the knob crosses the sides and swings round the corners.
-let spin = phase * 0.9rad
+let spin = phase * 51.5662deg
 
 scene {
   size = (420px, 690px)
@@ -87,7 +87,7 @@ scene {
         profile = edge(lip); carve = { by = thumb, gap = 4px, edge = cove, fillet = 4px }
       }
       stack {
-        id = thumb; at = (176px + 170px * sin(phase * 0.6rad), 6px); size = 28px; radius = 14px
+        id = thumb; at = (176px + 170px * sin(phase * 34.3775deg), 6px); size = 28px; radius = 14px
         finish = theme.knob_surface; elevation = 8px; profile = dome
       }
     }
@@ -140,7 +140,7 @@ scene {
         stack {
           id = (key, i); at = (24px + i * 88px, 16px); size = (68px, 44px); radius = 5px
           finish = theme.knob_surface; profile = edge(lip); transition = spring(120ms)
-          elevation = if sin(phase * 2.4rad - i * 1.5708rad) .> 0.75 { 1px } else { 7px }
+          elevation = if sin(phase * 137.5099deg - i * 90deg) .> 0.75 { 1px } else { 7px }
         }
       }
     }
@@ -160,7 +160,7 @@ scene {
       }
       for i in [0, 1, 2] {
         stack {
-          id = (bite, i); at = (60px + i * 116px, 2px + 4px * sin(phase * 1.2rad + i * 2.1rad)); size = 32px; radius = 16px
+          id = (bite, i); at = (60px + i * 116px, 2px + 4px * sin(phase * 68.7549deg + i * 120.3211deg)); size = 32px; radius = 16px
           finish = theme.knob_surface; elevation = 8px; profile = dome
         }
       }
@@ -173,7 +173,7 @@ scene {
       size = (380px, 70px)
       stack {
         pin = 0px; radius = 8px; finish = theme.bg_panel; elevation = 5px; profile = edge(ogee)
-        carve = { by = still, gap = 1px + 7px * (0.5 + 0.5 * sin(phase * 1.5rad)), edge = ogee }
+        carve = { by = still, gap = 1px + 7px * (0.5 + 0.5 * sin(phase * 85.9437deg)), edge = ogee }
       }
       stack {
         id = still; at = (172px, 17px); size = 36px; radius = 18px

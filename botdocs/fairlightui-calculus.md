@@ -37,7 +37,7 @@ boundary and appear only where they write.
 ## Types
 
 ```
-u ::= none | px | pct | deg | rad | ms | s | db      units
+u ::= none | px | pct | deg | ms | db                units, one per quantity
 τ ::= num u | num ?                                   a number, its unit known or not
     | str | lit s                                     any string; the string s
     | word | ident n                                  any word; the word n
@@ -106,7 +106,7 @@ rules are ordinary semantic subtyping:
 ? ≲ σ        τ ≲ ?
 τ₁ ∪ … ∪ τₖ ≲ σ      if every τᵢ ≲ σ
 τ ≲ σ₁ ∪ … ∪ σₖ      if some τ ≲ σᵢ
-num u ≲ num u'       if u and u' are one quantity (deg, rad; ms, s)
+num u ≲ num u
 num _ ≲ num ?        num ? ≲ num _
 lit s ≲ str          str ≲ str          lit s ≲ lit s
 ident n ≲ word       word ≲ word        ident n ≲ ident n

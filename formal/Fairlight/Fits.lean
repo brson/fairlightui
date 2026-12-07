@@ -26,7 +26,7 @@ def fits (got decl : Ty) : Bool :=
   | _, .unknown => true
   | .either ts, d => fitsAll ts d
   | g, .either ds => fitsAny g ds
-  | .num (.known a), .num (.known b) => a.sameQuantity b
+  | .num (.known a), .num (.known b) => a == b
   | .num _, .num _ => true
   | .int, .int => true
   | .int, .num (.known .none) => true

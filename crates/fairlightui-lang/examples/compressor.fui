@@ -58,7 +58,7 @@ let params = [
 //
 // `sin` takes an angle, so the clock is turned into one: `rad` is a unit like
 // any other, and it survives the multiplication.
-let level = sin(t * 0.6rad) * 0.5 + 0.5
+let level = sin(t * 34.3775deg) * 0.5 + 0.5
 
 let meters = [
   { label = "IN",  accent = theme.accent,  level = level,              down = false }

@@ -255,7 +255,7 @@ theorem measure_sound : (t : Ty) → satisfiesMeasure t = true → t.sure .dim =
   | .num (.known u), hs, _, x, hx => by
     have h' : numberIn [.px, .pct] (.num (.known u)) = true := by simpa [satisfiesMeasure] using hs
     cases x with
-    | num u' => cases u <;> cases u' <;> simp_all [numberIn, conforms, Unit.sameQuantity, Unit.quantity, Value.isMeasure]
+    | num u' => cases u <;> cases u' <;> simp_all [numberIn, conforms, Value.isMeasure]
     | int => cases u <;> simp_all [numberIn, conforms]
     | _ => simp [conforms] at hx
   | .num .unknown, _, hu, _, _ | .unknown, _, hu, _, _ | .word, _, hu, _, _ => by simp [Ty.sure] at hu
@@ -491,9 +491,8 @@ theorem satisfies_sound (w : Want) (t : Ty) (hu : t.sure w = true) (hs : satisfi
     | known u =>
       cases v <;> simp only [conforms, Bool.false_eq_true] at hc
       · rename_i u'
-        cases u <;> cases u' <;> simp [Unit.sameQuantity, Unit.quantity] at hc <;>
-          cases w <;> simp_all [satisfies, isForm, satisfiesForm, numberIn, listed, accepts, reads, extentOk, isPx, dimOf, Unit.isAngle,
-            Unit.isTime]
+        cases u <;> cases u' <;> simp at hc <;>
+          cases w <;> simp_all [satisfies, isForm, satisfiesForm, numberIn, listed, accepts, reads, extentOk, isPx, dimOf]
       · simp only [beq_iff_eq] at hc; subst hc
         cases w <;> simp_all [satisfies, isForm, satisfiesForm, numberIn, listed, accepts, reads]
   | tagged n ts =>
@@ -702,7 +701,7 @@ theorem measure_strict (t : Ty) (hn : t.simple = true) (hs : satisfiesMeasure t 
     | unknown => simp [numberIn] at h'
     | known u =>
       cases x with
-      | num u' => cases u <;> cases u' <;> simp_all [numberIn, conforms, Unit.sameQuantity, Unit.quantity, Value.isMeasure]
+      | num u' => cases u <;> cases u' <;> simp_all [numberIn, conforms, Value.isMeasure]
       | int => simp [Value.isMeasure]
       | _ => simp [conforms] at hx
   | _ => cases x <;> simp_all [conforms, Value.isMeasure]
@@ -1026,9 +1025,9 @@ theorem satisfies_strict (w : Want) (t : Ty) (hn : t.simple = true)
     | known u =>
       cases v <;> simp only [holds, Bool.false_eq_true] at hh
       rename_i u'
-      cases u <;> cases u' <;> simp [Unit.sameQuantity, Unit.quantity] at hh <;>
+      cases u <;> cases u' <;> simp at hh <;>
         cases w <;> simp_all [satisfies, isForm, satisfiesForm, numberIn, listed, accepts, reads, albedoOk, edgeSide,
-          finishReads, extentOk, carveOne, isPx, dimOf, Unit.isAngle, Unit.isTime, idOk]
+          finishReads, extentOk, carveOne, isPx, dimOf, idOk]
   | tagged n ts =>
     cases v <;> simp only [holds, Bool.false_eq_true] at hh
     rename_i g vs
@@ -1067,7 +1066,7 @@ theorem satisfies_strict (w : Want) (t : Ty) (hn : t.simple = true)
     cases v <;> simp only [holds, Bool.false_eq_true] at hh <;>
       cases w <;> simp_all [Ty.simple, isForm, satisfiesForm, motionForms, profileForms, satisfies, satisfiesStr,
         numberIn, listed, accepts, reads, albedoOk, edgeSide, finishReads, extentOk, carveOne,
-        Want.takesWord, isPx, dimOf, Unit.isAngle, Unit.isTime, idOk]
+        Want.takesWord, isPx, dimOf, idOk]
 termination_by sizeOf t
 decreasing_by all_goals (subst_vars; simp <;> omega)
 

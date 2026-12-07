@@ -46,7 +46,7 @@ def Ty.mismatch (x y : Ty) : Bool :=
   | .record a, .record b => Fields.mismatch a b
   | .tagged f xs, .tagged g ys => f == g && Tys.zipMismatch xs ys
   | x, y => match x.quantity, y.quantity with
-    | some (.known p), some (.known q) => !p.sameQuantity q
+    | some (.known p), some (.known q) => p != q
     | _, _ => false
 termination_by sizeOf x + sizeOf y
 
@@ -97,9 +97,6 @@ def ordering (op : String) : Bool := ["<", "<=", ">", ">=", "==", "!="].contains
 /-- `check::binary_ty`'s arithmetic, of two operands of some quantity. -/
 def numericTy (op : String) (x y : Ty) (ux uy : UnitOf) : Ty × Bool :=
   if x == .int && y == .int && ["+", "-", "*"].contains op then (.int, false) else
-  let uy := match ux, uy with
-    | .known p, .known q => if p != Unit.none && q != Unit.none && p.sameQuantity q then ux else uy
-    | _, _ => uy
   if ordering op then
     (.bool, match ux, uy with
       | .known p, .known q => p != q
@@ -161,7 +158,7 @@ def Value.mismatched : Value → Value → Bool
   | .call f xs, .call g ys => f == g && Value.listMismatched xs ys
   | .record fs, .record gs => Value.fieldsMismatched fs gs
   | x, y => match x.quantity, y.quantity with
-    | some p, some q => !p.sameQuantity q
+    | some p, some q => p != q
     | _, _ => false
 
 def Value.listMismatched : List Value → List Value → Bool
@@ -190,9 +187,9 @@ def evalBin (op : String) (a b : Value) : Option Value :=
   else if op == "*" && a.quantity.isSome && (b matches .colour) then some .colour
   else match op, a, b with
   | "*", .call "linear" [.num u, .colour, .colour], k =>
-      if u.isAngle && k.quantity.isSome then some (.call "linear" [.num u, .colour, .colour]) else numericVal op a b
+      if u == .deg && k.quantity.isSome then some (.call "linear" [.num u, .colour, .colour]) else numericVal op a b
   | "*", k, .call "linear" [.num u, .colour, .colour] => if (k matches .call ..) then numericVal op a b
-      else if u.isAngle && k.quantity.isSome then some (.call "linear" [.num u, .colour, .colour]) else numericVal op a b
+      else if u == .deg && k.quantity.isSome then some (.call "linear" [.num u, .colour, .colour]) else numericVal op a b
   | "+", .str s, .str t => some (.str (s ++ t))
   | "-", .name "own", .num .px => some (.call "own" [b])
   | _, _, _ => numericVal op a b
@@ -208,7 +205,6 @@ where
       | some p, some q => units op p q
       | _, _ => none
   units (op : String) (p q : Unit) : Option Value :=
-    let q := if q != p && p != Unit.none && q != Unit.none && p.sameQuantity q then p else q
     if op == "/" then
       if p == q then some (.num .none) else if q == Unit.none then some (.num p) else none
     else if (["+", "-", "<", "<=", ">", ">="].contains op) && p != q then none

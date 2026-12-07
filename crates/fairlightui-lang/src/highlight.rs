@@ -132,7 +132,7 @@ pub fn highlight(src: &str) -> Vec<Highlight> {
                 }
             }
             TokenKind::Word if word.starts_with(|c: char| c.is_ascii_digit()) => {
-                // `1.5s` is three tokens; the fraction carries the unit.
+                // `1.5ms` is three tokens; the fraction carries the unit.
                 let mut end = i;
                 if sigil(i + 1) == Some(Sigil::Dot)
                     && toks.get(i + 2).is_some_and(|t| text(t).starts_with(|c: char| c.is_ascii_digit()))
@@ -358,10 +358,10 @@ mod tests {
 
     #[test]
     fn members() {
-        let src = "scene {\n  size = (300px, 1.5s)\n  clip\n  row { gap = 8px; finish = #a0b1c2 }\n}";
+        let src = "scene {\n  size = (300px, 1.5ms)\n  clip\n  row { gap = 8px; finish = #a0b1c2 }\n}";
         assert_eq!(runs(src), [
             "keyword:scene",
-            "property:size", "number:300", "unit:px", "number:1.5", "unit:s",
+            "property:size", "number:300", "unit:px", "number:1.5", "unit:ms",
             "property:clip",
             "element:row", "property:gap", "number:8", "unit:px", "property:finish", "color:#a0b1c2",
         ]);

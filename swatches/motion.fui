@@ -20,7 +20,7 @@ model {
 }
 
 // Read the clock only while it is asked to: an `if` evaluates one arm.
-let on = if model.auto { sin(t * 1.6rad) .> 0 } else { model.flip }
+let on = if model.auto { sin(t * 91.6732deg) .> 0 } else { model.flip }
 
 let heading = 7px
 let caption = 6px

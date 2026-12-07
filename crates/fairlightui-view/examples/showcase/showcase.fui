@@ -225,7 +225,7 @@ let params = [{ slot = "atk", label = "ATK", unit = "ms", max = 100 }, { slot = 
 
 // Meters are outputs, not controls, so they run off the clock. A plugin
 // replaces these with a read from its own model.
-let meters = [{ label = "IN", accent = theme.accent, down = false, left = clamp(0.5 + 0.42 * sin(t * 1.1rad), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 0.4rad), 0, 1) }, { label = "GR", accent = accent_gr, down = true, left = clamp(0.5 + 0.42 * sin(t * 1.1rad + 2.1rad), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 2.5rad), 0, 1) }, { label = "OUT", accent = accent_output, down = false, left = clamp(0.5 + 0.42 * sin(t * 1.1rad + 4.2rad), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 4.6rad), 0, 1) }]
+let meters = [{ label = "IN", accent = theme.accent, down = false, left = clamp(0.5 + 0.42 * sin(t * 63.0254deg), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 63.0254deg + 22.9183deg), 0, 1) }, { label = "GR", accent = accent_gr, down = true, left = clamp(0.5 + 0.42 * sin(t * 63.0254deg + 120.3211deg), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 63.0254deg + 143.2394deg), 0, 1) }, { label = "OUT", accent = accent_output, down = false, left = clamp(0.5 + 0.42 * sin(t * 63.0254deg + 240.6423deg), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 63.0254deg + 263.5606deg), 0, 1) }]
 
 let db_scale = [{ text = "+20", at = 0 }, { text = "-20", at = 0.5 }, { text = "-60", at = 1 }]
 
@@ -589,7 +589,7 @@ scene {
                 }
                 stack {
                   h = 14px; radius = 3px
-                  finish = { albedo = output_face, emission = accent_output.emission * ((0.3 + (0.5 + 0.5 * sin(t * 1.6rad)) * 8) / 6), material = lens }
+                  finish = { albedo = output_face, emission = accent_output.emission * ((0.3 + (0.5 + 0.5 * sin(t * 91.6732deg)) * 8) / 6), material = lens }
                 }
                 text {
                   content = "driven from the clock; the halo carries the top half"

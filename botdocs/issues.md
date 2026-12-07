@@ -24,6 +24,7 @@ rule is what it is.
 - [A pair and a list were one kind of value](#a-pair-and-a-list-were-one-kind-of-value) -- fixed
 - [A name indexed was an id](#a-name-indexed-was-an-id) -- fixed
 - [A range was a kind of value of its own](#a-range-was-a-kind-of-value-of-its-own) -- fixed
+- [A quantity had two units that converted](#a-quantity-had-two-units-that-converted) -- fixed
 
 ## A component's root positioned its instances
 
@@ -819,4 +820,35 @@ rewritten.
 The model lost `Ty.range`, `Value.range` and `Expr.range`, and the proofs
 lost their cases without gaining any: the loop is outside the model, and
 the record cases cover what a range did.
+
+## A quantity had two units that converted
+
+### What was wrong
+
+An angle was `deg` or `rad` and a time `ms` or `s`, and two units of one
+quantity converted: the right side of a sum or a comparison went to the
+left's unit, `min`, `max`, `clamp` and `lerp` converted their arguments to
+the first's, and `==` converted before comparing. So "one quantity" was a
+relation on units rather than equality, which the check pass, the
+evaluator, `Value::equals`, `Value::mismatch` and the model each carried,
+and a sum's unit depended on which side was written first. No document
+wrote `s`; `rad` was written fifteen times, every one a clock turned into
+a phase for `sin`, `sin(t * 1.1rad)`.
+
+### What was done
+
+Each quantity has one unit: an angle is in degrees and a time in
+milliseconds. `rad` and `s` are no units, and the parser's complaint for
+either says what to write instead, `1rad` is `57.2958deg` and `1s` is
+`1000ms`. Nothing converts, so one quantity is one unit, and
+`Unit::same_quantity`, `Unit::convert`, `to_degrees`, `is_angle` and
+`is_time` are gone; a reader matches `Unit::Deg` or `Unit::Ms`, and
+converts to radians or seconds where the renderer or `sin` wants them.
+The fifteen radians were rewritten in degrees to four places, so the
+animations run as they did to within that.
+
+The model lost `Unit.quantity`, `Unit.sameQuantity`, `Unit.mixedWith`, the
+three lemmas relating quantities, and the conversion in the arithmetic's
+rule; a statement that two units were one quantity is that they are
+equal.
 

@@ -149,7 +149,7 @@ list      := '[' (expr sep)* ']'
 record    := '{' (IDENT '=' expr sep)* '}'
 cond      := 'if' expr '{' expr '}' 'else' '{' expr '}'
 number    := DIGITS ('.' DIGITS)? EXPONENT? unit?
-unit      := 'px' | 'pct' | 'db' | 'deg' | 'rad' | 'ms' | 's'
+unit      := 'px' | 'pct' | 'db' | 'deg' | 'ms'
 colour    := '#' HEX HEX HEX HEX HEX HEX
 ```
 
@@ -242,8 +242,8 @@ member's shape up is `src/parse.rs`, and every node carries a span.
 | number | `0.85`, `4.0`, `1e3` | no unit: a share, a ratio, a weight; type `number` |
 | length | `200px`, `50pct` | `pct` is a fraction of the parent's inner box |
 | decibels | `-36db` | for readouts labelled in dB |
-| angle | `55deg`, `1.5rad` | the rig, grain, gradients, rim angles, `sin` and `cos` |
-| time | `150ms`, `0.15s` | how long a `transition` takes |
+| angle | `55deg`, `-25deg` | the only unit of an angle; the rig, grain, gradients, rim angles, `sin` and `cos` |
+| time | `150ms`, `0.5ms` | the only unit of a time; how long a `transition` takes |
 | string | `"ATK"`, `"{db} dB"` | `+` joins two strings |
 | bool | `true`, `false` | |
 | colour | `#3f3f3f` | a quantity of light and nothing else; it cannot paint on its own |
@@ -298,10 +298,9 @@ Warning: `radius` is a length, and this is a bare number
 A unit is part of the value and survives arithmetic, and arithmetic is
 checked: a sum or an ordering is of two of the same thing, and a measurement
 is scaled by a bare number. A bare number is not the same thing as a length, so `10px + 5`
-is refused like `10px + 5deg`. Two units of one quantity -- `deg` and `rad`,
-`ms` and `s` -- convert: the right side is converted to the left side's unit,
-so a sum, a difference or a comparison is in the unit written first. A
-function is held to the same rule: what `min`, `max` and `clamp` compare, and
+is refused like `10px + 5deg`. Each quantity has one unit -- an angle is in
+degrees and a time in milliseconds -- so nothing converts, and one quantity
+is one unit. A function is held to the same rule: what `min`, `max` and `clamp` compare, and
 the two ends `lerp` blends between, are one quantity, in the first
 argument's unit, and `lerp`'s fraction is a bare number. `min(10px, 5deg)`
 and `max(4px, 1)` are refused as `10px + 5deg` and `10px + 5` are.
@@ -312,8 +311,7 @@ and `max(4px, 1)` are refused as `10px + 5deg` and `10px + 5` are.
 | `10px + 5px`, `model.x * 300deg` | a length; an angle |
 | `20px / 2px` | a bare number: like over like is a ratio |
 | `20px / 2` | a length |
-| `180deg - 1rad`, `1rad + 90deg` | about `122.7deg`; about `2.57rad`: the left side's unit |
-| `90deg / 1rad` | about `1.57`, a ratio |
+| `90deg / 45deg` | `2`, a ratio |
 | `10px + 5deg` | refused: a length and an angle |
 | `10px + 5` | refused: a length and a bare number |
 | `10px .< 5deg`, `10px == 5` | refused, as the sums are |
@@ -323,9 +321,9 @@ and `max(4px, 1)` are refused as `10px + 5deg` and `10px + 5` are.
 
 The check pass refuses these at load and the evaluator at the frame, in the
 same words, so the refused expression costs its element, drawn as a
-placeholder, rather than drawing fifteen pixels. An angle is held in the unit
-it was written in wherever it is stored that way -- a rig's `30deg` is
-exactly thirty -- and converted only where radians are wanted.
+placeholder, rather than drawing fifteen pixels. An angle is held in degrees
+wherever it is stored -- a rig's `30deg` is exactly thirty -- and converted
+only where the renderer or `sin` wants radians.
 
 ### Comparison and logic
 
@@ -335,9 +333,7 @@ field by name, so `{ a = 1, b = 2 }` equals `{ b = 2, a = 1 }`. Values of two
 kinds are simply unequal, `"a" == 1` is false, but two numbers compared --
 by `==` and `!=`, anywhere inside a list or record, or by the four orderings
 -- must be one quantity, so `10px == 10`, `[1px] == [1deg]` and `10px .< 5deg`
-are refused as the sums are. Two units of one quantity are converted first,
-here as in arithmetic, so `1rad .< 30deg` is false and `0.5s == 500ms` is
-true. `and` and `or` take booleans and short-circuit; a value `if` evaluates only the arm it
+are refused as the sums are. `and` and `or` take booleans and short-circuit; a value `if` evaluates only the arm it
 takes, and its condition must be a boolean -- there is no truthiness.
 
 ### Names the language binds
@@ -1063,7 +1059,7 @@ takes it.
 | `albedo` | `colour \| gradient`, what a finish paints |
 | `number` | a bare number, whole or not; a whole number bound to one is held as a bare number, so it is no index or count |
 | `int` | a whole number |
-| `px`, `pct`, `db`, `deg`, `rad`, `ms`, `s` | a number in that unit; `deg` and `rad` are one quantity, as are `ms` and `s` |
+| `px`, `pct`, `db`, `deg`, `ms` | a number in that unit |
 | `word` | any word, which one not fixed: a setting its caller chooses |
 | `name(T, …)` | a tagged value of that name and of arguments of those types: `bevel(px)` |
 | a name starting with a capital, `T` | a type variable, below |
@@ -1235,7 +1231,7 @@ document. Which slots a controller may write is what `in` and `out` say.
 model { tab: int = 1 }
 
 let names = ["MAIN", "CONFIG", "FX"]
-let level = sin(t * 0.6rad) * 0.5 + 0.5
+let level = sin(t * 34.3775deg) * 0.5 + 0.5
 
 scene {
   size = (200px, 60px)
@@ -1489,9 +1485,9 @@ let params = [
 // Meters are outputs, not controls, so they run off the clock until something
 // drives them. A plugin replaces this with a read from its own model.
 //
-// `sin` takes an angle, so the clock is turned into one: `rad` is a unit like
+// `sin` takes an angle, so the clock is turned into one: `deg` is a unit like
 // any other, and it survives the multiplication.
-let level = sin(t * 0.6rad) * 0.5 + 0.5
+let level = sin(t * 34.3775deg) * 0.5 + 0.5
 
 let meters = [
   { label = "IN",  accent = theme.accent,  level = level,              down = false }

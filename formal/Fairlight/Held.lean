@@ -49,7 +49,7 @@ def holds (v : Value) : Ty → Bool
   | .unknown => true
   | .either ts => anyHolds v ts
   | .num (.known w) => match v with
-    | .num u => u.sameQuantity w
+    | .num u => u == w
     | _ => false
   | .num .unknown => (v matches .num _)
   | .int => (v matches .int)

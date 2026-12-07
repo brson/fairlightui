@@ -34,9 +34,9 @@ open Lean (Json)
 
 def Unit.name : Unit → String
   | .none => "none" | .px => "px" | .pct => "pct" | .db => "db"
-  | .deg => "deg" | .rad => "rad" | .ms => "ms" | .s => "s"
+  | .deg => "deg" | .ms => "ms"
 
-def Unit.all : List Unit := [.none, .px, .pct, .db, .deg, .rad, .ms, .s]
+def Unit.all : List Unit := [.none, .px, .pct, .db, .deg, .ms]
 
 def Unit.fromJson (j : Json) : Except String Unit := do
   let s ← j.getStr?

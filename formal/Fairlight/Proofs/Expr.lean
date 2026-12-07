@@ -331,7 +331,7 @@ def Faith (t : Ty) (v : Value) : Prop := conforms v t = true ∧ (t = .num (.kno
 /-- A value a bare number's type holds is a bare number. -/
 theorem holds_bare {v : Value} (h : holds v (.num (.known .none)) = true) : v = .num .none := by
   cases v with
-  | num u => cases u <;> simp_all [holds, Unit.sameQuantity, Unit.quantity]
+  | num u => cases u <;> simp_all [holds]
   | _ => simp [holds] at h
 
 theorem holds_faith {v : Value} {t : Ty} (hv : holds v t = true) : Faith t v :=
@@ -435,8 +435,7 @@ theorem field_sound {t u : Ty} {k : String} {v : Value} (hs : t.settled = true)
     simp only [fieldTy] at hft
     repeat' split at hft
     all_goals cases hft
-    all_goals simp_all [fieldVal, Loose, conforms, Ty.albedo, Ty.gradient, anyConforms, argsConform,
-      Unit.sameQuantity]
+    all_goals simp_all [fieldVal, Loose, conforms, Ty.albedo, Ty.gradient, anyConforms, argsConform]
   | num u => cases u <;> simp_all [fieldTy, Ty.settled]
   | either ts => simp [Ty.settled] at hs
   | unknown => simp [Ty.settled] at hs
@@ -585,7 +584,7 @@ theorem record_holds {xs : List β} {kvs : List (String × Value)} {key : β →
 
 /-- A value of an `ab` type: a number of its quantity, whole, or a boolean. -/
 theorem ab_value {x : Ty} {a : Value} (hx : x.ab = true) (ha : conforms a x = true) :
-    (∃ p u, x = .num (.known p) ∧ a = .num u ∧ u.sameQuantity p = true) ∨
+    (∃ p u, x = .num (.known p) ∧ a = .num u ∧ u = p) ∨
     (∃ p, x = .num (.known p) ∧ a = .int ∧ p = .none) ∨ (x = .int ∧ a = .int) ∨
     (x = .bool ∧ a = .bool) := by
   cases x with
@@ -622,7 +621,7 @@ theorem ab_binary_sound (op : String) (hop : op ∈ arithOps) (x y t : Ty) (a b 
 /-- A value of an `ab` type, as a binding holds it: a number of its
 quantity, whole where the type says whole, or a boolean. -/
 theorem ab_held {x : Ty} {a : Value} (hx : x.ab = true) (ha : holds a x = true) :
-    (∃ p u, x = .num (.known p) ∧ a = .num u ∧ u.sameQuantity p = true) ∨ (x = .int ∧ a = .int) ∨
+    (∃ p u, x = .num (.known p) ∧ a = .num u ∧ u = p) ∨ (x = .int ∧ a = .int) ∨
     (x = .bool ∧ a = .bool) := by
   cases x with
   | num ux =>
@@ -711,21 +710,6 @@ theorem op_of_plain {op : String} (hop : (arithOps.contains op = true ∨ (op ==
 
 /-! ## Functions -/
 
-theorem Unit.mixedWith_eq (u p : Unit) : u.mixedWith p = !u.sameQuantity p := by
-  cases u <;> cases p <;> decide
-
-theorem Unit.same_none {u p : Unit} (h : u.sameQuantity p = true) : (u == .none) = (p == .none) := by
-  cases u <;> cases p <;> simp_all [Unit.sameQuantity, Unit.quantity] <;> decide
-
-theorem Unit.same_symm {u p : Unit} (h : u.sameQuantity p = true) : p.sameQuantity u = true := by
-  cases u <;> cases p <;> simp_all [Unit.sameQuantity, Unit.quantity]
-
-/-- Two units each of the quantity of another two are of one quantity just
-when those are. -/
-theorem Unit.same_iff {u p q v : Unit} (hu : u.sameQuantity p = true) (hq : q.sameQuantity v = true) :
-    u.sameQuantity q = p.sameQuantity v := by
-  cases u <;> cases p <;> cases q <;> cases v <;> simp_all [Unit.sameQuantity, Unit.quantity]
-
 theorem Both.map_left {R : γ → α → Prop} {g : β → γ} :
     {xs : List β} → {as : List α} → Both (fun x a => R (g x) a) xs as → Both R (xs.map g) as
   | _, _, .nil => .nil
@@ -743,7 +727,7 @@ theorem Both.mem {R : β → α → Prop} {S : β → α → Prop} (hs : ∀ x �
 
 /-- A number's argument, of a settled type: its unit, and what it is whole. -/
 def NumArg (t : Ty) (v : Value) : Prop :=
-  ∃ p q, t.asNum = .num (.known p) ∧ v.quantity = some q ∧ q.sameQuantity p = true ∧
+  ∃ p q, t.asNum = .num (.known p) ∧ v.quantity = some q ∧ q = p ∧
     (t = .int → v = .int) ∧ (v = .int → p = .none)
 
 theorem numArg {t : Ty} {v : Value} (hs : t.settled = true) (hn : t.numberish = true) (hv : conforms v t = true) :
@@ -755,7 +739,7 @@ theorem numArg {t : Ty} {v : Value} (hs : t.settled = true) (hn : t.numberish = 
     | known p =>
       cases v <;> simp only [conforms, Bool.false_eq_true, beq_iff_eq] at hv
       · exact ⟨p, _, rfl, rfl, hv, by simp, by simp⟩
-      · exact ⟨p, .none, rfl, rfl, by simp [hv, Unit.sameQuantity], by simp, fun _ => hv⟩
+      · exact ⟨p, .none, rfl, rfl, by simp [hv], by simp, fun _ => hv⟩
   | int =>
     cases v <;> simp only [conforms, Bool.false_eq_true] at hv
     exact ⟨.none, .none, rfl, rfl, by decide, fun _ => rfl, fun _ => rfl⟩
@@ -774,13 +758,13 @@ theorem argsWrong_numeric {f : String} (hn : ∀ i, numericArg f i = true) :
     · exact argsWrong_numeric hn (i + 1) ts h.2 u hu
 
 /-- A measured argument of the evaluator's is one of the check pass's. -/
-theorem mixed_eq {f : String} {p0 : Unit} {q0 : Unit} (h0 : q0.sameQuantity p0 = true) :
+theorem mixed_eq {f : String} {p0 : Unit} {q0 : Unit} (h0 : q0 = p0) :
     {tys : List Ty} → {vs : List Value} → Both NumArg tys vs → (i : Nat) →
     mixedVals f q0 i vs = mixedTys f (some p0) i (tys.map Ty.asNum)
   | _, _, .nil, _ => by simp [mixedVals, mixedTys]
   | _, _, .cons ⟨p, q, hp, hq, hs, _⟩ b, i => by
-    simp only [mixedVals, mixedTys, List.map_cons, hp, hq, Option.any_some, Unit.mixedWith_eq,
-      mixed_eq h0 b (i + 1), Unit.same_iff hs h0, bne, Unit.same_none hs]
+    subst hs h0
+    simp only [mixedVals, mixedTys, List.map_cons, hp, hq, Option.any_some, mixed_eq rfl b (i + 1)]
 
 theorem wholes_ok : (vs : List Value) → (∀ v ∈ vs, v = .int) → ∀ o ∈ wholes vs, o = .past ∨ o = .ok true
   | [], _ => by simp [wholes]
@@ -847,16 +831,15 @@ theorem counts_int {f : String} : (i : Nat) → {tys : List Ty} → {vs : List V
 /-- An angle's argument, of a settled type the check pass lets through, is
 an angle. -/
 theorem angle_value {t : Ty} {v : Value} (hs : t.settled = true) (ha : satisfies .angle t = true)
-    (hv : conforms v t = true) : ∃ u, v = .num u ∧ u.isAngle = true := by
+    (hv : conforms v t = true) : v = .num .deg := by
   cases t with
   | num u =>
     cases u with
     | unknown => simp [Ty.settled] at hs
     | known p =>
       cases v <;> simp only [conforms, Bool.false_eq_true, beq_iff_eq] at hv
-      · refine ⟨_, rfl, ?_⟩
-        simp [satisfies, numberIn] at ha
-        rcases ha with rfl | rfl <;> rename_i w <;> cases w <;> simp_all [Unit.sameQuantity, Unit.quantity, Unit.isAngle]
+      · simp [satisfies, numberIn] at ha
+        simp_all
       · subst hv; simp [satisfies, numberIn] at ha
   | either _ | unknown => simp [Ty.settled] at hs
   | _ => simp [satisfies, numberIn, satisfiesStr, Want.takesWord] at ha
@@ -864,8 +847,8 @@ theorem angle_value {t : Ty} {v : Value} (hs : t.settled = true) (ha : satisfies
 /-- What an angle's argument the check pass refuses, of a settled type, is
 no angle. -/
 theorem angle_refused {t : Ty} {v : Value} (hs : t.settled = true) (ha : satisfies .angle t = false)
-    (hv : conforms v t = true) : ∀ u, v = .num u → u.isAngle = false := by
-  rintro u rfl
+    (hv : conforms v t = true) : v ≠ .num .deg := by
+  rintro rfl
   cases t with
   | num w =>
     cases w with
@@ -873,7 +856,7 @@ theorem angle_refused {t : Ty} {v : Value} (hs : t.settled = true) (ha : satisfi
     | known p =>
       simp only [conforms] at hv
       simp [satisfies, numberIn] at ha
-      cases u <;> cases p <;> simp_all [Unit.sameQuantity, Unit.quantity, Unit.isAngle]
+      simp_all
   | either _ | unknown => simp [Ty.settled] at hs
   | _ => simp [conforms] at hv
 
@@ -900,7 +883,7 @@ theorem mixedTys_bare {f : String} (h : (measuredArgs f).2 = none) :
   | i, t :: ts, ht => by
     rw [ht t List.mem_cons_self]
     simp only [mixedTys, h, mixedTys_bare h (i + 1) ts (fun u hu => ht u (List.mem_cons_of_mem _ hu))]
-    simp [Unit.mixedWith]
+    simp
 
 theorem asNum_quantity {t : Ty} {p : Unit} (h : t.asNum = .num (.known p)) : t.quantity = some (.known p) := by
   cases t <;> simp_all [Ty.asNum, Ty.quantity]
@@ -949,7 +932,7 @@ theorem generic_sound {f : String} {tys : List Ty} {vs : List Value} (hg : gener
     intro v hv
     obtain ⟨q, hq⟩ := hq v hv
     simp [hq]
-  have hq0p0 : (q0 == .none) = (p0 == .none) := Unit.same_none hs0
+  have hq0p0 : (q0 == .none) = (p0 == .none) := by rw [hs0]
   have ht0q : t0.quantity = some (.known p0) := asNum_quantity hp0
   simp only [List.map_cons, hp0, hps] at hmix
   have hlen' := hlen
@@ -978,7 +961,7 @@ theorem generic_sound {f : String} {tys : List Ty} {vs : List Value} (hg : gener
     have hm : mixedVals "sqrt" q0 0 (v0 :: vs') = false := by
       rw [hmix]; exact mixedTys_unmeasured (by decide) 0 _
     have hl : vs'.length = 0 := by simpa [arity] using hlen'
-    simp [funVal, funTy, hm, hnone', hq0, hl, arity, Loose, conforms, Unit.sameQuantity]
+    simp [funVal, funTy, hm, hnone', hq0, hl, arity, Loose, conforms]
   by_cases hfr : f = "floor" ∨ f = "round"
   · have hm : mixedVals f q0 0 (v0 :: vs') = false := by
       rw [hmix]; exact mixedTys_unmeasured (by rcases hfr with rfl | rfl <;> decide) 0 _
@@ -993,7 +976,7 @@ theorem generic_sound {f : String} {tys : List Ty} {vs : List Value} (hg : gener
       obtain ⟨_, hty⟩ := hmF hsq (by simp [hp]) (by rcases hfr with rfl | rfl <;> simp)
       rw [hty]
       rcases hfr with rfl | rfl <;>
-        simp [funVal, hm, hnone', hq0, hl, hq, arity, Loose, conforms, hs0]
+        simp [funVal, hm, hnone', hq0, hl, hq, arity, Loose, conforms, ← hs0]
   by_cases hmn : f = "min" ∨ f = "max" ∨ f = "abs" ∨ f = "clamp"
   · by_cases hall : t0 = .int ∧ ∀ t ∈ ts, t = .int
     · obtain ⟨rfl, hall⟩ := hall
@@ -1039,7 +1022,7 @@ theorem generic_sound {f : String} {tys : List Ty} {vs : List Value} (hg : gener
         rcases hmn with rfl | rfl | rfl | rfl <;>
           simp [funVal, hm, hnone', hq0, eq_true hva', hlen', arity, Loose, conforms]
       · rcases hmn with rfl | rfl | rfl | rfl <;>
-          simp [funVal, hm, hnone', hq0, hva, hlen', arity, Loose, conforms, hs0]
+          simp [funVal, hm, hnone', hq0, hva, hlen', arity, Loose, conforms, ← hs0]
   · obtain ⟨hm, hty⟩ := hmF hsq (by simp [hfr]) (by simp [hmn])
     rw [← hmix] at hm
     rw [hty]
@@ -1051,7 +1034,7 @@ theorem generic_sound {f : String} {tys : List Ty} {vs : List Value} (hg : gener
     have hcl : (f == "clamp") = false := by simpa using fun h => hmn (.inr (.inr (.inr h)))
     have hsq' : (f == "sqrt") = false := by simpa using hsq
     simp [funVal, e1', e2', e3', e4', e5', e6', hfl, hro, hmi, hma, hab, hcl, hsq', hm, hnone', hq0,
-      hlen, Loose, conforms, hs0]
+      hlen, Loose, conforms, ← hs0]
 
 /-- **A function** the check pass says nothing of, of arguments it is sure
 of holding values of their types, gives a value of the type it says, or is
@@ -1106,8 +1089,8 @@ theorem fun_sound {f : String} {tys : List Ty} {vs : List Value} (hok : callOk f
     rw [hty]
     match tys, vs, hb with
     | [t0], [v0], .cons h0 .nil =>
-      obtain ⟨u, rfl, hu⟩ := angle_value (hs t0 (by simp)) (hsat t0 rfl) h0
-      rcases hsc with rfl | rfl <;> simp [funVal, hu, Loose, conforms, Unit.sameQuantity]
+      obtain rfl := angle_value (hs t0 (by simp)) (hsat t0 rfl) h0
+      rcases hsc with rfl | rfl <;> simp [funVal, Loose, conforms]
     | [], _, _ | _ :: _ :: _, _, _ => rcases hsc with rfl | rfl <;> simp [arityWrong] at ha
   exact generic_sound (by simp_all [generic]) hs hn hb
 
@@ -1398,7 +1381,7 @@ theorem unseen_of_arity {f : String} {n : Nat} (h : arityWrong f n = false) : re
 theorem bound_holds (n : String) : holds (boundVal n) (boundTy n) = true := by
   unfold boundVal boundTy
   split
-  · simp [holds, Unit.sameQuantity]
+  · simp [holds]
   · split
     · decide +kernel
     · split <;> simp [holds]
@@ -1509,7 +1492,7 @@ theorem expr_sound (tys : List (String × Ty)) (vals : List (String × Value)) (
     (e : Expr) → e.plain tys = true → (synth tys e).2 = false →
     ∀ o ∈ evalAll tys vals e, Good (synth tys e).1 o
   | .int, _, _ => by simp [evalAll, synth, Good, holds]
-  | .num u, _, _ => by simp [evalAll, synth, Good, holds, Unit.sameQuantity]
+  | .num u, _, _ => by simp [evalAll, synth, Good, holds]
   | .str _, _, _ => by simp [evalAll, synth, Good, holds]
   | .bool, _, _ => by simp [evalAll, synth, Good, holds]
   | .hex, _, _ => by simp [evalAll, synth, Good, holds]

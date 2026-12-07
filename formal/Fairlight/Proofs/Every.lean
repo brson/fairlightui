@@ -231,7 +231,7 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
                 subst h
                 exact ⟨_, hrun (.call "linear" [.num .deg, .colour, .colour]) (by simp [fieldVal]),
                   Made.held (.of (v := .call "linear" [.num .deg, .colour, .colour])
-                    (by simp [Value.Via, Faith, conforms, Ty.gradient, argsConform, Unit.sameQuantity])) _⟩
+                    (by simp [Value.Via, Faith, conforms, Ty.gradient, argsConform])) _⟩
           · simp at h
       · repeat' split at hft
         all_goals simp only [Prod.mk.injEq] at hft

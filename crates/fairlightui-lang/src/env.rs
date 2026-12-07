@@ -1598,15 +1598,15 @@ pub(crate) fn number(e: &Expr, env: &Env<'_>) -> Result<f32, Diag> {
 
 /// The angle `sin` or `cos` was given, in radians, however it was written.
 ///
-/// A bare number is refused: an angle has a unit, and which one it was meant
-/// to be in is the whole question. The sentence is `check::call`'s, so the
+/// A bare number is refused: an angle is in degrees, and a bare number may
+/// have been meant as radians. The sentence is `check::call`'s, so the
 /// two count as one complaint.
 fn angle(name: &str, v: &Value, span: Span) -> Result<f32, Diag> {
     match *v {
-        Value::Num(x, u) if u.is_angle() => Ok(u.to_radians(x)),
+        Value::Num(x, Unit::Deg) => Ok(x.to_radians()),
         _ => Err(Diag::new(span, format!("`{name}`'s argument is an angle, and this is {}", v.described()))
             .about(v.described())
-            .help("an angle is written `55deg` or `1.5rad`")),
+            .help("an angle is written in degrees, `55deg`")),
     }
 }
 
@@ -1741,7 +1741,7 @@ pub(crate) fn binary_values(op: &str, a: Value, b: Value, span: Span) -> Result<
         && let Value::Call(tag, args) = g
         && &**tag == "linear"
         && let [angle @ Value::Num(_, u), Value::Colour(from, _), Value::Colour(to, _)] = &args[..]
-        && u.is_angle()
+        && *u == Unit::Deg
     {
         return Ok(Value::Call(tag.clone(), Arc::from([angle.clone(), Value::colour(from.scale(k)), Value::colour(to.scale(k))])));
     }
@@ -1780,13 +1780,6 @@ pub(crate) fn binary_values(op: &str, a: Value, b: Value, span: Span) -> Result<
     }
     let (Some((x, p)), Some((y, q))) = (a.quantity(), b.quantity()) else {
         return Err(Diag::new(span, format!("cannot apply `{op}` to {} and {}", a.kind(), b.kind())));
-    };
-    // One quantity written in two units is still one quantity: the right
-    // side is converted to the left's, so `10deg - 1rad` is in degrees,
-    // `1rad - 10deg` in radians, and `1rad .< 30deg` compares like with like.
-    let (y, q) = match q {
-        q if q != p && p != Unit::None && q != Unit::None && p.same_quantity(q) => (q.convert(y, p), p),
-        q => (y, q),
     };
     // Division is the one operator whose unit is not one of its operands'.
     // Like over like is a ratio -- `20px / 2px` is ten, not ten pixels -- and
@@ -1921,20 +1914,17 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
     let (measured, fraction) = measured_args(name);
     for (i, (a, v)) in args.iter().zip(&vs).enumerate() {
         let Some((_, u)) = v.quantity() else { continue };
-        if i < measured && i > 0 && u != unit && !(u != Unit::None && unit != Unit::None && u.same_quantity(unit)) {
+        if i < measured && i > 0 && u != unit {
             return Err(Diag::new(a.span, mixed_args(name, unit, u)));
         }
         if fraction == Some(i) && u != Unit::None {
             return Err(Diag::new(a.span, measured_fraction(name, u)));
         }
     }
-    // An argument in another unit of the same quantity is converted to that
-    // one, as an operator's right side is: `min(90deg, 1rad)` is in degrees.
     let n: Vec<f32> = args
         .iter()
         .zip(&vs)
         .map(|(a, v)| match v.quantity() {
-            Some((x, u)) if u != unit && u != Unit::None && u.same_quantity(unit) => Ok(u.convert(x, unit)),
             Some((x, _)) => Ok(x),
             None => Err(Diag::new(a.span, format!("expected a number, found {}", v.kind()))),
         })
@@ -2092,7 +2082,7 @@ mod tests {
         assert_eq!(err("10px == 10").message, "a length and a bare number are not the same quantity");
         assert_eq!(err("10px != 10deg").message, "a length and an angle are not the same quantity");
         assert!(err("[1px, 2px] == [1px, 2]").message.contains("a length and a bare number"));
-        assert!(matches!(ev("0.5s == 500ms"), Value::Bool(true)));
+        assert!(matches!(ev("500ms == 500ms"), Value::Bool(true)));
         assert!(matches!(ev("4px != 5px"), Value::Bool(true)));
         assert!(matches!(ev("\"a\" == 1"), Value::Bool(false)));
     }
@@ -2101,7 +2091,7 @@ mod tests {
     fn an_ordering_is_between_one_quantity() {
         assert_eq!(err("10px .< 5deg").message, "a length and an angle are not the same quantity");
         assert_eq!(err("10px >= 5").message, "a length and a bare number are not the same quantity");
-        assert!(matches!(ev("1rad .> 30deg"), Value::Bool(true)));
+        assert!(matches!(ev("57.2958deg .> 30deg"), Value::Bool(true)));
         assert!(matches!(ev("4px <= 5px"), Value::Bool(true)));
     }
 
@@ -2109,25 +2099,19 @@ mod tests {
     fn a_function_compares_one_quantity_as_an_operator_does() {
         assert_eq!(err("min(10px, 5deg)").message, "`min`'s arguments are a length and an angle, which are not the same quantity");
         assert_eq!(err("max(4px, 1)").message, "`max`'s arguments are a length and a bare number, which are not the same quantity");
-        assert!(err("clamp(3px, 0px, 1rad)").message.contains("a length and an angle"));
+        assert!(err("clamp(3px, 0px, 57.2958deg)").message.contains("a length and an angle"));
         assert!(err("lerp(0, 8px, 0.5)").message.contains("a bare number and a length"));
         assert_eq!(err("lerp(0px, 8px, 2px)").message, "`lerp`'s fraction is a bare number, and this is a length");
-        assert!(matches!(ev("min(90deg, 1rad)"), Value::Num(v, Unit::Deg) if (v - 57.29578).abs() < 1e-3));
+        assert!(matches!(ev("min(90deg, 57.2958deg)"), Value::Num(v, Unit::Deg) if (v - 57.29578).abs() < 1e-3));
         assert!(matches!(ev("lerp(0px, 8px, 0.5)"), Value::Num(v, Unit::Px) if v == 4.0));
         assert!(matches!(ev("clamp(2, 0, 1)"), Value::Int(1)));
         assert!(matches!(ev("clamp(2.5, 0, 1)"), Value::Num(v, Unit::None) if v == 1.0));
     }
 
     #[test]
-    fn degrees_and_radians_are_one_quantity() {
-        let pi = std::f32::consts::PI;
-        // The result is in the left side's unit, the right converted to it.
-        assert!(matches!(ev("180deg - 1rad"), Value::Num(v, Unit::Deg) if (v - (180.0 - 1f32.to_degrees())).abs() < 1e-3));
-        assert!(matches!(ev("1rad + 90deg"), Value::Num(v, Unit::Rad) if (v - (1.0 + pi / 2.0)).abs() < 1e-6));
-        assert!(matches!(ev("90deg / 1rad"), Value::Num(v, Unit::None) if (v - pi / 2.0).abs() < 1e-5));
-        assert!(matches!(ev("1rad .< 30deg"), Value::Bool(false)));
-        assert!(matches!(ev("1s - 250ms"), Value::Num(v, Unit::S) if v == 0.75));
-        assert!(matches!(ev("max(90deg, 2rad)"), Value::Num(v, Unit::Deg) if (v - 2f32.to_degrees()).abs() < 1e-3));
+    fn an_angle_is_in_degrees() {
+        assert!(matches!(ev("sin(90deg)"), Value::Num(v, Unit::None) if (v - 1.0).abs() < 1e-6));
+        assert!(matches!(ev("max(90deg, 120deg)"), Value::Num(v, Unit::Deg) if v == 120.0));
     }
 
     #[test]

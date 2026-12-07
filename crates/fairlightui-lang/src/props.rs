@@ -720,16 +720,16 @@ impl Props {
         Ok(self.pixels(name)?.unwrap_or(default))
     }
 
-    /// An angle, in radians, however it was written.
+    /// An angle, written in degrees, in radians.
     fn radians(&self, name: Prop) -> Result<Option<f32>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
         match &e.value {
-            Value::Num(v, u) if u.is_angle() => Ok(Some(u.to_radians(*v))),
+            Value::Num(v, Unit::Deg) => Ok(Some(v.to_radians())),
             Value::Num(_, u) => Err(Diag::new(
                 e.span,
                 format!("`{name}` is an angle, and this is {}", written_as(*u)),
             )
-            .help("an angle is written `55deg` or `1.5rad`")),
+            .help("an angle is written in degrees, `55deg`")),
             _ => Err(self.wrong(e, "an angle")),
         }
     }
@@ -972,7 +972,7 @@ impl Props {
             return Err(Diag::new(span, format!("`albedo` is a colour or `linear(angle, from, to)`, found `{tag}(…)`")));
         }
         let angle_deg = match angle {
-            Value::Num(a, u) if u.is_angle() => u.to_degrees(*a),
+            Value::Num(a, Unit::Deg) => *a,
             other => return Err(Diag::new(span, format!("a gradient's angle is an angle, `180deg`, found {}", other.described()))),
         };
         Ok(Brush::Linear { angle_deg, from: self.albedo_value(from, span)?, to: self.albedo_value(to, span)? })
@@ -1437,10 +1437,10 @@ fn dim_of(v: &Value) -> Option<Dim> {
 /// A time in seconds, in the sentence `check::satisfies` uses.
 fn seconds(subject: &str, v: &Value, span: Span) -> Result<f32, Diag> {
     match v {
-        Value::Num(x, u) if u.is_time() => Ok(u.to_seconds(*x)),
+        Value::Num(x, Unit::Ms) => Ok(x / 1000.0),
         other => Err(Diag::new(span, format!("{subject} is a time, and this is {}", other.described()))
             .about(other.described())
-            .help("a time is written `150ms` or `0.15s`")),
+            .help("a time is written in milliseconds, `150ms`")),
     }
 }
 
@@ -1478,7 +1478,7 @@ pub(crate) fn extent_of(v: &Value, span: Span) -> Result<Extent, Diag> {
 
 fn rim_angle(span: Span, what: &str, example: &str, v: &Value) -> Result<f32, Diag> {
     let a = match v {
-        Value::Num(v, u) if u.is_angle() => u.to_radians(*v),
+        Value::Num(v, Unit::Deg) => v.to_radians(),
         other => return Err(argument(span, &format!("a {what}'s rim"), "an angle", other).help(format!("`{example}`"))),
     };
     if a <= 0.0 || a >= std::f32::consts::FRAC_PI_2 {
@@ -1516,8 +1516,8 @@ pub(crate) fn edge_side(span: Span, v: &Value) -> Result<Option<Edge>, Diag> {
             "round" => round = Some(measure(key, value)?),
             "meet" => meet = Some(measure(key, value)?),
             "angle" => angle = Some(match value {
-                Value::Num(v, u) if u.is_angle() => {
-                    let a = u.to_radians(*v);
+                Value::Num(v, Unit::Deg) => {
+                    let a = v.to_radians();
                     if a <= 0.0 || a >= std::f32::consts::FRAC_PI_2 {
                         return Err(Diag::new(span, "an edge's angle is between 0 and 90 degrees")
                             .note("0 would be flat, and 90 is the vertical meeting that leaving `angle` out already is"));
@@ -1807,15 +1807,11 @@ mod tests {
         assert_eq!(of(Value::Name("dome".into())), Some(Profile::Dome(None)));
         assert_eq!(of(call("bevel", Value::Num(2.0, Unit::Px))), Some(Profile::Bevel(2.0)));
 
-        // A dome's argument is an angle, in whichever unit it was written.
+        // A dome's argument is an angle, in degrees.
         let Some(Profile::Dome(Some(a))) = of(call("dome", Value::Num(30.0, Unit::Deg))) else {
             panic!("`dome(30deg)` is a capped dome");
         };
         assert!((a - std::f32::consts::FRAC_PI_6).abs() < 1e-5, "{a}");
-        assert_eq!(
-            of(call("dome", Value::Num(0.5, Unit::Rad))),
-            Some(Profile::Dome(Some(0.5)))
-        );
         // A length is the other profiles' unit, and a right angle is the wall
         // that plain `dome` already is.
         assert_eq!(of(call("dome", Value::Num(30.0, Unit::Px))), None);

@@ -1194,8 +1194,14 @@ impl<'db> Stream<'db> {
         let unit = match &n.suffix {
             None => Unit::None,
             Some(s) => Unit::from_suffix(s).ok_or_else(|| {
-                Diag::new(span, format!("`{s}` is not a unit"))
-                    .note(format!("available: {}", Unit::suffixes()))
+                let d = Diag::new(span, format!("`{s}` is not a unit")).note(format!("available: {}", Unit::suffixes()));
+                // Each quantity has one unit, and these are the two others
+                // a reader is likely to reach for.
+                match s.as_str() {
+                    "rad" => d.help("an angle is in degrees: `1rad` is `57.2958deg`"),
+                    "s" => d.help("a time is in milliseconds: `1s` is `1000ms`"),
+                    _ => d,
+                }
             })?,
         };
         let mut text = String::new();
@@ -1371,7 +1377,7 @@ mod tests {
     fn an_unknown_unit_lists_every_unit() {
         let d = parse_expr("3em").unwrap_err();
         assert_eq!(d.message, "`em` is not a unit");
-        assert_eq!(d.notes, ["available: px pct db deg rad ms s"]);
+        assert_eq!(d.notes, ["available: px pct db deg ms"]);
     }
 
     #[test]
@@ -1422,7 +1428,7 @@ mod tests {
     #[test]
     fn a_number_wears_its_unit_and_nothing_else() {
         assert_eq!(expr("15px"), "15px");
-        assert_eq!(expr("1.5rad"), "1.5rad");
+        assert_eq!(expr("85.9437deg"), "85.9437deg");
         assert_eq!(expr("15"), "15");
         // A space is not adjacency, so this is two things and not a length.
         assert!(expr("1 px").starts_with("error:"));

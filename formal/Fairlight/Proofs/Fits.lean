@@ -164,8 +164,8 @@ theorem fits_sound (v : Value) (g d : Ty) (hg : g.definite = true) (hf : fits g 
     · -- One quantity, of the value's: the quantity is an equality.
       simp only [fits] at hf
       cases v with
-      | num u => simp_all [conforms, Unit.sameQuantity]
-      | int => cases b <;> simp_all [conforms, Unit.sameQuantity, Unit.quantity]
+      | num u => simp_all [conforms]
+      | int => cases b <;> simp_all [conforms]
       | _ => simp [conforms] at hc
     · cases v <;> simp_all [conforms]
     all_goals simp [Ty.definite] at hg

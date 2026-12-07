@@ -406,6 +406,6 @@ theorem conforms_of {v : Value} (h : v.WF) : conforms v (Ty.of v) = true := by
     exact argsConform_map _ xs fun x hx => conforms_widened _ _ (ih x hx)
   | other hc =>
     rename_i v
-    cases v <;> simp_all [Value.isCompound, Ty.of, conforms, Unit.sameQuantity]
+    cases v <;> simp_all [Value.isCompound, Ty.of, conforms]
 
 end Fairlight

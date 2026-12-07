@@ -310,7 +310,7 @@ theorem measure_leaf {m : Ty} {x : Value} (hne : ∀ ts, m ≠ .either ts) (h : 
     | unknown => simp [numberIn] at h'
     | known u =>
       cases x with
-      | num u' => cases u <;> cases u' <;> simp_all [numberIn, conforms, Unit.sameQuantity, Unit.quantity, Value.isMeasure]
+      | num u' => cases u <;> cases u' <;> simp_all [numberIn, conforms, Value.isMeasure]
       | int => simp [Value.isMeasure]
       | _ => simp [conforms] at hx
   | _ => cases x <;> simp_all [conforms, Value.isMeasure]
@@ -330,7 +330,7 @@ theorem leaf_bad (w : Want) (t : Ty) (htw : t.wf = true) (hn : t.simple = true) 
   obtain ⟨hc, hf⟩ := hv
   by_cases hsp : w = .int ∨ w = .ident ∨ w = .carve
   · rcases hsp with rfl | rfl | rfl <;> cases t <;> (try rename_i u; cases u) <;> cases v <;>
-      simp_all [conforms, satisfies, satisfiesStr, accepts, reads, idOk, carveOne, Ty.simple, Want.takesWord, Unit.sameQuantity]
+      simp_all [conforms, satisfies, satisfiesStr, accepts, reads, idOk, carveOne, Ty.simple, Want.takesWord]
   · rw [accepts_eq_widens (widens_heldAs v t) hsp]
     exact satisfies_strict w t hn hs _ (heldAs_holds v t htw hc) fun h => absurd (.inr (.inr h)) hsp
 
@@ -916,7 +916,7 @@ mutual
 
 theorem holds_full (t : Ty) (hw : t.wf = true) : holds t.full t = true ∧ t.full.Full := by
   cases t with
-  | num u => cases u <;> exact ⟨by simp [Ty.full, holds, Unit.sameQuantity], full_scalar rfl⟩
+  | num u => cases u <;> exact ⟨by simp [Ty.full, holds], full_scalar rfl⟩
   | list e =>
     have h := holds_full e (by simpa [Ty.wf] using hw)
     refine ⟨by simp [Ty.full, holds, h.1], .list (by simp) (by simp [h.2])⟩
@@ -1492,7 +1492,7 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
                 subst h
                 exact ⟨vals, henv, hfull, _, hrun (.call "linear" [.num .deg, .colour, .colour]) (by simp [fieldVal]),
                   Made.held (.of (v := .call "linear" [.num .deg, .colour, .colour])
-                    (by simp [Value.Via, Faith, conforms, Ty.gradient, argsConform, Unit.sameQuantity])) _⟩
+                    (by simp [Value.Via, Faith, conforms, Ty.gradient, argsConform])) _⟩
           · simp at h
       · repeat' split at hft
         all_goals simp only [Prod.mk.injEq] at hft
