@@ -1,5 +1,6 @@
 import Fairlight.Binary
 import Fairlight.Want
+import Fairlight.Held
 
 /-!
 # Expressions
@@ -19,6 +20,12 @@ digits: theirs is any text, given as the empty one; or how long `fill`
 makes a list: it is empty, of one, of three, or too long. An outcome is
 a value, a refusal, or `past`: a refusal for a magnitude, which no type
 says.
+
+What an `if`, an index, a field and a call of a function make is held as
+the check pass's type for it (`heldAll`, `Env::made`), as a binding holds
+its value: `if c { 1 } else { 2.5 }` makes a bare number either way, so
+an expression means the same written in place as bound to a name. So
+`evalAll` takes the names' types as well as their values.
 
 The names the evaluator binds itself, `t`, `window`, `pressed` and
 `hovered`, are those names where no binding has them (`boundTy`,
@@ -444,9 +451,15 @@ evaluates them. -/
 def refusedUnseen (f : String) (n : Nat) : Bool :=
   (f == "fill" && n != 2) || ((f == "fixed" || f == "signed") && !(n == 2 || n == 3))
 
-/-- Every outcome `env::eval` could have, of the names in `env` holding
-these values. -/
-def evalAll (env : List (String × Value)) : Expr → List (Outcome Value)
+/-- Each outcome's value as the type `t` holds it: what `env::eval` makes
+of an `if`, an index, a field and a call of a function, held as the check
+pass's type for it, as a binding is (`Env::made`). -/
+def heldAll (t : Ty) (os : List (Outcome Value)) : List (Outcome Value) :=
+  os.map (·.map (heldAs · t))
+
+/-- Every outcome `env::eval` could have, of the names typed in `tys`
+holding the values in `env`. -/
+def evalAll (tys : List (String × Ty)) (env : List (String × Value)) : Expr → List (Outcome Value)
   | .int => [.ok .int]
   | .num u => [.ok (.num u)]
   | .str s => [.ok (.str s)]
@@ -454,41 +467,41 @@ def evalAll (env : List (String × Value)) : Expr → List (Outcome Value)
   | .hex => [.ok .colour]
   | .var n => [.ok ((env.lookup n).getD (boundVal n))]
   | .list es =>
-    (outcomesOfList (es.attach.map fun ⟨e, _⟩ => evalAll env e)).map (·.map .list)
+    (outcomesOfList (es.attach.map fun ⟨e, _⟩ => evalAll tys env e)).map (·.map .list)
   | .record fs =>
-    (outcomesOfList (fs.attach.map fun ⟨p, _⟩ => (evalAll env p.2).map (·.map (p.1, ·)))).map (·.map .record)
-  | .field e k => (evalAll env e).flatMap (·.bind (fieldVal · k))
-  | .index e i =>
-    (evalAll env i).flatMap (·.bind fun vi => match vi with
-      | .int => .past :: (evalAll env e).flatMap (·.bind indexVal)
-      | _ => [.refused])
+    (outcomesOfList (fs.attach.map fun ⟨p, _⟩ => (evalAll tys env p.2).map (·.map (p.1, ·)))).map (·.map .record)
+  | .field e k => heldAll (synth tys (.field e k)).1 ((evalAll tys env e).flatMap (·.bind (fieldVal · k)))
+  | .index e i => heldAll (synth tys (.index e i)).1
+    ((evalAll tys env i).flatMap (·.bind fun vi => match vi with
+      | .int => .past :: (evalAll tys env e).flatMap (·.bind indexVal)
+      | _ => [.refused]))
   | .range a b =>
-    (evalAll env a).flatMap (·.bind fun va =>
+    (evalAll tys env a).flatMap (·.bind fun va =>
       if va.quantity.isSome then
-        (evalAll env b).flatMap (·.bind fun vb => if vb.quantity.isSome then [.ok .range] else [.refused])
+        (evalAll tys env b).flatMap (·.bind fun vb => if vb.quantity.isSome then [.ok .range] else [.refused])
       else [.refused])
   | .tag n args =>
-    (outcomesOfList (args.attach.map fun ⟨e, _⟩ => evalAll env e)).map (·.map (.call n))
-  | .call f args =>
-    if refusedUnseen f args.length then [.refused]
-    else (outcomesOfList (args.attach.map fun ⟨e, _⟩ => evalAll env e)).flatMap (·.bind (funVal f))
-  | .unary op e => (evalAll env e).flatMap (·.bind fun v =>
+    (outcomesOfList (args.attach.map fun ⟨e, _⟩ => evalAll tys env e)).map (·.map (.call n))
+  | .call f args => heldAll (synth tys (.call f args)).1
+    (if refusedUnseen f args.length then [.refused]
+    else (outcomesOfList (args.attach.map fun ⟨e, _⟩ => evalAll tys env e)).flatMap (·.bind (funVal f)))
+  | .unary op e => (evalAll tys env e).flatMap (·.bind fun v =>
       .ofOption (unaryVal op v) :: if op == "-" && v matches .int then [.past] else [])
   | .binary op a b =>
-    (evalAll env a).flatMap (·.bind fun va =>
+    (evalAll tys env a).flatMap (·.bind fun va =>
       if op == "and" || op == "or" then
         if va matches .bool then
-          .ok .bool :: (evalAll env b).flatMap (·.bind fun vb => if vb matches .bool then [.ok .bool] else [.refused])
+          .ok .bool :: (evalAll tys env b).flatMap (·.bind fun vb => if vb matches .bool then [.ok .bool] else [.refused])
         else [.refused]
-      else (evalAll env b).flatMap (·.bind fun vb =>
+      else (evalAll tys env b).flatMap (·.bind fun vb =>
         .ofOption (evalBin op va vb) :: if overflows op va vb then [.past] else []))
-  | .cond c a b =>
-    (evalAll env c).flatMap (·.bind fun vc => if vc matches .bool then evalAll env a ++ evalAll env b else [.refused])
+  | .cond c a b => heldAll (synth tys (.cond c a b)).1
+    ((evalAll tys env c).flatMap (·.bind fun vc => if vc matches .bool then evalAll tys env a ++ evalAll tys env b else [.refused]))
   | .entry root k => [.ofOption (env.lookup (entryName root k))]
-  | .slotAt i => (evalAll env i).flatMap (·.bind fun v => match v with
+  | .slotAt i => heldAll (synth tys (.slotAt i)).1 ((evalAll tys env i).flatMap (·.bind fun v => match v with
     | .str s => [.ofOption (env.lookup (entryName "model" s))]
-    | _ => [.refused])
-  | .text hs => (outcomesOfList (hs.attach.map fun ⟨e, _⟩ => evalAll env e)).map (·.map fun _ => .str "")
+    | _ => [.refused]))
+  | .text hs => (outcomesOfList (hs.attach.map fun ⟨e, _⟩ => evalAll tys env e)).map (·.map fun _ => .str "")
 decreasing_by
   all_goals simp_wf
   all_goals first

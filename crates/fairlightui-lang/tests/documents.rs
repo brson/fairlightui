@@ -1773,6 +1773,35 @@ fn a_let_and_a_loop_variable_hold_a_bare_number_where_their_type_says_one() {
     assert_eq!(doc.take_warnings().concat(), "");
 }
 
+/// What an `if`, an index, a field and a call make is of their type, as
+/// what a binding holds is: a whole number where the type says a bare number
+/// is the bare number it widens to, so an expression means the same written
+/// in place as bound to a name. Made whole, each of these overflowed when one
+/// was added to it, where its type said a number, which does not.
+#[test]
+fn what_an_if_an_index_and_a_field_make_is_of_their_type() {
+    let big = "9223372036854775807";
+    for made in [
+        format!("(if true {{ {big} }} else {{ 0.5 }})"),
+        format!("[{big}, 0.5][0]"),
+        format!("(if true {{ {{ a = {big}, b = 1 }} }} else {{ {{ a = 0.5 }} }}).a"),
+    ] {
+        let src = format!(
+            "scene {{ size = (100px, 20px)
+               stack {{ w = 10px; h = 10px; grow = if true {{ 1 }} else {{ 0.5 }} }}
+               text {{ content = \"{{{made} + 1}}\" }} }}"
+        );
+        let doc = Document::parse_strict("t.fui", &src).unwrap_or_else(|e| panic!("{e}"));
+        let mut m = FixedMetrics::default();
+        doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{src}\n{e}"));
+        assert_eq!(doc.take_warnings().concat(), "", "{src}");
+    }
+    // A bare number is no index, whichever arm runs.
+    let src = "scene { size = (100px, 20px); let xs = [1, 2]; text { content = \"{xs[if true { 1 } else { 2.5 }]}\" } }";
+    let e = Document::parse_strict("t.fui", src).map(|_| ()).expect_err(src);
+    assert!(e.contains("an index is a whole number"), "{e}");
+}
+
 /// A form, a gradient and a record held in a binding are held to the want
 /// where they are read by their types, as where they are written: a form's
 /// arguments, a gradient's, a finish's fields and an edge's. Held in a

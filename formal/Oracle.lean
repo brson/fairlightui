@@ -68,7 +68,7 @@ def answer (q : Json) : Except String Json := do
     let values ← vars.mapM fun (n, _, x) => return ((← n.getStr?), (← Value.fromJson x))
     let e ← Expr.fromJson e
     let (t, refused) := synth types e
-    let outcomes := (evalAll values e).map fun o => match o with
+    let outcomes := (evalAll types values e).map fun o => match o with
       | .ok r => r.toJson
       | .refused | .past => Json.null
     return Json.arr #[t.toJson, Json.bool refused, Json.arr outcomes.toArray]

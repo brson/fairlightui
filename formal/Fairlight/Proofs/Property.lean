@@ -1015,25 +1015,25 @@ decreasing_by all_goals (subst_vars; simp <;> omega)
 expression and is sure of its type at the property, every run is read by
 the property's reader, or is refused for a magnitude. -/
 theorem prop_sound (tys : List (String × Ty)) (vals : List (String × Value)) (henv : Holds tys vals)
-    (e : Expr) (hp : e.plain tys = true) (h2 : (synth tys e).2 = false) (w : Want)
+    (htys : ∀ n t, tys.lookup n = some t → t.wf = true) (e : Expr) (hp : e.plain tys = true) (h2 : (synth tys e).2 = false) (w : Want)
     (hu : (synth tys e).1.sure w = true) (hs : satisfies w (synth tys e).1 = true) :
-    ∀ o ∈ evalAll vals e, o = .past ∨ ∃ v, o = .ok v ∧ accepts w v = true := by
+    ∀ o ∈ evalAll tys vals e, o = .past ∨ ∃ v, o = .ok v ∧ accepts w v = true := by
   intro o ho
-  rcases expr_sound tys vals henv e hp h2 o ho with h | ⟨v, rfl, hc⟩
+  rcases expr_sound tys vals henv htys e hp h2 o ho with h | ⟨v, rfl, hc⟩
   · exact .inl h
-  · exact .inr ⟨v, rfl, satisfies_sound w _ hu hs v hc⟩
+  · exact .inr ⟨v, rfl, satisfies_sound w _ hu hs v (holds_conforms _ _ hc)⟩
 
 /-- **T2 at a property.** Where the check pass says something of a plain
 expression, or of its type at the property, some run is refused, or makes
 a value the property's reader refuses. -/
 theorem prop_no_false_alarm (tys : List (String × Ty)) (vals : List (String × Value)) (henv : Holds tys vals)
-    (hfull : ∀ n v, vals.lookup n = some v → v.Full) (e : Expr) (hp : e.plain tys = true) (w : Want)
+    (htys : ∀ n t, tys.lookup n = some t → t.wf = true) (hfull : ∀ n v, vals.lookup n = some v → v.Full) (e : Expr) (hp : e.plain tys = true) (w : Want)
     (hn : (synth tys e).1.simple = true) (hl : (w.isListed || w == .outline) = true → ∀ l, (synth tys e).1 ≠ .list l)
     (h : (synth tys e).2 = true ∨ satisfies w (synth tys e).1 = false) :
-    .refused ∈ evalAll vals e ∨ ∃ v, .ok v ∈ evalAll vals e ∧ accepts w v = false := by
+    .refused ∈ evalAll tys vals e ∨ ∃ v, .ok v ∈ evalAll tys vals e ∧ accepts w v = false := by
   cases h2 : (synth tys e).2
   · simp only [h2, Bool.false_eq_true, false_or] at h
-    obtain ⟨v, hv, ⟨hc, hf⟩, hvf⟩ := expr_faithful tys vals henv hfull e hp h2
+    obtain ⟨v, hv, ⟨hc, hf⟩, hvf⟩ := expr_faithful tys vals henv htys hfull e hp h2
     refine .inr ⟨v, hv, ?_⟩
     by_cases hw : w = .int ∧ (synth tys e).1 = .num (.known .none)
     · obtain ⟨rfl, ht⟩ := hw
@@ -1042,6 +1042,6 @@ theorem prop_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
     · exact satisfies_strict w _ hn (fun h1 h2 => hw ⟨h1, h2⟩) hl h v hc (fun _ hv => by subst hv; cases hvf with
         | list hne _ => exact hne rfl
         | other h => simp [Value.isCompound] at h)
-  · exact .inl (expr_no_false_alarm tys vals henv hfull e hp h2)
+  · exact .inl (expr_no_false_alarm tys vals henv htys hfull e hp h2)
 
 end Fairlight

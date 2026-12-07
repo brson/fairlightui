@@ -258,6 +258,14 @@ as an `i64`: `+`, `-` and `*` of two are one, and one past the largest is a
 mistake said rather than a wrap. `/` is always a number, `7 / 2` being
 `3.5`. A whole number with a unit is that unit, `i * 20px`.
 
+Where a whole and a bare number meet, the bare one wins, and a whole number
+made there is made bare: `if c { 1 } else { 2.5 }` is a number either way,
+as are `[1, 2.5][0]` and a field one of two records has as a whole number
+and the other as a bare one, so `xs[if c { 1 } else { 2.5 }]` is refused,
+as `xs[i / 2]` is, whichever arm would run. An expression means the same written in
+place as bound to a name: what an `if`, an index, a field or a call makes,
+and what a `let`, a loop variable, a prop or a slot holds, is of its type.
+
 A bare name that is not bound is not an error where it is written: it is a
 `name`, and the property that receives it reads it as a setting
 (`align = center`), a material (`material = lens`), a profile

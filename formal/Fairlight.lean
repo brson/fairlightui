@@ -13,6 +13,8 @@ import Fairlight.Proofs.Fits
 import Fairlight.Proofs.Binary
 import Fairlight.Proofs.Expr
 import Fairlight.Proofs.Held
+import Fairlight.Proofs.Wf
+import Fairlight.Proofs.Widens
 import Fairlight.Proofs.Bare
 import Fairlight.Proofs.ExprAlarm
 import Fairlight.Proofs.Property

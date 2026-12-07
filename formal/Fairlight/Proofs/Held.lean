@@ -267,4 +267,95 @@ theorem heldAs_holds (v : Value) (t : Ty) (hw : t.wf = true) (h : conforms v t =
 termination_by sizeOf t
 decreasing_by all_goals (subst_vars; simp <;> omega)
 
+
+/-! ## What holding a value changes -/
+
+theorem heldAsArgs_map_widened : (xs : List Value) → (ts : Tys) → xs.length = ts.length →
+    (∀ x ∈ xs, ∀ t, (heldAs x t).widened = x.widened) →
+    (heldAsArgs xs ts).map Value.widened = xs.map Value.widened
+  | [], .nil, _, _ => by simp [heldAsArgs]
+  | x :: xs, .cons t ts, hl, h => by
+    simp only [heldAsArgs, List.map_cons, h x List.mem_cons_self t, List.cons.injEq, true_and]
+    exact heldAsArgs_map_widened xs ts (by simpa [Tys.length] using hl) (fun y hy => h y (List.mem_cons_of_mem _ hy))
+  | [], .cons _ _, hl, _ | _ :: _, .nil, hl, _ => by simp [Tys.length] at hl
+
+theorem heldAsAny_eq (v : Value) (whole : Ty) : (ts : Tys) → ∀ w, heldAsAny v ts whole = some w →
+    ∃ m ∈ ts.toList, w = heldAs v m
+  | .nil, _, h => by simp [heldAsAny] at h
+  | .cons m ms, w, h => by
+    rw [heldAsAny] at h
+    split at h
+    · cases h; exact ⟨m, by simp, rfl⟩
+    · obtain ⟨u, hu, rfl⟩ := heldAsAny_eq v whole ms w h
+      exact ⟨u, by simp [hu], rfl⟩
+
+theorem heldAsField_eq (x : Value) (k : String) : (wanted : Fields) → heldAsField x k wanted = x ∨
+    ∃ u, heldAsField x k wanted = heldAs x u
+  | .nil => .inl rfl
+  | .cons j u rest => by
+    rw [heldAsField]
+    split
+    · exact .inr ⟨u, rfl⟩
+    · exact heldAsField_eq x k rest
+
+/-- **Holding a value only makes whole numbers bare**: widened, it is the
+value it was. -/
+theorem heldAs_widened (v : Value) (t : Ty) : (heldAs v t).widened = v.widened := by
+  rw [heldAs.eq_def]
+  split
+  · rfl
+  · split
+    · simp
+    · simp
+    · split
+      · rfl
+      · cases h : heldAsAny v _ _ with
+        | none => rfl
+        | some w =>
+          obtain ⟨m, hm, rfl⟩ := heldAsAny_eq v _ _ w h
+          have := Tys.sizeOf_lt_of_mem _ hm
+          simpa using heldAs_widened v m
+    · rename_i xs e _
+      simp only [Value.widened_list, List.map_map, Value.list.injEq]
+      apply List.map_congr_left
+      intro x hx
+      have := List.sizeOf_lt_of_mem hx
+      exact heldAs_widened x e
+    · rename_i xs ts _
+      split
+      · rename_i hl
+        simp only [Value.widened_list, Value.list.injEq]
+        exact heldAsArgs_map_widened xs ts (by simpa using hl) fun x hx u => by
+          have := List.sizeOf_lt_of_mem hx
+          exact heldAs_widened x u
+      · rfl
+    · rename_i fs wanted _
+      simp only [Value.widened_record, List.map_map, Value.record.injEq]
+      apply List.map_congr_left
+      intro p hp
+      have := List.sizeOf_lt_of_mem hp
+      simp only [Function.comp_apply, Prod.mk.injEq, true_and]
+      rcases heldAsField_eq p.2 p.1 wanted with h | ⟨u, h⟩ <;> rw [h]
+      have : sizeOf p.2 < sizeOf p := by cases p; simp; omega
+      exact heldAs_widened p.2 u
+    · rename_i f xs g ts _
+      split
+      · rename_i hl
+        simp only [Bool.and_eq_true, beq_iff_eq] at hl
+        simp only [Value.widened_call, Value.call.injEq, true_and]
+        exact heldAsArgs_map_widened xs ts (by simpa using hl.2) fun x hx u => by
+          have := List.sizeOf_lt_of_mem hx
+          exact heldAs_widened x u
+      · rfl
+    · rfl
+termination_by (sizeOf v, sizeOf t)
+decreasing_by
+  all_goals subst_vars
+  all_goals simp_wf
+  all_goals first
+    | (apply Prod.Lex.left; omega)
+    | (apply Prod.Lex.right; omega)
+    | (apply Prod.Lex.left; simp_all; omega)
+    | (apply Prod.Lex.right; simp_all; omega)
+
 end Fairlight

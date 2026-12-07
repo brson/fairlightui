@@ -133,6 +133,10 @@ struct Program {
     /// Where each material in the table is defined: its module, and its
     /// place in that module's `materials` block.
     material_defs: Vec<(MaterialId, usize, usize)>,
+    /// The type the check pass gave each `if`, index, field and call in
+    /// each module, which a frame holds what each makes as; nothing until
+    /// the check pass has run.
+    made: Option<Rc<[crate::env::Made]>>,
 }
 
 impl Program {
@@ -552,6 +556,7 @@ impl Document {
                 prelude_rig: Default::default(),
                 materials: Rc::new(MaterialTable::new()),
                 material_defs: Vec::new(),
+                made: None,
             },
             unwritten: RefCell::new(Vec::new()),
             instances: RefCell::new(Vec::new()),
@@ -932,6 +937,7 @@ impl Document {
             .map(|((m, defs), shared)| crate::check::interface(&m.ast, defs, shared))
             .collect();
         let mut bound = Vec::new();
+        let mut made = Vec::new();
         for (mi, defs) in defs.iter().enumerate() {
             let m = &self.prog.modules[mi];
             let uses: Vec<(&str, &crate::check::Component<'_>)> = m
@@ -940,12 +946,14 @@ impl Document {
                 .filter(|(_, j)| !self.prog.modules[*j].defs)
                 .map(|(alias, j)| (alias.as_str(), &components[*j]))
                 .collect();
-            let (said, types) = crate::check::document(&m.ast, &uses, defs, &shared[mi], self.mode == Mode::Complete);
-            for d in said {
+            let checked = crate::check::document(&m.ast, &uses, defs, &shared[mi], self.mode == Mode::Complete);
+            for d in checked.said {
                 self.warn_in(mi, d.lowered());
             }
-            bound.push(types.into_iter().map(|(s, t)| ((s.start, s.end), t)).collect());
+            bound.push(checked.bound.into_iter().map(|(s, t)| ((s.start, s.end), t)).collect());
+            made.push(checked.made.into_iter().map(|(s, t)| ((s.start, s.end), t)).collect());
         }
+        self.prog.made = Some(Rc::from(made));
 
         // Every slot holds the type written on it, so what a host or a
         // controller writes is held to that.
@@ -1590,6 +1598,12 @@ impl<'p> Pass<'p> {
     fn bind_document(&self, env: &mut Env<'_>, module: usize, given: &[(String, Value)]) -> Result<(), Diag> {
         let ast = &self.prog.modules[module].ast;
         let view = self.prog.view(module, env.scheme());
+        // Not until the check pass has run: a slot's first value and the
+        // prelude's theme are bound while the document loads, and held by
+        // their bindings' types once there are some.
+        if let Some(made) = &self.prog.made {
+            env.set_made(made.clone());
+        }
         // Its materials first, which its theme and palette are made of.
         for (name, id) in &self.prog.modules[module].materials {
             env.push(name, Value::Material(*id));

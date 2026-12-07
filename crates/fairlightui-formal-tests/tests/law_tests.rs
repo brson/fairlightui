@@ -130,3 +130,46 @@ fn an_unknown_is_silence() {
         assert!(check::satisfies(&w, &Ty::Unknown, "it", Span::default()).is_ok(), "{w:?}");
     }
 }
+
+/// `expr_sound`: what an expression the check pass says nothing of makes is
+/// of the type it gives it, as a binding of the type holds it, so that an
+/// expression means the same written in place as bound to a name.
+#[test]
+fn what_an_expression_makes_is_of_its_type() {
+    failures("a value not of its expression's type", |g, seed| {
+        let names: Vec<String> = (0..3).map(|i| fmt!("v{i}")).collect();
+        let ty = |g: &mut Gen| match g.rng.random_range(0..4) {
+            0 => Ty::Bool,
+            1 => g.ty(2),
+            _ => g.operand(1),
+        };
+        // A value of each type, as its binding holds it: `value_of` makes
+        // one of another type now and then, for the readers' refusals.
+        let of = |g: &mut Gen, t: &Ty| {
+            (0..20).map(|_| check::held_as(g.value_of(t, 1), t)).find(|v| check::conforms(v, t))
+        };
+        let types: Vec<Ty> = names.iter().map(|_| ty(g)).collect();
+        let values: Vec<Value> = types.iter().map(|t| of(g, t)).collect::<Option<_>>()?;
+        let mut globals = formal::Globals::default();
+        for &k in &SLOTS[..2] {
+            let t = ty(g);
+            let v = of(g, &t)?;
+            globals.slots.push((k.to_string(), t, v));
+        }
+        globals.theme.push((THEME[0].to_string(), g.finish()));
+        // Half of them joins, where a run makes one side and the type says
+        // their join.
+        let src = match g.rng.random_range(0..2) {
+            0 => g.expr(DEPTH, &names).0,
+            _ => g.joined(1, &names).0,
+        };
+        let vars: Vec<(String, Ty)> = names.iter().cloned().zip(types.iter().cloned()).collect();
+        let vals: Vec<(String, Value)> = names.iter().cloned().zip(values.iter().cloned()).collect();
+        match formal::expr(&src, &vars, &vals, &globals) {
+            (t, false, Some(v)) if distinct(&v) && !check::conforms(&v, &t) => {
+                Some(fmt!("seed {seed}: `{src}` with {vals:?} makes {}, not of {}", value_to_json(&v), ty_to_json(&t)))
+            }
+            _ => None,
+        }
+    });
+}

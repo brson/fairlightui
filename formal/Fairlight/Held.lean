@@ -3,12 +3,17 @@ import Fairlight.Ty
 /-!
 # What a binding holds
 
-`conforms` says what a run of an expression may make of a type: of
-`if c { 1 } else { 1.5 }`, typed a bare number, a whole number as readily as
-a bare one. A binding holds less. A model slot, written or starting, and a
-component's prop hold their value as `heldAs` makes it, each whole number
-where the type says a bare number widened to one, so a name typed `number`
-holds no whole number; `holds` is the judgment they are held to.
+`holds` says what a value of a type is: what a binding of the type holds,
+and what a run of an expression of the type makes. A join of a whole and a
+bare number is a bare number, so a side of an `if c { 1 } else { 1.5 }`
+makes a value of the type only once held as it: `heldAs` widens each whole
+number where the type says a bare number to one. A model slot, written or
+starting, a component's prop, a `let` and a loop variable hold their value
+so, and the evaluator holds what an `if`, an index, a field and a call of a
+function make so (`evalAll`'s `heldAll`).
+
+`conforms`, in `Ty.lean`, is the looser judgment of what a side of a join
+may be before it is held: a whole number where a bare number is said.
 
 | Lean | Rust |
 |------|------|

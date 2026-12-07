@@ -33,7 +33,10 @@ a controller's slot writes to, against a type the check pass worked out. A
 type the pass gives a value that the value does not conform to is a panic
 in a strict load and a mistake said in an editing one. A binding holds its
 value as `held_as` makes it, each whole number where its type says a bare
-number widened to one, so no name typed `number` holds a whole number.
+number widened to one, so no name typed `number` holds a whole number; and
+the evaluator holds what an `if`, an index, a field and a call of a function
+make so too, by the type the check pass gave each (`Env::made`), so no
+expression typed `number` makes one either.
 
 ## The shape of the answer
 
@@ -82,7 +85,7 @@ Each Lean definition names the Rust it transcribes.
 | `Expr`, `synth`, `unaryTy`, `fieldTy`, `indexTy`, `funTy` | `ast::Expr`'s literals, names, lists, records, fields, indexes, ranges, tagged values, calls of functions, `-`, `not`, operators and `if`; `check::synth` and `check::call` of them | `Fairlight/Expr.lean` |
 | `evalAll`, `Outcome`, `fieldVal`, `indexVal`, `funVal`, `unaryVal` | `env::eval` of them, every outcome a run could have, `Value::field`, `Value::index` and `env::call` | `Fairlight/Expr.lean` |
 | `evalBin`, `Value.mismatched` | `env::binary_values` and `env::binary`'s `and` and `or`, `Value::mismatch` | `Fairlight/Binary.lean` |
-| `conforms` | the model's own: what a run of an expression of the type may make, a whole number where a bare number is said among it | `Fairlight/Ty.lean` |
+| `conforms` | the model's own: what a side of a join makes before it is held as the join, a whole number where a bare number is said among it | `Fairlight/Ty.lean` |
 | `holds`, `heldAs`, `Value.holdsInt` | `check::conforms`, what a binding holds; `check::held_as`; `Value::holds_int` | `Fairlight/Held.lean` |
 | `Want` | `schema::Want`, the wants below | `Fairlight/Want.lean` |
 | `satisfies` | `check::satisfies`, whether it is `Ok` | `Fairlight/Want.lean` |
@@ -194,14 +197,17 @@ edge refused, which is that element's or edge's witness.
   lets a host write back the value of a slot whose type is the one it
   started as.
 
-**What a binding holds** (`Proofs/Held.lean`). `conforms` is what a run
-makes, `if c { 1 } else { 1.5 }` making a whole number of a bare number's
-type; `holds` is what a binding holds, which is `conforms` but that a whole
-number is no bare number. What a binding holds, a run may make
-(`holds_conforms`); of a value with no whole number in it, the two agree
-(`conforms_holds`); and of every value of a type, `heldAs` makes one a
-binding of the type holds (`heldAs_holds`), the type naming each record's
-fields once and having a member in each union. So each law above, said of
+**What a binding holds** (`Proofs/Held.lean`). `holds` is what a value of
+a type is: what a binding of it holds, and what a run of an expression of
+it makes. `conforms` is the looser judgment of a side of a join before it
+is held as the join, `if c { 1 } else { 1.5 }`'s first arm making a whole
+number of a bare number's type; it is `holds` but that a whole number is a
+bare number. What holds, conforms (`holds_conforms`); of a value with no
+whole number in it, the two agree (`conforms_holds`); and of every value
+of a type, `heldAs` makes one the type holds (`heldAs_holds`), the type
+naming each record's fields once and having a member in each union, by
+making some whole numbers bare and nothing else (`heldAs_widened`,
+`widens_heldAs`). So each law above, said of
 a binding, is said of the value as it holds it, and the law tests hold the
 Rust to them so. A binding's type is the one written on it: every prop and
 model slot says one, or the file does not parse, so no type the model takes
@@ -251,15 +257,22 @@ and [Issues](issues.md#a-tagged-type-said-nothing-of-its-arguments)).
 
 **An expression evaluates to its type** (`expr_sound`, `Proofs/Expr.lean`),
 T1 of an expression. Where the check pass says nothing of a plain
-expression and each name holds a value as a binding of its type does
-(`Holds`, by `holds`), every run of the
-evaluator gives a value of the type the check pass gave the whole, or is
-refused for a magnitude:
+expression, each name holds a value as a binding of its type does
+(`Holds`, by `holds`) and each name's type is well-formed, every run of the
+evaluator gives a value the type the check pass gave the whole holds, as a
+binding of it would, or is refused for a magnitude:
 
 ```
-Holds tys vals → e.plain tys → (synth tys e).2 = false →
-  ∀ o ∈ evalAll vals e, o = .past ∨ ∃ v, o = .ok v ∧ conforms v (synth tys e).1
+Holds tys vals → (∀ n t, tys.lookup n = some t → t.wf) → e.plain tys → (synth tys e).2 = false →
+  ∀ o ∈ evalAll tys vals e, o = .past ∨ ∃ v, o = .ok v ∧ holds v (synth tys e).1
 ```
+
+`evalAll` takes the names' types as well as their values: what an `if`, an
+index, a field and a call of a function make is held as the check pass's
+type for it (`heldAll`), as the evaluator does (`Env::made`). A side of a
+join makes what `conforms` to the join; held as it, that holds
+(`held_good`), the join being well-formed, which every type the check pass
+gives a plain expression of well-formed names is (`synth_wf`).
 
 "Every run": the model does not know whether a boolean is true or how big
 a number is, so `evalAll` has both arms of every `if`, both ways of every
@@ -327,11 +340,9 @@ something not a number. A function's refusals are too: an argument no
 number, a count no whole number, an angle that is not one, two arguments of
 different quantities, a measured fraction, the wrong number of arguments.
 An index or a count of a bare number's type is refused for being no whole
-number, and of that type a run makes a bare number (`expr_bare`): a name of
-it holds one, and the only whole numbers the type has are those a join of a
-whole and a bare number lets in, whose other side some run takes. The run
-T2 takes of each part is such a *faithful* one (`expr_faithful`), a bare
-number where the part's type says one.
+number, and of that type every run makes a bare number (`expr_faithful`):
+what it makes, its type holds, and a bare number's type holds no whole
+number (`holds_bare`).
 The empty list is excluded since indexing one is
 refused for its size whatever its type, and a run that never reaches the
 refused part is no evidence of it.
@@ -399,9 +410,14 @@ refuses a type, some place in it is such that the reader refuses every
 value with a value of the place's type there -- a union refused for a
 member, a list of a union for an element of that member, a tuple for the
 element in its place, a list of any length at a pair, edges, corners or an
-outline for being of three, which none of them takes. `expr_reaches`, of `expr_bare`: for every
+outline for being of three, which none of them takes. `expr_reaches`, of `expr_faithful`: for every
 place in a plain expression's type, some values of the names' types make a
-run with a value of the place's type there. A name of a union holds a value
+run with a value of the place's type there, once the whole numbers the
+evaluator made bare holding an `if`'s, an index's, a field's or a call's
+value as its type are whole again (`Made`, by `Value.Widens`). The reader
+refuses a value with some whole numbers made bare as it refuses the value
+(`accepts_widens`): it reads every whole number as a bare one, but where a
+whole number is wanted, which holding never makes of what is not one. A name of a union holds a value
 of the member wanted; an `if` takes the arm whose type has the place
 (`join_via`: a place in a join is a place in one side); a list, a record, a
 field, an index and `fill` reach through the part that has it. A name of a
@@ -504,6 +520,17 @@ at every frame. A list literal's type is now a tuple, and a list of any length i
 refused where how many it holds is read; the outline's rule by its union's
 members, and its four lemmas, are gone (see
 [Issues](issues.md#a-list-held-in-a-binding-was-not-held-to-how-many-it-had)).
+
+Taking the evaluator's `if`s, indexes, fields and calls as holding what
+they make as their types made the model's two judgments of a value of a
+type one for every run: no theorem of a run speaks of `conforms` now, only
+of `holds`, and `expr_bare`, which found of each part a run that took a
+join's bare side, and its lemmas, some 700 lines, are gone. It changed what
+the Rust does: `(if c { 9223372036854775807 } else { 0.5 }) + 1` was a
+whole number past an `i64` and refused, and is now a number (see
+[Issues](issues.md#an-if-made-a-whole-number-where-its-type-said-a-bare-one)).
+`check_sound` at a count asks the `if`'s type be one a count is wanted as
+(`int_quiet`): a whole number held as it is whole (`held_int`).
 
 Writing the model turned up three crashes in the Rust, each now fixed with
 a regression test in `tests/documents.rs`; see [Issues](issues.md#the-check-pass-and-the-evaluator-disagreed-about-types).
@@ -615,7 +642,11 @@ three names of generated types, each holding a value as a binding of its
 type does, over a model of two slots of generated types and a theme of one
 entry, with `t`, `window`, `pressed`, `hovered` and a bare word among the
 names, and asks each field of a finish, whose `albedo` is a colour or a
-gradient and which random expressions seldom reach; it has the Rust parse, type and evaluate each,
+gradient and which random expressions seldom reach. A quarter of the
+expressions are joins a run makes one side of, an `if`, an element of a
+list of both and a field of one of two records, each side as often a
+whole or a bare number, or a list or a record of one, as anything: where
+the evaluator holds a whole number as a bare one. It has the Rust parse, type and evaluate each,
 and asks the model's `synth` and `evalAll`: the type and whether it is
 refused must be the model's, and the Rust's outcome one of the model's, a
 refusal for either reason being `null` to both. A call of `format`, `fixed` or
@@ -628,7 +659,10 @@ thousand seeds of both take about twenty-five seconds. A third,
 length, sides of an edge, gradients, finish and carve records, lists of
 measures, widths and finishes, `if`s of them, and expressions at random
 -- over names of generated types, some a finish record held, and asks the
-check pass and `checkAt` of each at every want. The law tests run in `just test`:
+check pass and `checkAt` of each at every want. The law tests run in `just test`; one,
+`what_an_expression_makes_is_of_its_type`, is `expr_sound` of the Rust
+alone, of every expression the generator writes, joins as often as not, not
+only the plain ones:
 
 ```text
 cargo test -p fairlightui-formal-tests --test law_tests
@@ -660,7 +694,7 @@ formal/.lake/build/bin/fairlight-oracle /tmp/q.jsonl
 
 ## Keeping it true
 
-A change to `check::Ty`, `fits`, `binary_ty`, `env::binary_values`, `Ty::join`, `Ty::widened`, `Ty::of`, `Ty::elem`, `conforms`, `held_as`,
+A change to `check::Ty`, `fits`, `binary_ty`, `env::binary_values`, `Ty::join`, `Ty::widened`, `Ty::of`, `Ty::elem`, `conforms`, `held_as`, which expressions `Env::made` holds as their types,
 `satisfies` for a modelled want, or a reader in `props.rs` for one, changes
 the model too:
 
@@ -710,6 +744,14 @@ behind the `formal` feature, which only the test crate turns on.
   the refused member's, so `prop_no_false_alarm_some` says that some values
   of the names make a refused run, not all; `prop_no_false_alarm_every` has
   every value where only the expression makes unions.
+- **The model leaving a join unheld, in the differential tests.** Of
+  `if c { 1 } else { 2.0 }` the model has both arms' runs, so where its
+  `evalAll` failed to hold the first as a bare number, the Rust's bare
+  number would still be among its outcomes, the second arm's. The proofs
+  say it (`expr_sound` is of `holds`), and a Rust that failed to hold it is
+  caught by both tests; planted, a model holding no `if`, index or call is
+  caught only by the proofs, and one holding no field once in a hundred
+  seeds.
 - **The element-level checks**: an unsized `stack`, a slot written by its
   input's controller and the like. They are rules of thumb rather than
   rules of a type system.

@@ -182,9 +182,10 @@ fn expressions_agree() {
             }
             globals.theme.push((THEME[0].to_string(), g.finish()));
             let textual = g.rng.random_range(0..10) == 0;
-            let (src, ast) = match textual {
-                true => g.text_call(2, &names),
-                false => g.expr(3, &names),
+            let (src, ast) = match (textual, g.rng.random_range(0..4)) {
+                (true, _) => g.text_call(2, &names),
+                (false, 0) => g.joined(1, &names),
+                (false, _) => g.expr(3, &names),
             };
             let vars: Vec<(String, Ty)> = names.iter().cloned().zip(types.iter().cloned()).collect();
             let vals: Vec<(String, Value)> = names.iter().cloned().zip(values.iter().cloned()).collect();

@@ -19,7 +19,7 @@ indexed name's index. Each rule modelled answers the same of any of those.
 | `Ty.join` | `Ty::join` |
 | `Ty.elem` | `Ty::elem` |
 | `Ty.of` | `Ty::of` |
-| `conforms` | the model's own: what a run makes of a type; `check::conforms` is `holds`, in `Held.lean` |
+| `conforms` | the model's own: what a side of a join makes before it is held; `check::conforms` is `holds`, in `Held.lean` |
 -/
 
 namespace Fairlight
@@ -315,10 +315,11 @@ decreasing_by
 
 mutual
 
-/-- Whether a value is of a type, as a run of an expression of the type may
-make it: a whole number where a bare number is said among them, since a
-join of a whole and a bare number is a bare number. What a binding holds is
-`holds`, which takes no whole number there. -/
+/-- Whether a value is of a type before it is held as it: a whole number
+where a bare number is said among them, since a join of a whole and a bare
+number is a bare number, and a side of the join makes the whole one. What a
+binding holds, and a run makes, is `holds`, which takes no whole number
+there; `heldAs` makes the one of the other. -/
 def conforms (v : Value) : Ty → Bool
   | .unknown => true
   | .either ts => anyConforms v ts

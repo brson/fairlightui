@@ -657,6 +657,34 @@ impl Gen {
         }
     }
 
+    /// A join of two expressions a run makes one side of: an `if`, an
+    /// element of a list of both and a field of one of two records. Each
+    /// side is a whole or a bare number, or a list or a record of them, as
+    /// often as any expression: where a run makes one side's whole number
+    /// and the join's type says a bare one.
+    pub fn joined(&mut self, depth: u32, vars: &[String]) -> (String, Json) {
+        let side = |g: &mut Self| match g.rng.random_range(0..6) {
+            0 => ("1".to_string(), json!("int")),
+            1 => ("2.0".to_string(), json!({ "num": "none" })),
+            2 => ("[1, 2.0]".to_string(), json!({ "list": ["int", { "num": "none" }] })),
+            3 => ("{ a = 1 }".to_string(), json!({ "record": [["a", "int"]] })),
+            _ => g.expr(depth, vars),
+        };
+        let ((a, aa), (b, ba)) = (side(self), side(self));
+        let c = self.pick(&["true", "false"]);
+        match self.rng.random_range(0..3) {
+            0 => (fmt!("(if {c} {{ {a} }} else {{ {b} }})"), json!({ "cond": ["bool", aa, ba] })),
+            1 => {
+                let i = self.pick(&["0", "1"]);
+                (fmt!("([{a}, {b}])[{i}]"), json!({ "index": [{ "list": [aa, ba] }, "int"] }))
+            }
+            _ => (
+                fmt!("(if {c} {{ {{ k = ({a}), j = 1 }} }} else {{ {{ k = ({b}) }} }}).k"),
+                json!({ "field": [{ "cond": ["bool", { "record": [["k", aa], ["j", "int"]] }, { "record": [["k", ba]] }] }, "k"] }),
+            ),
+        }
+    }
+
     /// A call of `format`, `fixed` or `signed`, whose text is a number's
     /// digits, which the model has not: its text is any, so a test compares
     /// it only as a string.

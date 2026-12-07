@@ -35,7 +35,7 @@
 //! end of anyone reading its output. Every rule below is written so that
 //! [`Ty::Unknown`] on either side is silence.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use crate::ast::{self, Expr, ExprKind, Item};
 use crate::diag::{Diag, Span};
@@ -412,6 +412,21 @@ pub struct Scope<'a> {
     /// of the expression it is bound by, a loop's sequence for a loop
     /// variable: what the evaluator holds its value as.
     bound: Vec<(Span, Ty)>,
+    /// The type given each `if`, index, field and call, by its span: what
+    /// the evaluator holds the value it makes as, so that what it makes is
+    /// of its type, `if c { 1 } else { 2.5 }` a bare number either way.
+    made: RefCell<Vec<(Span, Ty)>>,
+}
+
+/// What [`document`] found, and the types the evaluator holds values as.
+pub struct Checked {
+    /// Everything it says of the document.
+    pub said: Vec<Diag>,
+    /// The type given each `let` and loop variable, by the span of what
+    /// binds it, a loop's sequence for a loop variable.
+    pub bound: Vec<(Span, Ty)>,
+    /// The type given each `if`, index, field and call, by its span.
+    pub made: Vec<(Span, Ty)>,
 }
 
 /// A component as an instance of it is checked: what it is, and the type of
@@ -478,6 +493,9 @@ impl<'a> Scope<'a> {
 pub fn synth(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
     let (before, said) = (scope.undecided.get(), out.len());
     let ty = synth_inner(scope, e, out);
+    if matches!(e.kind, ExprKind::Cond(..) | ExprKind::Index(..) | ExprKind::Field(..) | ExprKind::Call(..)) {
+        scope.made.borrow_mut().push((e.span, ty.clone()));
+    }
     if scope.complete && ty.undecided() && scope.undecided.get() == before && out.len() == said {
         out.push(undecided(e, &ty));
         scope.undecided.set(before + 1);
@@ -940,21 +958,21 @@ fn binary(
 /// these model slots and theme entries: the type of `e`, and whether the
 /// pass says anything is wrong in it.
 #[cfg(feature = "formal")]
-pub(crate) fn synth_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], e: &Expr) -> (Ty, bool) {
-    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete: false, undecided: Cell::new(0), bound: Vec::new() };
+pub(crate) fn synth_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], e: &Expr) -> (Ty, bool, Vec<(Span, Ty)>) {
+    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete: false, undecided: Cell::new(0), bound: Vec::new(), made: RefCell::default() };
     for (n, t) in vars {
         scope.push(n, t.clone());
     }
     let mut out = Vec::new();
     let t = synth(&scope, e, &mut out);
-    (t, !out.is_empty())
+    (t, !out.is_empty(), scope.made.into_inner())
 }
 
 /// `check` in a normal check, as `synth_alone` has the scope: whether it
 /// says anything of `e` where `want` is wanted.
 #[cfg(feature = "formal")]
 pub(crate) fn check_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], want: &Want, e: &Expr) -> bool {
-    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete: false, undecided: Cell::new(0), bound: Vec::new() };
+    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete: false, undecided: Cell::new(0), bound: Vec::new(), made: RefCell::default() };
     for (n, t) in vars {
         scope.push(n, t.clone());
     }
@@ -967,7 +985,7 @@ pub(crate) fn check_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: 
 /// `x op y`, and whether the pass says anything is wrong with it.
 #[cfg(feature = "formal")]
 pub(crate) fn binary_alone(op: &str, x: Ty, y: Ty) -> (Ty, bool) {
-    let scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], complete: false, undecided: Cell::new(0), bound: Vec::new() };
+    let scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], complete: false, undecided: Cell::new(0), bound: Vec::new(), made: RefCell::default() };
     let mut out = Vec::new();
     let t = binary_ty(&scope, op, x, y, Span::default(), Span::default(), Span::default(), &mut out);
     (t, !out.is_empty())
@@ -1147,6 +1165,11 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
             condition(scope, c, e.span, out);
             check(scope, a, want, name, out);
             check(scope, b, want, name, out);
+            // Its type, which the evaluator holds what it makes as, is not
+            // otherwise worked out here. Said of nothing: the arms are.
+            let undecided = scope.undecided.get();
+            synth(scope, e, &mut Vec::new());
+            scope.undecided.set(undecided);
         }
 
         // A count written as a number is known where it is written, and which
@@ -1871,8 +1894,8 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
 // The walk
 // ---------------------------------------------------------------------------
 
-/// Check a whole document, and hand back everything it found, and the type
-/// it gave each `let` and loop variable, by the span of what binds it.
+/// Check a whole document, and hand back everything it found, and the types
+/// the evaluator holds values as.
 ///
 /// Reporting only: nothing here refuses a frame or drops a property.
 ///
@@ -1884,7 +1907,7 @@ pub fn document(
     defs: &[(&str, Ty)],
     shared: &Shared<'_>,
     complete: bool,
-) -> (Vec<Diag>, Vec<(Span, Ty)>) {
+) -> Checked {
     let mut out = Vec::new();
 
     // The model's slots are typed as they say, which is what makes
@@ -1892,7 +1915,7 @@ pub fn document(
     let empty: Vec<(String, Ty)> = Vec::new();
     let mut model: Vec<(String, Ty)> = Vec::new();
     for (name, init, _, _, ty) in &ast.model {
-        let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme, complete, undecided: Cell::new(0), bound: Vec::new() };
+        let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme, complete, undecided: Cell::new(0), bound: Vec::new(), made: RefCell::default() };
         let t = slot_type(&scope, name, init, ty, &mut out);
         model.push((name.clone(), t));
     }
@@ -1914,7 +1937,7 @@ pub fn document(
         );
     }
 
-    let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs, theme: shared.theme, complete, undecided: Cell::new(0), bound: Vec::new() };
+    let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs, theme: shared.theme, complete, undecided: Cell::new(0), bound: Vec::new(), made: RefCell::default() };
     // The prelude's palette is beneath every file's own names, and its
     // materials and the file's own are bound before anything made of them.
     for name in shared.palette {
@@ -1997,7 +2020,7 @@ pub fn document(
         element_props(&scope, "scene", scene.span, &scene.props, &mut out);
         items(&mut scope, &scene.body, None, &mut out);
     }
-    (out, scope.bound)
+    Checked { said: out, bound: scope.bound, made: scope.made.into_inner() }
 }
 
 /// Say each name `e` reads that the file binds, but not yet.
@@ -2040,7 +2063,7 @@ fn unbound_yet(scope: &Scope<'_>, e: &Expr, later: &[(&str, &str, &str)], out: &
 /// Says nothing: `document` checks the same module and says it there.
 pub fn exports(ast: &ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) -> Ty {
     let mut quiet = Vec::new();
-    let mut scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0), bound: Vec::new() };
+    let mut scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0), bound: Vec::new(), made: RefCell::default() };
     for name in shared.palette {
         scope.push(name, Ty::Finish);
     }
@@ -2206,7 +2229,7 @@ pub(crate) fn untyped(name: &str, span: Span, default: &Expr) -> Diag {
 /// which word a word is and that a number is whole, since a binding may
 /// change.
 fn default_type(default: &Expr) -> Ty {
-    let scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], complete: false, undecided: Cell::new(0), bound: Vec::new() };
+    let scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], complete: false, undecided: Cell::new(0), bound: Vec::new(), made: RefCell::default() };
     synth(&scope, default, &mut Vec::new()).widened()
 }
 
@@ -2325,7 +2348,7 @@ fn against(scope: &Scope<'_>, e: &Expr, want: &Ty, name: &str, out: &mut Vec<Dia
 /// Says nothing: `document` checks the same module and says it there.
 pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) -> Component<'a> {
     let mut quiet = Vec::new();
-    let unbound = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0), bound: Vec::new() };
+    let unbound = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0), bound: Vec::new(), made: RefCell::default() };
     let slots: Vec<(String, Ty)> = ast
         .model
         .iter()
@@ -2333,7 +2356,7 @@ pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Share
         .collect();
     let mut props = Vec::new();
     {
-        let mut scope = Scope { model: &slots, locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0), bound: Vec::new() };
+        let mut scope = Scope { model: &slots, locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0), bound: Vec::new(), made: RefCell::default() };
         for name in shared.palette {
             scope.push(name, Ty::Finish);
         }
@@ -3118,7 +3141,7 @@ mod tests {
         let palette: Vec<String> = dark.palette.iter().map(|(n, _)| n.clone()).collect();
         let materials: Vec<String> = pre.materials.iter().map(|(n, ..)| n.clone()).collect();
         let shared = Shared { theme: &theme, palette: &palette, materials: &materials };
-        document(&ast, &[], &[], &shared, false).0.iter().map(|d| d.render("t.fui", src)).collect()
+        document(&ast, &[], &[], &shared, false).said.iter().map(|d| d.render("t.fui", src)).collect()
     }
 
     fn one(src: &str) -> String {

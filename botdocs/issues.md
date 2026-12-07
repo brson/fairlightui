@@ -19,6 +19,8 @@ rule is what it is.
 - [`own` was let through as any form's argument](#own-was-let-through-as-any-forms-argument) -- fixed
 - [A `let` and a loop variable held a whole number of a bare number's type](#a-let-and-a-loop-variable-held-a-whole-number-of-a-bare-numbers-type) -- fixed
 - [A form or a record held in a binding was not checked](#a-form-or-a-record-held-in-a-binding-was-not-checked) -- fixed
+- [A list held in a binding was not held to how many it had](#a-list-held-in-a-binding-was-not-held-to-how-many-it-had) -- fixed
+- [An `if` made a whole number where its type said a bare one](#an-if-made-a-whole-number-where-its-type-said-a-bare-one) -- fixed
 
 ## A component's root positioned its instances
 
@@ -670,3 +672,49 @@ the elements, so `for c in if swapped { [5 rows] } else { [4 rows] }`
 still knows what a row is. A tuple widens to a list, as a binding that may
 change may change how many it holds. The regression test is
 `a_list_held_in_a_binding_says_how_many_it_holds_and_which_is_which`.
+
+## An `if` made a whole number where its type said a bare one
+
+December 2026, making the formal model's two judgments of a value of a type
+one.
+
+### What happened
+
+A join of a whole and a bare number is a bare number, so
+`if c { 1 } else { 2.5 }` is typed `number`; but the run that took the
+first arm made the whole number 1. [A `let` and a loop variable held a
+whole number of a bare number's type](#a-let-and-a-loop-variable-held-a-whole-number-of-a-bare-numbers-type)
+held a name's value as its type, but not an expression's, so the same
+expression meant one thing bound to a name and another written in place:
+`let n = if c { 9223372036854775807 } else { 0.5 }` made `n + 1` a number,
+and `(if c { 9223372036854775807 } else { 0.5 }) + 1` was refused as a
+whole number past the largest. An element of a list of both, `[1, 2.5][0]`,
+and a field of one of two records were the same. So the formal model had
+two judgments of a value of a type: `conforms`, what a run makes, and
+`holds`, what a binding holds, and a run's whole number was a bare one only
+in the run T2 picked of each part (`expr_bare`).
+
+### Why
+
+The evaluator has no types. A binding has one at hand, kept from the check
+pass by where it is written; an expression had none.
+
+### What was done
+
+The check pass hands back the type it gave each `if`, index, field and
+call of a function, by its span, as it hands back each binding's, working
+out an `if`'s where a property's want held each arm to itself and never
+typed the whole. The evaluator holds what each makes as that type holds it
+(`Env::made`), where the value has a whole number in it, as it holds a
+binding's. A value evaluated while the document loads, before the check
+pass has run, a slot's first value, a material or the prelude's theme, is
+held by its own binding's type once there is one; a frame meeting an
+expression the check pass did not type panics. The regression test is
+`what_an_if_an_index_and_a_field_make_is_of_their_type`, and the law test
+`what_an_expression_makes_is_of_its_type` holds every generated expression
+the check pass says nothing of to its type.
+
+In the model, `evalAll` takes the names' types and holds the same four as
+theirs, every run of a plain expression makes what its type holds
+(`expr_sound`, of `holds` now), and `expr_bare` and its lemmas are gone.
+

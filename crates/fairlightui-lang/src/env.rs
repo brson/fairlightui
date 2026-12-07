@@ -294,7 +294,17 @@ pub struct Env<'a> {
     /// Which scope this is, while tracing: each instance's is its own, and
     /// a copy of a scope is the same scope.
     scope: u64,
+    /// The type the check pass gave each `if`, index, field and call, by
+    /// module: what `eval` holds the value each makes as. Nothing while the
+    /// document loads, before the check pass has run, when what is
+    /// evaluated is a slot's first value, a material or the prelude's theme,
+    /// each held as its own type once there is one.
+    made: Option<Rc<[Made]>>,
 }
+
+/// The type the check pass gave each `if`, index, field and call in a
+/// module, by where it is written.
+pub type Made = FxHashMap<(usize, usize), Ty>;
 
 /// What the elements a pass is building have read from outside themselves.
 ///
@@ -806,6 +816,7 @@ impl<'a> Env<'a> {
             path: Path::default(),
             trace: None,
             scope: 0,
+            made: None,
         }
     }
 
@@ -1073,6 +1084,7 @@ impl<'a> Env<'a> {
             path: self.path,
             trace: self.trace,
             scope: self.trace.map_or(0, |t| t.fresh()),
+            made: self.made.clone(),
         }
     }
 
@@ -1180,6 +1192,27 @@ impl<'a> Env<'a> {
 
     pub fn set_theme(&mut self, theme: Rc<Vec<(String, Value)>>) {
         self.theme = theme;
+    }
+
+    /// Hold what each `if`, index, field and call makes as the check pass's
+    /// type for it.
+    pub fn set_made(&mut self, made: Rc<[Made]>) {
+        self.made = Some(made);
+    }
+
+    /// `v`, made by `e`, as the check pass's type for `e` holds it: each
+    /// whole number where the type says a bare number widened to one, as a
+    /// binding holds it, so that `if c { 1 } else { 2.5 }` makes a bare
+    /// number either way and `[1, 2.5][0]` makes the one its type says.
+    fn made(&self, e: &Expr, v: Value) -> Value {
+        if !v.holds_int() {
+            return v;
+        }
+        let Some(made) = &self.made else { return v };
+        let t = made[self.instance.module]
+            .get(&(e.span.start, e.span.end))
+            .expect("the check pass types every `if`, index, field and call a frame evaluates");
+        crate::check::held_as(v, t)
     }
 
     pub fn set_materials(&mut self, materials: Rc<MaterialTable>) {
@@ -1465,13 +1498,14 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                 let table = env.materials.as_ref().expect("a scope a material is bound in has the document's materials");
                 return Ok(Value::Str(table.get(*m).name.clone()));
             }
-            b.field(name).ok_or_else(|| {
+            let v = b.field(name).ok_or_else(|| {
                 let mut d = Diag::new(e.span, format!("no field `{name}` on {}", b.kind()));
                 if let Value::Record(fs) = &b {
                     d = d.did_you_mean(name, fs.iter().map(|(k, _)| k.as_str()));
                 }
                 d
-            })
+            })?;
+            Ok(env.made(e, v))
         }
 
         ExprKind::Index(base, idx) => {
@@ -1485,10 +1519,11 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                 let Value::Str(name) = &i else {
                     return Err(Diag::new(idx.span, "a model slot is named by a string"));
                 };
-                return env.slot(name.as_str()).ok_or_else(|| {
+                let v = env.slot(name.as_str()).ok_or_else(|| {
                     Diag::new(idx.span, format!("no model slot named `{name}`"))
                         .did_you_mean(name.as_str(), env.slot_names())
-                });
+                })?;
+                return Ok(env.made(e, v));
             }
             let n = element_number(&i).map_err(|m| Diag::new(idx.span, m))?;
             // An element of a slot's list is read as that element, so a
@@ -1498,7 +1533,7 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                 && env.lookup("model").is_none()
                 && let Some(v) = env.slot_element(name, n)
             {
-                return Ok(v);
+                return Ok(env.made(e, v));
             }
             let b = eval(base, env)?;
             // Subscripting a bare name is an id rather than a lookup: a name
@@ -1507,7 +1542,8 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
             if let Value::Name(text) = &b {
                 return Ok(Value::Indexed(text.clone(), n));
             }
-            b.index(n).ok_or_else(|| Diag::new(e.span, format!("index {n} is past the end of {}", b.kind())))
+            let v = b.index(n).ok_or_else(|| Diag::new(e.span, format!("index {n} is past the end of {}", b.kind())))?;
+            Ok(env.made(e, v))
         }
 
         ExprKind::List(xs) => {
@@ -1546,9 +1582,11 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
             let taken = c
                 .as_bool()
                 .ok_or_else(|| Diag::new(e.span, format!("a condition is true or false, not {}", c.kind())))?;
-            eval(if taken { a } else { b }, env)
+            let v = eval(if taken { a } else { b }, env)?;
+            Ok(env.made(e, v))
         }
 
+        ExprKind::Call(name, args) if FUNCTIONS.contains(&name.as_str()) => Ok(env.made(e, call(name, args, e.span, env)?)),
         ExprKind::Call(name, args) => call(name, args, e.span, env),
     }
 }
@@ -1633,13 +1671,20 @@ fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Val
 /// `e` evaluated with only `vars` bound, the model holding `slots` and the
 /// theme `theme`, or `None` where the evaluator refuses it.
 #[cfg(feature = "formal")]
-pub(crate) fn eval_alone(vars: &[(String, Value)], slots: &[(String, Value)], theme: &[(String, Value)], e: &Expr) -> Option<Value> {
+pub(crate) fn eval_alone(
+    vars: &[(String, Value)],
+    slots: &[(String, Value)],
+    theme: &[(String, Value)],
+    made: Made,
+    e: &Expr,
+) -> Option<Value> {
     let mut m = Model::default();
     for (n, v) in slots {
         m.store(n, v.clone());
     }
     let mut env = Env::new(Inputs::at(&m, 0.0));
     env.set_theme(Rc::new(theme.to_vec()));
+    env.set_made(Rc::from([made]));
     for (n, v) in vars {
         env.push(n, v.clone());
     }

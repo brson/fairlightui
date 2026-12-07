@@ -50,8 +50,9 @@ pub fn expr(src: &str, vars: &[(String, Ty)], values: &[(String, Value)], global
     let slots: Vec<(String, Ty)> = globals.slots.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect();
     let held: Vec<(String, Value)> = globals.slots.iter().map(|(n, _, v)| (n.clone(), v.clone())).collect();
     let theme: Vec<String> = globals.theme.iter().map(|(n, _)| n.clone()).collect();
-    let (t, refused) = crate::check::synth_alone(vars, &slots, &theme, &e);
-    (t, refused, crate::env::eval_alone(values, &held, &globals.theme, &e))
+    let (t, refused, made) = crate::check::synth_alone(vars, &slots, &theme, &e);
+    let made = made.into_iter().map(|(s, t)| ((s.start, s.end), t)).collect();
+    (t, refused, crate::env::eval_alone(values, &held, &globals.theme, made, &e))
 }
 
 /// Whether the check pass says anything of the expression written `src`

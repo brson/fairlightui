@@ -306,11 +306,12 @@ theorem bound_word {n : String} (h : (boundTy n matches .ident _) = true) : boun
 /-! ## T1 -/
 
 /-- An expression `check` types is read where its type is. -/
-theorem type_sound {tys : List (String × Ty)} {vals : List (String × Value)} (henv : Holds tys vals) {w : Want}
+theorem type_sound {tys : List (String × Ty)} {vals : List (String × Value)} (henv : Holds tys vals)
+    (htys : ∀ n t, tys.lookup n = some t → t.wf = true) {w : Want}
     {e : Expr} (hp : e.plain tys = true) (hc : typeSays tys w e = false) (hu : (synth tys e).1.sure w = true) :
-    ∀ o ∈ evalAll vals e, o = .past ∨ ∃ v, o = .ok v ∧ accepts w v = true := by
+    ∀ o ∈ evalAll tys vals e, o = .past ∨ ∃ v, o = .ok v ∧ accepts w v = true := by
   obtain ⟨h2, hs⟩ := typeSays_false hc
-  exact prop_sound tys vals henv e hp h2 w hu hs
+  exact prop_sound tys vals henv htys e hp h2 w hu hs
 
 /-- Of a form's arguments, each of a type its place's want is sure of and
 lets through, the values a run makes read as the form's reader reads them. -/
@@ -328,14 +329,177 @@ theorem form_reads {tys : List (String × Ty)} {ws : List Want} {args : List Exp
   rw [accepts_part (hws aw (List.of_mem_zip ha).2)] at this
   exact this
 
+/-- A type the check pass lets through where a whole number is wanted, and
+is sure of there: a whole number, or a union of such. -/
+def Ty.intOk (t : Ty) : Prop := satisfies .int t = true ∧ t.sure .int = true
+
+theorem intOk_cases {t : Ty} (h : t.intOk) : t = .int ∨ ∃ ts, t = .either ts ∧ ∀ m ∈ ts.toList, m.intOk := by
+  obtain ⟨hs, hu⟩ := h
+  cases t with
+  | int => exact .inl rfl
+  | either ts =>
+    refine .inr ⟨ts, rfl, fun m hm => ⟨?_, Tys.sure_of_mem ts hu hm⟩⟩
+    rw [satisfies, satisfiesAll_eq, List.all_eq_true] at hs
+    exact hs m hm
+  | num u => cases u <;> simp_all [satisfies, Ty.sure]
+  | lit _ => simp_all [satisfies, satisfiesStr]
+  | _ => simp_all [satisfies, Ty.sure]
+
+theorem Tys.sure_of_all {w : Want} : (ts : Tys) → (∀ m ∈ ts.toList, m.sure w = true) → ts.sure w = true
+  | .nil, _ => rfl
+  | .cons t ts, h => by
+    simp only [Tys.sure, Bool.and_eq_true]
+    exact ⟨h t (by simp), Tys.sure_of_all ts fun m hm => h m (by simp [hm])⟩
+
+theorem intOk_either {ts : Tys} (h : ∀ m ∈ ts.toList, m.intOk) : (Ty.either ts).intOk := by
+  refine ⟨?_, ?_⟩
+  · rw [satisfies, satisfiesAll_eq, List.all_eq_true]; exact fun m hm => (h m hm).1
+  · simp only [Ty.sure]
+    exact Tys.sure_of_all ts fun m hm => (h m hm).2
+
+/-- Of a well-formed type a whole number is wanted as: no string. -/
+theorem intOk_text : (t : Ty) → t.wf = true → t.intOk → t.isText = false
+  | .either ts, hw, h => by
+    obtain ⟨hne, hall⟩ := (Ty.wf_either ts).1 hw
+    obtain ⟨m, hmem⟩ := List.exists_mem_of_ne_nil _ hne
+    have hm : m.intOk := by
+      rcases intOk_cases h with h' | ⟨us, he, hus⟩
+      · cases h'
+      · cases he; exact hus m hmem
+    have := Tys.sizeOf_lt_of_mem ts hmem
+    have hmt := intOk_text m (hall m hmem) hm
+    simp only [Ty.isText, Tys.allText_eq, List.all_eq_false]
+    exact ⟨m, hmem, by simp [hmt]⟩
+  | .int, _, _ => rfl
+  | .str, _, h | .lit _, _, h | .num _, _, h | .bool, _, h | .colour, _, h | .finish, _, h | .range, _, h
+  | .list _, _, h | .tuple _, _, h | .record _, _, h | .ident _, _, h | .word, _, h | .tagged _ _, _, h
+  | .indexed, _, h | .material, _, h | .unknown, _, h => by
+    rcases intOk_cases h with h' | ⟨_, h', _⟩ <;> cases h'
+termination_by t => sizeOf t
+decreasing_by all_goals (simp_wf; omega)
+
+theorem intOk_members {t : Ty} (h : t.intOk) : ∀ m ∈ t.members.toList, m.intOk := by
+  rcases intOk_cases h with rfl | ⟨ts, rfl, hm⟩
+  · intro m hm; simp [Ty.members] at hm; subst hm; exact h
+  · exact hm
+
+/-- A join of types a whole number is wanted as, well-formed, is one too. -/
+theorem intOk_join {a b : Ty} (hwa : a.wf = true) (hwb : b.wf = true) (ha : a.intOk) (hb : b.intOk) :
+    (a.join b).intOk := by
+  have hta := intOk_text a hwa ha
+  have hu : ∀ m ∈ (a.union b).toList, m.intOk := fun m hm => by
+    rcases (Tys.mem_addAll m _ _).1 hm with hm | hm
+    · exact intOk_members ha m hm
+    · exact intOk_members hb m hm
+  have hrest : (a.joinRest b).intOk := by
+    unfold Ty.joinRest
+    rw [ite_eq_right (by simp [hta])]
+    split
+    · exact intOk_either hu
+    · rename_i h
+      rcases intOk_cases ha with rfl | ⟨_, rfl, _⟩ <;> rcases intOk_cases hb with rfl | ⟨_, rfl, _⟩ <;>
+        simp [Ty.isAnything] at h
+  rw [Ty.join.eq_def]
+  split
+  · exact ha
+  · rcases intOk_cases ha with rfl | ⟨ts, rfl, _⟩ <;> rcases intOk_cases hb with rfl | ⟨us, rfl, _⟩
+    · simp_all
+    all_goals (split <;> first | exact hrest | simp_all)
+
+/-- A whole number held as a type a whole number is wanted as is whole. -/
+theorem held_int : (t : Ty) → t.intOk → heldAs .int t = .int
+  | .either ts, h => by
+    have hm : ∀ m ∈ ts.toList, m.intOk := by
+      rcases intOk_cases h with h' | ⟨us, he, hus⟩
+      · cases h'
+      · cases he; exact hus
+    rw [heldAs.eq_def]
+    simp only [Value.holdsInt, Bool.not_true, Bool.false_eq_true, ite_false]
+    split
+    · rfl
+    · cases hw : heldAsAny .int ts (.either ts) with
+      | none => rfl
+      | some w =>
+        obtain ⟨m, hmem, rfl⟩ := heldAsAny_eq .int _ ts w hw
+        have := Tys.sizeOf_lt_of_mem ts hmem
+        simpa using held_int m (hm m hmem)
+  | .int, _ => by simp [heldAs, Value.holdsInt]
+  | .str, h | .lit _, h | .num _, h | .bool, h | .colour, h | .finish, h | .range, h
+  | .list _, h | .tuple _, h | .record _, h | .ident _, h | .word, h | .tagged _ _, h
+  | .indexed, h | .material, h | .unknown, h => by
+    rcases intOk_cases h with h' | ⟨_, h', _⟩ <;> cases h'
+termination_by t => sizeOf t
+decreasing_by all_goals (simp_wf; omega)
+
+/-- An expression the check pass says nothing of where a whole number is
+wanted, and is sure of, is of a type a whole number is wanted as. -/
+theorem int_quiet (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n = some t → t.wf = true) :
+    (e : Expr) → e.plain tys = true → checkAt tys .int e = false → e.sureAt tys .int = true →
+      (synth tys e).1.intOk
+  | .cond c a b, hp, hc, hu => by
+    rw [checkAt_cond] at hc
+    rw [sureAt_cond] at hu
+    simp only [Bool.or_eq_false_iff] at hc
+    simp only [Bool.and_eq_true] at hu
+    have hpa : a.plain tys = true := by simp only [Expr.plain, Bool.and_eq_true] at hp; exact hp.1.1.2
+    have hpb : b.plain tys = true := by simp only [Expr.plain, Bool.and_eq_true] at hp; exact hp.1.2
+    simp only [synth]
+    exact intOk_join (synth_wf tys htys a hpa) (synth_wf tys htys b hpb)
+      (int_quiet tys htys a hpa hc.1.2 hu.1) (int_quiet tys htys b hpb hc.2 hu.2)
+  | .var n, _, hc, hu => by
+    rw [checkAt_var] at hc
+    rw [sureAt_var] at hu
+    exact ⟨(typeSays_false hc).2, hu⟩
+  | .tag g args, _, hc, hu => by
+    have hw : ¬(Want.int = .profile ∨ Want.int = .motion ∨ Want.int = .travel) := by simp
+    have hg : ¬(Want.int = .albedo ∧ g = "linear") := by simp
+    rw [checkAt_tag_other _ _ _ _ hw hg] at hc
+    rw [sureAt_tag_other _ _ _ _ hw hg] at hu
+    exact ⟨(typeSays_false hc).2, hu⟩
+  | .record fs, _, hc, hu => by
+    rw [checkAt_record_other _ _ _ (by simp)] at hc
+    rw [sureAt_record_other _ _ _ (by simp)] at hu
+    exact ⟨(typeSays_false hc).2, hu⟩
+  | .list xs, _, hc, hu => by
+    rw [checkAt_list] at hc
+    rw [sureAt_list] at hu
+    simp only [Want.isListed, Bool.false_eq_true, ite_false, show (Want.int == .outline) = false from rfl,
+      show (Want.int == .list) = false from rfl, Bool.false_and] at hc hu
+    exact ⟨(typeSays_false hc).2, hu⟩
+  | .int, _, hc, hu | .num _, _, hc, hu | .str _, _, hc, hu | .bool, _, hc, hu | .hex, _, hc, hu
+  | .field _ _, _, hc, hu | .index _ _, _, hc, hu | .range _ _, _, hc, hu | .call _ _, _, hc, hu
+  | .unary _ _, _, hc, hu | .binary _ _ _, _, hc, hu | .entry _ _, _, hc, hu | .slotAt _, _, hc, hu
+  | .text _, _, hc, hu => by
+    rw [checkAt_other _ _ _ rfl] at hc
+    rw [sureAt_other _ _ _ rfl] at hu
+    exact ⟨(typeSays_false hc).2, hu⟩
+
+/-- Where a whole number is not what is wanted, the reader takes a value
+held as a type as it takes the value: widened, they are one. -/
+theorem accepts_heldAs {w : Want} (hw : w ≠ .int) (v : Value) (t : Ty) : accepts w (heldAs v t) = accepts w v := by
+  cases w <;> simp_all [accepts, heldAs_widened]
+
 /-- **T1 where a want is.** Where the check pass says nothing of a plain
 expression written where `w` is wanted, and is sure of each type it holds
 to a want, every run is read by the want's reader, or is refused for a
 magnitude. -/
-theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) (henv : Holds tys vals) :
+theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) (henv : Holds tys vals)
+    (htys : ∀ n t, tys.lookup n = some t → t.wf = true) :
     (w : Want) → (e : Expr) → e.plain tys = true → checkAt tys w e = false → e.sureAt tys w = true →
-    ∀ o ∈ evalAll vals e, o = .past ∨ ∃ v, o = .ok v ∧ accepts w v = true
+    ∀ o ∈ evalAll tys vals e, o = .past ∨ ∃ v, o = .ok v ∧ accepts w v = true
   | w, .cond c a b, hp, hc, hu => by
+    -- What an arm makes is held as the `if`'s type, which the reader takes
+    -- as it takes the arm's: widened alike, and where a whole number is
+    -- wanted, the arms', and so the `if`'s, are whole.
+    have hheld : ∀ v, accepts w v = true → accepts w (heldAs v (synth tys (.cond c a b)).1) = true := by
+      intro v hv
+      by_cases hw : w = .int
+      · subst hw
+        have : v = .int := by cases v <;> simp_all [accepts, reads]
+        subst this
+        rw [held_int _ (int_quiet tys htys _ hp hc hu)]
+        exact hv
+      · rwa [accepts_heldAs hw]
     rw [checkAt_cond] at hc
     rw [sureAt_cond] at hu
     rcases hsc : synth tys c with ⟨tc, rc⟩
@@ -345,19 +509,27 @@ theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) 
     obtain ⟨⟨⟨rfl, hbool⟩, hca⟩, hcb⟩ := hc
     obtain ⟨⟨⟨hpc, hpa⟩, hpb⟩, hab⟩ := hp
     have htc := hab.resolve_left (by simp)
-    have ihc := expr_sound tys vals henv c hpc (by simp [hsc])
+    have ihc := expr_sound tys vals henv htys c hpc (by simp [hsc])
     rw [hsc] at ihc
     intro o ho
-    simp only [evalAll, List.mem_flatMap] at ho
-    obtain ⟨oc, hoc, ho⟩ := ho
+    simp only [evalAll, heldAll, List.mem_map] at ho
+    obtain ⟨o0, ho0, rfl⟩ := ho
+    simp only [List.mem_flatMap] at ho0
+    obtain ⟨oc, hoc, ho⟩ := ho0
     rcases ihc oc hoc with rfl | ⟨vc, rfl, hvc⟩
-    · simp at ho; exact .inl ho
+    · simp at ho; subst ho; exact .inl rfl
     · have hb : tc.boolish = true := by cases tc <;> simp_all [Ty.boolish]
-      obtain ⟨-, rfl⟩ := boolish_ab htc hb hvc
+      obtain ⟨-, rfl⟩ := boolish_ab htc hb (holds_conforms _ _ hvc)
       simp only [Outcome.bind_ok, ite_true, List.mem_append] at ho
+      have hd : ∀ o : Outcome Value, (o = .past ∨ ∃ v, o = .ok v ∧ accepts w v = true) →
+          (o.map (heldAs · (synth tys (.cond c a b)).1) = .past ∨
+            ∃ v, o.map (heldAs · (synth tys (.cond c a b)).1) = .ok v ∧ accepts w v = true) := by
+        rintro o (rfl | ⟨v, rfl, hv⟩)
+        · exact .inl rfl
+        · exact .inr ⟨_, rfl, hheld v hv⟩
       rcases ho with ho | ho
-      · exact check_sound tys vals henv w a hpa hca hu.1 o ho
-      · exact check_sound tys vals henv w b hpb hcb hu.2 o ho
+      · exact hd _ (check_sound tys vals henv htys w a hpa hca hu.1 o0 ho)
+      · exact hd _ (check_sound tys vals henv htys w b hpb hcb hu.2 o0 ho)
   | w, .var n, hp, hc, hu => by
     rw [checkAt_var] at hc
     rw [sureAt_var] at hu
@@ -367,11 +539,11 @@ theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) 
       simp only [hl] at hc hu
       have hc' : typeSays tys w (.var n) = false := by cases w <;> simpa using hc
       have hu' : (synth tys (.var n)).1.sure w = true := by cases w <;> simpa using hu
-      exact type_sound henv hp hc' hu'
+      exact type_sound henv htys hp hc' hu'
     | none =>
       have hv : vals.lookup n = none := by
         cases hv : vals.lookup n <;> simp_all
-      have hrun : evalAll vals (.var n) = [.ok (boundVal n)] := by simp [evalAll, hv]
+      have hrun : evalAll tys vals (.var n) = [.ok (boundVal n)] := by simp [evalAll, hv]
       simp only [hl] at hc hu
       cases w
       case oneOf names =>
@@ -390,19 +562,19 @@ theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) 
         refine .inr ⟨_, rfl, ?_⟩
         simp only [Bool.not_eq_false', Bool.or_eq_true, beq_iff_eq] at hc
         simp [accepts, reads, hc]
-      all_goals exact type_sound henv hp hc hu
+      all_goals exact type_sound henv htys hp hc hu
   | w, .tag g args, hp, hc, hu => by
     have hpa : ∀ a ∈ args, a.plain tys = true := by
       simpa [Expr.plain] using hp
     -- The runs: past, or the call of the arguments' values, each of its type.
-    have hruns : (∀ a ∈ args, (synth tys a).2 = false) → ∀ o ∈ evalAll vals (.tag g args), o = .past ∨
+    have hruns : (∀ a ∈ args, (synth tys a).2 = false) → ∀ o ∈ evalAll tys vals (.tag g args), o = .past ∨
         ∃ as, o = .ok (.call g as) ∧ Both (fun a x => conforms x (synth tys a).1 = true) args as := by
       intro h2 o ho
       simp only [evalAll, List.mem_map] at ho
       obtain ⟨o', ho', rfl⟩ := ho
       rcases outcomesOfList_good (R := fun (x : {e // e ∈ args}) a => conforms a (synth tys x.1).1 = true)
-        (fun x => evalAll vals x.1) args.attach
-        (fun ⟨e, he⟩ _ o ho => expr_sound tys vals henv e (hpa e he) (h2 e he) o ho)
+        (fun x => evalAll tys vals x.1) args.attach
+        (fun ⟨e, he⟩ _ o ho => (expr_sound tys vals henv htys e (hpa e he) (h2 e he) o ho).loose)
         o' ho' with rfl | ⟨as, rfl, h⟩
       · exact .inl rfl
       · have hb := h.map_left (R := fun a x => conforms x (synth tys a).1 = true) (g := Subtype.val)
@@ -456,15 +628,15 @@ theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) 
         simp only [evalAll, List.attach_cons, List.attach_nil, List.map_cons, List.map_nil, outcomesOfList,
           List.mem_map, List.mem_flatMap] at ho
         obtain ⟨o', ⟨oa, hoa, ho'⟩, rfl⟩ := ho
-        rcases check_sound tys vals henv .angle a hpa' hca hua oa hoa with rfl | ⟨x, rfl, hx⟩
+        rcases check_sound tys vals henv htys .angle a hpa' hca hua oa hoa with rfl | ⟨x, rfl, hx⟩
         · simp at ho'; subst ho'; exact .inl rfl
         simp only [Outcome.bind_ok, List.mem_map, List.mem_flatMap] at ho'
         obtain ⟨o2, ⟨of, hof, ho2⟩, rfl⟩ := ho'
-        rcases check_sound tys vals henv .colour f hpf hcf huf of hof with rfl | ⟨y, rfl, hy⟩
+        rcases check_sound tys vals henv htys .colour f hpf hcf huf of hof with rfl | ⟨y, rfl, hy⟩
         · simp at ho2; subst ho2; exact .inl rfl
         simp only [Outcome.bind_ok, List.mem_map, List.mem_flatMap] at ho2
         obtain ⟨o3, ⟨ot, hot, ho3⟩, rfl⟩ := ho2
-        rcases check_sound tys vals henv .colour t hpt hct hut ot hot with rfl | ⟨z, rfl, hz⟩
+        rcases check_sound tys vals henv htys .colour t hpt hct hut ot hot with rfl | ⟨z, rfl, hz⟩
         · simp at ho3; subst ho3; exact .inl rfl
         simp only [Outcome.bind_ok, List.mem_singleton] at ho3
         subst ho3
@@ -476,7 +648,7 @@ theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) 
         simp at hc
     · rw [checkAt_tag_other _ _ _ _ hw hg] at hc
       rw [sureAt_tag_other _ _ _ _ hw hg] at hu
-      exact type_sound henv hp hc hu
+      exact type_sound henv htys hp hc hu
   | w, .record fs, hp, hc, hu => by
     by_cases hw : w = .finish
     · subst hw
@@ -501,12 +673,12 @@ theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) 
       obtain ⟨o', ho', rfl⟩ := ho
       rcases outcomesOfList_good
         (R := fun (x : {p // p ∈ fs}) (q : String × Value) => q.1 = x.1.1 ∧ finishField q.1 q.2.widened = true)
-        (fun x => (evalAll vals x.1.2).map (·.map (x.1.1, ·))) fs.attach
+        (fun x => (evalAll tys vals x.1.2).map (·.map (x.1.1, ·))) fs.attach
         (fun ⟨p, hpm⟩ _ o ho => by
           simp only [List.mem_map] at ho
           obtain ⟨o2, ho2, rfl⟩ := ho
           obtain ⟨fw, hk, hc', hu'⟩ := hf p hpm
-          rcases check_sound tys vals henv fw p.2 (hp.2 p hpm) hc' hu' o2 ho2 with rfl | ⟨v, rfl, hv⟩
+          rcases check_sound tys vals henv htys fw p.2 (hp.2 p hpm) hc' hu' o2 ho2 with rfl | ⟨v, rfl, hv⟩
           · exact .inl rfl
           · refine .inr ⟨(p.1, v), rfl, rfl, ?_⟩
             rw [accepts_part (finishWant_part hk)] at hv
@@ -520,7 +692,7 @@ theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) 
         exact hx.2
     · rw [checkAt_record_other _ _ _ hw] at hc
       rw [sureAt_record_other _ _ _ hw] at hu
-      exact type_sound henv hp hc hu
+      exact type_sound henv htys hp hc hu
   | w, .list xs, hp, hc, hu => by
     rw [checkAt_list] at hc
     rw [sureAt_list] at hu
@@ -534,9 +706,9 @@ theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) 
       simp only [evalAll, List.mem_map] at ho
       obtain ⟨o', ho', rfl⟩ := ho
       rcases outcomesOfList_good (R := fun (_ : {e // e ∈ xs}) a => accepts w.each a = true)
-        (fun x => evalAll vals x.1) xs.attach
+        (fun x => evalAll tys vals x.1) xs.attach
         (fun ⟨e, he⟩ _ o ho =>
-          check_sound tys vals henv w.each e (hp'.2 e he) (by simpa using hxs e he) (hu e he) o ho)
+          check_sound tys vals henv htys w.each e (hp'.2 e he) (by simpa using hxs e he) (hu e he) o ho)
         o' ho' with rfl | ⟨as, rfl, h⟩
       · exact .inl rfl
       refine .inr ⟨_, rfl, ?_⟩
@@ -558,11 +730,11 @@ theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) 
           simp only [evalAll, List.attach_cons, List.attach_nil, List.map_cons, List.map_nil, outcomesOfList,
             List.mem_map, List.mem_flatMap] at ho
           obtain ⟨o', ⟨oa, hoa, ho'⟩, rfl⟩ := ho
-          rcases check_sound tys vals henv .length a hpa hc.1 hu.1 oa hoa with rfl | ⟨x, rfl, hx⟩
+          rcases check_sound tys vals henv htys .length a hpa hc.1 hu.1 oa hoa with rfl | ⟨x, rfl, hx⟩
           · simp at ho'; subst ho'; exact .inl rfl
           simp only [Outcome.bind_ok, List.mem_map, List.mem_flatMap] at ho'
           obtain ⟨o2, ⟨ob, hob, ho2⟩, rfl⟩ := ho'
-          rcases check_sound tys vals henv .finish b hpb hc.2 hu.2 ob hob with rfl | ⟨y, rfl, hy⟩
+          rcases check_sound tys vals henv htys .finish b hpb hc.2 hu.2 ob hob with rfl | ⟨y, rfl, hy⟩
           · simp at ho2; subst ho2; exact .inl rfl
           simp only [Outcome.bind_ok, List.mem_singleton] at ho2
           subst ho2
@@ -573,14 +745,14 @@ theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) 
       · have hle : (w == .list && xs.isEmpty) = false := by simp [hp'.1]
         have hwo' : (w == .outline) = false := by simp [hwo]
         simp only [hl, hle, hwo', Bool.false_eq_true, ite_false] at hc hu
-        exact type_sound henv hp hc hu
+        exact type_sound henv htys hp hc hu
   | _, .int, hp, hc, hu | _, .num _, hp, hc, hu | _, .str _, hp, hc, hu | _, .bool, hp, hc, hu
   | _, .hex, hp, hc, hu | _, .field _ _, hp, hc, hu | _, .index _ _, hp, hc, hu | _, .range _ _, hp, hc, hu
   | _, .call _ _, hp, hc, hu | _, .unary _ _, hp, hc, hu | _, .binary _ _ _, hp, hc, hu
   | _, .entry _ _, hp, hc, hu | _, .slotAt _, hp, hc, hu | _, .text _, hp, hc, hu => by
     rw [checkAt_other _ _ _ rfl] at hc
     rw [sureAt_other _ _ _ rfl] at hu
-    exact type_sound henv hp hc hu
+    exact type_sound henv htys hp hc hu
 termination_by _ e => sizeOf e
 decreasing_by
   all_goals simp_wf
@@ -737,8 +909,8 @@ theorem simpleAt_list (env : List (String × Ty)) (w : Want) (xs : List Expr) :
 
 /-- What T2 says of a run: some is refused, or makes a value the reader
 refuses. -/
-def Bad (vals : List (String × Value)) (w : Want) (e : Expr) : Prop :=
-  .refused ∈ evalAll vals e ∨ ∃ v, .ok v ∈ evalAll vals e ∧ accepts w v = false
+def Bad (tys : List (String × Ty)) (vals : List (String × Value)) (w : Want) (e : Expr) : Prop :=
+  .refused ∈ evalAll tys vals e ∨ ∃ v, .ok v ∈ evalAll tys vals e ∧ accepts w v = false
 
 theorem simple_members {t : Ty} (h : t.simple = true) (p : Ty → Bool) (hp : t.membersAny p = true) : p t = true := by
   cases t <;> simp_all [Ty.simple, Ty.membersAny, Ty.members, Tys.anyOf]
@@ -770,13 +942,13 @@ theorem finish_named {kvs : List (String × Value)} {x : Value} (hm : ("material
 something of a plain expression held to a want by its type, a type with no
 union, some run is refused or is refused by the reader. -/
 theorem type_no_false_alarm {tys : List (String × Ty)} {vals : List (String × Value)} (henv : Holds tys vals)
-    (hfull : ∀ n v, vals.lookup n = some v → v.Full) {w : Want} {e : Expr} (hp : e.plain tys = true)
-    (hn : (synth tys e).1.simpleFor w = true) (hc : typeSays tys w e = true) : Bad vals w e := by
+    (htys : ∀ n t, tys.lookup n = some t → t.wf = true) (hfull : ∀ n v, vals.lookup n = some v → v.Full) {w : Want} {e : Expr} (hp : e.plain tys = true)
+    (hn : (synth tys e).1.simpleFor w = true) (hc : typeSays tys w e = true) : Bad tys vals w e := by
   unfold typeSays at hc
   rcases hs : synth tys e with ⟨t, r⟩
   rw [hs] at hn
   simp only [hs, Bool.or_eq_true, Bool.not_eq_true'] at hc
-  exact prop_no_false_alarm tys vals henv hfull e hp w (by rw [hs]; exact Ty.simpleFor_simple hn)
+  exact prop_no_false_alarm tys vals henv htys hfull e hp w (by rw [hs]; exact Ty.simpleFor_simple hn)
     (by rw [hs]; exact Ty.simpleFor_list hn) (by rw [hs]; exact hc)
 
 theorem Both.and {R S : β → α → Prop} {xs : List β} {as : List α} (hr : Both R xs as) (hs : Both S xs as) :
@@ -904,9 +1076,9 @@ theorem finish_field_bad {kvs : List (String × Value)} {kv : String × Value} (
 expression written where `w` is wanted, and each type it holds to a want
 has no union, some run is refused, or makes a value the reader refuses. -/
 theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String × Value)) (henv : Holds tys vals)
-    (hfull : ∀ n v, vals.lookup n = some v → v.Full) :
+    (htys : ∀ n t, tys.lookup n = some t → t.wf = true) (hfull : ∀ n v, vals.lookup n = some v → v.Full) :
     (w : Want) → (e : Expr) → e.plain tys = true → e.simpleAt tys w = true → checkAt tys w e = true →
-    Bad vals w e
+    Bad tys vals w e
   | w, .cond c a b, hp, hn, hc => by
     rw [checkAt_cond] at hc
     rw [simpleAt_cond] at hn
@@ -916,8 +1088,8 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
     simp only [Bool.and_eq_true] at hn
     simp only [Bad, evalAll]
     cases hrc : rc
-    · obtain ⟨vc, hvc, _⟩ := expr_some tys vals henv hfull c hpc (by simp [hsc, hrc])
-      have hcv := good_ok (expr_sound tys vals henv c hpc (by simp [hsc, hrc]) _ hvc)
+    · obtain ⟨vc, hvc, _⟩ := expr_some tys vals henv htys hfull c hpc (by simp [hsc, hrc])
+      have hcv := good_ok (expr_sound tys vals henv htys c hpc (by simp [hsc, hrc]) _ hvc)
       rw [hsc] at hcv
       have htc := hab.resolve_left (by simp [hrc])
       by_cases hb : vc = .bool
@@ -928,14 +1100,14 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
         simp only [Bool.or_eq_true, condSays, hsc, hrc, Bool.false_or] at hc
         rcases hc with (hcc | hca) | hcb
         · simp at hcc
-        · rcases check_no_false_alarm tys vals henv hfull w a hpa hn.1 hca with h | ⟨v, hv, hbad⟩
-          · exact .inl (flatMap_ok hvc (by simp [h]))
-          · exact .inr ⟨v, flatMap_ok hvc (by simp [hv]), hbad⟩
-        · rcases check_no_false_alarm tys vals henv hfull w b hpb hn.2 hcb with h | ⟨v, hv, hbad⟩
-          · exact .inl (flatMap_ok hvc (by simp [h]))
-          · exact .inr ⟨v, flatMap_ok hvc (by simp [hv]), hbad⟩
-      · exact .inl (flatMap_ok hvc (by cases vc <;> simp_all))
-    · exact .inl (refused_flatMap (expr_no_false_alarm tys vals henv hfull c hpc (by simp [hsc, hrc])))
+        · rcases check_no_false_alarm tys vals henv htys hfull w a hpa hn.1 hca with h | ⟨v, hv, hbad⟩
+          · exact .inl (refused_heldAll _ (flatMap_ok hvc (by simp [h])))
+          · exact .inr ⟨_, ok_heldAll _ (flatMap_ok hvc (by simp [hv])), accepts_widens (widens_heldAs v _) hbad⟩
+        · rcases check_no_false_alarm tys vals henv htys hfull w b hpb hn.2 hcb with h | ⟨v, hv, hbad⟩
+          · exact .inl (refused_heldAll _ (flatMap_ok hvc (by simp [h])))
+          · exact .inr ⟨_, ok_heldAll _ (flatMap_ok hvc (by simp [hv])), accepts_widens (widens_heldAs v _) hbad⟩
+      · exact .inl (refused_heldAll _ (flatMap_ok hvc (by cases vc <;> simp_all)))
+    · exact .inl (refused_heldAll _ (refused_flatMap (expr_no_false_alarm tys vals henv htys hfull c hpc (by simp [hsc, hrc]))))
   | w, .var n, hp, hn, hc => by
     rw [checkAt_var] at hc
     rw [simpleAt_var] at hn
@@ -945,11 +1117,11 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
       simp only [hl] at hc hn
       have hc' : typeSays tys w (.var n) = true := by cases w <;> simpa using hc
       have hn' : (synth tys (.var n)).1.simpleFor w = true := by cases w <;> simpa using hn
-      exact type_no_false_alarm henv hfull hp hn' hc'
+      exact type_no_false_alarm henv htys hfull hp hn' hc'
     | none =>
       have hv : vals.lookup n = none := by
         cases hv : vals.lookup n <;> simp_all
-      have hrun : .ok (boundVal n) ∈ evalAll vals (.var n) := by simp [evalAll, hv]
+      have hrun : .ok (boundVal n) ∈ evalAll tys vals (.var n) := by simp [evalAll, hv]
       simp only [hl] at hc hn
       cases w
       case oneOf names =>
@@ -960,31 +1132,31 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
         refine .inr ⟨_, hrun, bound_refused (by simp) ?_⟩
         simp only [Bool.not_eq_true', Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq] at hc
         simp [accepts, reads, hc.1, hc.2]
-      all_goals exact type_no_false_alarm henv hfull hp hn hc
+      all_goals exact type_no_false_alarm henv htys hfull hp hn hc
   | w, .tag g args, hp, hn, hc => by
     have hpa : ∀ a ∈ args, a.plain tys = true := by
       simpa [Expr.plain] using hp
-    have hall : ∀ a ∈ args, (∃ v, .ok v ∈ evalAll vals a) ∨ .refused ∈ evalAll vals a := fun a ha => by
-      rcases expr_either tys vals henv hfull a (hpa a ha) (expr_no_false_alarm tys vals henv hfull a (hpa a ha))
+    have hall : ∀ a ∈ args, (∃ v, .ok v ∈ evalAll tys vals a) ∨ .refused ∈ evalAll tys vals a := fun a ha => by
+      rcases expr_either tys vals henv htys hfull a (hpa a ha) (expr_no_false_alarm tys vals henv htys hfull a (hpa a ha))
         with ⟨v, hv, -⟩ | h
       · exact .inl ⟨v, hv⟩
       · exact .inr h
-    have hev : evalAll vals (.tag g args) = (outcomesOfList (args.map (evalAll vals))).map (·.map (.call g)) := by
+    have hev : evalAll tys vals (.tag g args) = (outcomesOfList (args.map (evalAll tys vals))).map (·.map (.call g)) := by
       simp only [evalAll]
-      rw [List.attach_map_val (l := args) (f := evalAll vals)]
+      rw [List.attach_map_val (l := args) (f := evalAll tys vals)]
     -- Any run of the arguments, and one with a part's bad value or refusal.
-    have hany : (∃ as, .ok (.call g as) ∈ evalAll vals (.tag g args) ∧ as.length = args.length) ∨
-        .refused ∈ evalAll vals (.tag g args) := by
+    have hany : (∃ as, .ok (.call g as) ∈ evalAll tys vals (.tag g args) ∧ as.length = args.length) ∨
+        .refused ∈ evalAll tys vals (.tag g args) := by
       rw [hev]
-      rcases parts_any (evalAll vals) args hall with ⟨as, has, hl⟩ | hr
+      rcases parts_any (evalAll tys vals) args hall with ⟨as, has, hl⟩ | hr
       · exact .inl ⟨as, List.mem_map.2 ⟨_, has, rfl⟩, hl⟩
       · exact .inr (List.mem_map.2 ⟨_, hr, rfl⟩)
-    have hbad : ∀ a0 ∈ args, ∀ P : Value → Prop, ((∃ v, .ok v ∈ evalAll vals a0 ∧ P v) ∨ .refused ∈ evalAll vals a0) →
-        (∃ as, .ok (.call g as) ∈ evalAll vals (.tag g args) ∧ Both (fun x a => x = a0 → P a) args as) ∨
-          .refused ∈ evalAll vals (.tag g args) := by
+    have hbad : ∀ a0 ∈ args, ∀ P : Value → Prop, ((∃ v, .ok v ∈ evalAll tys vals a0 ∧ P v) ∨ .refused ∈ evalAll tys vals a0) →
+        (∃ as, .ok (.call g as) ∈ evalAll tys vals (.tag g args) ∧ Both (fun x a => x = a0 → P a) args as) ∨
+          .refused ∈ evalAll tys vals (.tag g args) := by
       intro a0 ha0 P h0
       rw [hev]
-      rcases parts_bad (evalAll vals) args hall ha0 P h0 with ⟨as, has, hb⟩ | hr
+      rcases parts_bad (evalAll tys vals) args hall ha0 P h0 with ⟨as, has, hb⟩ | hr
       · exact .inl ⟨as, List.mem_map.2 ⟨_, has, rfl⟩, hb⟩
       · exact .inr (List.mem_map.2 ⟨_, hr, rfl⟩)
     by_cases hw : w = .profile ∨ w = .motion ∨ w = .travel
@@ -1015,7 +1187,7 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
         have hs0 := hn a0 ha0
         have hs0' : (synth tys a0).1.simpleFor aw = true :=
           Ty.simpleFor_of_simple (part_unlisted (tagWants_part hwg aw (List.of_mem_zip hm).2)) hs0
-        rcases type_no_false_alarm henv hfull (hpa a0 ha0) hs0' hsay with hr | ⟨x, hx, hxb⟩
+        rcases type_no_false_alarm henv htys hfull (hpa a0 ha0) hs0' hsay with hr | ⟨x, hx, hxb⟩
         · rcases hbad a0 ha0 (fun _ => False) (.inr hr) with ⟨as, -, hb⟩ | hr'
           · obtain ⟨a, -, ha⟩ := hb.left ha0
             exact absurd (ha rfl) id
@@ -1046,9 +1218,9 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
             checkAt tys ew e = true →
             (∀ as : List Value, Both (fun x v => x = e → accepts ew v = false) [a, f, t] as →
               albedoOk.gradientArgs (as.map Value.widened) = false) →
-            Bad vals .albedo (.tag "linear" [a, f, t]) := by
+            Bad tys vals .albedo (.tag "linear" [a, f, t]) := by
           intro e he ew hpe hne hce hga
-          rcases check_no_false_alarm tys vals henv hfull ew e hpe hne hce with hr | ⟨x, hx, hxb⟩
+          rcases check_no_false_alarm tys vals henv htys hfull ew e hpe hne hce with hr | ⟨x, hx, hxb⟩
           · rcases hbad e he (fun _ => False) (.inr hr) with ⟨as, -, hb⟩ | hr'
             · obtain ⟨_, -, h⟩ := hb.left he
               exact absurd (h rfl) id
@@ -1083,7 +1255,7 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
         · exact .inl hr
     · rw [checkAt_tag_other _ _ _ _ hw hg] at hc
       rw [simpleAt_tag_other _ _ _ _ hw hg] at hn
-      exact type_no_false_alarm henv hfull hp hn hc
+      exact type_no_false_alarm henv htys hfull hp hn hc
   | w, .record fs, hp, hn, hc => by
     have hp' := hp
     simp only [Expr.plain, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_attach, forall_const,
@@ -1094,19 +1266,19 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
       rw [simpleAt_finish] at hn
       simp only [Bool.and_eq_true, List.all_eq_true] at hn
       obtain ⟨hns, hnf⟩ := hn
-      let g := fun (p : String × Expr) => (evalAll vals p.2).map (·.map (p.1, ·))
-      have hev : evalAll vals (.record fs) = (outcomesOfList (fs.map g)).map (·.map .record) := by
+      let g := fun (p : String × Expr) => (evalAll tys vals p.2).map (·.map (p.1, ·))
+      have hev : evalAll tys vals (.record fs) = (outcomesOfList (fs.map g)).map (·.map .record) := by
         simp only [evalAll]
         rw [List.attach_map_val (l := fs) (f := g)]
       have hall : ∀ p ∈ fs, (∃ kv, .ok kv ∈ g p) ∨ .refused ∈ g p := fun p hm => by
-        rcases expr_either tys vals henv hfull p.2 (hp'.2 p hm) (expr_no_false_alarm tys vals henv hfull p.2 (hp'.2 p hm))
+        rcases expr_either tys vals henv htys hfull p.2 (hp'.2 p hm) (expr_no_false_alarm tys vals henv htys hfull p.2 (hp'.2 p hm))
           with ⟨v, hv, -⟩ | h
         · exact .inl ⟨(p.1, v), List.mem_map.2 ⟨_, hv, rfl⟩⟩
         · exact .inr (List.mem_map.2 ⟨_, h, rfl⟩)
       -- A run with field `p0`'s value of which `P` holds, or a refusal.
-      have hbad : ∀ p0 ∈ fs, ∀ P : Value → Prop, ((∃ v, .ok v ∈ evalAll vals p0.2 ∧ P v) ∨ .refused ∈ evalAll vals p0.2) →
-          (∃ x, P x ∧ ∃ kvs, .ok (.record kvs) ∈ evalAll vals (.record fs) ∧ (p0.1, x) ∈ kvs) ∨
-            .refused ∈ evalAll vals (.record fs) := by
+      have hbad : ∀ p0 ∈ fs, ∀ P : Value → Prop, ((∃ v, .ok v ∈ evalAll tys vals p0.2 ∧ P v) ∨ .refused ∈ evalAll tys vals p0.2) →
+          (∃ x, P x ∧ ∃ kvs, .ok (.record kvs) ∈ evalAll tys vals (.record fs) ∧ (p0.1, x) ∈ kvs) ∨
+            .refused ∈ evalAll tys vals (.record fs) := by
         intro p0 hp0 P h0
         have h0' : (∃ kv, .ok kv ∈ g p0 ∧ P kv.2) ∨ .refused ∈ g p0 := by
           rcases h0 with ⟨v, hv, hpv⟩ | hr
@@ -1138,8 +1310,8 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
           exact Fields.simple_of_mem _ hns.2 (by
             rw [Fields.toList_ofList]
             exact List.mem_map.2 ⟨p0, hp0, by rw [hk, hmt]⟩)
-        rcases expr_either tys vals henv hfull p0.2 (hp'.2 p0 hp0)
-            (expr_no_false_alarm tys vals henv hfull p0.2 (hp'.2 p0 hp0)) with ⟨v, hv, hcv, -⟩ | hr
+        rcases expr_either tys vals henv htys hfull p0.2 (hp'.2 p0 hp0)
+            (expr_no_false_alarm tys vals henv htys hfull p0.2 (hp'.2 p0 hp0)) with ⟨v, hv, hcv, -⟩ | hr
         · rw [hmt] at hcv
           rcases hbad p0 hp0 (fun x => (∃ n, x = .name n) ∨ ∃ s, x = .str s)
               (.inl ⟨v, hv, notMaterial_value hms hnm hcv⟩) with ⟨x, hx, kvs, hk', hkv⟩ | hr
@@ -1152,8 +1324,8 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
       · -- A field is said something of.
         cases hk : finishWant p0.1 with
         | none =>
-          rcases expr_either tys vals henv hfull p0.2 (hp'.2 p0 hp0)
-              (expr_no_false_alarm tys vals henv hfull p0.2 (hp'.2 p0 hp0)) with ⟨v, hv, -⟩ | hr
+          rcases expr_either tys vals henv htys hfull p0.2 (hp'.2 p0 hp0)
+              (expr_no_false_alarm tys vals henv htys hfull p0.2 (hp'.2 p0 hp0)) with ⟨v, hv, -⟩ | hr
           · rcases hbad p0 hp0 (fun _ => True) (.inl ⟨v, hv, trivial⟩) with ⟨x, -, kvs, hk', hkv⟩ | hr
             · exact .inr ⟨_, hk', finish_field_bad hkv (by simp [finishField, hk])⟩
             · exact .inl hr
@@ -1164,7 +1336,7 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
           simp only [hk] at hsay
           have hnp := hnf p0 hp0
           simp only [hk] at hnp
-          rcases check_no_false_alarm tys vals henv hfull fw p0.2 (hp'.2 p0 hp0) hnp hsay with hr | ⟨x, hx, hxb⟩
+          rcases check_no_false_alarm tys vals henv htys hfull fw p0.2 (hp'.2 p0 hp0) hnp hsay with hr | ⟨x, hx, hxb⟩
           · rcases hbad p0 hp0 (fun _ => False) (.inr hr) with ⟨_, h, -⟩ | hr'
             · exact h.elim
             · exact .inl hr'
@@ -1175,18 +1347,18 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
             · exact .inl hr
     · rw [checkAt_record_other _ _ _ hw] at hc
       rw [simpleAt_record_other _ _ _ hw] at hn
-      exact type_no_false_alarm henv hfull hp hn hc
+      exact type_no_false_alarm henv htys hfull hp hn hc
   | w, .list xs, hp, hn, hc => by
     rw [checkAt_list] at hc
     rw [simpleAt_list] at hn
     have hp' := hp
     simp only [Expr.plain, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true,
       List.mem_attach, forall_const, Subtype.forall] at hp'
-    have hev : evalAll vals (.list xs) = (outcomesOfList (xs.map (evalAll vals))).map (·.map .list) := by
+    have hev : evalAll tys vals (.list xs) = (outcomesOfList (xs.map (evalAll tys vals))).map (·.map .list) := by
       simp only [evalAll]
-      rw [List.attach_map_val (l := xs) (f := evalAll vals)]
-    have hall : ∀ x ∈ xs, (∃ v, .ok v ∈ evalAll vals x) ∨ .refused ∈ evalAll vals x := fun x hx => by
-      rcases expr_either tys vals henv hfull x (hp'.2 x hx) (expr_no_false_alarm tys vals henv hfull x (hp'.2 x hx))
+      rw [List.attach_map_val (l := xs) (f := evalAll tys vals)]
+    have hall : ∀ x ∈ xs, (∃ v, .ok v ∈ evalAll tys vals x) ∨ .refused ∈ evalAll tys vals x := fun x hx => by
+      rcases expr_either tys vals henv htys hfull x (hp'.2 x hx) (expr_no_false_alarm tys vals henv htys hfull x (hp'.2 x hx))
         with ⟨v, hv, -⟩ | h
       · exact .inl ⟨v, hv⟩
       · exact .inr h
@@ -1194,20 +1366,20 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
     · simp only [hl, ite_true, Bool.or_eq_true, List.any_eq_true] at hc hn
       simp only [List.all_eq_true] at hn
       rcases hc with ⟨x0, hx0, hcx⟩ | hcount
-      · rcases check_no_false_alarm tys vals henv hfull w.each x0 (hp'.2 x0 hx0) (hn x0 hx0) hcx with hr | ⟨v, hv, hvb⟩
+      · rcases check_no_false_alarm tys vals henv htys hfull w.each x0 (hp'.2 x0 hx0) (hn x0 hx0) hcx with hr | ⟨v, hv, hvb⟩
         · rw [Bad, hev]
-          rcases parts_bad (evalAll vals) xs hall hx0 (fun _ => False) (.inr hr) with ⟨as, -, hb⟩ | hr'
+          rcases parts_bad (evalAll tys vals) xs hall hx0 (fun _ => False) (.inr hr) with ⟨as, -, hb⟩ | hr'
           · obtain ⟨_, -, h⟩ := hb.left hx0
             exact (h rfl).elim
           · exact .inl (List.mem_map.2 ⟨_, hr', rfl⟩)
         · rw [Bad, hev]
-          rcases parts_bad (evalAll vals) xs hall hx0 (fun a => accepts w.each a = false) (.inl ⟨v, hv, hvb⟩)
+          rcases parts_bad (evalAll tys vals) xs hall hx0 (fun a => accepts w.each a = false) (.inl ⟨v, hv, hvb⟩)
             with ⟨as, has, hb⟩ | hr
           · obtain ⟨a, ha, hab⟩ := hb.left hx0
             exact .inr ⟨_, List.mem_map.2 ⟨_, has, rfl⟩, listed_bad hl (.inl ⟨a, ha, hab rfl⟩)⟩
           · exact .inl (List.mem_map.2 ⟨_, hr, rfl⟩)
       · rw [Bad, hev]
-        rcases parts_any (evalAll vals) xs hall with ⟨as, has, hlen⟩ | hr
+        rcases parts_any (evalAll tys vals) xs hall with ⟨as, has, hlen⟩ | hr
         · exact .inr ⟨_, List.mem_map.2 ⟨_, has, rfl⟩, listed_bad hl (.inr (by rw [hlen]; simpa using hcount))⟩
         · exact .inl (List.mem_map.2 ⟨_, hr, rfl⟩)
     · by_cases hwo : w = .outline
@@ -1219,16 +1391,16 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
         have hrun : ∀ (x0 : Expr), x0 ∈ xs → ∀ (ew : Want), x0.simpleAt tys ew = true → checkAt tys ew x0 = true →
             (∀ as : List Value, as.length = xs.length → Both (fun x a => x = x0 → accepts ew a = false) xs as →
               accepts .outline (.list as) = false) →
-            .refused ∈ (outcomesOfList (xs.map (evalAll vals))).map (·.map Value.list) ∨
-              ∃ v, .ok v ∈ (outcomesOfList (xs.map (evalAll vals))).map (·.map Value.list) ∧
+            .refused ∈ (outcomesOfList (xs.map (evalAll tys vals))).map (·.map Value.list) ∨
+              ∃ v, .ok v ∈ (outcomesOfList (xs.map (evalAll tys vals))).map (·.map Value.list) ∧
                 accepts .outline v = false := by
           intro x0 hx0 ew hn0 hc0 hbad
-          rcases check_no_false_alarm tys vals henv hfull ew x0 (hp'.2 x0 hx0) hn0 hc0 with hr | ⟨x, hx, hxb⟩
-          · rcases parts_bad (evalAll vals) xs hall hx0 (fun _ => False) (.inr hr) with ⟨as, -, hb⟩ | hr'
+          rcases check_no_false_alarm tys vals henv htys hfull ew x0 (hp'.2 x0 hx0) hn0 hc0 with hr | ⟨x, hx, hxb⟩
+          · rcases parts_bad (evalAll tys vals) xs hall hx0 (fun _ => False) (.inr hr) with ⟨as, -, hb⟩ | hr'
             · obtain ⟨_, -, h⟩ := hb.left hx0
               exact (h rfl).elim
             · exact .inl (List.mem_map.2 ⟨_, hr', rfl⟩)
-          · rcases parts_bad (evalAll vals) xs hall hx0 (fun a => accepts ew a = false) (.inl ⟨x, hx, hxb⟩)
+          · rcases parts_bad (evalAll tys vals) xs hall hx0 (fun a => accepts ew a = false) (.inl ⟨x, hx, hxb⟩)
               with ⟨as, has, hb⟩ | hr
             · exact .inr ⟨_, List.mem_map.2 ⟨_, has, rfl⟩, hbad as hb.length_eq hb⟩
             · exact .inl (List.mem_map.2 ⟨_, hr, rfl⟩)
@@ -1250,7 +1422,7 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
               simp [accepts, reads, this]
         | [], hp', _, _, _, _ => exact absurd rfl hp'.1
         | [_], _, _, _, hall, _ | _ :: _ :: _ :: _, _, _, _, hall, _ =>
-          rcases parts_any (evalAll vals) _ hall with ⟨as, has, hlen⟩ | hr
+          rcases parts_any (evalAll tys vals) _ hall with ⟨as, has, hlen⟩ | hr
           · refine .inr ⟨_, List.mem_map.2 ⟨_, has, rfl⟩, ?_⟩
             match as, hlen with
             | [_], _ | _ :: _ :: _ :: _, _ => simp [accepts, reads]
@@ -1258,14 +1430,14 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
       · have hle : (w == .list && xs.isEmpty) = false := by simp [hp'.1]
         have hwo' : (w == .outline) = false := by simp [hwo]
         simp only [hl, hle, hwo', Bool.false_eq_true, ite_false] at hc hn
-        exact type_no_false_alarm henv hfull hp hn hc
+        exact type_no_false_alarm henv htys hfull hp hn hc
   | _, .int, hp, hn, hc | _, .num _, hp, hn, hc | _, .str _, hp, hn, hc | _, .bool, hp, hn, hc
   | _, .hex, hp, hn, hc | _, .field _ _, hp, hn, hc | _, .index _ _, hp, hn, hc | _, .range _ _, hp, hn, hc
   | _, .call _ _, hp, hn, hc | _, .unary _ _, hp, hn, hc | _, .binary _ _ _, hp, hn, hc
   | _, .entry _ _, hp, hn, hc | _, .slotAt _, hp, hn, hc | _, .text _, hp, hn, hc => by
     rw [checkAt_other _ _ _ rfl] at hc
     rw [simpleAt_other _ _ _ rfl] at hn
-    exact type_no_false_alarm henv hfull hp hn hc
+    exact type_no_false_alarm henv htys hfull hp hn hc
 termination_by _ e => sizeOf e
 decreasing_by
   all_goals simp_wf
