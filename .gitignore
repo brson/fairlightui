@@ -6,3 +6,4 @@ target/
 # Byte-compiled emacs mode.
 /fairlightui-mode.elc
 /fairlightui-mode-tests.elc
+docs/

@@ -6,6 +6,10 @@
     <title>{{ title }} - Fairlight UI bot docs</title>
     <link rel="stylesheet" href="{{ stylesheet }}">
     <link rel="alternate" type="application/rss+xml" title="Fairlight UI posts" href="{{ path_prefix }}../posts.xml">
+    {% if production == "true" %}
+    <script data-goatcounter="https://fairlightui.goatcounter.com/count"
+            async src="//gc.zgo.at/count.js"></script>
+    {% endif %}
 </head>
 <body>
     <header class="site-header">

@@ -1,10 +1,20 @@
 # The website
 
-`just doc` builds the site into `target/www` (`--out DIR` elsewhere; the
+`just doc` builds the site into `docs/` (`--out DIR` elsewhere; the
 directory is cleared first), and the web module its demos run on, with
 [megaspace-pipeliner](https://github.com/brson/megaspace-one/tree/master/crates/megaspace-pipeliner),
 as datalove's is. The generator is `fairlightui docs`, in
 `crates/fairlightui-cli/src/docs.rs`.
+
+## Deployment
+
+The site is deployed on Netlify as fairlightui.netlify.app, which runs
+`scripts/netlify-build.sh` and publishes `docs/`. The script builds with
+`just doc-production` for the production deploy and `just doc` for deploy
+previews. The production build, `fairlightui docs --production`, adds the
+goatcounter tracker to every page, from the `{% if production == "true" %}`
+block in each template. The other megaspace sites, datalove among them, are
+built the same way.
 
 ## Layout
 
@@ -84,7 +94,7 @@ prelude, by path from the root -- is written to `web/demos/`, named for the
 document's path. A demo can show only a document that runs by itself: one
 whose controllers are Rust has none here.
 
-The module comes from `just web`'s output, `target/web` unless
+The module comes from `just web-module`'s output, `target/web` unless
 `fairlightui docs --web DIR` says otherwise, and is copied into `web/`; a
 build without it fails. The demos draw dark, `DEMO_SCHEME` in `docs.rs`,
 since the stylesheet is.

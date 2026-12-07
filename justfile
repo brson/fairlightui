@@ -67,30 +67,39 @@ view-win *args:
     cargo build -p fairlightui-view --target {{win}}
     ./target/{{win}}/debug/fairlightui-view.exe {{args}}
 
-# The web host and a page to try it in, into target/web: the module, its
-# JavaScript, and every swatch and uilib file as files.json. Serve the
-# directory and open it in a browser with WebGPU; `just web-serve` does both
-# halves. The wasm-bindgen CLI must be the version in Cargo.lock.
-web:
+# The web module, into target/web: the wasm and its JavaScript, and the
+# script that opens a page's demos. The wasm-bindgen CLI must be the version
+# in Cargo.lock.
+web-module:
     cargo build -p fairlightui-web --target wasm32-unknown-unknown --profile web
     rm -rf target/web
     wasm-bindgen --target web --no-typescript --out-dir target/web target/wasm32-unknown-unknown/web/fairlightui_web.wasm
-    cp crates/fairlightui-web/demo/index.html crates/fairlightui-web/demo/embed.js target/web/
+    cp crates/fairlightui-web/demo/embed.js target/web/
+
+# The web host and a page to try it in, into target/web: the module, and
+# every swatch and uilib file as files.json. Serve the directory and open it
+# in a browser with WebGPU; `just web-serve` does both halves.
+web: web-module
+    cp crates/fairlightui-web/demo/index.html target/web/
     for f in uilib/*.fui swatches/*.fui; do jq -n --arg p "$f" --rawfile s "$f" '{($p): $s}'; done | jq -s add > target/web/files.json
 
 # `just web`, served at http://localhost:8000.
 web-serve: web
     python3 -m http.server -d target/web 8000
 
-# The website, from mandocs and botdocs, into target/www, with the web module
+# Build the website into docs/, from mandocs and botdocs, with the web module
 # its live demos run on. See botdocs/website.md.
-doc: web
+doc: web-module
     cargo run -p fairlightui-cli -- docs --web target/web
+
+# Build the website into docs/ for deployment, with analytics.
+doc-production: web-module
+    cargo run -p fairlightui-cli -- docs --production --web target/web
 
 # `just doc`, served at http://localhost:8000, which the demos need: a page
 # opened as a file cannot load a module.
 doc-serve: doc
-    python3 -m http.server -d target/www 8000
+    python3 -m http.server -d docs 8000
 
 # Android: an emulator with no window, for driving with adb, made the first
 # time. `-gpu guest` because the emulator's own SwiftShader crashes on the

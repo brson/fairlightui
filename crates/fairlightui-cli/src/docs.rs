@@ -70,7 +70,10 @@ const WEB_MODULE: &[&str] = &["fairlightui_web.js", "fairlightui_web_bg.wasm", "
 
 /// Build the site from the repository at `root` into `output_dir`, with the
 /// web module from `web_dir`.
-pub fn build(root: &Path, output_dir: &Path, web_dir: &Path) -> AnyResult<()> {
+///
+/// A `production` build is the one deployed, and its pages carry the
+/// analytics tracker, which their templates add.
+pub fn build(root: &Path, output_dir: &Path, web_dir: &Path, production: bool) -> AnyResult<()> {
     let mandocs_dir = root.join("mandocs");
     let botdocs_dir = root.join("botdocs");
     // Under `target/` so that it is ignored, and apart from the output, which
@@ -88,14 +91,15 @@ pub fn build(root: &Path, output_dir: &Path, web_dir: &Path) -> AnyResult<()> {
     let asset_names: Vec<&str> = assets.iter().map(|(name, _)| *name).collect();
 
     let icons: Vec<(&str, String)> = ICONS.iter().map(|(key, name)| (*key, icon_svg(name))).collect();
-    let icons: Vec<(&str, &str)> = icons.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let mut page_context: Vec<(&str, &str)> = icons.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    page_context.push(("production", if production { "true" } else { "false" }));
 
     let doc_sets = [
         DocSet {
             input_dir: &mandocs_dir,
             mount: "",
             static_assets: &["style.css"],
-            extra_context: &icons,
+            extra_context: &page_context,
             link_context: &[
                 ("stylesheet", "style.css"),
                 ("home_link", "README.md"),
@@ -120,7 +124,7 @@ pub fn build(root: &Path, output_dir: &Path, web_dir: &Path) -> AnyResult<()> {
             input_dir: &botdocs_dir,
             mount: "bot",
             static_assets: &[],
-            extra_context: &icons,
+            extra_context: &page_context,
             link_context: &[
                 ("stylesheet", "../mandocs/style.css"),
                 ("home_link", "../mandocs/README.md"),
@@ -377,13 +381,8 @@ mod tests {
     fn builds() {
         let root = repo_root().unwrap();
         let out = root.join("target/www-test");
-        // A stand-in for `just web`'s output, which a test does not build.
-        let web = root.join("target/www-test-web");
-        fs::create_dir_all(&web).unwrap();
-        for name in WEB_MODULE {
-            fs::write(web.join(name), name).unwrap();
-        }
-        build(&root, &out, &web).unwrap();
+        build(&root, &out, &stand_in_web(&root, "target/www-test-web"), false).unwrap();
+        assert_eq!(tracked_pages(&out), (html_pages(&out), 0));
         for name in WEB_MODULE {
             assert!(out.join("web").join(name).exists(), "{name} is missing");
         }
@@ -416,5 +415,50 @@ mod tests {
 
         let language = fs::read_to_string(out.join("bot/fairlightui-language.html")).unwrap();
         assert!(language.contains("<span class=\"hl-element\">"));
+    }
+
+    /// The production build puts the tracker on every page, once.
+    #[test]
+    fn production_pages_are_tracked() {
+        let root = repo_root().unwrap();
+        let out = root.join("target/www-test-production");
+        build(&root, &out, &stand_in_web(&root, "target/www-test-production-web"), true).unwrap();
+        let pages = html_pages(&out);
+        assert!(pages > 0);
+        assert_eq!(tracked_pages(&out), (pages, pages));
+    }
+
+    /// A stand-in for `just web-module`'s output, which a test does not build.
+    fn stand_in_web(root: &Path, dir: &str) -> PathBuf {
+        let web = root.join(dir);
+        fs::create_dir_all(&web).unwrap();
+        for name in WEB_MODULE {
+            fs::write(web.join(name), name).unwrap();
+        }
+        web
+    }
+
+    fn html_pages(out: &Path) -> usize {
+        WalkDir::new(out)
+            .into_iter()
+            .map(Result::unwrap)
+            .filter(|e| e.path().extension().is_some_and(|x| x == "html"))
+            .count()
+    }
+
+    /// The pages, and the trackers across them, with no page tracked twice.
+    fn tracked_pages(out: &Path) -> (usize, usize) {
+        let mut pages = 0;
+        let mut tracked = 0;
+        for entry in WalkDir::new(out) {
+            let path = entry.unwrap().into_path();
+            if path.extension().is_some_and(|x| x == "html") {
+                let n = fs::read_to_string(&path).unwrap().matches("fairlightui.goatcounter.com").count();
+                assert!(n <= 1, "{} has {n} trackers", path.display());
+                pages += 1;
+                tracked += n;
+            }
+        }
+        (pages, tracked)
     }
 }

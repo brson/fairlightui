@@ -43,7 +43,10 @@ struct RunCommand {
 
 #[derive(clap::Args)]
 struct DocsCommand {
-    /// Where to write the site, which is cleared first.
+    /// Build for deployment, with analytics.
+    #[arg(long)]
+    production: bool,
+    /// Where to write the site, which is cleared first. Defaults to `docs`.
     #[arg(long)]
     out: Option<PathBuf>,
     /// Where `just web` put the web module. Defaults to `target/web`.
@@ -71,9 +74,9 @@ impl RunCommand {
 impl DocsCommand {
     fn run(&self) -> AnyResult<()> {
         let root = docs::repo_root()?;
-        let out = self.out.clone().unwrap_or_else(|| root.join("target/www"));
+        let out = self.out.clone().unwrap_or_else(|| root.join("docs"));
         let web = self.web.clone().unwrap_or_else(|| root.join("target/web"));
-        docs::build(&root, &out, &web)?;
+        docs::build(&root, &out, &web, self.production)?;
         println!("site built in {}", out.display());
         Ok(())
     }
