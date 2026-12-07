@@ -2755,9 +2755,15 @@ impl<'p> Pass<'p> {
             _ => None,
         };
         // A control that writes no payload of its own is adjusted, and what
-        // adjusting it writes is a bare number from 0 to 1.
-        if payload.is_none() && alt_payload.is_none() && e.name != "field" && position.is_none() {
-            return Err(Diag::new(prop.value.span, adjusted_holds(&held.described())).about(held.described()).help(ADJUSTED_HELP));
+        // adjusting it writes is a bare number from 0 to 1, which a slot of
+        // whole numbers cannot hold. A whole number is said as one here, as
+        // `check::bound` says it, rather than as what a reader reads it as.
+        if payload.is_none() && alt_payload.is_none() && e.name != "field" && !matches!(held, Value::Num(_, Unit::None)) {
+            let what = match held {
+                Value::Int(_) => "a whole number".to_string(),
+                _ => held.described(),
+            };
+            return Err(Diag::new(prop.value.span, adjusted_holds(&what)).about(what).help(ADJUSTED_HELP));
         }
         Ok(Bound {
             slot: Some(slot),

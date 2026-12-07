@@ -184,9 +184,9 @@ impl Ty {
         }
     }
 
-    /// The type as what a position asks for, which says of a whole number
-    /// that it is one: what `describe` says of one landing anywhere is what
-    /// it is read as there, a bare number.
+    /// The type as what a position asks for, or a slot holds, which says of
+    /// a whole number that it is one: what `describe` says of one landing
+    /// anywhere is what it is read as there, a bare number.
     fn wanted(&self) -> String {
         match self {
             Ty::Int => "a whole number".into(),
@@ -2793,8 +2793,8 @@ fn bound(scope: &Scope<'_>, e: &ast::Element, bind: &ast::Prop, out: &mut Vec<Di
     } else if payloads.is_empty() {
         if !matches!(held, Ty::Num(UnitOf::Known(Unit::None) | UnitOf::Unknown)) {
             out.push(
-                Diag::new(bind.value.span, crate::doc::adjusted_holds(&held.describe()))
-                    .about(held.describe())
+                Diag::new(bind.value.span, crate::doc::adjusted_holds(&held.wanted()))
+                    .about(held.wanted())
                     .help(crate::doc::ADJUSTED_HELP),
             );
         }
@@ -3457,6 +3457,15 @@ mod tests {
             };
             assert!(d.message.contains("is not a unit") && d.helps.iter().any(|h| h.contains(says)), "{d:?}");
         }
+    }
+
+    /// An adjusted control writes a bare number from 0 to 1, which a slot
+    /// of whole numbers cannot hold: the check pass and the frame both say
+    /// so, once, and say a whole number as one.
+    #[test]
+    fn a_slider_on_a_slot_of_whole_numbers_is_refused_once() {
+        let out = said_once("model { n: int = 2 }\nscene { size = (10px, 10px)\n  stack { id = s; bind = model.n; w = 4px; h = 4px } }\n");
+        assert!(out.contains("so its slot holds a bare number, and this holds a whole number"), "{out}");
     }
 
     /// A length plus a bare number is refused by both layers, in one
