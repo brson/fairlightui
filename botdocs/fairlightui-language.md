@@ -1059,6 +1059,13 @@ takes it.
 | `{ name: T, … }` | a record of exactly those fields, each named once |
 | `T \| U` | either: `start \| center \| end` is a setting's words |
 
+**A list written out says how many it holds and what each is**:
+`(10px, 4px)` is two lengths, and `(1px, theme.bg_panel)` a width and a
+finish, so bound to a `let` it is still checked where it lands as a
+`size`, a `padding`, a `radius` or a `border`. A list of any length, a prop
+typed `[px]` or what `fill` makes, is refused there: how many it holds is
+not known, and those properties read how many.
+
 **A prop or slot that says no type is refused**, in every load, as a file
 that will not parse is: `gain = 0` could be a level a slider writes `0.37`
 into or an index, and only its type says which. The error's help says which

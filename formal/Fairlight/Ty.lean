@@ -17,6 +17,7 @@ indexed name's index. Each rule modelled answers the same of any of those.
 | `Ty.members` | `Ty::members` |
 | `Ty.widened` | `Ty::widened` |
 | `Ty.join` | `Ty::join` |
+| `Ty.elem` | `Ty::elem` |
 | `Ty.of` | `Ty::of` |
 | `conforms` | the model's own: what a run makes of a type; `check::conforms` is `holds`, in `Held.lean` |
 -/
@@ -67,6 +68,9 @@ inductive Ty where
   | finish
   | range
   | list (t : Ty)
+  /-- A list of as many as there are types, each of its type: what a list
+  literal makes. -/
+  | tuple (ts : Tys)
   | record (fs : Fields)
   | ident (n : String)
   | word
@@ -144,6 +148,10 @@ def ofList : List Ty → Tys
   | [] => .nil
   | t :: ts => .cons t (ofList ts)
 
+def toList : Tys → List Ty
+  | .nil => []
+  | .cons t ts => t :: toList ts
+
 end Tys
 
 namespace Fields
@@ -200,23 +208,6 @@ def Ty.isAnything : Ty → Bool
 order: the union `join` makes. -/
 def Ty.union (a b : Ty) : Tys := a.members.addAll b.members
 
-mutual
-
-def Ty.widened : Ty → Ty
-  | .int => .num (.known .none)
-  | .str | .lit _ => .str
-  | .either ts => if ts.allText then .str else if ts.allIdent then .word else .either ts
-  | .ident _ => .word
-  | .list t => .list t.widened
-  | .record fs => .record fs.widened
-  | t => t
-
-def Fields.widened : Fields → Fields
-  | .nil => .nil
-  | .cons k t fs => .cons k t.widened fs.widened
-
-end
-
 /-- What `join` makes of two types none of its rules for two alike covers:
 a string if both are strings and one is any string, else a union, unless
 either is a number or unknown. -/
@@ -233,6 +224,7 @@ def Ty.join (a b : Ty) : Ty :=
   | .int, .num (.known .none) | .num (.known .none), .int => .num (.known .none)
   | .num .unknown, .num _ | .num .unknown, .int | .num _, .num .unknown | .int, .num .unknown => .num .unknown
   | .list a, .list b => .list (a.join b)
+  | .tuple as, .tuple bs => if as.length == bs.length then .tuple (as.zipJoin bs) else (Ty.tuple as).joinRest (.tuple bs)
   | .record fa, .record fb =>
     if fa.length == fb.length && fa.keysIn fb then .record (fa.joinWith fb)
     else .either ((Ty.record fa).union (.record fb))
@@ -243,12 +235,61 @@ def Fields.joinWith : Fields → Fields → Fields
   | .nil, _ => .nil
   | .cons k t fs, fb => .cons k (t.join ((fb.lookup k).getD .unknown)) (fs.joinWith fb)
 
+/-- Each of the first joined with the one in its place in the second. -/
+def Tys.zipJoin : Tys → Tys → Tys
+  | .cons a as, .cons b bs => .cons (a.join b) (as.zipJoin bs)
+  | _, _ => .nil
+
 end
 
 /-- `xs.reduce(join)`, or `Unknown` for none. -/
 def Ty.joinAll : List Ty → Ty
   | [] => .unknown
   | t :: ts => ts.foldl Ty.join t
+
+mutual
+
+def Ty.widened : Ty → Ty
+  | .int => .num (.known .none)
+  | .str | .lit _ => .str
+  | .either ts => if ts.allText then .str else if ts.allIdent then .word else .either ts
+  | .ident _ => .word
+  | .list t => .list t.widened
+  | .tuple ts => .list (Ty.joinAll ts.widened)
+  | .record fs => .record fs.widened
+  | t => t
+
+def Fields.widened : Fields → Fields
+  | .nil => .nil
+  | .cons k t fs => .cons k t.widened fs.widened
+
+/-- Each widened, as a list for `joinAll`. -/
+def Tys.widened : Tys → List Ty
+  | .nil => []
+  | .cons t ts => t.widened :: Tys.widened ts
+
+end
+
+mutual
+
+/-- `Ty::elem`: what an element of a list of the type is, a list's element
+type, the join of a tuple's, and the join of each's of a union of lists;
+`none` where the type is no list, or may be none. -/
+def Ty.elem : Ty → Option Ty
+  | .list t => some t
+  | .tuple ts => some (Ty.joinAll ts.toList)
+  | .either ts => match Tys.elems ts with
+    | some (e :: es) => some (Ty.joinAll (e :: es))
+    | _ => none
+  | _ => none
+
+def Tys.elems : Tys → Option (List Ty)
+  | .nil => some []
+  | .cons t ts => match t.elem, Tys.elems ts with
+    | some e, some es => some (e :: es)
+    | _, _ => none
+
+end
 
 def Ty.of : Value → Ty
   | .num u => .num (.known u)
@@ -299,6 +340,9 @@ def conforms (v : Value) : Ty → Bool
   | .list t => match v with
     | .list xs => xs.all fun x => conforms x t
     | _ => false
+  | .tuple ts => match v with
+    | .list xs => argsConform xs ts
+    | _ => false
   | .record wanted => match v with
     | .record fs => fs.length == wanted.length && allConform fs wanted
     | _ => false
@@ -311,7 +355,8 @@ def conforms (v : Value) : Ty → Bool
     | .call f xs => f == g && argsConform xs ts
     | _ => false
 
-/-- A call's arguments, as many as the types, each of its type. -/
+/-- A call's arguments, or a tuple's elements, as many as the types, each
+of its type. -/
 def argsConform : List Value → Tys → Bool
   | [], .nil => true
   | x :: xs, .cons t ts => conforms x t && argsConform xs ts

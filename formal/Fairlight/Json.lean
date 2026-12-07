@@ -11,7 +11,7 @@ How `Oracle.lean` reads and writes the model's terms, which
 - a unit is its suffix, `"px"`, or `"none"` for none;
 - a type is `"str"`, `"bool"`, `"colour"`, `"finish"`, `"range"`, `"word"`,
   `"indexed"`, `"material"` or `"unknown"`, or one of `{"num": unit or null}`,
-  `{"list": T}`, `{"record": [[name, T], ...]}`, `{"ident": name}`,
+  `{"list": T}`, `{"tuple": [T, ...]}`, `{"record": [[name, T], ...]}`, `{"ident": name}`,
   `{"tagged": [name, [T, ...]]}`, `{"lit": text}` and `{"either": [T, ...]}`;
 - a value is `"bool"`, `"colour"`, `"finish"`, `"material"`, `"range"` or
   `"nil"`, or one of `{"num": unit}`, `{"str": text}`, `{"list": [V, ...]}`,
@@ -74,6 +74,7 @@ partial def Ty.fromJson (j : Json) : Except String Ty := do
   match k with
   | "num" => if v.isNull then pure (.num .unknown) else return .num (.known (← Unit.fromJson v))
   | "list" => return .list (← Ty.fromJson v)
+  | "tuple" => return .tuple (← Tys.fromJson v)
   | "record" => return .record (← Fields.fromJson v)
   | "ident" => return .ident (← v.getStr?)
   | "tagged" => do
@@ -103,6 +104,7 @@ partial def Ty.toJson : Ty → Json
   | .range => "range" | .word => "word" | .indexed => "indexed"
   | .material => "material" | .unknown => "unknown" | .int => "int"
   | .list t => Json.mkObj [("list", t.toJson)]
+  | .tuple ts => Json.mkObj [("tuple", Tys.toJson ts)]
   | .record fs => Json.mkObj [("record", Fields.toJson fs)]
   | .ident n => Json.mkObj [("ident", n)]
   | .tagged n args => Json.mkObj [("tagged", Json.arr #[n, Tys.toJson args])]

@@ -85,7 +85,7 @@ fn definite(t: &Ty) -> bool {
         Ty::Unknown | Ty::Num(UnitOf::Unknown) => false,
         Ty::List(t) => definite(t),
         Ty::Record(fs) => fs.iter().all(|(_, t)| definite(t)),
-        Ty::Either(ts) | Ty::Tagged(_, ts) => ts.iter().all(definite),
+        Ty::Either(ts) | Ty::Tagged(_, ts) | Ty::Tuple(ts) => ts.iter().all(definite),
         _ => true,
     }
 }

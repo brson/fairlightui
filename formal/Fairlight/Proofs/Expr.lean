@@ -90,6 +90,12 @@ theorem Both.left {R : β → α → Prop} : Both R xs as → x ∈ xs → ∃ a
     · obtain ⟨a, ha, r⟩ := h.left hx
       exact ⟨a, List.mem_cons_of_mem _ ha, r⟩
 
+theorem Both.get? {R : β → α → Prop} : Both R xs as → ∀ {i : Nat} {x : β}, xs[i]? = some x →
+    ∃ a, as[i]? = some a ∧ R x a
+  | .nil, _, _, h => by simp at h
+  | .cons r _, 0, _, h => by simp only [List.getElem?_cons_zero, Option.some.injEq] at h; subst h; exact ⟨_, rfl, r⟩
+  | .cons _ b, _ + 1, _, h => by simpa using b.get? (by simpa using h)
+
 theorem Both.map_eq {R : β → α → Prop} {f : α → γ} {g : β → γ} (hfg : ∀ x a, R x a → f a = g x) :
     Both R xs as → as.map f = xs.map g
   | .nil => rfl
@@ -347,12 +353,14 @@ theorem field_refuses {t : Ty} {k : String} {v : Value} (hs : t.settled = true)
 /-! ## Indexes and ranges -/
 
 /-- What may be indexed without a complaint. -/
-def Ty.indexable : Ty → Bool
-  | .list _ | .ident _ | .word | .unknown | .either _ => true
-  | _ => false
+def Ty.indexable (t : Ty) : Bool :=
+  t.elem.isSome || (t matches .ident _ | .word | .unknown | .either _)
 
 theorem indexTy_snd (t i : Ty) : (indexTy t i).2 = ((!i.numberish || i.measured) || !t.indexable) := by
-  cases t <;> simp [indexTy, Ty.indexable]
+  unfold indexTy Ty.indexable
+  cases h : t.elem with
+  | some u => simp
+  | none => cases t <;> simp_all [Ty.elem]
 
 /-- An index the check pass lets through, of a settled type and no bare
 number, is a whole number, and only that. -/
@@ -395,11 +403,19 @@ theorem index_sound {t i : Ty} {v : Value} (hs : t.settled = true)
     intro o ho
     simp only [indexVal, List.mem_append, List.mem_map, List.mem_singleton] at ho
     rcases ho with ⟨x, hx, rfl⟩ | rfl
-    · exact .inr ⟨x, rfl, by simpa [indexTy] using hv x hx⟩
+    · exact .inr ⟨x, rfl, by simpa [indexTy, Ty.elem] using hv x hx⟩
     · exact .inl rfl
-  | ident _ | word => cases v <;> simp_all [conforms, indexVal, indexTy, Good]
+  | tuple ts =>
+    cases v <;> simp only [conforms, Bool.false_eq_true] at hv
+    intro o ho
+    simp only [indexVal, List.mem_append, List.mem_map, List.mem_singleton] at ho
+    rcases ho with ⟨x, hx, rfl⟩ | rfl
+    · obtain ⟨t, ht, hc⟩ := argsConform_mem _ ts hv x hx
+      exact .inr ⟨x, rfl, by simpa [indexTy, Ty.elem] using conforms_joinAll ht hc⟩
+    · exact .inl rfl
+  | ident _ | word => cases v <;> simp_all [conforms, indexVal, indexTy, Good, Ty.elem]
   | either _ | unknown => simp [Ty.settled] at hs
-  | _ => simp [Ty.indexable] at hb
+  | _ => simp [Ty.indexable, Ty.elem] at hb
 
 /-- What the check pass refuses to index, of a value of its type, is
 refused. -/
@@ -408,7 +424,7 @@ theorem index_refuses {t : Ty} {v : Value} (hb : t.indexable = false) (hv : conf
   cases t with
   | num u => cases u <;> cases v <;> (try simp only [conforms, Bool.false_eq_true] at hv) <;> simp_all [indexVal]
   | _ =>
-    simp [Ty.indexable] at hb <;> cases v <;>
+    simp [Ty.indexable, Ty.elem] at hb <;> cases v <;>
       (try simp only [conforms, Bool.false_eq_true] at hv) <;> simp_all [indexVal]
 
 /-- Of a settled type, a value is a number just when the type is. -/
@@ -425,13 +441,13 @@ theorem quantity_numberish {t : Ty} {v : Value} (hs : t.settled = true) (hv : co
 
 /-! ## Lists, records and tagged values of their parts -/
 
-theorem list_conforms {xs : List β} {as : List Value} {f : β → Ty}
+theorem tuple_conforms {xs : List β} {as : List Value} {f : β → Ty}
     (h : Both (fun x a => conforms a (f x) = true) xs as) :
-    conforms (.list as) (.list (Ty.joinAll (xs.map f))) = true := by
-  simp only [conforms, List.all_eq_true]
-  intro a ha
-  obtain ⟨x, hx, hc⟩ := h.right ha
-  exact conforms_joinAll (List.mem_map_of_mem hx) hc
+    conforms (.list as) (.tuple (Tys.ofList (xs.map f))) = true := by
+  simp only [conforms]
+  induction h with
+  | nil => simp [argsConform, Tys.ofList]
+  | cons hr _ ih => simp [Tys.ofList, argsConform, hr, ih]
 
 theorem tag_conforms {xs : List β} {as : List Value} {f : β → Ty} {n : String}
     (h : Both (fun x a => conforms a (f x) = true) xs as) :
@@ -1347,7 +1363,10 @@ theorem expr_sound (tys : List (String × Ty)) (vals : List (String × Value)) (
       (fun ⟨e, he⟩ _ o ho => expr_sound tys vals henv e (hp.2 e he) (by simpa using hr e he) o ho)
       o' ho' with rfl | ⟨as, rfl, h⟩
     · exact .inl rfl
-    · exact .inr ⟨_, rfl, by simpa [Function.comp_def] using list_conforms h⟩
+    · refine .inr ⟨_, rfl, ?_⟩
+      split
+      · simp [conforms]
+      · simpa [Function.comp_def] using tuple_conforms h
   | .record fs, hp, hr => by
     simp only [Expr.plain, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_attach, forall_const,
       Subtype.forall] at hp
@@ -1650,9 +1669,16 @@ theorem index_some {t : Ty} {v : Value} (hs : t.settled = true) (hb : t.indexabl
       obtain ⟨x, hx⟩ := List.exists_mem_of_ne_nil _ hne
       exact ⟨x, by simp [indexVal, hx], h x hx⟩
     | other h => simp [Value.isCompound] at h
+  | tuple ts =>
+    cases v <;> simp only [conforms, Bool.false_eq_true] at hv
+    cases hfull with
+    | list hne h =>
+      obtain ⟨x, hx⟩ := List.exists_mem_of_ne_nil _ hne
+      exact ⟨x, by simp [indexVal, hx], h x hx⟩
+    | other h => simp [Value.isCompound] at h
   | ident _ | word => cases v <;> simp_all [conforms, indexVal] <;> exact .other rfl
   | either _ | unknown => simp [Ty.settled] at hs
-  | _ => simp [Ty.indexable] at hb
+  | _ => simp [Ty.indexable, Ty.elem] at hb
 
 /-- A plain expression the check pass says nothing of has a value among its
 outcomes, with an element in every list, of names holding the same. -/

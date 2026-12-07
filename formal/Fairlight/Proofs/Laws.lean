@@ -50,50 +50,6 @@ theorem conforms_idents {v : Value} (ts : Tys) (hi : ts.allIdent = true) (h : an
   cases m <;> simp [Ty.isIdent] at this
   cases v <;> simp_all [conforms]
 
-mutual
-
-theorem conforms_widened (v : Value) (t : Ty) (h : conforms v t = true) : conforms v t.widened = true := by
-  cases t with
-  | str | lit _ =>
-    obtain ⟨s, rfl⟩ := conforms_text _ (by simp [Ty.isText]) h
-    simp [Ty.widened, conforms]
-  | ident _ => cases v <;> simp_all [Ty.widened, conforms]
-  | either ts =>
-    simp only [Ty.widened]
-    split
-    · obtain ⟨s, rfl⟩ := conforms_text (.either ts) (by simpa [Ty.isText]) h
-      simp [conforms]
-    · split
-      · obtain ⟨n, rfl⟩ := conforms_idents ts ‹_› (by simpa [conforms] using h)
-        simp [conforms]
-      · exact h
-  | list e =>
-    cases v <;> simp_all [Ty.widened, conforms]
-    intro x hx
-    exact conforms_widened x e (h x hx)
-  | record fs =>
-    cases v with
-    | record xs =>
-      simp only [Ty.widened, conforms, Bool.and_eq_true, Fields.widened_length] at h ⊢
-      exact ⟨h.1, fields_widened xs fs h.2⟩
-    | _ => simp_all [conforms]
-  | int => cases v <;> simp_all [Ty.widened, conforms]
-  | _ => simpa [Ty.widened] using h
-
-theorem fields_widened (xs : List (String × Value)) (fs : Fields) (h : allConform xs fs = true) :
-    allConform xs fs.widened = true := by
-  cases fs with
-  | nil => simp [Fields.widened, allConform]
-  | cons k t rest =>
-    simp only [allConform, Fields.widened, Bool.and_eq_true] at h ⊢
-    refine ⟨?_, fields_widened xs rest h.2⟩
-    have := h.1
-    split at this
-    · next x _ => simp_all [conforms_widened x t this]
-    · simp at this
-
-end
-
 /-! ## The join -/
 
 /-- A number of some unit is a number. -/
@@ -191,6 +147,15 @@ theorem conforms_join_left (v : Value) (a b : Ty) (h : conforms v a = true) :
         simp only [conforms, List.all_eq_true] at h ⊢
         exact fun x hx => conforms_join_left x a' b' (h x hx)
       | _ => simp [conforms] at h
+    · next as bs _ =>
+      split
+      · next hl =>
+        cases v with
+        | list xs =>
+          simp only [conforms] at h ⊢
+          exact args_join_left xs as bs (by simpa using hl) h
+        | _ => simp [conforms] at h
+      · exact conforms_join_rest _ _ (.inl h)
     · next fa fb _ =>
       split
       · cases v with
@@ -210,6 +175,15 @@ theorem fields_join_left (xs : List (String × Value)) (fa fb : Fields) (h : all
     refine ⟨?_, fields_join_left xs rest fb h.2⟩
     obtain ⟨x, hx, hc⟩ := (Option.any_eq_true _ _).1 h.1
     exact (Option.any_eq_true _ _).2 ⟨x, hx, conforms_join_left x t _ hc⟩
+
+theorem args_join_left : (xs : List Value) → (as bs : Tys) → as.length = bs.length →
+    argsConform xs as = true → argsConform xs (as.zipJoin bs) = true
+  | [], .nil, _, _, _ => by simp [Tys.zipJoin, argsConform]
+  | x :: xs, .cons a as, .cons b bs, hl, h => by
+    simp only [argsConform, Tys.zipJoin, Bool.and_eq_true, Tys.length] at h hl ⊢
+    exact ⟨conforms_join_left x a b h.1, args_join_left xs as bs (by omega) h.2⟩
+  | _ :: _, .cons _ _, .nil, hl, _ => by simp [Tys.length] at hl
+  | [], .cons _ _, _, _, h | _ :: _, .nil, _, _, h => by simp [argsConform] at h
 
 end
 
@@ -232,6 +206,15 @@ theorem conforms_join_right (v : Value) (a b : Ty) (h : conforms v b = true) :
         simp only [conforms, List.all_eq_true] at h ⊢
         exact fun x hx => conforms_join_right x a' b' (h x hx)
       | _ => simp [conforms] at h
+    · next as bs _ =>
+      split
+      · next hl =>
+        cases v with
+        | list xs =>
+          simp only [conforms] at h ⊢
+          exact args_join_right xs as bs (by simpa using hl) h
+        | _ => simp [conforms] at h
+      · exact conforms_join_rest _ _ (.inr h)
     · next fa fb _ =>
       split
       · next hg =>
@@ -257,6 +240,15 @@ theorem fields_join_right (xs : List (String × Value)) (fa fb : Fields) (hk : f
     obtain ⟨x, hx, hc⟩ := (Option.any_eq_true _ _).1 (allConform_lookup xs k u fb h hu)
     rw [hu]
     exact (Option.any_eq_true _ _).2 ⟨x, hx, conforms_join_right x t u hc⟩
+
+theorem args_join_right : (xs : List Value) → (as bs : Tys) → as.length = bs.length →
+    argsConform xs bs = true → argsConform xs (as.zipJoin bs) = true
+  | [], .nil, .nil, _, _ => by simp [Tys.zipJoin, argsConform]
+  | x :: xs, .cons a as, .cons b bs, hl, h => by
+    simp only [argsConform, Tys.zipJoin, Bool.and_eq_true, Tys.length] at h hl ⊢
+    exact ⟨conforms_join_right x a b h.1, args_join_right xs as bs (by omega) h.2⟩
+  | _, .nil, .cons _ _, hl, _ | _, .cons _ _, .nil, hl, _ => by simp [Tys.length] at hl
+  | [], _, .cons _ _, _, h | _ :: _, _, .nil, _, h => by simp [argsConform] at h
 
 end
 
@@ -285,6 +277,72 @@ theorem conforms_joinAll {v : Value} {t : Ty} {ts : List Ty} (ht : t ∈ ts) (h 
     rcases ht with rfl | ht
     · exact conforms_foldl_join v us t (.inl h)
     · exact conforms_foldl_join v us u (.inr ⟨t, ht, h⟩)
+
+mutual
+
+theorem conforms_widened (v : Value) (t : Ty) (h : conforms v t = true) : conforms v t.widened = true := by
+  cases t with
+  | str | lit _ =>
+    obtain ⟨s, rfl⟩ := conforms_text _ (by simp [Ty.isText]) h
+    simp [Ty.widened, conforms]
+  | ident _ => cases v <;> simp_all [Ty.widened, conforms]
+  | either ts =>
+    simp only [Ty.widened]
+    split
+    · obtain ⟨s, rfl⟩ := conforms_text (.either ts) (by simpa [Ty.isText]) h
+      simp [conforms]
+    · split
+      · obtain ⟨n, rfl⟩ := conforms_idents ts ‹_› (by simpa [conforms] using h)
+        simp [conforms]
+      · exact h
+  | list e =>
+    cases v <;> simp_all [Ty.widened, conforms]
+    intro x hx
+    exact conforms_widened x e (h x hx)
+  | record fs =>
+    cases v with
+    | record xs =>
+      simp only [Ty.widened, conforms, Bool.and_eq_true, Fields.widened_length] at h ⊢
+      exact ⟨h.1, fields_widened xs fs h.2⟩
+    | _ => simp_all [conforms]
+  | tuple ts =>
+    cases v with
+    | list xs =>
+      simp only [Ty.widened, conforms, List.all_eq_true] at h ⊢
+      intro x hx
+      obtain ⟨u, hu, hc⟩ := args_widened xs ts h x hx
+      exact conforms_joinAll hu hc
+    | _ => simp [conforms] at h
+  | int => cases v <;> simp_all [Ty.widened, conforms]
+  | _ => simpa [Ty.widened] using h
+
+theorem fields_widened (xs : List (String × Value)) (fs : Fields) (h : allConform xs fs = true) :
+    allConform xs fs.widened = true := by
+  cases fs with
+  | nil => simp [Fields.widened, allConform]
+  | cons k t rest =>
+    simp only [allConform, Fields.widened, Bool.and_eq_true] at h ⊢
+    refine ⟨?_, fields_widened xs rest h.2⟩
+    have := h.1
+    split at this
+    · next x _ => simp_all [conforms_widened x t this]
+    · simp at this
+
+/-- Each element of a tuple's value is of some element type widened. -/
+theorem args_widened : (xs : List Value) → (ts : Tys) → argsConform xs ts = true →
+    ∀ x ∈ xs, ∃ t ∈ Tys.widened ts, conforms x t = true
+  | [], .nil, _ => by simp
+  | x :: xs, .cons t ts, h => by
+    simp only [argsConform, Bool.and_eq_true] at h
+    intro y hy
+    simp only [List.mem_cons] at hy
+    rcases hy with rfl | hy
+    · exact ⟨t.widened, by simp [Tys.widened], conforms_widened y t h.1⟩
+    · obtain ⟨u, hu, hc⟩ := args_widened xs ts h.2 y hy
+      exact ⟨u, by simp [Tys.widened, hu], hc⟩
+  | [], .cons _ _, h | _ :: _, .nil, h => by simp [argsConform] at h
+
+end
 
 /-- Whether a value holds a list or a record, which are what `Value.WF`
 says something of. -/

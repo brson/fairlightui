@@ -80,6 +80,7 @@ pub fn ty_to_json(t: &Ty) -> Json {
         Ty::Material => json!("material"),
         Ty::Unknown => json!("unknown"),
         Ty::List(t) => json!({ "list": ty_to_json(t) }),
+        Ty::Tuple(ts) => json!({ "tuple": ts.iter().map(ty_to_json).collect::<Vec<_>>() }),
         Ty::Record(fs) => json!({ "record": fs.iter().map(|(k, t)| json!([k, ty_to_json(t)])).collect::<Vec<_>>() }),
         Ty::Ident(n) => json!({ "ident": n }),
         Ty::Tagged(n, args) => json!({ "tagged": [n, args.iter().map(ty_to_json).collect::<Vec<_>>()] }),
@@ -253,7 +254,7 @@ impl Gen {
     /// check pass makes them.
     pub fn ty(&mut self, depth: u32) -> Ty {
         let leaf = depth == 0;
-        match self.rng.random_range(0..if leaf { 14 } else { 18 }) {
+        match self.rng.random_range(0..if leaf { 14 } else { 21 }) {
             0 => Ty::Num(UnitOf::Known(self.pick(UNITS))),
             1 => Ty::Num(UnitOf::Unknown),
             2 => Ty::Str,
@@ -273,6 +274,39 @@ impl Gen {
             16 => {
                 let n = self.rng.random_range(0..=2);
                 Ty::Tagged(self.name(), (0..n).map(|_| self.ty(depth - 1)).collect())
+            }
+            17 => {
+                let n = self.pick(&[1, 2, 2, 3, 4]);
+                Ty::Tuple((0..n).map(|_| self.ty(depth - 1)).collect())
+            }
+            // A width and a finish, as an outline's is, now and then the
+            // other way round; as many lengths as a pair, edges or corners
+            // take, or one more or fewer; and as many carves as a box takes,
+            // or one more.
+            18 | 19 => {
+                const LENGTHS: [Ty; 4] = [Ty::Num(UnitOf::Known(Unit::Px)), Ty::Num(UnitOf::Known(Unit::Pct)), Ty::Num(UnitOf::Unknown), Ty::Int];
+                match self.rng.random_range(0..3) {
+                    0 => {
+                        let width = self.pick(&LENGTHS);
+                        let finish = match self.rng.random_range(0..3) {
+                            0 => Ty::Finish,
+                            1 => Ty::Colour,
+                            _ => self.ty(depth - 1),
+                        };
+                        match self.rng.random_range(0..4) {
+                            0 => Ty::Tuple(vec![finish, width]),
+                            _ => Ty::Tuple(vec![width, finish]),
+                        }
+                    }
+                    1 => {
+                        let n = self.pick(&[1, 2, 2, 3, 3, 4, 5]);
+                        Ty::Tuple((0..n).map(|_| self.pick(&LENGTHS)).collect())
+                    }
+                    _ => {
+                        let carve = Ty::Record(vec![("by".to_string(), Ty::Ident("knob".to_string()))]);
+                        Ty::Tuple(vec![carve; self.pick(&[1, 8, 9])])
+                    }
+                }
             }
             _ => {
                 let n = self.rng.random_range(1..=3);
@@ -355,7 +389,16 @@ impl Gen {
                 (fmt!("({src}).{k}"), json!({ "field": [ast, k] }))
             }
             9 => {
-                let (e, ea) = self.expr(depth - 1, vars);
+                // Now and then one of two lists of different lengths, whose
+                // type is one of the two.
+                let (e, ea) = match self.rng.random_range(0..3) {
+                    0 => {
+                        let (a, aa) = self.expr(depth - 1, vars);
+                        let (b, ba) = self.expr(depth - 1, vars);
+                        (fmt!("(if true {{ [{a}, {b}] }} else {{ [{a}] }})"), json!({ "cond": ["bool", { "list": [aa, ba] }, { "list": [aa] }] }))
+                    }
+                    _ => self.expr(depth - 1, vars),
+                };
                 let (i, ia) = self.expr(depth - 1, vars);
                 (fmt!("({e})[{i}]"), json!({ "index": [ea, ia] }))
             }
@@ -627,6 +670,26 @@ impl Gen {
     pub fn near(&mut self, t: &Ty, depth: u32) -> Ty {
         match t {
             Ty::List(e) => Ty::List(Box::new(self.near(e, depth.saturating_sub(1)))),
+            Ty::Tuple(ts) => {
+                let mut ts: Vec<Ty> = ts.iter().map(|t| self.near(t, depth.saturating_sub(1))).collect();
+                // Now and then one place a number of another unit, which
+                // compared with the first is a mismatch there.
+                if self.rng.random_range(0..3) == 0 {
+                    let i = self.rng.random_range(0..ts.len());
+                    ts[i] = Ty::Num(UnitOf::Known(self.pick(UNITS)));
+                }
+                match self.rng.random_range(0..4) {
+                    0 => ts.push(self.ty(depth.saturating_sub(1))),
+                    1 if ts.len() > 1 => {
+                        ts.pop();
+                    }
+                    _ => {}
+                }
+                match self.rng.random_range(0..4) {
+                    0 => Ty::List(Box::new(ts[0].clone())),
+                    _ => Ty::Tuple(ts),
+                }
+            }
             Ty::Record(fs) => {
                 let mut fs: Vec<(String, Ty)> =
                     fs.iter().map(|(k, t)| (k.clone(), self.near(t, depth.saturating_sub(1)))).collect();
@@ -869,6 +932,7 @@ impl Gen {
                 let n = self.rng.random_range(0..=4);
                 Value::List((0..n).map(|_| self.value_of(t, depth.saturating_sub(1))).collect::<Vec<_>>().into())
             }
+            Ty::Tuple(ts) => Value::List(ts.iter().map(|t| self.value_of(t, depth.saturating_sub(1))).collect::<Vec<_>>().into()),
             Ty::Record(fs) => Value::Record(
                 fs.iter().map(|(k, t)| (k.clone(), self.value_of(t, depth.saturating_sub(1)))).collect::<Vec<_>>().into(),
             ),

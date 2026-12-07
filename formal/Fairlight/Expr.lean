@@ -16,7 +16,7 @@ an `i64`: `evalAll` is every outcome some run could have, both arms of an
 indexed and none, and every whole-number sum and its overflow. Nor does it
 know what text `format`, `fixed` and `signed` write, which is a number's
 digits: theirs is any text, given as the empty one; or how long `fill`
-makes a list: it is empty, of one, or too long. An outcome is
+makes a list: it is empty, of one, of three, or too long. An outcome is
 a value, a refusal, or `past`: a refusal for a magnitude, which no type
 says.
 
@@ -162,11 +162,12 @@ def Ty.measured : Ty → Bool
 /-- `synth`'s rule for `e[i]`, of the types of `e` and `i`. -/
 def indexTy (t i : Ty) : Ty × Bool :=
   let ri := !i.numberish || i.measured
-  match t with
-  | .list u => (u, ri)
-  | .ident _ | .word => (.indexed, ri)
-  | .unknown | .either _ => (.unknown, ri)
-  | _ => (.unknown, true)
+  match t.elem with
+  | some u => (u, ri)
+  | none => match t with
+    | .ident _ | .word => (.indexed, ri)
+    | .unknown | .either _ => (.unknown, ri)
+    | _ => (.unknown, true)
 
 /-- `env::measured_args`: how many leading arguments of a function are one
 quantity, and which, if any, is a bare fraction. -/
@@ -258,7 +259,7 @@ def synth (env : List (String × Ty)) : Expr → Ty × Bool
   | .var n => ((env.lookup n).getD (boundTy n), false)
   | .list es =>
     let rs := es.attach.map fun ⟨e, _⟩ => synth env e
-    (.list (Ty.joinAll (rs.map (·.1))), rs.any (·.2))
+    (if rs.isEmpty then .list .unknown else .tuple (Tys.ofList (rs.map (·.1))), rs.any (·.2))
   | .record fs =>
     let rs := fs.attach.map fun ⟨p, _⟩ => (p.1, synth env p.2)
     (.record (Fields.ofList (rs.map fun r => (r.1, r.2.1))), rs.any (·.2.2))
@@ -421,7 +422,7 @@ def funVal (f : String) (vs : List Value) : List (Outcome Value) :=
     | v :: rest => if v.quantity.isSome then (wholes rest).map (·.map fun _ => .str "") else [.refused]
     | [] => [.refused]
   else if f == "fill" then match vs with
-    | [v, .int] => [.past, .ok (.list []), .ok (.list [v])]
+    | [v, .int] => [.past, .ok (.list []), .ok (.list [v]), .ok (.list [v, v, v])]
     | _ => [.refused]
   else if f == "sin" || f == "cos" then match vs with
     | [.num u] => if u.isAngle then [.ok (.num .none)] else [.refused]

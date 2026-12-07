@@ -48,14 +48,6 @@ theorem allHold_eq (fs : List (String × Value)) : (wanted : Fields) →
     simp only [allHold, allHold_eq fs rest, Fields.toList, List.all_cons]
     cases fs.lookup k <;> simp
 
-theorem argsConform_length : (xs : List Value) → (ts : Tys) → argsConform xs ts = true →
-    xs.length = ts.length
-  | [], .nil, _ => rfl
-  | _ :: xs, .cons _ ts, h => by
-    simp only [argsConform, Bool.and_eq_true] at h
-    simp [Tys.length, argsConform_length xs ts h.2]
-  | [], .cons _ _, h | _ :: _, .nil, h => by simp [argsConform] at h
-
 theorem argsConform_of_argsHold : (ts : Tys) → (∀ t ∈ ts.toList, ∀ x, holds x t = true → conforms x t = true) →
     (xs : List Value) → argsHold xs ts = true → argsConform xs ts = true
   | .nil, _, xs, h => by cases xs <;> simp_all [argsHold, argsConform]
@@ -112,6 +104,12 @@ theorem holds_conforms (v : Value) (t : Ty) (h : holds v t = true) : conforms v 
     exact ⟨h.1, argsConform_of_argsHold ts (fun t ht x hx => by
       have := Tys.sizeOf_lt_of_mem ts ht
       exact holds_conforms x t hx) _ h.2⟩
+  | tuple ts =>
+    cases v <;> simp only [holds, Bool.false_eq_true] at h
+    simp only [conforms]
+    exact argsConform_of_argsHold ts (fun t ht x hx => by
+      have := Tys.sizeOf_lt_of_mem ts ht
+      exact holds_conforms x t hx) _ h
   | num u => cases u <;> cases v <;> simp_all [holds, conforms]
   | _ => cases v <;> simp_all [holds, conforms]
 termination_by sizeOf t
@@ -152,6 +150,13 @@ theorem conforms_holds (v : Value) (t : Ty) (hn : v.holdsInt = false) (h : confo
     exact ⟨h.1, argsHold_of_argsConform ts (fun x hx t ht hc => by
       have := Tys.sizeOf_lt_of_mem ts ht
       exact conforms_holds x t hx hc) _ hn h.2⟩
+  | tuple ts =>
+    cases v <;> simp only [conforms, Bool.false_eq_true] at h
+    simp only [holds]
+    simp only [Value.holdsInt_list] at hn
+    exact argsHold_of_argsConform ts (fun x hx t ht hc => by
+      have := Tys.sizeOf_lt_of_mem ts ht
+      exact conforms_holds x t hx hc) _ (by simpa using hn) h
   | num u => cases u <;> cases v <;> simp_all [holds, conforms, Value.holdsInt]
   | _ => cases v <;> simp_all [holds, conforms]
 termination_by sizeOf t
@@ -244,6 +249,16 @@ theorem heldAs_holds (v : Value) (t : Ty) (hw : t.wf = true) (h : conforms v t =
       argsConform_length xs ts h, Bool.true_and, ite_true]
     simp only [holds, beq_self_eq_true, Bool.true_and]
     have htw : ts.wf = true := by simpa [Ty.wf] using hw
+    exact argsHold_heldAs ts (fun t ht x hx => by
+      have := Tys.sizeOf_lt_of_mem ts ht
+      exact heldAs_holds x t (Tys.wf_of_mem ts htw ht) hx) xs h
+  | tuple ts =>
+    cases v <;> simp only [conforms, Bool.false_eq_true] at h
+    rename_i xs
+    rw [heldAs.eq_def]; simp only [hi, Bool.not_true, Bool.false_eq_true, ite_false,
+      argsConform_length xs ts h, beq_self_eq_true, ite_true]
+    simp only [holds]
+    have htw : ts.wf = true := Ty.wf_tuple hw
     exact argsHold_heldAs ts (fun t ht x hx => by
       have := Tys.sizeOf_lt_of_mem ts ht
       exact heldAs_holds x t (Tys.wf_of_mem ts htw ht) hx) xs h

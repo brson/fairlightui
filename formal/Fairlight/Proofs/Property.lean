@@ -44,15 +44,19 @@ def edgeWant (k : String) : Want := if edgeMeasure k then .dim else if k == "ang
 the reader asks. It is not of an unknown, a number of unknown unit or some
 word, which it lets through where any of their values would do; nor of a
 string where its text is matched against a setting's words; nor of a list
-where a pair, edges or corners are wanted, whose length no type says, nor
-where an outline or a carve is. A form, a gradient, and a finish's or an
-edge's record are sure where each argument's or field's type is of its
-place's want, the record naming each field once; an edges record where
-each edge's type is. -/
+where a carve is, whose length no type says. A form, a gradient, and a
+finish's or an edge's record are sure where each argument's or field's type
+is of its place's want, the record naming each field once; an edges record
+where each edge's type is; a list of known length where each element's type
+is of its place's want. -/
 def Ty.sure (w : Want) : Ty → Bool
   | .unknown | .num .unknown | .word => false
   | .str => !w.isOneOf
-  | .list _ => !w.isListed && w != .outline && w != .carve
+  | .list _ => w != .carve
+  | .tuple ts =>
+    if w.isListed then ts.sure w.each
+    else if w == .outline then ts.sureWith [.length, .finish]
+    else w != .carve
   | .record fs =>
     if w == .finish then decide (fs.toList.map Prod.fst).Nodup && fs.sureBy finishWantOr
     else if w == .edge then decide (fs.toList.map Prod.fst).Nodup && fs.sureBy edgeWant
@@ -209,6 +213,33 @@ theorem Fields.sureBy_of_mem {f : String → Want} {k : String} {t : Ty} : (fs :
 theorem part_ne {w : Want} (h : w.part = true) : w ≠ .int ∧ w ≠ .carve := by
   cases w <;> simp_all [Want.part]
 
+/-- A part's want is no pair, edges, corners nor outline. -/
+theorem part_unlisted {w : Want} (h : w.part = true) : (w.isListed || w == .outline) = false := by
+  cases w <;> simp_all [Want.part, Want.isListed]
+
+/-- A list where a pair, edges or corners are wanted, each element of which
+its reader takes, of a length it takes: read. -/
+theorem listed_good {w : Want} (hl : w.isListed = true) {as : List Value}
+    (h : ∀ a ∈ as, accepts w.each a = true) (hc : w.counts.contains as.length = true) :
+    accepts w (.list as) = true := by
+  cases w <;> simp [Want.isListed] at hl
+  case pair =>
+    match as, h, hc with
+    | [x, y], h, _ =>
+      have hx := h x (by simp)
+      have hy := h y (by simp)
+      simp only [Want.each, accepts, reads] at hx hy
+      simp [accepts, reads, hx, hy]
+    | [], _, hc | [_], _, hc | _ :: _ :: _ :: _, _, hc => simp [Want.counts] at hc
+  case edges =>
+    simp only [accepts, Value.widened_list, reads, Bool.and_eq_true, List.all_eq_true, List.mem_map,
+      List.length_map, forall_exists_index, and_imp, forall_apply_eq_imp_iff₂]
+    refine ⟨fun a ha => by simpa [Want.each, accepts, reads] using h a ha, by simpa [Want.counts] using hc⟩
+  case corners =>
+    simp only [accepts, Value.widened_list, reads, Bool.and_eq_true, List.all_eq_true, List.mem_map,
+      List.length_map, forall_exists_index, and_imp, forall_apply_eq_imp_iff₂, beq_iff_eq]
+    refine ⟨by simpa [Want.counts] using hc, fun a ha => by simpa [Want.each, accepts, reads] using h a ha⟩
+
 /-- An edge's measure, of a type it satisfies and is sure of, is read as
 one. -/
 theorem measure_sound : (t : Ty) → satisfiesMeasure t = true → t.sure .dim = true → ∀ x, conforms x t = true →
@@ -228,7 +259,7 @@ theorem measure_sound : (t : Ty) → satisfiesMeasure t = true → t.sure .dim =
     | _ => simp [conforms] at hx
   | .num .unknown, _, hu, _, _ | .unknown, _, hu, _, _ | .word, _, hu, _, _ => by simp [Ty.sure] at hu
   | .int, hs, _, _, _ | .str, hs, _, _, _ | .bool, hs, _, _, _ | .colour, hs, _, _, _ | .finish, hs, _, _, _
-  | .range, hs, _, _, _ | .list _, hs, _, _, _ | .record _, hs, _, _, _ | .ident _, hs, _, _, _
+  | .range, hs, _, _, _ | .list _, hs, _, _, _ | .tuple _, hs, _, _, _ | .record _, hs, _, _, _ | .ident _, hs, _, _, _
   | .tagged _ _, hs, _, _, _ | .indexed, hs, _, _, _ | .material, hs, _, _, _ | .lit _, hs, _, _, _ => by
     simp [satisfiesMeasure, numberIn] at hs
 termination_by t => sizeOf t
@@ -387,7 +418,37 @@ theorem satisfies_sound (w : Want) (t : Ty) (hu : t.sure w = true) (hs : satisfi
     simpa [accepts, reads] using this
   | list e =>
     cases v <;> simp only [conforms, Bool.false_eq_true] at hc
-    cases w <;> simp_all [Ty.sure, Want.isListed, isForm, satisfiesForm, satisfies, numberIn, accepts, reads]
+    cases w <;> simp_all [Ty.sure, isForm, satisfiesForm, satisfies, numberIn, listed, accepts, reads]
+  | tuple ts =>
+    cases v <;> simp only [conforms, Bool.false_eq_true] at hc
+    rename_i xs
+    have ih : ∀ (w : Want) (t : Ty), t ∈ ts.toList → t.sure w = true → satisfies w t = true →
+        ∀ x, conforms x t = true → accepts w x = true := fun w t hm hu hs x hx => by
+      have := Tys.sizeOf_lt_of_mem ts hm
+      exact satisfies_sound w t hu hs x hx
+    have hlisted : ∀ w, w.isListed = true → (Ty.tuple ts).sure w = true → listed w (.tuple ts) = true →
+        accepts w (.list xs) = true := fun w hl hu hs => by
+      simp only [listed, Bool.and_eq_true, satisfiesAll_eq, List.all_eq_true] at hs
+      simp only [Ty.sure, hl, ite_true] at hu
+      refine listed_good hl (fun x hx => ?_) (by rw [argsConform_length xs ts hc]; exact hs.1)
+      obtain ⟨t, ht, hct⟩ := argsConform_mem xs ts hc x hx
+      exact ih _ t ht (Tys.sure_of_mem ts hu ht) (hs.2 t ht) x hct
+    cases w
+    case pair => exact hlisted .pair rfl hu (by simpa [satisfies] using hs)
+    case edges => exact hlisted .edges rfl hu (by simpa [satisfies] using hs)
+    case corners => exact hlisted .corners rfl hu (by simpa [satisfies] using hs)
+    case outline =>
+      rcases ts with _ | ⟨a, _ | ⟨f, _ | ⟨_, _⟩⟩⟩ <;> simp [satisfies] at hs
+      rcases xs with _ | ⟨x, _ | ⟨y, _ | ⟨_, _⟩⟩⟩ <;> simp [argsConform] at hc
+      simp only [Ty.sure, Want.isListed, Bool.false_eq_true, ite_false, beq_self_eq_true, ite_true,
+        Tys.sureWith, Bool.and_eq_true] at hu
+      have hx := ih .length a (by simp) hu.1 hs.1 x hc.1
+      have hy := ih .finish f (by simp) hu.2.1 hs.2 y hc.2
+      simp_all [accepts, reads]
+    case carve => simp [Ty.sure, Want.isListed] at hu
+    all_goals
+      clear ih hlisted
+      simp_all [satisfies, isForm, satisfiesForm, numberIn, accepts, reads]
   | num u =>
     cases u with
     | unknown => simp [Ty.sure] at hu
@@ -455,6 +516,7 @@ the reader refuses is refused for the type. -/
 def Ty.simple : Ty → Bool
   | .either _ => false
   | .list t => t.simple
+  | .tuple ts => ts.simple
   | .record fs => decide (fs.toList.map Prod.fst).Nodup && fs.simple
   | .tagged _ ts => ts.simple
   | _ => true
@@ -468,6 +530,15 @@ def Fields.simple : Fields → Bool
   | .cons _ t fs => t.simple && fs.simple
 
 end
+
+theorem Tys.simple_of_mem {t : Ty} : (ts : Tys) → ts.simple = true → t ∈ ts.toList → t.simple = true
+  | .nil, _, hm => by simp at hm
+  | .cons u us, hs, hm => by
+    simp only [Tys.simple, Bool.and_eq_true] at hs
+    simp only [Tys.toList_cons, List.mem_cons] at hm
+    rcases hm with rfl | hm
+    · exact hs.1
+    · exact Tys.simple_of_mem us hs.2 hm
 
 theorem Fields.simple_of_mem {k : String} {t : Ty} : (fs : Fields) → fs.simple = true → (k, t) ∈ fs.toList →
     t.simple = true
@@ -485,7 +556,7 @@ type, `ih` being `satisfies_strict` of the fields. -/
 theorem carve_strict (fs : Fields) (hn : (fs.toList.map Prod.fst).Nodup ∧ fs.simple = true)
     (h : (fs.hasKey "by" && satisfiesCarve fs) = false)
     (ih : ∀ (w : Want) (t : Ty), sizeOf t < sizeOf (Ty.record fs) → t.simple = true → w ≠ .carve → w ≠ .int →
-      satisfies w t = false → ∀ v, conforms v t = true → accepts w v = false)
+      (w.isListed || w == .outline) = false → satisfies w t = false → ∀ v, conforms v t = true → accepts w v = false)
     (xs : List (String × Value)) (hl : xs.length = fs.length) (ha : allConform xs fs = true) :
     carveOne (.record (xs.map fun p => (p.1, p.2.widened))) = false := by
   cases hb : fs.hasKey "by"
@@ -522,18 +593,18 @@ theorem carve_strict (fs : Fields) (hn : (fs.toList.map Prod.fst).Nodup ∧ fs.s
       | none => exact carveOne_bad hmem (by simp [carveField, hk])
       | some w =>
         simp only [hk] at hs
-        have hw : w ≠ .carve ∧ w ≠ .int := by
+        have hw : w ≠ .carve ∧ w ≠ .int ∧ (w.isListed || w == .outline) = false := by
           unfold carveWant at hk; repeat' split at hk
-          all_goals first | (cases hk; simp) | simp at hk
+          all_goals first | (cases hk; simp [Want.isListed]) | simp at hk
         have := Fields.sizeOf_lt_of_mem fs hm
-        have ha' := ih w t (by simp; omega) (Fields.simple_of_mem fs hn.2 hm) hw.1 hw.2 (by simpa using hs) x hxl
+        have ha' := ih w t (by simp; omega) (Fields.simple_of_mem fs hn.2 hm) hw.1 hw.2.1 hw.2.2 (by simpa using hs) x hxl
         exact carveOne_bad hmem (by rw [carveField_accepts hk]; exact ha')
 
 /-- Of a list's element type a carve's list refuses, with no union in it,
 every value is no carve. -/
 theorem carve_value_strict (e : Ty) (he : e.simple = true) (h : carveMembers e = false)
     (ih : ∀ (w : Want) (t : Ty), sizeOf t < sizeOf e → t.simple = true → w ≠ .carve → w ≠ .int →
-      satisfies w t = false → ∀ v, conforms v t = true → accepts w v = false)
+      (w.isListed || w == .outline) = false → satisfies w t = false → ∀ v, conforms v t = true → accepts w v = false)
     (x : Value) (hx : conforms x e = true) : carveOne x.widened = false := by
   cases e with
   | record fs =>
@@ -549,24 +620,6 @@ theorem carve_value_strict (e : Ty) (he : e.simple = true) (h : carveMembers e =
   | unknown => simp [carveMembers] at h
   | num u => cases u <;> cases x <;> simp_all [conforms, carveOne]
   | _ => cases x <;> simp_all [conforms, carveOne]
-
-/-- An outline's list's element type, with no union in it, that an outline
-refuses: of two values of it, the first is no width or the second no
-finish. -/
-theorem outline_strict (e : Ty) (he : e.simple = true) (h : outlineOk e = false)
-    (a b : Value) (ha : conforms a e = true) (hb : conforms b e = true) :
-    (isPx a.widened && finishReads b.widened) = false := by
-  cases e with
-  | either _ => simp [Ty.simple] at he
-  | num u =>
-    cases u with
-    | unknown => cases b <;> simp_all [conforms, finishReads]
-    | known u =>
-      cases u <;> simp [outlineOk, outlineWidth, outlineFinish, Ty.leavesAll, Ty.leavesAny] at h <;>
-        cases a <;> cases b <;> simp_all [conforms, isPx, finishReads, Unit.sameQuantity, Unit.quantity]
-  | _ =>
-    simp [outlineOk, outlineWidth, outlineFinish, Ty.leavesAll, Ty.leavesAny] at h <;>
-      cases a <;> cases b <;> simp_all [conforms, isPx, finishReads]
 
 /-- Of a simple type an edge's measure is not, no value is a measure. -/
 theorem measure_strict (t : Ty) (hn : t.simple = true) (hs : satisfiesMeasure t = false) (x : Value)
@@ -762,7 +815,7 @@ theorem gradient_strict {ts : Tys} {vs : List Value} (hs : satisfiesGradient ts 
 in it that it refuses, the reader refuses every value; but a whole number
 where a bare number is said, which a count reads. -/
 theorem satisfies_strict (w : Want) (t : Ty) (hn : t.simple = true) (hi : w = .int → t ≠ .num (.known .none))
-    (hs : satisfies w t = false) (v : Value) (hc : conforms v t = true) (hne : w = .carve → v ≠ .list []) :
+    (hl : (w.isListed || w == .outline) = true → ∀ e, t ≠ .list e) (hs : satisfies w t = false) (v : Value) (hc : conforms v t = true) (hne : w = .carve → v ≠ .list []) :
     accepts w v = false := by
   cases t with
   | either ts => simp [Ty.simple] at hn
@@ -797,28 +850,29 @@ theorem satisfies_strict (w : Want) (t : Ty) (hn : t.simple = true) (hi : w = .i
         | some x =>
           simp only [hx, Option.any_some] at hxl
           have := Fields.sizeOf_lt_of_mem fs hm
-          have ha := satisfies_strict .length u (Fields.simple_of_mem fs hn.2 hm) (by simp) (by simpa using hsu) x hxl
-            (by simp)
+          have ha := satisfies_strict .length u (Fields.simple_of_mem fs hn.2 hm) (by simp) (by simp [Want.isListed])
+            (by simpa using hsu) x hxl (by simp)
           refine .inr ⟨k, edge_of_isEdges he hm, ?_⟩
           simpa [hx, accepts, reads] using ha
     case finish =>
       simp only [satisfies] at hs
       exact finish_strict fs ⟨hn.1, hn.2⟩ hs (fun w t ⟨k, hm⟩ htn hw hst x hx => by
         have := Fields.sizeOf_lt_of_mem fs hm
-        exact satisfies_strict w t htn (fun h => absurd h (part_ne hw).1) hst x hx
-          (fun h => absurd h (part_ne hw).2)) xs hc.2
+        exact satisfies_strict w t htn (fun h => absurd h (part_ne hw).1)
+          (fun h => absurd h (by simp [part_unlisted hw])) hst x hx (fun h => absurd h (part_ne hw).2)) xs hc.2
     case edge =>
       simp only [satisfies] at hs
       exact edge_strict fs ⟨hn.1, hn.2⟩ hs (fun w t ⟨k, hm⟩ htn hw hst x hx => by
         have := Fields.sizeOf_lt_of_mem fs hm
-        exact satisfies_strict w t htn (fun h => absurd h (part_ne hw).1) hst x hx
-          (fun h => absurd h (part_ne hw).2)) xs hc.1 hc.2
+        exact satisfies_strict w t htn (fun h => absurd h (part_ne hw).1)
+          (fun h => absurd h (by simp [part_unlisted hw])) hst x hx (fun h => absurd h (part_ne hw).2)) xs hc.1 hc.2
     case carve =>
       simp only [satisfies] at hs
       simp only [accepts, Value.widened_record, reads]
-      exact carve_strict fs ⟨hn.1, hn.2⟩ hs (fun w t hlt ht hwc hwi hst v hv => by
+      exact carve_strict fs ⟨hn.1, hn.2⟩ hs (fun w t hlt ht hwc hwi hwl hst v hv => by
         have : sizeOf t < 1 + sizeOf fs := by simp at hlt; omega
-        exact satisfies_strict w t ht (fun h => absurd h hwi) hst v hv (fun h => absurd h hwc)) xs hc.1 hc.2
+        exact satisfies_strict w t ht (fun h => absurd h hwi) (fun h => absurd h (by simp [hwl])) hst v hv
+          (fun h => absurd h hwc)) xs hc.1 hc.2
     all_goals simp [accepts, reads, albedoOk, extentOk, isPx, dimOf]
   | list e =>
     cases v <;> simp only [conforms, Bool.false_eq_true] at hc
@@ -827,44 +881,77 @@ theorem satisfies_strict (w : Want) (t : Ty) (hn : t.simple = true) (hi : w = .i
     have he : e.simple = true := by simpa [Ty.simple] using hn
     cases w
     case list => simp [satisfies] at hs
-    case pair =>
-      simp only [satisfies, listed, Bool.or_eq_false_iff] at hs
-      match xs, hc with
-      | [], _ | [_], _ | _ :: _ :: _ :: _, _ => simp [accepts, reads]
-      | [a, _], hc =>
-        have := satisfies_strict .dim e he (by simp) hs.2 a (hc a (by simp)) (by simp)
-        simp_all [accepts, reads]
-    case edges =>
-      simp only [satisfies, listed] at hs
-      match xs, hc with
-      | [], _ => simp [accepts, reads]
-      | a :: _, hc =>
-        have := satisfies_strict .length e he (by simp) hs a (hc a (by simp)) (by simp)
-        simp_all [accepts, reads]
-    case corners =>
-      simp only [satisfies, listed] at hs
-      match xs, hc with
-      | [], _ => simp [accepts, reads]
-      | a :: _, hc =>
-        have := satisfies_strict .length e he (by simp) hs a (hc a (by simp)) (by simp)
-        simp_all [accepts, reads]
-    case outline =>
-      simp only [satisfies] at hs
-      match xs, hc with
-      | [a, b], hc =>
-        simp only [accepts, Value.widened_list, List.map_cons, List.map_nil, reads]
-        exact outline_strict e he hs a b (hc a (by simp)) (hc b (by simp))
-      | [], _ | [_], _ | _ :: _ :: _ :: _, _ => simp [accepts, reads]
+    case pair => exact absurd rfl (hl rfl e)
+    case edges => exact absurd rfl (hl rfl e)
+    case corners => exact absurd rfl (hl rfl e)
+    case outline => exact absurd rfl (hl rfl e)
     case carve =>
       simp only [satisfies] at hs
       match xs, hc, hne rfl with
       | [], _, h => exact absurd rfl h
       | a :: rest, hc, _ =>
-        have hb := carve_value_strict e he hs (fun w t hlt ht hwc hwi hst v hv => by
+        have hb := carve_value_strict e he hs (fun w t hlt ht hwc hwi hwl hst v hv => by
           have : sizeOf t < 1 + sizeOf e := by omega
-          exact satisfies_strict w t ht (fun h => absurd h hwi) hst v hv (fun h => absurd h hwc)) a (hc a (by simp))
+          exact satisfies_strict w t ht (fun h => absurd h hwi) (fun h => absurd h (by simp [hwl])) hst v hv
+            (fun h => absurd h hwc)) a (hc a (by simp))
         simp [accepts, reads, hb]
     all_goals simp [accepts, reads, albedoOk, edgeSide, finishReads, extentOk, isPx, dimOf]
+  | tuple ts =>
+    cases v <;> simp only [conforms, Bool.false_eq_true] at hc
+    rename_i xs
+    have hts : ts.simple = true := by simpa [Ty.simple] using hn
+    have ih : ∀ (w : Want) (t : Ty), t ∈ ts.toList → w ≠ .int → w ≠ .carve → (w.isListed || w == .outline) = false →
+        satisfies w t = false → ∀ x, conforms x t = true → accepts w x = false :=
+      fun w t hm hwi hwc hwl hst x hx => by
+        have := Tys.sizeOf_lt_of_mem ts hm
+        exact satisfies_strict w t (Tys.simple_of_mem ts hts hm) (fun h => absurd h hwi)
+          (fun h => absurd h (by simp [hwl])) hst x hx (fun h => absurd h hwc)
+    have hlisted : ∀ w, w.isListed = true → listed w (.tuple ts) = false → accepts w (.list xs) = false :=
+      fun w hwl hs => by
+        simp only [listed, Bool.and_eq_false_iff, satisfiesAll_eq, List.all_eq_false] at hs
+        rcases hs with hcnt | ⟨t, ht, hst⟩
+        · exact listed_bad hwl (.inr (by rw [argsConform_length xs ts hc]; exact hcnt))
+        · obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 ht
+          obtain ⟨x, hx, hxc⟩ := argsConform_get? xs ts hc hi
+          have := Tys.sizeOf_lt_of_mem ts ht
+          have hwe : w.each = .dim ∨ w.each = .length := by cases w <;> simp [Want.each]
+          refine listed_bad hwl (.inl ⟨x, List.mem_of_getElem? hx, ?_⟩)
+          exact satisfies_strict w.each t (Tys.simple_of_mem ts hts ht) (by rcases hwe with h | h <;> simp [h])
+            (by rcases hwe with h | h <;> simp [h, Want.isListed]) (by simpa using hst) x hxc
+            (by rcases hwe with h | h <;> simp [h])
+    cases w
+    case pair => exact hlisted .pair rfl (by simpa [satisfies] using hs)
+    case edges => exact hlisted .edges rfl (by simpa [satisfies] using hs)
+    case corners => exact hlisted .corners rfl (by simpa [satisfies] using hs)
+    case outline =>
+      rcases xs with _ | ⟨x, _ | ⟨y, _ | ⟨_, _⟩⟩⟩
+      all_goals try (simp [accepts, reads]; done)
+      rcases ts with _ | ⟨a, _ | ⟨f, _ | ⟨_, _⟩⟩⟩ <;> simp [argsConform] at hc
+      simp only [satisfies, Bool.and_eq_false_iff] at hs
+      rcases hs with h | h
+      · have := ih .length a (by simp) (by simp) (by simp) (by simp [Want.isListed]) h x hc.1
+        simp_all [accepts, reads]
+      · have := ih .finish f (by simp) (by simp) (by simp) (by simp [Want.isListed]) h y hc.2
+        simp_all [accepts, reads]
+    case carve =>
+      simp only [satisfies, Bool.and_eq_false_iff, decide_eq_false_iff_not] at hs
+      rcases hs with h | h
+      · simp only [accepts, Value.widened_list, reads, List.length_map, argsConform_length xs ts hc,
+          Bool.and_eq_false_iff, decide_eq_false_iff_not]
+        exact .inl h
+      · obtain ⟨m, hm, hm'⟩ := carveMemberAll_false ts h
+        obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hm
+        obtain ⟨x, hx, hxc⟩ := argsConform_get? xs ts hc hi
+        have := Tys.sizeOf_lt_of_mem ts hm
+        have hb := carve_value_strict m (Tys.simple_of_mem ts hts hm) hm' (fun w t hlt ht hwc hwi hwl hst v hv => by
+          have : sizeOf t < sizeOf (Ty.tuple ts) := by simp; omega
+          exact satisfies_strict w t ht (fun h => absurd h hwi) (fun h => absurd h (by simp [hwl])) hst v hv
+            (fun h => absurd h hwc)) x hxc
+        simp only [accepts, Value.widened_list, reads, Bool.and_eq_false_iff, List.all_eq_false, List.mem_map]
+        exact .inr ⟨_, ⟨x, List.mem_of_getElem? hx, rfl⟩, by simpa using hb⟩
+    all_goals
+      clear ih hlisted
+      simp_all [satisfies, accepts, reads, albedoOk, edgeSide, finishReads, extentOk, isPx, dimOf]
   | num u =>
     cases u with
     | unknown =>
@@ -888,7 +975,8 @@ theorem satisfies_strict (w : Want) (t : Ty) (hn : t.simple = true) (hi : w = .i
     have ih : ∀ (w : Want) (t : Ty), t ∈ ts.toList → t.simple = true → w.part = true → satisfies w t = false →
         ∀ x, conforms x t = true → accepts w x = false := fun w t hm htn hw hst x hx => by
       have := Tys.sizeOf_lt_of_mem ts hm
-      exact satisfies_strict w t htn (fun h => absurd h (part_ne hw).1) hst x hx (fun h => absurd h (part_ne hw).2)
+      exact satisfies_strict w t htn (fun h => absurd h (part_ne hw).1) (fun h => absurd h (by simp [part_unlisted hw]))
+        hst x hx (fun h => absurd h (part_ne hw).2)
     cases w
     case motion =>
       simp only [satisfies] at hs
@@ -940,7 +1028,7 @@ expression, or of its type at the property, some run is refused, or makes
 a value the property's reader refuses. -/
 theorem prop_no_false_alarm (tys : List (String × Ty)) (vals : List (String × Value)) (henv : Holds tys vals)
     (hfull : ∀ n v, vals.lookup n = some v → v.Full) (e : Expr) (hp : e.plain tys = true) (w : Want)
-    (hn : (synth tys e).1.simple = true)
+    (hn : (synth tys e).1.simple = true) (hl : (w.isListed || w == .outline) = true → ∀ l, (synth tys e).1 ≠ .list l)
     (h : (synth tys e).2 = true ∨ satisfies w (synth tys e).1 = false) :
     .refused ∈ evalAll vals e ∨ ∃ v, .ok v ∈ evalAll vals e ∧ accepts w v = false := by
   cases h2 : (synth tys e).2
@@ -951,7 +1039,7 @@ theorem prop_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
     · obtain ⟨rfl, ht⟩ := hw
       rw [hf ht]
       rfl
-    · exact satisfies_strict w _ hn (fun h1 h2 => hw ⟨h1, h2⟩) h v hc (fun _ hv => by subst hv; cases hvf with
+    · exact satisfies_strict w _ hn (fun h1 h2 => hw ⟨h1, h2⟩) hl h v hc (fun _ hv => by subst hv; cases hvf with
         | list hne _ => exact hne rfl
         | other h => simp [Value.isCompound] at h)
   · exact .inl (expr_no_false_alarm tys vals henv hfull e hp h2)

@@ -24,6 +24,8 @@ mutual
 
 def Ty.wf : Ty → Bool
   | .list t => t.wf
+  | .tuple .nil => false
+  | .tuple ts => ts.wf
   | .record fs => fs.wf
   | .tagged _ ts => ts.wf
   | .either .nil => false
@@ -55,6 +57,7 @@ def Ty.sample : Ty → Value
   | .range => .range
   | .material => .material
   | .list _ => .list []
+  | .tuple ts => .list ts.sample
   | .record fs => .record fs.sample
   | .ident n => .name n
   | .word => .name ""
@@ -77,6 +80,9 @@ end
 theorem Fields.sample_length : (fs : Fields) → fs.sample.length = fs.length
   | .nil => rfl
   | .cons _ _ fs => by simp [Fields.sample, Fields.length, Fields.sample_length fs]
+
+theorem Ty.wf_tuple {ts : Tys} (h : (Ty.tuple ts).wf = true) : ts.wf = true := by
+  cases ts <;> simp_all [Ty.wf]
 
 theorem Tys.wf_of_mem {t : Ty} : (ts : Tys) → ts.wf = true → t ∈ ts.toList → t.wf = true
   | .nil, _, hm => by simp at hm
@@ -114,6 +120,9 @@ theorem conforms_sample (t : Ty) (hw : t.wf = true) : conforms t.sample t = true
   | tagged n ts =>
     simp only [Ty.sample, conforms, beq_self_eq_true, Bool.true_and]
     exact args_sample ts (by simpa [Ty.wf] using hw)
+  | tuple ts =>
+    simp only [Ty.sample, conforms]
+    exact args_sample ts (Ty.wf_tuple hw)
   | _ => simp [Ty.sample, conforms]
 
 theorem args_sample (ts : Tys) (hw : ts.wf = true) : argsConform ts.sample ts = true := by
@@ -377,7 +386,7 @@ theorem carve_members_bad :
     exact ⟨m, hm, hx⟩
   | .num u, hw, _, _ => ⟨_, conforms_sample _ hw, by cases u <;> simp [Ty.sample, carveOne]⟩
   | .int, hw, _, _ | .str, hw, _, _ | .bool, hw, _, _ | .colour, hw, _, _ | .finish, hw, _, _
-  | .range, hw, _, _ | .list _, hw, _, _ | .ident _, hw, _, _ | .word, hw, _, _ | .tagged _ _, hw, _, _
+  | .range, hw, _, _ | .list _, hw, _, _ | .tuple _, hw, _, _ | .ident _, hw, _, _ | .word, hw, _, _ | .tagged _ _, hw, _, _
   | .indexed, hw, _, _ | .material, hw, _, _ | .lit _, hw, _, _ =>
     ⟨_, conforms_sample _ hw, by simp [Ty.sample, carveOne]⟩
 termination_by e => sizeOf e
@@ -455,6 +464,7 @@ theorem measure_bad : (t : Ty) → t.wf = true → satisfiesMeasure t = false �
       | known u => cases u <;> simp_all [numberIn, Ty.sample, Value.isMeasure]⟩
   | .unknown, _, h => by simp [satisfiesMeasure] at h
   | .int, hw, _ | .str, hw, _ | .bool, hw, _ | .colour, hw, _ | .finish, hw, _ | .range, hw, _ | .list _, hw, _
+  | .tuple _, hw, _
   | .record _, hw, _ | .ident _, hw, _ | .word, hw, _ | .tagged _ _, hw, _ | .indexed, hw, _ | .material, hw, _
   | .lit _, hw, _ => ⟨_, conforms_sample _ hw, by simp [Ty.sample, Value.isMeasure]⟩
 termination_by t => sizeOf t
@@ -634,6 +644,51 @@ theorem gradient_bad {ts : Tys} (hw : ts.wf = true) (h : satisfiesGradient ts = 
   | .cons _ (.cons _ (.cons _ (.cons _ _))), hw, _, _ =>
     exact ⟨_, args_sample _ hw, by simp [Tys.sample, albedoOk.gradientArgs]⟩
 
+/-- A list where a pair, edges or corners are wanted, an element of which
+its reader refuses, or of a length it refuses: refused. -/
+theorem listed_bad {w : Want} (hl : w.isListed = true) {as : List Value}
+    (h : (∃ a ∈ as, accepts w.each a = false) ∨ w.counts.contains as.length = false) :
+    accepts w (.list as) = false := by
+  cases w <;> simp [Want.isListed] at hl
+  case pair =>
+    simp only [accepts, Value.widened_list, reads]
+    match as, h with
+    | [x, y], h =>
+      simp only [List.map_cons, List.map_nil, Bool.and_eq_false_iff]
+      rcases h with ⟨a, ha, hb⟩ | h
+      · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+        simp only [Want.each, accepts, reads] at hb
+        rcases ha with rfl | rfl <;> simp [hb]
+      · simp [Want.counts] at h
+    | [], _ | [_], _ | _ :: _ :: _ :: _, _ => simp
+  case edges =>
+    simp only [accepts, Value.widened_list, reads, Bool.and_eq_false_iff, List.all_eq_false, List.mem_map,
+      List.length_map]
+    rcases h with ⟨a, ha, hb⟩ | h
+    · simp only [Want.each, accepts, reads] at hb
+      exact .inl ⟨_, ⟨a, ha, rfl⟩, by simpa using hb⟩
+    · exact .inr (by simpa [Want.counts] using h)
+  case corners =>
+    simp only [accepts, Value.widened_list, reads, Bool.and_eq_false_iff, List.all_eq_false, List.mem_map,
+      List.length_map]
+    rcases h with ⟨a, ha, hb⟩ | h
+    · simp only [Want.each, accepts, reads] at hb
+      exact .inr ⟨_, ⟨a, ha, rfl⟩, by simpa using hb⟩
+    · exact .inl (by simpa [Want.counts] using h)
+
+/-- A tuple's value with `x` in the place of a member `t`, the plainest
+elsewhere. -/
+theorem Tys.sample_with : (ts : Tys) → ts.wf = true → {t : Ty} → t ∈ ts.toList → {x : Value} →
+    conforms x t = true → ∃ vs, argsConform vs ts = true ∧ x ∈ vs
+  | .nil, _, _, ht, _, _ => by simp at ht
+  | .cons u us, hw, t, ht, x, hx => by
+    simp only [Tys.wf, Bool.and_eq_true] at hw
+    simp only [Tys.toList_cons, List.mem_cons] at ht
+    rcases ht with rfl | ht
+    · exact ⟨x :: us.sample, by simp [argsConform, hx, args_sample us hw.2], by simp⟩
+    · obtain ⟨vs, hvs, hm⟩ := Tys.sample_with us hw.2 ht hx
+      exact ⟨u.sample :: vs, by simp [argsConform, conforms_sample u hw.1, hvs], by simp [hm]⟩
+
 /-- **No false alarms.** Where the check pass refuses a type, some value of
 it is one the reader refuses. -/
 theorem no_false_alarm (w : Want) (t : Ty) (hw : t.wf = true) (h : satisfies w t = false) :
@@ -656,18 +711,6 @@ theorem no_false_alarm (w : Want) (t : Ty) (hw : t.wf = true) (h : satisfies w t
   | list e =>
     have hew : e.wf = true := by simpa [Ty.wf] using hw
     cases w with
-    | pair =>
-      simp only [satisfies, listed, Bool.or_eq_false_iff] at h
-      obtain ⟨v, hc, ha⟩ := no_false_alarm .dim e hew h.2
-      exact ⟨.list [v, v], by simp [conforms, hc], by simp_all [accepts, reads]⟩
-    | edges =>
-      simp only [satisfies, listed] at h
-      obtain ⟨v, hc, ha⟩ := no_false_alarm .length e hew h
-      exact ⟨.list [v], by simp [conforms, hc], by simp_all [accepts, reads]⟩
-    | corners =>
-      simp only [satisfies, listed] at h
-      obtain ⟨v, hc, ha⟩ := no_false_alarm .length e hew h
-      exact ⟨.list [v, v, v, v], by simp [conforms, hc], by simp_all [accepts, reads]⟩
     | carve =>
       simp only [satisfies] at h
       obtain ⟨x, hx, hb⟩ := carve_members_bad e hew h fun w t ht htw hs => by
@@ -675,6 +718,59 @@ theorem no_false_alarm (w : Want) (t : Ty) (hw : t.wf = true) (h : satisfies w t
         exact no_false_alarm w t htw hs
       exact ⟨.list [x], by simp [conforms, hx], by simp [accepts, reads, maxCarves, hb]⟩
     | _ => exact ⟨.list [], by simp [conforms], by simp_all [satisfies, accepts, reads, albedoOk, edgeSide, finishReads, extentOk, isPx, dimOf]⟩
+  | tuple ts =>
+    have htw : ts.wf = true := Ty.wf_tuple hw
+    have ih : ∀ (w : Want) (t : Ty), t ∈ ts.toList → t.wf = true → satisfies w t = false →
+        ∃ v, conforms v t = true ∧ accepts w v = false := fun w t hm htw hs => by
+      have := Tys.sizeOf_lt_of_mem ts hm
+      exact no_false_alarm w t htw hs
+    have hsample : conforms (.list ts.sample) (.tuple ts) = true := by simpa [conforms] using args_sample ts htw
+    -- Of as many as the want holds, a value with one refused in its place;
+    -- else the plainest, of the wrong length.
+    have hlisted : ∀ w, w.isListed = true → listed w (.tuple ts) = false →
+        ∃ v, conforms v (.tuple ts) = true ∧ accepts w v = false := fun w hl h => by
+      simp only [listed, Bool.and_eq_false_iff, satisfiesAll_eq, List.all_eq_false] at h
+      rcases h with hc | ⟨t, ht, hs⟩
+      · exact ⟨_, hsample, listed_bad hl (.inr (by simpa [Tys.sample_length] using hc))⟩
+      · obtain ⟨x, hx, ha⟩ := ih _ t ht (Tys.wf_of_mem _ htw ht) (by simpa using hs)
+        obtain ⟨vs, hvs, hm⟩ := Tys.sample_with ts htw ht hx
+        exact ⟨.list vs, by simpa [conforms] using hvs, listed_bad hl (.inl ⟨x, hm, ha⟩)⟩
+    cases w
+    case pair => exact hlisted .pair rfl (by simpa [satisfies] using h)
+    case edges => exact hlisted .edges rfl (by simpa [satisfies] using h)
+    case corners => exact hlisted .corners rfl (by simpa [satisfies] using h)
+    case outline =>
+      match ts, htw, ih, h with
+      | .cons a (.cons f .nil), htw, ih, h =>
+        simp only [Tys.wf, Bool.and_eq_true] at htw
+        simp only [satisfies, Bool.and_eq_false_iff] at h
+        rcases h with h | h
+        · obtain ⟨x, hx, ha⟩ := ih .length a (by simp) htw.1 h
+          exact ⟨.list [x, f.sample], by simp [conforms, argsConform, hx, conforms_sample f htw.2.1],
+            by simp_all [accepts, reads]⟩
+        · obtain ⟨x, hx, ha⟩ := ih .finish f (by simp) htw.2.1 h
+          exact ⟨.list [a.sample, x], by simp [conforms, argsConform, hx, conforms_sample a htw.1],
+            by simp_all [accepts, reads]⟩
+      | .nil, htw, _, _ | .cons _ .nil, htw, _, _ | .cons _ (.cons _ (.cons _ _)), htw, _, _ =>
+        exact ⟨.list (Tys.sample _), by simpa [conforms] using args_sample _ htw, by simp [accepts, reads, Tys.sample]⟩
+    case carve =>
+      simp only [satisfies, Bool.and_eq_false_iff, decide_eq_false_iff_not] at h
+      rcases h with h | h
+      · exact ⟨_, hsample, by simp [accepts, reads, Tys.sample_length]; omega⟩
+      · obtain ⟨m, hm, hm'⟩ := carveMemberAll_false ts h
+        have := Tys.sizeOf_lt_of_mem ts hm
+        obtain ⟨x, hx, hb⟩ := carve_members_bad m (Tys.wf_of_mem _ htw hm) hm' fun w t ht htw hs => by
+          have : sizeOf t < sizeOf (Ty.tuple ts) := by simp; omega
+          exact no_false_alarm w t htw hs
+        obtain ⟨vs, hvs, hxv⟩ := Tys.sample_with ts htw hm hx
+        refine ⟨.list vs, by simpa [conforms] using hvs, ?_⟩
+        simp only [accepts, Value.widened_list, reads, Bool.and_eq_false_iff, List.all_eq_false, List.mem_map]
+        exact .inr ⟨_, ⟨x, hxv, rfl⟩, by simpa using hb⟩
+    all_goals
+      clear ih hlisted
+      exact ⟨_, hsample, by
+        simp_all [satisfies, numberIn, accepts, reads, edgeSide, finishReads, extentOk,
+          albedoOk, isPx, dimOf, isForm, satisfiesForm]⟩
   | num u =>
     cases u <;> cases w <;> exact ⟨_, conforms_sample _ hw, by
       simp_all [satisfies, listed, numberIn, accepts, reads, albedoOk, edgeSide, finishReads, extentOk, carveOne, Ty.sample, isPx, dimOf, Unit.isAngle, Unit.isTime]⟩

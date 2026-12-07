@@ -27,7 +27,9 @@ check pass says is, and `satisfies` refuses a name or a string there.
 
 A form's arguments, a gradient's and a finish's or an edge's fields are
 held to their places' wants by `satisfies`, of their types, as where they
-are written: the same table the readers read by (`tagWants`).
+are written: the same table the readers read by (`tagWants`). A pair,
+edges, corners and an outline take a list of known length (`Ty.tuple`),
+each element held to its place, and refuse one of any length.
 
 A colour, an albedo and a side of an `edge` are modelled as what a form's
 argument or a finish's field is held to, and read as the whole's reader
@@ -86,7 +88,16 @@ def isListed : Want → Bool
   | .pair | .edges | .corners => true
   | _ => false
 
+/-- How many a list of a pair, edges or corners may hold. -/
+def counts : Want → List Nat
+  | .pair => [2]
+  | .edges => [1, 2, 4]
+  | _ => [4]
+
 end Want
+
+/-- How many carves a box has at most: `relief::MAX_CARVES`. -/
+def maxCarves : Nat := 8
 
 def numberIn (ok : List Unit) : Ty → Bool
   | .num .unknown => true
@@ -145,43 +156,6 @@ def finishWant (k : String) : Option Want :=
 percentage. -/
 def edgeMeasure (k : String) : Bool := k == "cove" || k == "round" || k == "meet"
 
-mutual
-
-/-- Whether `p` holds of each member of a type, a member of a union in a
-union too, which the check pass never makes: of a type not a union, of it. -/
-def Ty.leavesAll (p : Ty → Bool) : Ty → Bool
-  | .either ts => Tys.leavesAll p ts
-  | t => p t
-
-def Tys.leavesAll (p : Ty → Bool) : Tys → Bool
-  | .nil => true
-  | .cons t ts => t.leavesAll p && Tys.leavesAll p ts
-
-end
-
-mutual
-
-/-- Whether `p` holds of some member of a type, as `leavesAll` has them. -/
-def Ty.leavesAny (p : Ty → Bool) : Ty → Bool
-  | .either ts => Tys.leavesAny p ts
-  | t => p t
-
-def Tys.leavesAny (p : Ty → Bool) : Tys → Bool
-  | .nil => false
-  | .cons t ts => t.leavesAny p || Tys.leavesAny p ts
-
-end
-
-def outlineWidth (m : Ty) : Bool := m matches .num (.known .px) | .num .unknown
-def outlineFinish (m : Ty) : Bool := m matches .finish | .record _
-
-/-- An outline's rule of its list's element type, by its members: each a
-width or a finish, and of both one at least, an unknown being either. -/
-def outlineOk (e : Ty) : Bool :=
-  let unknown := e.leavesAny (· == .unknown)
-  e.leavesAll (fun m => outlineWidth m || outlineFinish m || m == .unknown) &&
-    (unknown || e.leavesAny outlineWidth) && (unknown || e.leavesAny outlineFinish)
-
 /-- Whether a type is one of the forms: a name among the names, or a call
 among the tags, whatever its arguments, which were checked where it was
 written. -/
@@ -214,12 +188,12 @@ def satisfies (w : Want) (t : Ty) : Bool :=
     | .duration => numberIn [.ms, .s] t
     | .str => t == .str
     | .bool => t == .bool
-    | .pair => t == .ident "auto" || listed .dim t
+    | .pair => t == .ident "auto" || listed .pair t
     | .edges => match t with
       | .record fs => isEdges fs && satisfiesFields .length fs
-      | t => listed .length t
-    | .corners => listed .length t
-    | .list => (t matches .list _)
+      | t => listed .edges t
+    | .corners => listed .corners t
+    | .list => (t matches .list _ | .tuple _)
     | .ident => (t matches .ident _ | .str | .indexed)
     | .oneOf names => match t with
       | .ident n => names.contains n
@@ -246,13 +220,14 @@ def satisfies (w : Want) (t : Ty) : Bool :=
     | .travel => satisfiesForm .travel ([], ["vertical", "horizontal"]) t
     | .extent => t == .ident "own" || isForm ([], ["own"]) t || numberIn [.px] t
     | .outline => match t with
-      | .list e => outlineOk e
+      | .tuple (.cons w (.cons f .nil)) => satisfies .length w && satisfies .finish f
       | _ => false
     -- A record type names every field its values have, so a field a carve
     -- has not, or a carve without its `by`, is refused of every value.
     | .carve => match t with
       | .record fs => fs.hasKey "by" && satisfiesCarve fs
       | .list e => carveMembers e
+      | .tuple ts => ts.length ≤ maxCarves && carveMemberAll ts
       | _ => false
 termination_by (sizeOf t, 1)
 
@@ -359,12 +334,12 @@ def satisfiesFields (w : Want) (fs : Fields) : Bool :=
 termination_by (sizeOf fs, 0)
 
 /-- A pair's, edges' or corners' rule past the forms of their own: one, or
-a list, each held to `each`. -/
-def listed (each : Want) (t : Ty) : Bool :=
+a list of as many as the want holds, each held to its `each`. -/
+def listed (w : Want) (t : Ty) : Bool :=
   match t with
-  | .list e => satisfies each e
-  | .num u => numberIn (if each == .dim then [.px, .pct] else [.px]) (.num u)
-  | .int => numberIn (if each == .dim then [.px, .pct] else [.px]) .int
+  | .tuple ts => w.counts.contains ts.length && satisfiesAll w.each ts
+  | .num u => numberIn (if w == .pair then [.px, .pct] else [.px]) (.num u)
+  | .int => numberIn (if w == .pair then [.px, .pct] else [.px]) .int
   | _ => false
 termination_by (sizeOf t, 0)
 
@@ -525,9 +500,6 @@ def carveField (k : String) (v : Value) : Bool :=
 def carveOne : Value → Bool
   | .record fs => fs.all (fun p => carveField p.1 p.2) && fs.any (·.1 == "by")
   | _ => false
-
-/-- How many carves a box has at most: `relief::MAX_CARVES`. -/
-def maxCarves : Nat := 8
 
 /-- Whether a reader takes a value, once it reaches the reader. -/
 def reads (w : Want) (v : Value) : Bool :=

@@ -14,16 +14,20 @@ and the run that takes the bare side makes the bare one.
 
 namespace Fairlight
 
-/-- A step into a type or a value: to an element of a list, or to a field of
-a record. -/
+/-- A step into a type or a value: to an element of a list, to the element
+in a place of a list of known length, or to a field of a record. -/
 inductive Step where
   | elem
+  | nth (i : Nat)
   | field (k : String)
 
 /-- The type at a place in a type, if the type has the place. -/
 def Ty.at : Ty → List Step → Option Ty
   | t, [] => some t
   | .list e, .elem :: p => e.at p
+  | .tuple ts, .nth i :: p => match ts.toList[i]? with
+    | some u => u.at p
+    | none => none
   | .record fs, .field k :: p => match fs.lookup k with
     | some u => u.at p
     | none => none
@@ -34,13 +38,14 @@ has one, for a step to an element. -/
 def Value.BareAt : Value → List Step → Prop
   | v, [] => v = .num .none
   | v, .elem :: p => ∃ xs, v = .list xs ∧ ∃ x ∈ xs, x.BareAt p
+  | v, .nth i :: p => ∃ xs x, v = .list xs ∧ xs[i]? = some x ∧ x.BareAt p
   | v, .field k :: p => ∃ fs x, v = .record fs ∧ fs.lookup k = some x ∧ x.BareAt p
 
 @[simp] theorem Ty.at_nil (t : Ty) : t.at [] = some t := by cases t <;> rfl
 
 /-- A type that is no list and no record has a bare number only as itself. -/
 theorem at_scalar {t : Ty} {p : List Step} (hl : ∀ e, t ≠ .list e) (hr : ∀ fs, t ≠ .record fs)
-    (h : t.at p = some (.num (.known .none))) : p = [] ∧ t = .num (.known .none) := by
+    (ht : ∀ ts, t ≠ .tuple ts) (h : t.at p = some (.num (.known .none))) : p = [] ∧ t = .num (.known .none) := by
   cases p with
   | nil => simpa using h
   | cons s p =>
@@ -49,6 +54,20 @@ theorem at_scalar {t : Ty} {p : List Step} (hl : ∀ e, t ≠ .list e) (hr : ∀
 
 theorem unknown_at (p : List Step) : Ty.unknown.at p ≠ some (.num (.known .none)) := by
   cases p <;> simp [Ty.at]
+
+/-- The element of a tuple's value at a place of its type, held as its type. -/
+theorem argsHold_get? : (xs : List Value) → (ts : Tys) → argsHold xs ts = true → {i : Nat} → {u : Ty} →
+    ts.toList[i]? = some u → ∃ x, xs[i]? = some x ∧ holds x u = true
+  | x :: _, .cons t _, h, 0, _, hu => by
+    simp only [argsHold, Bool.and_eq_true] at h
+    simp only [Tys.toList_cons, List.getElem?_cons_zero, Option.some.injEq] at hu
+    subst hu; exact ⟨x, rfl, h.1⟩
+  | _ :: xs, .cons _ ts, h, _ + 1, _, hu => by
+    simp only [argsHold, Bool.and_eq_true] at h
+    simp only [Tys.toList_cons, List.getElem?_cons_succ] at hu ⊢
+    exact argsHold_get? xs ts h.2 hu
+  | [], .nil, _, _, _, hu | _ :: _, .nil, _, _, _, hu => by simp at hu
+  | [], .cons _ _, h, _, _, _ => by simp [argsHold] at h
 
 /-- Of a held value, a bare number wherever its type has one. -/
 theorem holds_bareAt : (p : List Step) → {v : Value} → {t : Ty} → holds v t = true → v.Full →
@@ -70,6 +89,21 @@ theorem holds_bareAt : (p : List Step) → {v : Value} → {t : Ty} → holds v 
       obtain ⟨x, hx⟩ := List.exists_mem_of_ne_nil xs hne
       exact ⟨xs, rfl, x, hx, holds_bareAt p (hv x hx) (hall x hx) ht⟩
     | other h => simp [Value.isCompound] at h
+  | .nth i :: p, v, t, hv, hf, ht => by
+    cases t <;> simp only [Ty.at, reduceCtorEq] at ht
+    rename_i ts
+    cases hu : ts.toList[i]? with
+    | none => simp [hu] at ht
+    | some u =>
+      simp only [hu] at ht
+      cases v <;> simp only [holds, Bool.false_eq_true] at hv
+      rename_i xs
+      obtain ⟨x, hx, hxh⟩ := argsHold_get? xs ts hv hu
+      have hxf : x.Full := by
+        cases hf with
+        | list _ hall => exact hall x (List.mem_of_getElem? hx)
+        | other h => simp [Value.isCompound] at h
+      exact ⟨xs, x, rfl, hx, holds_bareAt p hxh hxf ht⟩
   | .field k :: p, v, t, hv, hf, ht => by
     cases t <;> simp only [Ty.at, reduceCtorEq] at ht
     rename_i fs
@@ -123,17 +157,35 @@ theorem join_at : (p : List Step) → (a b : Ty) → (a.join b).at p = some (.nu
             | nil => simp at h
             | cons s p =>
               cases s with
-              | field _ => simp [Ty.at] at h
+              | field _ | nth _ => simp [Ty.at] at h
               | elem =>
                 simp only [Ty.at] at h ⊢
                 exact join_at p _ _ h)
+        | (rename_i as bs _
+           split at h
+           · cases p with
+             | nil => simp at h
+             | cons s p =>
+               cases s with
+               | elem | field _ => simp [Ty.at] at h
+               | nth i =>
+                 simp only [Ty.at] at h ⊢
+                 cases hz : (as.zipJoin bs).toList[i]? with
+                 | none => simp [hz] at h
+                 | some u =>
+                   simp only [hz] at h
+                   obtain ⟨a, b, ha, hb, rfl⟩ := Tys.zipJoin_get? as bs hz
+                   rcases join_at p a b h with h | h
+                   · exact .inl (by simp [ha, h])
+                   · exact .inr (by simp [hb, h])
+           · exact absurd h joinRest_at)
         | (rename_i fa fb _
            split at h
            · cases p with
              | nil => simp at h
              | cons s p =>
                cases s with
-               | elem => simp [Ty.at] at h
+               | elem | nth _ => simp [Ty.at] at h
                | field k =>
                  simp only [Ty.at, Fields.joinWith_lookup] at h ⊢
                  cases ha : fa.lookup k with
@@ -179,7 +231,7 @@ theorem conforms_bare {v : Value} (h : conforms v (.num (.known .none)) = true) 
 
 /-- A type a part of which is at a step from it is a list or a record. -/
 theorem at_compound {t : Ty} {s : Step} {p : List Step} {u : Ty} (h : t.at (s :: p) = some u) :
-    (∃ e, t = .list e) ∨ ∃ fs, t = .record fs := by
+    (∃ e, t = .list e) ∨ (∃ fs, t = .record fs) ∨ ∃ ts, t = .tuple ts := by
   cases t <;> cases s <;> simp_all [Ty.at]
 
 /-- Whether `x op y`, the check pass saying it is a bare number, is one of
@@ -283,7 +335,7 @@ theorem unaryTy_bare {op : String} {t u : Ty} {p : List Step} (hu : unaryTy op t
     simp only [Prod.mk.injEq, reduceCtorEq, and_false] at hu
   all_goals
     obtain ⟨rfl, -⟩ := hu
-    have := at_scalar (by simp) (by simp) h
+    have := at_scalar (by simp) (by simp) (by simp) h
     simp_all
 
 /-- **A bare number made.** Where the check pass says nothing of a plain
@@ -295,16 +347,16 @@ theorem expr_bare (tys : List (String × Ty)) (vals : List (String × Value)) (h
     (synth tys e).1.at p = some (.num (.known .none)) → ∃ v, .ok v ∈ evalAll vals e ∧ v.BareAt p
   | .int, _, _, p, h => by
     simp only [synth] at h
-    exact absurd (at_scalar (by simp) (by simp) h).2 (by simp)
+    exact absurd (at_scalar (by simp) (by simp) (by simp) h).2 (by simp)
   | .num u, _, _, p, h => by
     simp only [synth] at h
-    obtain ⟨rfl, hu⟩ := at_scalar (by simp) (by simp) h
+    obtain ⟨rfl, hu⟩ := at_scalar (by simp) (by simp) (by simp) h
     simp only [Ty.num.injEq, UnitOf.known.injEq] at hu
     subst hu
     exact ⟨.num .none, by simp [evalAll], by simp [Value.BareAt]⟩
   | .str _, _, _, p, h | .bool, _, _, p, h | .hex, _, _, p, h => by
     simp only [synth] at h
-    exact absurd (at_scalar (by simp) (by simp) h).2 (by simp)
+    exact absurd (at_scalar (by simp) (by simp) (by simp) h).2 (by simp)
   | .var n, _, _, p, h => by
     simp only [synth] at h
     have he := henv n
@@ -325,28 +377,31 @@ theorem expr_bare (tys : List (String × Ty)) (vals : List (String × Value)) (h
     simp only [Expr.plain, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true,
       List.mem_attach, forall_const, Subtype.forall] at hp
     simp only [synth, List.any_map, List.any_eq_false, List.mem_attach, forall_const, Subtype.forall] at hr h
+    have hne : (List.map (fun x => synth tys x.val) es.attach).isEmpty = false := by simpa using hp.1
+    simp only [hne, Bool.false_eq_true, ite_false, List.map_map] at h
     cases p with
     | nil => simp at h
     | cons s p =>
       cases s with
-      | field _ => simp [Ty.at] at h
-      | elem =>
-        simp only [Ty.at] at h
-        obtain ⟨t, ht, h⟩ := joinAll_at h
-        simp only [List.map_map, List.mem_map, List.mem_attach, true_and, Subtype.exists,
-          Function.comp_apply] at ht
-        obtain ⟨e, he, rfl⟩ := ht
-        obtain ⟨x, hx, hxb⟩ := expr_bare tys vals henv hfull e (hp.2 e he) (by simpa using hr e he) p h
-        obtain ⟨as, has, hb⟩ := outcomesOfList_some
-          (R := fun (y : {e // e ∈ es}) (a : Value) => y.1 = e → a.BareAt p)
-          (fun x => evalAll vals x.1) es.attach
-          (fun ⟨y, hy⟩ _ => by
-            by_cases hye : y = e
-            · subst hye; exact ⟨x, hx, fun _ => hxb⟩
-            · obtain ⟨v, hv, _⟩ := expr_some tys vals henv hfull y (hp.2 y hy) (by simpa using hr y hy)
-              exact ⟨v, hv, fun h => absurd h hye⟩)
-        obtain ⟨a, ha, hab⟩ := hb.left (x := ⟨e, he⟩) (List.mem_attach _ _)
-        exact ⟨.list as, by simp only [evalAll, List.mem_map]; exact ⟨_, has, rfl⟩, as, rfl, a, ha, hab rfl⟩
+      | field _ | elem => simp [Ty.at] at h
+      | nth i =>
+        simp only [Ty.at, Tys.toList_ofList, List.getElem?_map] at h
+        cases hai : es.attach[i]? with
+        | none => simp [hai] at h
+        | some y =>
+          obtain ⟨e, he⟩ := y
+          simp only [hai, Option.map_some, Function.comp_apply] at h
+          obtain ⟨x, hx, hxb⟩ := expr_bare tys vals henv hfull e (hp.2 e he) (by simpa using hr e he) p h
+          obtain ⟨as, has, hb⟩ := outcomesOfList_some
+            (R := fun (y : {e // e ∈ es}) (a : Value) => y.1 = e → a.BareAt p)
+            (fun x => evalAll vals x.1) es.attach
+            (fun ⟨y, hy⟩ _ => by
+              by_cases hye : y = e
+              · subst hye; exact ⟨x, hx, fun _ => hxb⟩
+              · obtain ⟨v, hv, _⟩ := expr_some tys vals henv hfull y (hp.2 y hy) (by simpa using hr y hy)
+                exact ⟨v, hv, fun h => absurd h hye⟩)
+          obtain ⟨a, ha, hab⟩ := hb.get? hai
+          exact ⟨.list as, by simp only [evalAll, List.mem_map]; exact ⟨_, has, rfl⟩, as, a, rfl, ha, hab rfl⟩
   | .record fs, hp, hr, p, h => by
     simp only [Expr.plain, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_attach,
       forall_const, Subtype.forall] at hp
@@ -355,7 +410,7 @@ theorem expr_bare (tys : List (String × Ty)) (vals : List (String × Value)) (h
     | nil => simp at h
     | cons s p =>
       cases s with
-      | elem => simp [Ty.at] at h
+      | elem | nth _ => simp [Ty.at] at h
       | field k =>
         simp only [Ty.at] at h
         split at h
@@ -406,7 +461,7 @@ theorem expr_bare (tys : List (String × Ty)) (vals : List (String × Value)) (h
       split at hft
       · simp only [Prod.mk.injEq] at hft
         obtain ⟨rfl, -⟩ := hft
-        obtain ⟨rfl, -⟩ := at_scalar (by simp) (by simp) h
+        obtain ⟨rfl, -⟩ := at_scalar (by simp) (by simp) (by simp) h
         obtain ⟨v, hv, _⟩ := expr_some tys vals henv hfull e hp.1 (by simp [hse])
         have hcv := good_ok (expr_sound tys vals henv e hp.1 (by simp [hse]) _ hv)
         rw [hse] at hcv
@@ -418,7 +473,7 @@ theorem expr_bare (tys : List (String × Ty)) (vals : List (String × Value)) (h
     | material =>
       simp only [fieldTy] at hft
       split at hft <;> simp only [Prod.mk.injEq] at hft <;> obtain ⟨rfl, _⟩ := hft
-      · exact absurd (at_scalar (by simp) (by simp) h).2 (by simp)
+      · exact absurd (at_scalar (by simp) (by simp) (by simp) h).2 (by simp)
       · simp at *
     | finish =>
       simp only [fieldTy] at hft
@@ -447,26 +502,38 @@ theorem expr_bare (tys : List (String × Ty)) (vals : List (String × Value)) (h
     subst hint
     cases te with
     | list u' =>
-      simp only [indexTy, Prod.mk.injEq] at hit
+      simp only [indexTy, Ty.elem, Prod.mk.injEq] at hit
       obtain ⟨rfl, -⟩ := hit
       have h' : (synth tys e).1.at (.elem :: p) = some (.num (.known .none)) := by simp [hse, Ty.at, h]
       obtain ⟨v, hv, xs, rfl, x, hx, hxb⟩ := expr_bare tys vals henv hfull e hp.1.1 (by simp [hse]) _ h'
       refine ⟨x, ?_, hxb⟩
       simp only [evalAll, List.mem_flatMap]
       exact ⟨_, hvi, by simp only [Outcome.bind_ok, List.mem_cons, List.mem_flatMap]; exact .inr ⟨_, hv, by simp [indexVal, hx]⟩⟩
-    | ident _ | word =>
-      simp only [indexTy, Prod.mk.injEq] at hit
+    | tuple ts =>
+      simp only [indexTy, Ty.elem, Prod.mk.injEq] at hit
       obtain ⟨rfl, -⟩ := hit
-      exact absurd (at_scalar (by simp) (by simp) h).2 (by simp)
+      obtain ⟨t, ht, htb⟩ := joinAll_at h
+      obtain ⟨j, hj⟩ := List.mem_iff_getElem?.1 ht
+      have h' : (synth tys e).1.at (.nth j :: p) = some (.num (.known .none)) := by simp [hse, Ty.at, hj, htb]
+      obtain ⟨v, hv, xs, x, rfl, hx, hxb⟩ := expr_bare tys vals henv hfull e hp.1.1 (by simp [hse]) _ h'
+      refine ⟨x, ?_, hxb⟩
+      simp only [evalAll, List.mem_flatMap]
+      exact ⟨_, hvi, by
+        simp only [Outcome.bind_ok, List.mem_cons, List.mem_flatMap]
+        exact .inr ⟨_, hv, by simp [indexVal, List.mem_of_getElem? hx]⟩⟩
+    | ident _ | word =>
+      simp only [indexTy, Ty.elem, Prod.mk.injEq] at hit
+      obtain ⟨rfl, -⟩ := hit
+      exact absurd (at_scalar (by simp) (by simp) (by simp) h).2 (by simp)
     | either _ | unknown => simp [Ty.settled] at hc
-    | num w => cases w <;> simp_all [indexTy]
-    | _ => simp_all [indexTy]
+    | num w => cases w <;> simp_all [indexTy, Ty.elem]
+    | _ => simp_all [indexTy, Ty.elem]
   | .range a b, _, _, p, h => by
     simp only [synth] at h
-    exact absurd (at_scalar (by simp) (by simp) h).2 (by simp)
+    exact absurd (at_scalar (by simp) (by simp) (by simp) h).2 (by simp)
   | .tag n args, _, _, p, h => by
     simp only [synth] at h
-    exact absurd (at_scalar (by simp) (by simp) h).2 (by simp)
+    exact absurd (at_scalar (by simp) (by simp) (by simp) h).2 (by simp)
   | .call f args, hp, hr, p, h => by
     rw [plain_call] at hp
     rw [synth_call] at hr h
@@ -594,7 +661,7 @@ theorem expr_bare (tys : List (String × Ty)) (vals : List (String × Value)) (h
       rw [hbt] at hb'
       simp only [Prod.mk.injEq] at hb'
       obtain ⟨rfl, -⟩ := hb'
-      exact absurd (at_scalar (by simp) (by simp) h).2 (by simp)
+      exact absurd (at_scalar (by simp) (by simp) (by simp) h).2 (by simp)
     · have hop' := op_of_plain hop hl
       obtain ⟨r, hr', _, hs⟩ := ab_binary_sound op hop' ta tb t va vb hta htb hbt hca hcb
       have hp0 : p = [] := by
@@ -603,7 +670,7 @@ theorem expr_bare (tys : List (String × Ty)) (vals : List (String × Value)) (h
         | cons s p =>
           exfalso
           obtain ⟨_, hc, _⟩ := ab_binary_sound op hop' ta tb t va vb hta htb hbt hca hcb
-          rcases at_compound h with ⟨e, rfl⟩ | ⟨fs, rfl⟩ <;>
+          rcases at_compound h with ⟨e, rfl⟩ | ⟨fs, rfl⟩ | ⟨ts, rfl⟩ <;>
             cases r <;> simp_all [conforms, Value.isCompound]
       subst hp0
       simp only [Ty.at_nil, Option.some.injEq] at h
@@ -663,7 +730,7 @@ theorem expr_bare (tys : List (String × Ty)) (vals : List (String × Value)) (h
   | .text hs, hp, _, p, h => by
     simp only [Expr.plain, Bool.and_eq_true, Bool.not_eq_true'] at hp
     rw [synth_text hp.2] at h
-    exact absurd (at_scalar (by simp) (by simp) h).2 (by simp)
+    exact absurd (at_scalar (by simp) (by simp) (by simp) h).2 (by simp)
 termination_by e => sizeOf e
 decreasing_by
   all_goals simp_wf

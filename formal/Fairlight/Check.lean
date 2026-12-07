@@ -67,14 +67,6 @@ def typeSays (env : List (String × Ty)) (w : Want) (e : Expr) : Bool :=
   let (t, r) := synth env e
   r || !satisfies w t
 
-/-- How many elements of a list where a pair, edges or corners are wanted
-are refused for how many there are. -/
-def countWrong : Want → Nat → Bool
-  | .pair, n => n != 2
-  | .edges, n => !(n == 1 || n == 2 || n == 4)
-  | .corners, n => n != 4
-  | _, _ => false
-
 /-- Whether the check pass says something of an expression written where
 `w` is wanted. -/
 def checkAt (env : List (String × Ty)) (w : Want) : Expr → Bool
@@ -105,7 +97,7 @@ def checkAt (env : List (String × Ty)) (w : Want) : Expr → Bool
           | none => true
     else typeSays env w (.record fs)
   | .list xs =>
-    if w.isListed then (xs.attach.any fun ⟨x, _⟩ => checkAt env w.each x) || countWrong w xs.length
+    if w.isListed then (xs.attach.any fun ⟨x, _⟩ => checkAt env w.each x) || !w.counts.contains xs.length
     else if w == .outline then
       match _hxs : xs with
       | [width, finish] => checkAt env .length width || checkAt env .finish finish

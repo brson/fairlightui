@@ -23,22 +23,30 @@ Two parts, each a generalization of one `prop_no_false_alarm` rests on.
 
 namespace Fairlight
 
-/-- A step into a type: to an element of a list, to a field of a record, or
-to one member of a union. A value has no steps of the last kind: it is of
-one member. -/
+/-- A step into a type: to an element of a list, to the element in a place
+of a list of known length, to a field of a record, to one member of a
+union, or from a list of any length to one of three elements. A value has
+no steps of the last two kinds: it is of one member, and a list of three is
+a list. -/
 inductive Pick where
   | elem
+  | nth (i : Nat)
   | field (k : String)
   | member (m : Ty)
+  | long
 
 /-- The type at a place in a type, if the type has the place. -/
 def Ty.via : Ty → List Pick → Option Ty
   | t, [] => some t
   | .list e, .elem :: p => e.via p
+  | .tuple ts, .nth i :: p => match ts.toList[i]? with
+    | some u => u.via p
+    | none => none
   | .record fs, .field k :: p => match fs.lookup k with
     | some u => u.via p
     | none => none
   | .either ts, .member m :: p => if m ∈ ts.toList then m.via p else none
+  | .list e, .long :: p => (Ty.tuple (.cons e (.cons e (.cons e .nil)))).via p
   | _, _ :: _ => none
 
 /-- Whether a value has, at a place, a value of which `P` holds: some
@@ -46,8 +54,10 @@ element, for a step to an element. -/
 def Value.Via : Value → List Pick → (Value → Prop) → Prop
   | v, [], P => P v
   | v, .elem :: p, P => ∃ xs, v = .list xs ∧ ∃ x ∈ xs, x.Via p P
+  | v, .nth i :: p, P => ∃ xs x, v = .list xs ∧ xs[i]? = some x ∧ x.Via p P
   | v, .field k :: p, P => ∃ fs x, v = .record fs ∧ fs.lookup k = some x ∧ x.Via p P
   | v, .member _ :: p, P => v.Via p P
+  | v, .long :: p, P => v.Via p P
 
 @[simp] theorem Ty.via_nil (t : Ty) : t.via [] = some t := by cases t <;> rfl
 
@@ -57,10 +67,68 @@ theorem Value.Via.mono {P Q : Value → Prop} (hpq : ∀ v, P v → Q v) : (p : 
   | .elem :: p, v, h => by
     obtain ⟨xs, rfl, x, hx, h⟩ := h
     exact ⟨xs, rfl, x, hx, Value.Via.mono hpq p x h⟩
+  | .nth i :: p, v, h => by
+    obtain ⟨xs, x, rfl, hx, h⟩ := h
+    exact ⟨xs, x, rfl, hx, Value.Via.mono hpq p x h⟩
   | .field k :: p, v, h => by
     obtain ⟨fs, x, rfl, hl, h⟩ := h
     exact ⟨fs, x, rfl, hl, Value.Via.mono hpq p x h⟩
   | .member _ :: p, v, h => Value.Via.mono hpq p v h
+  | .long :: p, v, h => Value.Via.mono hpq p v h
+
+/-- A step a value has as every value of the type has it: all but from a
+list of any length to one of three. -/
+def Pick.firm : Pick → Bool
+  | .long => false
+  | _ => true
+
+mutual
+
+/-- Whether a type is a list of any length, or a union with one among its
+members. -/
+def Ty.topList : Ty → Bool
+  | .list _ => true
+  | .either ts => ts.topList
+  | _ => false
+
+def Tys.topList : Tys → Bool
+  | .nil => false
+  | .cons t ts => t.topList || ts.topList
+
+end
+
+theorem Tys.topList_of_mem {t : Ty} : (ts : Tys) → t ∈ ts.toList → t.topList = true → ts.topList = true
+  | .nil, hm, _ => by simp at hm
+  | .cons u us, hm, h => by
+    simp only [Tys.toList_cons, List.mem_cons] at hm
+    rcases hm with rfl | hm
+    · simp [Tys.topList, h]
+    · simp [Tys.topList, Tys.topList_of_mem us hm h]
+
+/-- A place `satisfies_bad` finds: firm, but where a list of any length is
+refused for its length, as a pair, edges, corners or an outline. -/
+def Firm (w : Want) (t : Ty) (q : List Pick) : Prop :=
+  q.all Pick.firm = true ∨ ((w.isListed || w == .outline) = true ∧ t.topList = true)
+
+theorem firm_tail {s : Pick} {q : List Pick} (h : (s :: q).all Pick.firm = true) : q.all Pick.firm = true := by
+  simp only [List.all_cons, Bool.and_eq_true] at h; exact h.2
+
+theorem firm_cons {s : Pick} {q : List Pick} (hs : s.firm = true) (h : q.all Pick.firm = true) :
+    (s :: q).all Pick.firm = true := by
+  rw [List.all_cons, hs, h]; rfl
+
+theorem Firm.firm {w : Want} {t : Ty} {q : List Pick} (h : Firm w t q) (hw : (w.isListed || w == .outline) = false) :
+    q.all Pick.firm = true :=
+  h.resolve_right fun h' => by simp [hw] at h'
+
+theorem Firm.step {w w' : Want} {t t' : Ty} {s : Pick} {q : List Pick} (hs : s.firm = true)
+    (hw : (w'.isListed || w' == .outline) = false) (h : Firm w' t' q) : Firm w t (s :: q) :=
+  .inl (by simp [hs, h.firm hw])
+
+theorem carveWant_unlisted {k : String} {w : Want} (hk : carveWant k = some w) :
+    (w.isListed || w == .outline) = false := by
+  unfold carveWant at hk; repeat' split at hk
+  all_goals first | (cases hk; rfl) | simp at hk
 
 /-! ## Where `satisfies` refuses -/
 
@@ -70,6 +138,7 @@ mutual
 in it naming its fields once. `Ty.simple`, but that a union is allowed. -/
 def Ty.exact : Ty → Bool
   | .list t => t.exact
+  | .tuple ts => ts.exact
   | .record fs => decide (fs.toList.map Prod.fst).Nodup && fs.exact
   | .either ts => ts.exact
   -- A call's arguments are no place, so one of several types is left out.
@@ -111,6 +180,11 @@ def Pick.isMember : Pick → Bool
   | .member _ => true
   | _ => false
 
+theorem members_firm : (q : List Pick) → q.all Pick.isMember = true → q.all Pick.firm = true
+  | [], _ => rfl
+  | s :: q, h => by
+    cases s <;> simp_all [Pick.isMember, Pick.firm, members_firm q]
+
 /-- A place reached by members only: a value has it as it is. -/
 theorem via_members {q : List Pick} (hq : q.all Pick.isMember = true) (v : Value) (P : Value → Prop) :
     v.Via q P ↔ P v := by
@@ -124,6 +198,13 @@ theorem via_append (r : List Pick) : (q : List Pick) → (t : Ty) → t.via (q +
   | s :: q, t => by
     cases s with
     | elem => cases t <;> simp [Ty.via, via_append r q]
+    | long => cases t <;> simp [Ty.via, via_append r q]
+    | nth i =>
+      cases t <;> simp only [List.cons_append, Ty.via, Option.bind_none]
+      rename_i ts
+      cases ts.toList[i]? with
+      | none => rfl
+      | some u => exact via_append r q u
     | field k =>
       cases t <;> simp only [List.cons_append, Ty.via, Option.bind_none]
       rename_i fs
@@ -156,97 +237,10 @@ theorem carve_leaf : (e : Ty) → carveMembers e = false →
     refine ⟨.member t :: q, m, by simp [Ty.via, ht, hq], by simp [Pick.isMember, hm], hne, hc, fun he => ?_⟩
     exact hx (Tys.exact_of_mem ts (by simpa [Ty.exact] using he) ht)
   | .num _, h | .int, h | .str, h | .bool, h | .colour, h | .finish, h | .range, h | .list _, h | .record _, h
-  | .ident _, h | .word, h | .tagged _ _, h | .indexed, h | .material, h | .lit _, h | .unknown, h => ⟨[], _, by simp, rfl, by simp, h, id⟩
+  | .tuple _, h | .ident _, h | .word, h | .tagged _ _, h | .indexed, h | .material, h | .lit _, h | .unknown, h =>
+    ⟨[], _, by simp, rfl, by simp, h, id⟩
 termination_by e => sizeOf e
 decreasing_by simp_wf; omega
-
-/-- Of a type's members, through unions in unions, one of which `p` fails,
-at a place reached by members only. -/
-theorem leaf_of_leavesAll {p : Ty → Bool} : (e : Ty) → e.leavesAll p = false →
-    ∃ q m, e.via q = some m ∧ q.all Pick.isMember = true ∧ (∀ ts, m ≠ .either ts) ∧ p m = false
-  | .either ts, h => by
-    rw [Ty.leavesAll] at h
-    obtain ⟨t, ht, h'⟩ := tys_leaf ts h
-    have := Tys.sizeOf_lt_of_mem ts ht
-    obtain ⟨q, m, hq, hm, hne, hp⟩ := leaf_of_leavesAll t h'
-    exact ⟨.member t :: q, m, by simp [Ty.via, ht, hq], by simp [Pick.isMember, hm], hne, hp⟩
-  | .num _, h | .int, h | .str, h | .bool, h | .colour, h | .finish, h | .range, h | .list _, h | .record _, h
-  | .ident _, h | .word, h | .tagged _ _, h | .indexed, h | .material, h | .lit _, h | .unknown, h => ⟨[], _, rfl, rfl, by simp, by simpa [Ty.leavesAll] using h⟩
-termination_by e => sizeOf e
-decreasing_by simp_wf; omega
-where
-  tys_leaf : (ts : Tys) → Tys.leavesAll p ts = false → ∃ t ∈ ts.toList, t.leavesAll p = false
-    | .nil, h => by simp [Tys.leavesAll] at h
-    | .cons t ts, h => by
-      rw [Tys.leavesAll] at h
-      simp only [Bool.and_eq_false_iff] at h
-      rcases h with h | h
-      · exact ⟨t, by simp, h⟩
-      · obtain ⟨u, hu, h'⟩ := tys_leaf ts h
-        exact ⟨u, by simp [hu], h'⟩
-
-/-- A length in pixels is of a type with a width or an unknown among its
-members. -/
-theorem conforms_px : (e : Ty) → conforms (.num .px) e = true →
-    e.leavesAny (fun m => outlineWidth m || m == .unknown) = true
-  | .either ts, h => by
-    rw [Ty.leavesAny]
-    rw [conforms, anyConforms_eq, List.any_eq_true] at h
-    obtain ⟨m, hm, hc⟩ := h
-    have := Tys.sizeOf_lt_of_mem ts hm
-    exact tys_any ts m hm (conforms_px m hc)
-  | .num (.known u), h => by cases u <;> simp_all [conforms, Unit.sameQuantity, Unit.quantity, Ty.leavesAny, outlineWidth]
-  | .num .unknown, _ | .unknown, _ => by simp [Ty.leavesAny, outlineWidth]
-  | .int, h | .str, h | .bool, h | .colour, h | .finish, h | .range, h | .list _, h | .record _, h | .ident _, h
-  | .word, h | .tagged _ _, h | .indexed, h | .material, h | .lit _, h => by simp [conforms] at h
-termination_by e => sizeOf e
-decreasing_by simp_wf; omega
-where
-  tys_any {p : Ty → Bool} : (ts : Tys) → (m : Ty) → m ∈ ts.toList → m.leavesAny p = true → Tys.leavesAny p ts = true
-    | .nil, _, hm, _ => by simp at hm
-    | .cons t ts, m, hm, h => by
-      rw [Tys.leavesAny]
-      simp only [Tys.toList_cons, List.mem_cons] at hm
-      rcases hm with rfl | hm
-      · simp [h]
-      · simp [tys_any ts m hm h]
-
-/-- A finish, or a record, is of a type with a finish or an unknown among
-its members. -/
-theorem conforms_finishy {x : Value} (hx : x = .finish ∨ ∃ fs, x = .record fs) : (e : Ty) → conforms x e = true →
-    e.leavesAny (fun m => outlineFinish m || m == .unknown) = true
-  | .either ts, h => by
-    rw [Ty.leavesAny]
-    rw [conforms, anyConforms_eq, List.any_eq_true] at h
-    obtain ⟨m, hm, hc⟩ := h
-    have := Tys.sizeOf_lt_of_mem ts hm
-    exact conforms_px.tys_any ts m hm (conforms_finishy hx m hc)
-  | .num u, h => by rcases hx with rfl | ⟨_, rfl⟩ <;> cases u <;> simp [conforms] at h
-  | .unknown, _ | .finish, _ | .record _, _ => by simp [Ty.leavesAny, outlineFinish]
-  | .int, h | .str, h | .bool, h | .colour, h | .range, h | .list _, h | .ident _, h
-  | .word, h | .tagged _ _, h | .indexed, h | .material, h | .lit _, h => by
-    rcases hx with rfl | ⟨_, rfl⟩ <;> simp [conforms] at h
-termination_by e => sizeOf e
-decreasing_by simp_wf; omega
-
-theorem leavesAny_or (p r : Ty → Bool) : (e : Ty) → e.leavesAny (fun m => p m || r m) = (e.leavesAny p || e.leavesAny r)
-  | .either ts => by rw [Ty.leavesAny, Ty.leavesAny, Ty.leavesAny]; exact tys ts
-  | .num _ | .int | .str | .bool | .colour | .finish | .range | .list _ | .record _ | .ident _
-  | .word | .tagged _ _ | .indexed | .material | .lit _ | .unknown => by simp [Ty.leavesAny]
-where
-  tys : (ts : Tys) → Tys.leavesAny (fun m => p m || r m) ts = (Tys.leavesAny p ts || Tys.leavesAny r ts)
-    | .nil => by simp [Tys.leavesAny]
-    | .cons t ts => by
-      rw [Tys.leavesAny, Tys.leavesAny, Tys.leavesAny, leavesAny_or p r t, tys ts]
-      cases t.leavesAny p <;> cases t.leavesAny r <;> simp
-
-theorem isPx_widened {a : Value} (h : isPx a.widened = true) : a = .num .px := by
-  cases a with
-  | num u => cases u <;> simp_all [isPx]
-  | _ => simp_all [isPx]
-
-theorem finishReads_widened {b : Value} (h : finishReads b.widened = true) : b = .finish ∨ ∃ fs, b = .record fs := by
-  cases b <;> simp_all [finishReads]
 
 /-- A carve read where its `by` is not: no carve. -/
 theorem carveOne_no_by {xs : List (String × Value)} (h : xs.lookup "by" = none) :
@@ -269,35 +263,22 @@ theorem mem_widened {xs : List (String × Value)} {k : String} {x : Value} (h : 
   obtain ⟨l₁, l₂, he, _⟩ := List.lookup_eq_some_iff.1 h
   rw [he]; simp
 
-/-- A place in a type is no bigger than the type. -/
-theorem via_sizeOf : (q : List Pick) → (t m : Ty) → t.via q = some m → sizeOf m ≤ sizeOf t
-  | [], t, m, h => by simp at h; subst h; omega
-  | s :: q, t, m, h => by
+/-- A place among a type's members is no bigger than the type. -/
+theorem via_sizeOf : (q : List Pick) → q.all Pick.isMember = true → (t m : Ty) → t.via q = some m →
+    sizeOf m ≤ sizeOf t
+  | [], _, t, m, h => by simp at h; subst h; omega
+  | s :: q, hq, t, m, h => by
     cases s with
-    | elem =>
-      cases t <;> simp only [Ty.via, reduceCtorEq] at h
-      rename_i e
-      have := via_sizeOf q e m h
-      simp; omega
-    | field k =>
-      cases t <;> simp only [Ty.via, reduceCtorEq] at h
-      rename_i fs
-      cases hl : fs.lookup k with
-      | none => simp [hl] at h
-      | some u =>
-        simp only [hl] at h
-        have := via_sizeOf q u m h
-        have := Fields.sizeOf_lt_of_mem fs (Fields.mem_of_lookup fs hl)
-        simp; omega
     | member m' =>
       cases t <;> simp only [Ty.via, reduceCtorEq] at h
       rename_i ts
       split at h
       · rename_i hm
-        have := via_sizeOf q m' m h
+        have := via_sizeOf q (by simpa [Pick.isMember] using hq) m' m h
         have := Tys.sizeOf_lt_of_mem ts hm
         simp; omega
       · simp at h
+    | _ => simp [Pick.isMember] at hq
 
 /-- A value of a type that is no record, no union and no unknown is no
 record. -/
@@ -321,7 +302,7 @@ theorem measure_path : (t : Ty) → satisfiesMeasure t = false →
     obtain ⟨q, m, hq, hm, hne, hp⟩ := measure_path t h'
     exact ⟨.member t :: q, m, by simp [Ty.via, ht, hq], by simp [Pick.isMember, hm], hne, hp⟩
   | .num _, h | .int, h | .str, h | .bool, h | .colour, h | .finish, h | .range, h | .list _, h | .record _, h
-  | .ident _, h | .word, h | .tagged _ _, h | .indexed, h | .material, h | .lit _, h | .unknown, h =>
+  | .tuple _, h | .ident _, h | .word, h | .tagged _ _, h | .indexed, h | .material, h | .lit _, h | .unknown, h =>
     ⟨[], _, rfl, rfl, by simp, h⟩
 termination_by t => sizeOf t
 decreasing_by simp_wf; omega
@@ -352,26 +333,41 @@ theorem leaf_bad (w : Want) (t : Ty) (hn : t.simple = true) (hl : ∀ e, t ≠ .
   · obtain ⟨rfl, rfl⟩ := hw
     rw [hf rfl]
     rfl
-  · refine satisfies_strict w t hn (fun h1 h2 => hw ⟨h1, h2⟩) hs v hc fun _ hv => ?_
+  · refine satisfies_strict w t hn (fun h1 h2 => hw ⟨h1, h2⟩) (fun _ e => hl e) hs v hc fun _ hv => ?_
     subst hv
     cases t with
     | list e => exact absurd rfl (hl e)
     | num u => cases u <;> simp_all [conforms]
+    | tuple ts => cases ts <;> simp_all [conforms, argsConform, satisfies, carveMemberAll, Tys.length, maxCarves]
     | _ => simp_all [conforms, Ty.simple, satisfies]
+
+/-- A list of three: no pair, edges, corners nor outline. -/
+theorem three_refused {w : Want} (hw : (w.isListed || w == .outline) = true) (a b c : Value) :
+    accepts w (.list [a, b, c]) = false := by
+  cases w <;> simp [Want.isListed] at hw <;> simp [accepts, reads]
+
+/-- A list where a carve is wanted, with an element no carve: refused. -/
+theorem carve_list_bad (xs : List Value) (x : Value) (hx : x ∈ xs) (hb : carveOne x.widened = false) :
+    accepts .carve (.list xs) = false := by
+  simp only [accepts, Value.widened_list, reads, Bool.and_eq_false_iff, List.all_eq_false, List.mem_map]
+  exact .inr ⟨_, ⟨x, hx, rfl⟩, by simp [hb]⟩
 
 /-- **Where `satisfies` refuses, a place the reader refuses.** Of a type
 `satisfies` refuses, there is a place in it such that the reader refuses
 every value with a value of the place's type there. -/
 theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies w t = false) :
-    ∃ q b, t.via q = some b ∧ ∀ v, v.Via q (Faith b) → accepts w v = false := by
+    ∃ q b, t.via q = some b ∧ (∀ v, v.Via q (Faith b) → accepts w v = false) ∧ Firm w t q := by
   cases t with
   | either ts =>
     rw [satisfies, satisfiesAll_eq, List.all_eq_false] at hs
     obtain ⟨m, hm, hsm⟩ := hs
     have := Tys.sizeOf_lt_of_mem ts hm
-    obtain ⟨q, b, hq, hb⟩ := satisfies_bad w m (Tys.exact_of_mem ts (by simpa [Ty.exact] using hx) hm)
+    obtain ⟨q, b, hq, hb, hf⟩ := satisfies_bad w m (Tys.exact_of_mem ts (by simpa [Ty.exact] using hx) hm)
       (by simpa using hsm)
-    exact ⟨.member m :: q, b, by simp [Ty.via, hm, hq], fun v hv => hb v hv⟩
+    refine ⟨.member m :: q, b, by simp [Ty.via, hm, hq], fun v hv => hb v hv, ?_⟩
+    rcases hf with hf | ⟨hw, ht⟩
+    · exact .inl (by simp [Pick.firm, hf])
+    · exact .inr ⟨hw, by simp only [Ty.topList]; exact Tys.topList_of_mem ts hm ht⟩
   | record fs =>
     simp only [Ty.exact, Bool.and_eq_true, decide_eq_true_eq] at hx
     have hleaf : ∀ v, Faith (.record fs) v → ∃ xs, v = .record xs ∧ xs.length = fs.length ∧
@@ -384,7 +380,7 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
     cases w
     case edges =>
       cases he : isEdges fs
-      · refine ⟨[], _, rfl, fun v hv => ?_⟩
+      · refine ⟨[], _, rfl, fun v hv => ?_, .inl rfl⟩
         obtain ⟨xs, rfl, hl, ha⟩ := hleaf v hv
         simp only [accepts, Value.widened_record, reads, Bool.and_eq_false_iff, List.all_eq_false,
           lookup_widened]
@@ -404,8 +400,9 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
         have hfl : fs.lookup k = some u := by
           rw [Fields.lookup_eq]; exact lookup_of_mem _ hx.1 _ hm
         have := Fields.sizeOf_lt_of_mem fs hm
-        obtain ⟨q, b, hq, hb⟩ := satisfies_bad .length u (Fields.exact_of_mem fs hx.2 hm) (by simpa using hsu)
-        refine ⟨.field k :: q, b, by simp [Ty.via, hfl, hq], fun v hv => ?_⟩
+        obtain ⟨q, b, hq, hb, hf⟩ := satisfies_bad .length u (Fields.exact_of_mem fs hx.2 hm) (by simpa using hsu)
+        refine ⟨.field k :: q, b, by simp [Ty.via, hfl, hq], fun v hv => ?_,
+          Firm.step rfl (by simp [Want.isListed]) hf⟩
         obtain ⟨xs, x, rfl, hxl, hxv⟩ := hv
         have ha := hb x hxv
         simp only [accepts, Value.widened_record, reads, Bool.and_eq_false_iff, List.all_eq_false,
@@ -424,7 +421,7 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
         exact ⟨_, mem_widened hxk, by simpa using hb⟩
       cases hk : finishWant k with
       | none =>
-        refine ⟨[], _, rfl, fun v hv => ?_⟩
+        refine ⟨[], _, rfl, fun v hv => ?_, .inl rfl⟩
         obtain ⟨xs, rfl, hl, ha⟩ := hleaf v hv
         have hxl := allConform_lookup xs k t fs ha hfl
         cases hxk : xs.lookup k with
@@ -433,8 +430,9 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
       | some w =>
         simp only [hk] at hsk
         have := Fields.sizeOf_lt_of_mem fs hm
-        obtain ⟨q, b, hq, hb'⟩ := satisfies_bad w t (Fields.exact_of_mem fs hx.2 hm) (by simpa using hsk)
-        refine ⟨.field k :: q, b, by simp [Ty.via, hfl, hq], fun v hv => ?_⟩
+        obtain ⟨q, b, hq, hb', hf⟩ := satisfies_bad w t (Fields.exact_of_mem fs hx.2 hm) (by simpa using hsk)
+        refine ⟨.field k :: q, b, by simp [Ty.via, hfl, hq], fun v hv => ?_,
+          Firm.step rfl (part_unlisted (finishWant_part hk)) hf⟩
         obtain ⟨xs, x, rfl, hxl, hxv⟩ := hv
         refine hrec xs x hxl ?_
         have := hb' x hxv
@@ -455,7 +453,8 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
         by_cases hme : edgeMeasure k = true
         · simp only [hme, ite_true] at hsk
           obtain ⟨q, m, hq, hqm, hne, hm'⟩ := measure_path t (by simpa using hsk)
-          refine ⟨.field k :: q, m, by simp [Ty.via, hfl, hq], fun v hv => ?_⟩
+          refine ⟨.field k :: q, m, by simp [Ty.via, hfl, hq], fun v hv => ?_,
+            .inl (by rw [List.all_cons, members_firm q hqm]; rfl)⟩
           obtain ⟨xs, x, rfl, hxl, hxv⟩ := hv
           rw [via_members hqm] at hxv
           exact hrec xs k x hxl (by simp [edgeField, hme, measure_leaf hne hm' hxv.1])
@@ -463,8 +462,9 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
           by_cases hka : k = "angle"
           · subst hka
             simp only [beq_self_eq_true, ite_true] at hsk
-            obtain ⟨q, b, hq, hb'⟩ := satisfies_bad .angle t (Fields.exact_of_mem fs hx.2 hm) (by simpa using hsk)
-            refine ⟨.field "angle" :: q, b, by simp [Ty.via, hfl, hq], fun v hv => ?_⟩
+            obtain ⟨q, b, hq, hb', hf⟩ := satisfies_bad .angle t (Fields.exact_of_mem fs hx.2 hm) (by simpa using hsk)
+            refine ⟨.field "angle" :: q, b, by simp [Ty.via, hfl, hq], fun v hv => ?_,
+              Firm.step rfl (by simp [Want.isListed]) hf⟩
             obtain ⟨xs, x, rfl, hxl, hxv⟩ := hv
             have := hb' x hxv
             simp only [accepts, reads] at this
@@ -474,13 +474,14 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
             · subst hkr
               simp only [beq_self_eq_true, ite_true, show ("plateau_radius" == "angle") = false from rfl,
                 Bool.false_eq_true, ite_false] at hsk
-              obtain ⟨q, b, hq, hb'⟩ := satisfies_bad .length t (Fields.exact_of_mem fs hx.2 hm) (by simpa using hsk)
-              refine ⟨.field "plateau_radius" :: q, b, by simp [Ty.via, hfl, hq], fun v hv => ?_⟩
+              obtain ⟨q, b, hq, hb', hf⟩ := satisfies_bad .length t (Fields.exact_of_mem fs hx.2 hm) (by simpa using hsk)
+              refine ⟨.field "plateau_radius" :: q, b, by simp [Ty.via, hfl, hq], fun v hv => ?_,
+                Firm.step rfl (by simp [Want.isListed]) hf⟩
               obtain ⟨xs, x, rfl, hxl, hxv⟩ := hv
               have := hb' x hxv
               simp only [accepts, reads] at this
               exact hrec xs "plateau_radius" x hxl (by simp [edgeField, edgeMeasure, this])
-            · refine ⟨[], _, rfl, fun v hv => ?_⟩
+            · refine ⟨[], _, rfl, fun v hv => ?_, .inl rfl⟩
               obtain ⟨xs, rfl, hl, ha⟩ := hleaf v hv
               have hxl := allConform_lookup xs k t fs ha hfl
               cases hxk : xs.lookup k with
@@ -488,7 +489,7 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
               | some x => exact hrec xs k x hxk (by simp [edgeField, hme, hka, hkr])
       · simp only [List.all_eq_false] at hs
         obtain ⟨k, hk, hno⟩ := hs
-        refine ⟨[], _, rfl, fun v hv => ?_⟩
+        refine ⟨[], _, rfl, fun v hv => ?_, .inl rfl⟩
         obtain ⟨xs, rfl, hl, ha⟩ := hleaf v hv
         have hl' : fs.lookup k = none := by
           cases h' : fs.lookup k with
@@ -508,7 +509,7 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
     case carve =>
       simp only [satisfies] at hs
       cases hb : fs.hasKey "by"
-      · refine ⟨[], _, rfl, fun v hv => ?_⟩
+      · refine ⟨[], _, rfl, fun v hv => ?_, .inl rfl⟩
         obtain ⟨xs, rfl, hl, ha⟩ := hleaf v hv
         have hl' : fs.lookup "by" = none := by
           cases h' : fs.lookup "by" with
@@ -527,7 +528,7 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
           rw [Fields.lookup_eq]; exact lookup_of_mem _ hx.1 _ hm
         cases hk : carveWant k with
         | none =>
-          refine ⟨[], _, rfl, fun v hv => ?_⟩
+          refine ⟨[], _, rfl, fun v hv => ?_, .inl rfl⟩
           obtain ⟨xs, rfl, hl, ha⟩ := hleaf v hv
           have hxl := allConform_lookup xs k t fs ha hfl
           cases hxk : xs.lookup k with
@@ -538,13 +539,14 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
         | some w =>
           simp only [hk] at hsk
           have := Fields.sizeOf_lt_of_mem fs hm
-          obtain ⟨q, b, hq, hb'⟩ := satisfies_bad w t (Fields.exact_of_mem fs hx.2 hm) (by simpa using hsk)
-          refine ⟨.field k :: q, b, by simp [Ty.via, hfl, hq], fun v hv => ?_⟩
+          obtain ⟨q, b, hq, hb', hf⟩ := satisfies_bad w t (Fields.exact_of_mem fs hx.2 hm) (by simpa using hsk)
+          refine ⟨.field k :: q, b, by simp [Ty.via, hfl, hq], fun v hv => ?_,
+            Firm.step rfl (carveWant_unlisted hk) hf⟩
           obtain ⟨xs, x, rfl, hxl, hxv⟩ := hv
           simp only [accepts, Value.widened_record, reads]
           exact carveOne_bad (mem_widened hxl) (by rw [carveField_accepts hk]; exact hb' x hxv)
     all_goals
-      refine ⟨[], _, rfl, fun v hv => ?_⟩
+      refine ⟨[], _, rfl, fun v hv => ?_, .inl rfl⟩
       obtain ⟨xs, rfl, -, -⟩ := hleaf v hv
       simp [accepts, reads, albedoOk, extentOk, isPx, dimOf]
   | list e =>
@@ -555,40 +557,20 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
       exact ⟨_, rfl⟩
     cases w
     case list => simp [satisfies] at hs
-    case pair =>
-      simp only [satisfies, listed, Bool.or_eq_false_iff] at hs
-      obtain ⟨q, b, hq, hb⟩ := satisfies_bad .dim e he hs.2
-      refine ⟨.elem :: q, b, by simp [Ty.via, hq], fun v hv => ?_⟩
-      obtain ⟨xs, rfl, x, hx, hxv⟩ := hv
-      have ha := hb x hxv
-      simp only [accepts, reads] at ha
-      match xs, hx with
-      | [a, c], hx =>
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
-        rcases hx with rfl | rfl <;> simp [accepts, reads, ha]
-      | [], hx | [_], _ | _ :: _ :: _ :: _, _ => simp [accepts, reads]
-    case edges =>
-      simp only [satisfies, listed] at hs
-      obtain ⟨q, b, hq, hb⟩ := satisfies_bad .length e he hs
-      refine ⟨.elem :: q, b, by simp [Ty.via, hq], fun v hv => ?_⟩
-      obtain ⟨xs, rfl, x, hx, hxv⟩ := hv
-      have ha := hb x hxv
-      simp only [accepts, reads] at ha
-      simp only [accepts, Value.widened_list, reads, Bool.and_eq_false_iff, List.all_eq_false, List.mem_map]
-      exact .inl ⟨_, ⟨x, hx, rfl⟩, by simpa using ha⟩
-    case corners =>
-      simp only [satisfies, listed] at hs
-      obtain ⟨q, b, hq, hb⟩ := satisfies_bad .length e he hs
-      refine ⟨.elem :: q, b, by simp [Ty.via, hq], fun v hv => ?_⟩
-      obtain ⟨xs, rfl, x, hx, hxv⟩ := hv
-      have ha := hb x hxv
-      simp only [accepts, reads] at ha
-      simp only [accepts, Value.widened_list, reads, Bool.and_eq_false_iff, List.all_eq_false, List.mem_map]
-      exact .inr ⟨_, ⟨x, hx, rfl⟩, by simpa using ha⟩
+    -- Of three, which no pair, edges, corners nor outline is.
+    case pair | edges | corners | outline =>
+      refine ⟨[.long], .tuple (.cons e (.cons e (.cons e .nil))), by simp [Ty.via], fun v hv => ?_,
+        .inr ⟨by simp [Want.isListed], by simp [Ty.topList]⟩⟩
+      simp only [Value.Via] at hv
+      obtain ⟨hc, -⟩ := hv
+      cases v <;> simp only [conforms, Bool.false_eq_true] at hc
+      rename_i xs
+      rcases xs with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨_, _⟩⟩⟩⟩ <;> simp [argsConform] at hc
+      exact three_refused (by simp [Want.isListed]) a b c
     case carve =>
       simp only [satisfies] at hs
       obtain ⟨q, m, hq, hqm, hne, hcm, hxm⟩ := carve_leaf e hs
-      have hsz := via_sizeOf q e m hq
+      have hsz := via_sizeOf q hqm e m hq
       -- The list with an element no carve, at a place in it, or as it is.
       have hlist : ∀ xs : List Value, ∀ x ∈ xs, carveOne x.widened = false →
           accepts .carve (.list xs) = false := fun xs x hx hb => by
@@ -598,84 +580,128 @@ theorem satisfies_bad (w : Want) (t : Ty) (hx : t.exact = true) (hs : satisfies 
       · obtain ⟨fs, rfl⟩ := hrec
         have hsm : satisfies .carve (.record fs) = false := by simpa [satisfies, carveMembers] using hcm
         have : 1 + sizeOf fs ≤ sizeOf e := by simpa using hsz
-        obtain ⟨q', b, hq', hb⟩ := satisfies_bad .carve (.record fs) (hxm he) hsm
-        refine ⟨.elem :: (q ++ q'), b, by simp [Ty.via, via_append, hq, hq'], fun v hv => ?_⟩
+        obtain ⟨q', b, hq', hb, hf⟩ := satisfies_bad .carve (.record fs) (hxm he) hsm
+        refine ⟨.elem :: (q ++ q'), b, by simp [Ty.via, via_append, hq, hq'], fun v hv => ?_,
+          .inl (by rw [List.all_cons, List.all_append, members_firm q hqm, hf.firm (by simp [Want.isListed])]; rfl)⟩
         obtain ⟨xs, rfl, x, hx, hxv⟩ := hv
         rw [Value.Via_append hqm] at hxv
         exact hlist xs x hx (carveOne_of_accepts (hb x hxv))
       · have hu : m ≠ .unknown := by rintro rfl; simp [carveMembers] at hcm
-        refine ⟨.elem :: q, m, by simp [Ty.via, hq], fun v hv => ?_⟩
+        refine ⟨.elem :: q, m, by simp [Ty.via, hq], fun v hv => ?_, .inl (by rw [List.all_cons, members_firm q hqm]; rfl)⟩
         obtain ⟨xs, rfl, x, hx, hxv⟩ := hv
         rw [via_members hqm] at hxv
         exact hlist xs x hx (not_record_of (fun fs h => hrec ⟨fs, h⟩) hne hu hxv.1)
-    case outline =>
-      simp only [satisfies, outlineOk, Bool.and_eq_false_iff, Bool.or_eq_false_iff] at hs
-      -- Of two, the first no width or the second no finish, or of other than two.
-      have hread : ∀ a c : Value, (isPx a.widened = false ∨ finishReads c.widened = false) →
-          ∀ xs : List Value, (xs = [a, c] ∨ xs.length ≠ 2) → accepts .outline (.list xs) = false := by
-        intro a c h xs hxs
-        rcases hxs with rfl | hl
-        · rcases h with h | h <;> simp [accepts, reads, h]
-        · match xs, hl with
-          | [], _ | [_], _ | _ :: _ :: _ :: _, _ => simp [accepts, reads]
-      rcases hs with (hall | ⟨hu, hw⟩) | ⟨hu, hf⟩
-      · obtain ⟨q, m, hq, hqm, hne, hp⟩ := leaf_of_leavesAll e hall
-        simp only [Bool.or_eq_false_iff] at hp
-        have hleafAny : ∀ (p : Ty → Bool), m.leavesAny p = p m := fun p => by
-          cases m <;> simp_all [Ty.leavesAny]
-        refine ⟨.elem :: q, m, by simp [Ty.via, hq], fun v hv => ?_⟩
-        obtain ⟨xs, rfl, x, hx, hxv⟩ := hv
-        rw [via_members hqm] at hxv
-        have hpx : isPx x.widened = false := by
-          cases h : isPx x.widened
-          · rfl
-          · have := conforms_px m (isPx_widened h ▸ hxv.1)
-            simp_all
-        have hfin : finishReads x.widened = false := by
-          cases h : finishReads x.widened
-          · rfl
-          · have := conforms_finishy (finishReads_widened h) m hxv.1
-            simp_all
-        match xs, hx with
-        | [a, c], hx =>
-          simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
-          rcases hx with rfl | rfl
-          · exact hread x c (.inl hpx) _ (.inl rfl)
-          · exact hread a x (.inr hfin) _ (.inl rfl)
-        | [], _ | [_], _ | _ :: _ :: _ :: _, _ => exact hread x x (.inl hpx) _ (.inr (by simp))
-      · refine ⟨[], _, rfl, fun v hv => ?_⟩
-        obtain ⟨xs, rfl⟩ := hleaf v hv
-        have hc := hv.1
-        match xs, hc with
-        | [a, c], hc =>
-          simp only [conforms, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hc
-          refine hread a c (.inl ?_) _ (.inl rfl)
-          cases h : isPx a.widened
-          · rfl
-          · have := conforms_px e (isPx_widened h ▸ hc.1)
-            rw [leavesAny_or] at this
-            simp_all
-        | [], _ | [_], _ | _ :: _ :: _ :: _, _ =>
-          exact hread .nil .nil (.inl (by simp [isPx])) _ (.inr (by simp))
-      · refine ⟨[], _, rfl, fun v hv => ?_⟩
-        obtain ⟨xs, rfl⟩ := hleaf v hv
-        have hc := hv.1
-        match xs, hc with
-        | [a, c], hc =>
-          simp only [conforms, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hc
-          refine hread a c (.inr ?_) _ (.inl rfl)
-          cases h : finishReads c.widened
-          · rfl
-          · have := conforms_finishy (finishReads_widened h) e hc.2
-            rw [leavesAny_or] at this
-            simp_all
-        | [], _ | [_], _ | _ :: _ :: _ :: _, _ =>
-          exact hread .nil .nil (.inl (by simp [isPx])) _ (.inr (by simp))
     all_goals
-      refine ⟨[], _, rfl, fun v hv => ?_⟩
+      refine ⟨[], _, rfl, fun v hv => ?_, .inl rfl⟩
       obtain ⟨xs, rfl⟩ := hleaf v hv
       simp [accepts, reads, albedoOk, edgeSide, finishReads, extentOk, isPx, dimOf]
-  | _ => exact ⟨[], _, rfl, leaf_bad w _ (by first | (simp [Ty.simple]; done) | simpa [Ty.simple, Ty.exact] using hx) (by simp) hs⟩
+  | tuple ts =>
+    have htx : ts.exact = true := by simpa [Ty.exact] using hx
+    have hleaf : ∀ v, Faith (.tuple ts) v → ∃ xs, v = .list xs ∧ argsConform xs ts = true := by
+      intro v hv
+      cases v <;> simp only [Faith, conforms, Bool.false_eq_true, false_and] at hv
+      exact ⟨_, rfl, hv.1⟩
+    -- A refused element type's place, in its place in the list.
+    have ih : ∀ (w' : Want) (i : Nat) (t : Ty), ts.toList[i]? = some t → satisfies w' t = false →
+        ∃ q b, (Ty.tuple ts).via (.nth i :: q) = some b ∧
+          (∀ x, x.Via q (Faith b) → accepts w' x = false) ∧ Firm w' t q := by
+      intro w' i t hi hst
+      have := Tys.sizeOf_lt_of_mem ts (List.mem_of_getElem? hi)
+      obtain ⟨q, b, hq, hb, hf⟩ := satisfies_bad w' t (Tys.exact_of_mem ts htx (List.mem_of_getElem? hi)) hst
+      exact ⟨q, b, by simp [Ty.via, hi, hq], hb, hf⟩
+    have hlisted : ∀ w', w'.isListed = true → listed w' (.tuple ts) = false →
+        ∃ q b, (Ty.tuple ts).via q = some b ∧ (∀ v, v.Via q (Faith b) → accepts w' v = false) ∧
+          Firm w' (.tuple ts) q := by
+      intro w' hwl hs
+      simp only [listed, Bool.and_eq_false_iff, satisfiesAll_eq, List.all_eq_false] at hs
+      rcases hs with hcnt | ⟨t, ht, hst⟩
+      · refine ⟨[], _, rfl, fun v hv => ?_, .inl rfl⟩
+        obtain ⟨xs, rfl, hc⟩ := hleaf v hv
+        exact listed_bad hwl (.inr (by rw [argsConform_length xs ts hc]; exact hcnt))
+      · obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 ht
+        obtain ⟨q, b, hq, hb, hf⟩ := ih _ i t hi (by simpa using hst)
+        refine ⟨.nth i :: q, b, hq, fun v hv => ?_,
+          Firm.step rfl (by cases w' <;> simp [Want.each, Want.isListed]) hf⟩
+        obtain ⟨xs, x, rfl, hx, hxv⟩ := hv
+        exact listed_bad hwl (.inl ⟨x, List.mem_of_getElem? hx, hb x hxv⟩)
+    cases w
+    case pair => exact hlisted .pair rfl (by simpa [satisfies] using hs)
+    case edges => exact hlisted .edges rfl (by simpa [satisfies] using hs)
+    case corners => exact hlisted .corners rfl (by simpa [satisfies] using hs)
+    case outline =>
+      have hread : ∀ xs : List Value, xs.length ≠ 2 → accepts .outline (.list xs) = false := by
+        intro xs hl
+        match xs, hl with
+        | [], _ | [_], _ | _ :: _ :: _ :: _, _ => simp [accepts, reads]
+        | [_, _], hl => simp at hl
+      rcases ts with _ | ⟨a, _ | ⟨f, _ | ⟨g, rest⟩⟩⟩
+      · refine ⟨[], _, rfl, fun v hv => ?_, .inl rfl⟩
+        obtain ⟨xs, rfl, hc⟩ := hleaf v hv
+        exact hread xs (by simp [argsConform_length xs _ hc, Tys.length])
+      · refine ⟨[], _, rfl, fun v hv => ?_, .inl rfl⟩
+        obtain ⟨xs, rfl, hc⟩ := hleaf v hv
+        exact hread xs (by simp [argsConform_length xs _ hc, Tys.length])
+      · simp only [satisfies, Bool.and_eq_false_iff] at hs
+        rcases hs with h | h
+        · obtain ⟨q, b, hq, hb, hf⟩ := ih .length 0 a (by simp) h
+          refine ⟨.nth 0 :: q, b, hq, fun v hv => ?_, Firm.step rfl (by simp [Want.isListed]) hf⟩
+          obtain ⟨xs, x, rfl, hx, hxv⟩ := hv
+          have ha := hb x hxv
+          match xs, hx with
+          | [y, z], hx =>
+            simp only [List.getElem?_cons_zero, Option.some.injEq] at hx
+            subst hx
+            simp_all [accepts, reads]
+          | [], _ | [_], _ | _ :: _ :: _ :: _, _ => exact hread _ (by simp)
+        · obtain ⟨q, b, hq, hb, hf⟩ := ih .finish 1 f (by simp) h
+          refine ⟨.nth 1 :: q, b, hq, fun v hv => ?_, Firm.step rfl (by simp [Want.isListed]) hf⟩
+          obtain ⟨xs, x, rfl, hx, hxv⟩ := hv
+          have ha := hb x hxv
+          match xs, hx with
+          | [y, z], hx =>
+            simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hx
+            subst hx
+            simp_all [accepts, reads]
+          | [], _ | [_], _ | _ :: _ :: _ :: _, _ => exact hread _ (by simp)
+      · refine ⟨[], _, rfl, fun v hv => ?_, .inl rfl⟩
+        obtain ⟨xs, rfl, hc⟩ := hleaf v hv
+        exact hread xs (by simp [argsConform_length xs _ hc, Tys.length])
+    case carve =>
+      simp only [satisfies, Bool.and_eq_false_iff, decide_eq_false_iff_not] at hs
+      rcases hs with h | h
+      · refine ⟨[], _, rfl, fun v hv => ?_, .inl rfl⟩
+        obtain ⟨xs, rfl, hc⟩ := hleaf v hv
+        simp only [accepts, Value.widened_list, reads, List.length_map, argsConform_length xs ts hc,
+          Bool.and_eq_false_iff, decide_eq_false_iff_not]
+        exact .inl h
+      · obtain ⟨t, ht, ht'⟩ := carveMemberAll_false ts h
+        obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 ht
+        obtain ⟨q, m, hq, hqm, hne, hcm, hxm⟩ := carve_leaf t ht'
+        have hsz := via_sizeOf q hqm t m hq
+        have htlt := Tys.sizeOf_lt_of_mem ts ht
+        by_cases hrec : ∃ fs, m = .record fs
+        · obtain ⟨fs, rfl⟩ := hrec
+          have hsm : satisfies .carve (.record fs) = false := by simpa [satisfies, carveMembers] using hcm
+          have : 1 + sizeOf fs ≤ sizeOf t := by simpa using hsz
+          obtain ⟨q', b, hq', hb, hf⟩ := satisfies_bad .carve (.record fs) (hxm (Tys.exact_of_mem ts htx ht)) hsm
+          refine ⟨.nth i :: (q ++ q'), b, by simp [Ty.via, hi, via_append, hq, hq'], fun v hv => ?_,
+            .inl (by rw [List.all_cons, List.all_append, members_firm q hqm, hf.firm (by simp [Want.isListed])]; rfl)⟩
+          obtain ⟨xs, x, rfl, hx, hxv⟩ := hv
+          rw [Value.Via_append hqm] at hxv
+          exact carve_list_bad xs x (List.mem_of_getElem? hx) (carveOne_of_accepts (hb x hxv))
+        · have hu : m ≠ .unknown := by rintro rfl; simp [carveMembers] at hcm
+          refine ⟨.nth i :: q, m, by simp [Ty.via, hi, hq], fun v hv => ?_,
+            .inl (by rw [List.all_cons, members_firm q hqm]; rfl)⟩
+          obtain ⟨xs, x, rfl, hx, hxv⟩ := hv
+          rw [via_members hqm] at hxv
+          exact carve_list_bad xs x (List.mem_of_getElem? hx) (not_record_of (fun fs h => hrec ⟨fs, h⟩) hne hu hxv.1)
+    all_goals
+      clear ih hlisted
+      refine ⟨[], _, rfl, fun v hv => ?_, .inl rfl⟩
+      obtain ⟨xs, rfl, -⟩ := hleaf v hv
+      simp_all [satisfies, accepts, reads, albedoOk, edgeSide, finishReads, extentOk, isPx, dimOf]
+  | _ => exact ⟨[], _, rfl, leaf_bad w _ (by first | (simp [Ty.simple]; done) | simpa [Ty.simple, Ty.exact] using hx) (by simp) hs,
+    .inl rfl⟩
 termination_by sizeOf t
 decreasing_by all_goals (subst_vars; simp <;> omega)
 
@@ -687,35 +713,58 @@ type with no place in it but itself. -/
 theorem join_cases (a c : Ty) :
     a.join c = a ∨
     (∃ a' c', a = .list a' ∧ c = .list c' ∧ a.join c = .list (a'.join c')) ∨
+    (∃ as cs, a = .tuple as ∧ c = .tuple cs ∧ a.join c = .tuple (as.zipJoin cs)) ∨
     (∃ fa fb, a = .record fa ∧ c = .record fb ∧ fa.keysIn fb = true ∧ a.join c = .record (fa.joinWith fb)) ∨
     a.join c = .either (a.union c) ∨
     (∀ s q, (a.join c).via (s :: q) = none) := by
+  have hrest : ∀ x y : Ty, x.joinRest y = .either (x.union y) ∨ ∀ s q, (x.joinRest y).via (s :: q) = none := by
+    intro x y
+    unfold Ty.joinRest
+    split
+    · right; intro s q; cases s <;> simp [Ty.via]
+    · split
+      · exact .inl rfl
+      · right; intro s q; cases s <;> simp [Ty.via]
   rw [Ty.join.eq_def]
   split
   · exact .inl rfl
   · split
     all_goals first
-      | (right; right; right; right; intro s q; cases s <;> simp [Ty.via]; done)
+      | (right; right; right; right; right; intro s q; cases s <;> simp [Ty.via]; done)
       | (right; left; exact ⟨_, _, rfl, rfl, rfl⟩)
       | skip
+    · rename_i as cs _
+      split
+      · exact .inr (.inr (.inl ⟨as, cs, rfl, rfl, rfl⟩))
+      · rcases hrest (.tuple as) (.tuple cs) with h | h
+        · exact .inr (.inr (.inr (.inr (.inl h))))
+        · exact .inr (.inr (.inr (.inr (.inr h))))
     · rename_i fa fb _
       split
       · rename_i h
         simp only [Bool.and_eq_true] at h
-        exact .inr (.inr (.inl ⟨fa, fb, rfl, rfl, h.2, rfl⟩))
-      · exact .inr (.inr (.inr (.inl rfl)))
-    · unfold Ty.joinRest
-      split
-      · right; right; right; right; intro s q; cases s <;> simp [Ty.via]
-      · split
-        · exact .inr (.inr (.inr (.inl rfl)))
-        · right; right; right; right; intro s q; cases s <;> simp [Ty.via]
+        exact .inr (.inr (.inr (.inl ⟨fa, fb, rfl, rfl, h.2, rfl⟩)))
+      · exact .inr (.inr (.inr (.inr (.inl rfl))))
+    · rcases hrest _ _ with h | h
+      · exact .inr (.inr (.inr (.inr (.inl h))))
+      · exact .inr (.inr (.inr (.inr (.inr h))))
 
-/-- Of a value with a value of `b'` at `q'`, a value of `b` at `q`. -/
+/-- The place in a list of three of the same: it. -/
+theorem three_get? {j u : Ty} {i : Nat} (h : [j, j, j][i]? = some u) : u = j ∧ i < 3 := by
+  rcases i with _ | _ | _ | i <;> simp_all
+
+theorem three_get_value {x : Value} {i : Nat} (h : i < 3) : [x, x, x][i]? = some x := by
+  rcases i with _ | _ | _ | i <;> simp_all <;> omega
+
+theorem three_get?' {j : Ty} {i : Nat} (h : i < 3) : [j, j, j][i]? = some j := by
+  rcases i with _ | _ | _ | i <;> simp_all <;> omega
+
+/-- Of a value with a value of `b'` at `q'`, a value of `b` at `q`; and `q'`
+firm where `q` is. -/
 def Carries (q' : List Pick) (b' : Ty) (q : List Pick) (b : Ty) : Prop :=
-  ∀ v : Value, v.Via q' (Faith b') → v.Via q (Faith b)
+  (q.all Pick.firm = true → q'.all Pick.firm = true) ∧ ∀ v : Value, v.Via q' (Faith b') → v.Via q (Faith b)
 
-theorem Carries.refl (q : List Pick) (b : Ty) : Carries q b q b := fun _ h => h
+theorem Carries.refl (q : List Pick) (b : Ty) : Carries q b q b := ⟨id, fun _ h => h⟩
 
 theorem mem_members {m a : Ty} (h : m ∈ a.members.toList) : (∃ ts, a = .either ts ∧ m ∈ ts.toList) ∨ m = a := by
   cases a <;> simp_all [Ty.members]
@@ -725,7 +774,7 @@ theorem member_side {m s : Ty} {q : List Pick} {b : Ty} (hm : m ∈ s.members.to
     ∃ q', s.via q' = some b ∧ Carries q' b (.member m :: q) b := by
   rcases mem_members hm with ⟨ts, rfl, hts⟩ | rfl
   · exact ⟨.member m :: q, by simp [Ty.via, hts, h], Carries.refl _ _⟩
-  · exact ⟨q, h, fun v hv => by simpa [Value.Via] using hv⟩
+  · exact ⟨q, h, fun hq => by simpa [Pick.firm] using hq, fun v hv => by simpa [Value.Via] using hv⟩
 
 /-- **A place in a join is a place in a side.** A value with a value of the
 side's place there has a value of the join's. -/
@@ -735,22 +784,74 @@ theorem join_via : (q : List Pick) → (a c b : Ty) → (a.join c).via q = some 
     simp only [Ty.via_nil, Option.some.injEq] at h
     subst h
     by_cases ha : a = .num (.known .none)
-    · exact ⟨a, [], a, .inl rfl, rfl, fun v hv => ⟨conforms_join_left v a c hv.1, fun _ => hv.2 ha⟩⟩
+    · exact ⟨a, [], a, .inl rfl, rfl, fun _ => rfl, fun v hv => ⟨conforms_join_left v a c hv.1, fun _ => hv.2 ha⟩⟩
     by_cases hc : c = .num (.known .none)
-    · exact ⟨c, [], c, .inr rfl, rfl, fun v hv => ⟨conforms_join_right v a c hv.1, fun _ => hv.2 hc⟩⟩
-    refine ⟨a, [], a, .inl rfl, rfl, fun v hv => ⟨conforms_join_left v a c hv.1, fun hj => ?_⟩⟩
+    · exact ⟨c, [], c, .inr rfl, rfl, fun _ => rfl, fun v hv => ⟨conforms_join_right v a c hv.1, fun _ => hv.2 hc⟩⟩
+    refine ⟨a, [], a, .inl rfl, rfl, fun _ => rfl, fun v hv => ⟨conforms_join_left v a c hv.1, fun hj => ?_⟩⟩
     rcases join_at [] a c (by simp [hj]) with h | h <;> simp_all
   | s :: q, a, c, b, h => by
-    rcases join_cases a c with hj | ⟨a', c', rfl, rfl, hj⟩ | ⟨fa, fb, rfl, rfl, hk, hj⟩ | hj | hj
+    rcases join_cases a c with hj | ⟨a', c', rfl, rfl, hj⟩ | ⟨as, cs, rfl, rfl, hj⟩ | ⟨fa, fb, rfl, rfl, hk, hj⟩ | hj | hj
     · rw [hj] at h
       exact ⟨a, s :: q, b, .inl rfl, h, Carries.refl _ _⟩
     · rw [hj] at h
-      cases s <;> simp only [Ty.via, reduceCtorEq] at h
-      obtain ⟨s', q', b', hs, hq, hc⟩ := join_via q a' c' b h
-      refine ⟨.list s', .elem :: q', b', by rcases hs with rfl | rfl <;> simp, by simp [Ty.via, hq], ?_⟩
-      intro v hv
-      obtain ⟨xs, rfl, x, hx, hxv⟩ := hv
-      exact ⟨xs, rfl, x, hx, hc x hxv⟩
+      cases s with
+      | elem =>
+        simp only [Ty.via] at h
+        obtain ⟨s', q', b', hs, hq, hc⟩ := join_via q a' c' b h
+        refine ⟨.list s', .elem :: q', b', by rcases hs with rfl | rfl <;> simp, by simp [Ty.via, hq],
+          fun hf => firm_cons rfl (hc.1 (firm_tail hf)), ?_⟩
+        intro v hv
+        obtain ⟨xs, rfl, x, hx, hxv⟩ := hv
+        exact ⟨xs, rfl, x, hx, hc.2 x hxv⟩
+      | long =>
+        simp only [Ty.via] at h
+        cases q with
+        | nil =>
+          simp only [Ty.via_nil, Option.some.injEq] at h
+          subst h
+          refine ⟨.list a', [.long], .tuple (.cons a' (.cons a' (.cons a' .nil))), .inl rfl, by simp [Ty.via],
+            fun hf => by simp [Pick.firm] at hf, fun v hv => ?_⟩
+          simp only [Value.Via] at hv ⊢
+          obtain ⟨hc, -⟩ := hv
+          refine ⟨?_, fun h => by cases h⟩
+          cases v <;> simp only [conforms, Bool.false_eq_true] at hc
+          rename_i xs
+          rcases xs with _ | ⟨x, _ | ⟨y, _ | ⟨z, _ | ⟨_, _⟩⟩⟩⟩ <;> simp [argsConform] at hc
+          simp [conforms, argsConform, conforms_join_left _ _ _ hc.1, conforms_join_left _ _ _ hc.2.1,
+            conforms_join_left _ _ _ hc.2.2]
+        | cons s q =>
+          cases s with
+          | nth i =>
+            simp only [Ty.via, Tys.toList_cons, Tys.toList_nil] at h
+            split at h
+            · rename_i u hu
+              obtain ⟨rfl, hi⟩ := three_get? hu
+              obtain ⟨s', q', b', hs, hq, hc⟩ := join_via q a' c' b h
+              refine ⟨.list s', .long :: .nth i :: q', b', by rcases hs with rfl | rfl <;> simp,
+                by simp [Ty.via, three_get?' hi, hq], fun hf => by simp [Pick.firm] at hf, fun v hv => ?_⟩
+              obtain ⟨xs, x, rfl, hx, hxv⟩ := hv
+              exact ⟨xs, x, rfl, hx, hc.2 x hxv⟩
+            · simp at h
+          | _ => simp [Ty.via] at h
+      | _ => simp [Ty.via] at h
+    · rw [hj] at h
+      cases s with
+      | nth i =>
+        simp only [Ty.via] at h
+        cases hz : (as.zipJoin cs).toList[i]? with
+        | none => simp [hz] at h
+        | some u =>
+          simp only [hz] at h
+          obtain ⟨x, y, hx, hy, rfl⟩ := Tys.zipJoin_get? as cs hz
+          obtain ⟨s', q', b', hs, hq, hc⟩ := join_via q x y b h
+          have hcar : Carries (.nth i :: q') b' (.nth i :: q) b :=
+            ⟨fun hf => firm_cons rfl (hc.1 (firm_tail hf)), fun v hv => by
+              obtain ⟨xs, z, rfl, hz', hzv⟩ := hv
+              exact ⟨xs, z, rfl, hz', hc.2 z hzv⟩⟩
+          rcases hs with rfl | rfl
+          · exact ⟨.tuple as, .nth i :: q', b', .inl rfl, by simp [Ty.via, hx, hq], hcar⟩
+          · exact ⟨.tuple cs, .nth i :: q', b', .inr rfl, by simp [Ty.via, hy, hq], hcar⟩
+      | _ => simp [Ty.via] at h
     · rw [hj] at h
       cases s <;> simp only [Ty.via, reduceCtorEq] at h
       rename_i k
@@ -766,9 +867,9 @@ theorem join_via : (q : List Pick) → (a c b : Ty) → (a.join c).via q = some 
         rw [hb, Option.getD_some] at h
         obtain ⟨s', q', b', hs, hq, hc⟩ := join_via q ua ub b h
         have hcar : Carries (.field k :: q') b' (.field k :: q) b := by
-          intro v hv
+          refine ⟨fun hf => firm_cons rfl (hc.1 (firm_tail hf)), fun v hv => ?_⟩
           obtain ⟨xs, x, rfl, hl, hxv⟩ := hv
-          exact ⟨xs, x, rfl, hl, hc x hxv⟩
+          exact ⟨xs, x, rfl, hl, hc.2 x hxv⟩
         rcases hs with rfl | rfl
         · exact ⟨.record fa, .field k :: q', b', .inl rfl, by simp [Ty.via, ha, hq], hcar⟩
         · exact ⟨.record fb, .field k :: q', b', .inr rfl, by simp [Ty.via, hb, hq], hcar⟩
@@ -796,7 +897,7 @@ theorem foldl_join_via (q : List Pick) (b : Ty) : (ts : List Ty) → (acc : Ty) 
     obtain ⟨s, q', b', hs, hq, hc⟩ := foldl_join_via q b ts (acc.join t) h
     rcases hs with rfl | hs
     · obtain ⟨s'', q'', b'', hs'', hq'', hc''⟩ := join_via q' acc t b' hq
-      refine ⟨s'', q'', b'', ?_, hq'', fun v hv => hc v (hc'' v hv)⟩
+      refine ⟨s'', q'', b'', ?_, hq'', fun hf => hc''.1 (hc.1 hf), fun v hv => hc.2 v (hc''.2 v hv)⟩
       rcases hs'' with rfl | rfl
       · exact .inl rfl
       · exact .inr List.mem_cons_self
@@ -829,6 +930,7 @@ def Ty.full : Ty → Value
   | .range => .range
   | .material => .material
   | .list t => .list [t.full]
+  | .tuple ts => .list ts.full
   | .record fs => .record (fs.fullWith "" none)
   | .ident n => .name n
   | .word => .name ""
@@ -898,6 +1000,12 @@ theorem holds_full (t : Ty) (hw : t.wf = true) : holds t.full t = true ∧ t.ful
     have h := args_full ts (by simpa [Ty.wf] using hw)
     simp only [Ty.full, holds, beq_self_eq_true, Bool.true_and]
     exact ⟨h.1, .call h.2⟩
+  | tuple ts =>
+    have h := args_full ts (Ty.wf_tuple hw)
+    refine ⟨by simp [Ty.full, holds, h.1], .list ?_ h.2⟩
+    cases ts with
+    | nil => simp [Ty.wf] at hw
+    | cons => simp [Tys.full]
   | _ => exact ⟨by simp [Ty.full, holds], full_scalar rfl⟩
 
 theorem args_full (ts : Tys) (hw : ts.wf = true) : argsHold ts.full ts = true ∧ ∀ x ∈ ts.full, x.Full := by
@@ -936,6 +1044,26 @@ theorem fields_full (n : String) (x : Option Value) (fs : Fields) (hw : fs.wf = 
     exact ⟨hr.1, hv.2, hr.2⟩
 
 end
+
+theorem Tys.full_length : (ts : Tys) → ts.full.length = ts.toList.length
+  | .nil => rfl
+  | .cons _ ts => by simp [Tys.full, Tys.full_length ts]
+
+/-- A tuple's value with the element in a place replaced by one of the
+place's type. -/
+theorem argsHold_set : (xs : List Value) → (ts : Tys) → argsHold xs ts = true → {i : Nat} → {u : Ty} →
+    ts.toList[i]? = some u → {x : Value} → holds x u = true → argsHold (xs.set i x) ts = true
+  | _ :: _, .cons _ _, h, 0, _, hu, _, hx => by
+    simp only [argsHold, Bool.and_eq_true] at h
+    simp only [Tys.toList_cons, List.getElem?_cons_zero, Option.some.injEq] at hu
+    subst hu
+    simp [argsHold, hx, h.2]
+  | _ :: xs, .cons _ ts, h, _ + 1, _, hu, _, hx => by
+    simp only [argsHold, Bool.and_eq_true] at h
+    simp only [Tys.toList_cons, List.getElem?_cons_succ] at hu
+    simp [argsHold, h.1, argsHold_set xs ts h.2 hu hx]
+  | [], .nil, _, _, _, hu, _, _ | _ :: _, .nil, _, _, _, hu, _, _ => by simp at hu
+  | [], .cons _ _, h, _, _, _, _, _ => by simp [argsHold] at h
 
 /-- **A value with a value of a place's type there.** Of a well-formed type
 and a place in it, some value of the type, each list in it with an
@@ -986,6 +1114,38 @@ theorem held_via : (q : List Pick) → (t b : Ty) → t.wf = true → t.via q = 
       rw [holds, anyHolds_eq, List.any_eq_true]
       exact ⟨m, hm, hx⟩
     · simp at h
+  | .nth i :: q, t, b, hw, h => by
+    cases t <;> simp only [Ty.via, reduceCtorEq] at h
+    rename_i ts
+    split at h
+    · rename_i u hu
+      have htw := Ty.wf_tuple hw
+      obtain ⟨x, hx, hf, hv⟩ := held_via q u b (Tys.wf_of_mem ts htw (List.mem_of_getElem? hu)) h
+      have hfl := args_full ts htw
+      have hi : i < ts.full.length := by rw [Tys.full_length]; exact (List.getElem?_eq_some_iff.1 hu).1
+      refine ⟨.list (ts.full.set i x), by simp [holds, argsHold_set _ ts hfl.1 hu hx], .list ?_ ?_,
+        ts.full.set i x, x, rfl, by simp [hi], hv⟩
+      · intro he
+        have : (ts.full.set i x).length = ts.full.length := List.length_set
+        rw [he] at this
+        simp at this
+        omega
+      · intro y hy
+        rcases List.mem_or_eq_of_mem_set hy with hy | rfl
+        · exact hfl.2 y hy
+        · exact hf
+    · simp at h
+  | .long :: q, t, b, hw, h => by
+    cases t <;> simp only [Ty.via, reduceCtorEq] at h
+    rename_i e
+    have hew : e.wf = true := by simpa [Ty.wf] using hw
+    have h3 : (Ty.tuple (.cons e (.cons e (.cons e .nil)))).wf = true := by simp [Ty.wf, Tys.wf, hew]
+    obtain ⟨v, hv, hf, hvia⟩ := held_via q _ b h3 h
+    refine ⟨v, ?_, hf, hvia⟩
+    cases v <;> simp only [holds, Bool.false_eq_true] at hv
+    rename_i xs
+    rcases xs with _ | ⟨x, _ | ⟨y, _ | ⟨z, _ | ⟨_, _⟩⟩⟩⟩ <;> simp [argsHold] at hv
+    simp [holds, hv]
 
 theorem lookup_map_snd {β γ} (f : β → γ) (n : String) : (l : List (String × β)) →
     (l.map fun p => (p.1, f p.2)).lookup n = (l.lookup n).map f
@@ -1043,8 +1203,13 @@ value of each place's type there. -/
 def Ty.unionless : Ty → Bool
   | .either _ => false
   | .list t => t.unionless
+  | .tuple ts => ts.unionless
   | .record fs => fs.unionless
   | _ => true
+
+def Tys.unionless : Tys → Bool
+  | .nil => true
+  | .cons t ts => t.unionless && ts.unionless
 
 def Fields.unionless : Fields → Bool
   | .nil => true
@@ -1062,17 +1227,104 @@ theorem Fields.unionless_of_lookup {k : String} {u : Ty} : (fs : Fields) → fs.
     · cases h; exact hu.1
     · exact Fields.unionless_of_lookup fs hu.2 h
 
+theorem Tys.unionless_of_mem {t : Ty} : (ts : Tys) → ts.unionless = true → t ∈ ts.toList → t.unionless = true
+  | .nil, _, hm => by simp at hm
+  | .cons u us, hs, hm => by
+    simp only [Tys.unionless, Bool.and_eq_true] at hs
+    simp only [Tys.toList_cons, List.mem_cons] at hm
+    rcases hm with rfl | hm
+    · exact hs.1
+    · exact Tys.unionless_of_mem us hs.2 hm
+
+mutual
+
+/-- Whether a type has no list of any length at any place in it. -/
+def Ty.listless : Ty → Bool
+  | .list _ => false
+  | .tuple ts => ts.listless
+  | .record fs => fs.listless
+  | .either ts => ts.listless
+  | _ => true
+
+def Tys.listless : Tys → Bool
+  | .nil => true
+  | .cons t ts => t.listless && ts.listless
+
+def Fields.listless : Fields → Bool
+  | .nil => true
+  | .cons _ t fs => t.listless && fs.listless
+
+end
+
+theorem Tys.listless_of_mem {t : Ty} : (ts : Tys) → ts.listless = true → t ∈ ts.toList → t.listless = true
+  | .nil, _, hm => by simp at hm
+  | .cons u us, hs, hm => by
+    simp only [Tys.listless, Bool.and_eq_true] at hs
+    simp only [Tys.toList_cons, List.mem_cons] at hm
+    rcases hm with rfl | hm
+    · exact hs.1
+    · exact Tys.listless_of_mem us hs.2 hm
+
+theorem Fields.listless_of_lookup {k : String} {u : Ty} : (fs : Fields) → fs.listless = true →
+    fs.lookup k = some u → u.listless = true
+  | .nil, _, h => by simp [Fields.lookup] at h
+  | .cons j t fs, hu, h => by
+    simp only [Fields.listless, Bool.and_eq_true] at hu
+    simp only [Fields.lookup] at h
+    split at h
+    · cases h; exact hu.1
+    · exact Fields.listless_of_lookup fs hu.2 h
+
+/-- A place in a type with no list of any length is a firm one. -/
+theorem via_firm : (q : List Pick) → {t b : Ty} → t.listless = true → t.via q = some b → q.all Pick.firm = true
+  | [], _, _, _, _ => rfl
+  | s :: q, t, b, hl, h => by
+    cases s with
+    | elem | long => cases t <;> simp_all [Ty.via, Ty.listless]
+    | nth i =>
+      cases t <;> simp only [Ty.via, reduceCtorEq] at h
+      rename_i ts
+      split at h
+      · rename_i u hu
+        simp only [List.all_cons, Pick.firm, Bool.true_and]
+        exact via_firm q (Tys.listless_of_mem ts (by simpa [Ty.listless] using hl) (List.mem_of_getElem? hu)) h
+      · simp at h
+    | field k =>
+      cases t <;> simp only [Ty.via, reduceCtorEq] at h
+      rename_i fs
+      split at h
+      · rename_i u hu
+        simp only [List.all_cons, Pick.firm, Bool.true_and]
+        exact via_firm q (Fields.listless_of_lookup fs (by simpa [Ty.listless] using hl) hu) h
+      · simp at h
+    | member m =>
+      cases t <;> simp only [Ty.via, reduceCtorEq] at h
+      rename_i ts
+      split at h
+      · rename_i hm
+        simp only [List.all_cons, Pick.firm, Bool.true_and]
+        exact via_firm q (Tys.listless_of_mem ts (by simpa [Ty.listless] using hl) hm) h
+      · simp at h
+
+theorem bound_listless (n : String) : (boundTy n).listless = true := by
+  unfold boundTy
+  split
+  · rfl
+  · split
+    · decide +kernel
+    · split <;> rfl
+
 theorem holds_faith {v : Value} {t : Ty} (hv : holds v t = true) (hf : v.Full) : Faith t v :=
   ⟨holds_conforms _ _ hv, fun hb => by subst hb; exact holds_bareAt [] hv hf (by simp)⟩
 
 /-- **A held value has every place of a type without unions.** -/
 theorem holds_via : (q : List Pick) → {v : Value} → {t b : Ty} → t.unionless = true → holds v t = true →
-    v.Full → t.via q = some b → v.Via q (Faith b)
-  | [], v, t, b, _, hv, hf, h => by
+    v.Full → t.via q = some b → q.all Pick.firm = true → v.Via q (Faith b)
+  | [], v, t, b, _, hv, hf, h, _ => by
     simp only [Ty.via_nil, Option.some.injEq] at h
     subst h
     exact holds_faith hv hf
-  | .elem :: q, v, t, b, hu, hv, hf, h => by
+  | .elem :: q, v, t, b, hu, hv, hf, h, hq => by
     cases t <;> simp only [Ty.via, reduceCtorEq] at h
     rename_i e
     cases v <;> simp only [holds, Bool.false_eq_true] at hv
@@ -1081,9 +1333,10 @@ theorem holds_via : (q : List Pick) → {v : Value} → {t b : Ty} → t.unionle
     cases hf with
     | list hne hall =>
       obtain ⟨x, hx⟩ := List.exists_mem_of_ne_nil xs hne
-      exact ⟨xs, rfl, x, hx, holds_via q (by simpa [Ty.unionless] using hu) (hv x hx) (hall x hx) h⟩
+      exact ⟨xs, rfl, x, hx, holds_via q (by simpa [Ty.unionless] using hu) (hv x hx) (hall x hx) h
+        (by simp [Pick.firm] at hq ⊢; exact hq)⟩
     | other h => simp [Value.isCompound] at h
-  | .field k :: q, v, t, b, hu, hv, hf, h => by
+  | .field k :: q, v, t, b, hu, hv, hf, h, hq => by
     cases t <;> simp only [Ty.via, reduceCtorEq] at h
     rename_i fs
     cases hl : fs.lookup k with
@@ -1103,9 +1356,27 @@ theorem holds_via : (q : List Pick) → {v : Value} → {t b : Ty} → t.unionle
           | record hall => exact hall _ (mem_of_lookup hy)
           | other h => simp [Value.isCompound] at h
         exact ⟨ys, y, rfl, hy,
-          holds_via q (Fields.unionless_of_lookup fs (by simpa [Ty.unionless] using hu) hl) this hyf h⟩
-  | .member _ :: q, v, t, b, hu, _, _, h => by
+          holds_via q (Fields.unionless_of_lookup fs (by simpa [Ty.unionless] using hu) hl) this hyf h
+            (by simp [Pick.firm] at hq ⊢; exact hq)⟩
+  | .member _ :: q, v, t, b, hu, _, _, h, _ => by
     cases t <;> simp_all [Ty.via, Ty.unionless]
+  | .nth i :: q, v, t, b, hu, hv, hf, h, hq => by
+    cases t <;> simp only [Ty.via, reduceCtorEq] at h
+    rename_i ts
+    split at h
+    · rename_i u hu'
+      cases v <;> simp only [holds, Bool.false_eq_true] at hv
+      rename_i xs
+      obtain ⟨x, hx, hxh⟩ := argsHold_get? xs ts hv hu'
+      have hxf : x.Full := by
+        cases hf with
+        | list _ hall => exact hall x (List.mem_of_getElem? hx)
+        | other h => simp [Value.isCompound] at h
+      exact ⟨xs, x, rfl, hx, holds_via q
+        (Tys.unionless_of_mem ts (by simpa [Ty.unionless] using hu) (List.mem_of_getElem? hu')) hxh hxf h
+        (by simp [Pick.firm] at hq ⊢; exact hq)⟩
+    · simp at h
+  | .long :: _, _, _, _, _, _, _, _, hq => by simp [Pick.firm] at hq
 
 theorem bound_unionless (n : String) : (boundTy n).unionless = true := by
   unfold boundTy
@@ -1126,7 +1397,7 @@ def Reached (tys : List (String × Ty)) (e : Expr) (q : List Pick) (b : Ty) : Pr
 
 /-- Whether a type has no place in it but itself. -/
 def Ty.stepless : Ty → Bool
-  | .list _ | .record _ | .either _ => false
+  | .list _ | .tuple _ | .record _ | .either _ => false
   | _ => true
 
 theorem via_stepless {t : Ty} (h : t.stepless = true) (s : Pick) (q : List Pick) : t.via (s :: q) = none := by
@@ -1155,7 +1426,8 @@ theorem binTy_stepless (op : String) (hop : op ∈ arithOps) (x y : Ty) (hx : x.
 /-- Of a function, only `fill` makes a list, of its first argument. -/
 theorem funTy_via {f : String} {tys : List Ty} {s : Pick} {p : List Pick} {u : Ty}
     (h : (funTy f tys).1.via (s :: p) = some u) :
-    f = "fill" ∧ s = .elem ∧ ∃ x, tys.head? = some x ∧ x.via p = some u := by
+    f = "fill" ∧ ∃ x, tys.head? = some x ∧
+      ((s = .elem ∧ x.via p = some u) ∨ (s = .long ∧ (Ty.tuple (.cons x (.cons x (.cons x .nil)))).via p = some u)) := by
   simp only [funTy] at h
   repeat' split at h
   all_goals simp_all [Ty.via]
@@ -1195,7 +1467,7 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
         rw [ht] at this
         cases hv : vals.lookup n <;> simp_all
       exact ⟨vals, henv, hfull, boundVal n, by simp [evalAll, hv],
-        holds_via _ (bound_unionless n) (bound_holds n) (bound_full n) h⟩
+        holds_via _ (bound_unionless n) (bound_holds n) (bound_full n) h (via_firm _ (bound_listless n) h)⟩
     | some t =>
       simp only [ht, Option.getD_some] at h
       obtain ⟨v, hv, hf, hvia⟩ := held_via _ t b (htys n t ht) h
@@ -1205,33 +1477,36 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
     simp only [Expr.plain, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true,
       List.mem_attach, forall_const, Subtype.forall] at hp
     simp only [synth, List.any_map, List.any_eq_false, List.mem_attach, forall_const, Subtype.forall] at hr h
+    have hne : (List.map (fun x => synth tys x.val) es.attach).isEmpty = false := by simpa using hp.1
+    simp only [hne, Bool.false_eq_true, ite_false, List.map_map] at h
     cases s with
-    | field _ | member _ => simp [Ty.via] at h
-    | elem =>
-      simp only [Ty.via] at h
-      obtain ⟨t, ht, q', b', hq', hc⟩ := joinAll_via (by simpa using hp.1) h
-      simp only [List.map_map, List.mem_map, List.mem_attach, true_and, Subtype.exists,
-        Function.comp_apply] at ht
-      obtain ⟨e, he, rfl⟩ := ht
-      obtain ⟨vals, henv, hfull, x, hx, hxv⟩ :=
-        expr_reaches tys htys e (hp.2 e he) (by simpa using hr e he) q' b' hq'
-      obtain ⟨as, has, hb⟩ := outcomesOfList_some
-        (R := fun (y : {e // e ∈ es}) (a : Value) => y.1 = e → a.Via q' (Faith b'))
-        (fun x => evalAll vals x.1) es.attach
-        (fun ⟨y, hy⟩ _ => by
-          by_cases hye : y = e
-          · subst hye; exact ⟨x, hx, fun _ => hxv⟩
-          · obtain ⟨v, hv, _⟩ := expr_some tys vals henv hfull y (hp.2 y hy) (by simpa using hr y hy)
-            exact ⟨v, hv, fun h => absurd h hye⟩)
-      obtain ⟨a, ha, hab⟩ := hb.left (x := ⟨e, he⟩) (List.mem_attach _ _)
-      exact ⟨vals, henv, hfull, .list as, by simp only [evalAll, List.mem_map]; exact ⟨_, has, rfl⟩,
-        as, rfl, a, ha, hc a (hab rfl)⟩
+    | elem | field _ | member _ | long => simp [Ty.via] at h
+    | nth i =>
+      simp only [Ty.via, Tys.toList_ofList, List.getElem?_map] at h
+      cases hai : es.attach[i]? with
+      | none => simp [hai] at h
+      | some y =>
+        obtain ⟨e, he⟩ := y
+        simp only [hai, Option.map_some, Function.comp_apply] at h
+        obtain ⟨vals, henv, hfull, x, hx, hxv⟩ :=
+          expr_reaches tys htys e (hp.2 e he) (by simpa using hr e he) q b h
+        obtain ⟨as, has, hb⟩ := outcomesOfList_some
+          (R := fun (y : {e // e ∈ es}) (a : Value) => y.1 = e → a.Via q (Faith b))
+          (fun x => evalAll vals x.1) es.attach
+          (fun ⟨y, hy⟩ _ => by
+            by_cases hye : y = e
+            · subst hye; exact ⟨x, hx, fun _ => hxv⟩
+            · obtain ⟨v, hv, _⟩ := expr_some tys vals henv hfull y (hp.2 y hy) (by simpa using hr y hy)
+              exact ⟨v, hv, fun h => absurd h hye⟩)
+        obtain ⟨a, ha, hab⟩ := hb.get? hai
+        exact ⟨vals, henv, hfull, .list as, by simp only [evalAll, List.mem_map]; exact ⟨_, has, rfl⟩,
+          as, a, rfl, ha, hab rfl⟩
   | .record fs, hp, hr, s :: q, b, h => by
     simp only [Expr.plain, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_attach,
       forall_const, Subtype.forall] at hp
     simp only [synth, List.any_map, List.any_eq_false, List.mem_attach, forall_const, Subtype.forall] at hr h
     cases s with
-    | elem | member _ => simp [Ty.via] at h
+    | elem | member _ | nth _ | long => simp [Ty.via] at h
     | field k =>
       simp only [Ty.via] at h
       split at h
@@ -1310,7 +1585,7 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
         have hk' : k = "albedo" := by simpa using hk
         subst hk'
         cases s with
-        | elem | field _ => simp [Ty.via, Ty.albedo] at h
+        | elem | field _ | nth _ | long => simp [Ty.via, Ty.albedo] at h
         | member m =>
           simp only [Ty.via, Ty.albedo] at h
           split at h
@@ -1350,37 +1625,54 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
     have hsnd := indexTy_snd te ti
     rw [hit] at hsnd
     simp only [Bool.false_eq, Bool.or_eq_false_iff, Bool.not_eq_false'] at hsnd
-    cases te with
-    | list u' =>
-      simp only [indexTy, Prod.mk.injEq] at hit
-      obtain ⟨rfl, -⟩ := hit
-      have h' : (synth tys e).1.via (.elem :: s :: q) = some b := by simp [hse, Ty.via, h]
-      obtain ⟨vals, henv, hfull, v, hv, xs, rfl, x, hx, hxb⟩ :=
-        expr_reaches tys htys e hp.1.1 (by simp [hse]) _ _ h'
+    -- A run of the index, a whole number, and of what it indexes, an
+    -- element at the place.
+    have hrun : ∀ vals, Holds tys vals → (∀ n v, vals.lookup n = some v → v.Full) → ∀ v, .ok v ∈ evalAll vals e →
+        ∀ x, .ok x ∈ indexVal v → .ok x ∈ evalAll vals (.index e i) := fun vals henv hfull v hv x hx => by
       obtain ⟨vi, hvi, _⟩ := expr_some tys vals henv hfull i hp.1.2 (by simp [hsi])
       have hci := good_ok (expr_sound tys vals henv i hp.1.2 (by simp [hsi]) _ hvi)
       rw [hsi] at hci
       have hint := index_int hc.2 (by simpa using hsnd.1) hci
       subst hint
-      refine ⟨vals, henv, hfull, x, ?_, hxb⟩
       simp only [evalAll, List.mem_flatMap]
       exact ⟨_, hvi, by
         simp only [Outcome.bind_ok, List.mem_cons, List.mem_flatMap]
-        exact .inr ⟨_, hv, by simp [indexVal, hx]⟩⟩
+        exact .inr ⟨_, hv, hx⟩⟩
+    cases te with
+    | list u' =>
+      simp only [indexTy, Ty.elem, Prod.mk.injEq] at hit
+      obtain ⟨rfl, -⟩ := hit
+      have h' : (synth tys e).1.via (.elem :: s :: q) = some b := by simp [hse, Ty.via, h]
+      obtain ⟨vals, henv, hfull, v, hv, xs, rfl, x, hx, hxb⟩ :=
+        expr_reaches tys htys e hp.1.1 (by simp [hse]) _ _ h'
+      exact ⟨vals, henv, hfull, x, hrun vals henv hfull _ hv x (by simp [indexVal, hx]), hxb⟩
+    | tuple ts =>
+      simp only [indexTy, Ty.elem, Prod.mk.injEq] at hit
+      obtain ⟨rfl, -⟩ := hit
+      have hne : ts.toList ≠ [] := by
+        intro he
+        simp [he, Ty.joinAll, Ty.via] at h
+      obtain ⟨t, ht, q', b', hq', hcar⟩ := joinAll_via hne h
+      obtain ⟨j, hj⟩ := List.mem_iff_getElem?.1 ht
+      have h' : (synth tys e).1.via (.nth j :: q') = some b' := by simp [hse, Ty.via, hj, hq']
+      obtain ⟨vals, henv, hfull, v, hv, xs, x, rfl, hx, hxb⟩ :=
+        expr_reaches tys htys e hp.1.1 (by simp [hse]) _ _ h'
+      exact ⟨vals, henv, hfull, x, hrun vals henv hfull _ hv x (by simp [indexVal, List.mem_of_getElem? hx]),
+        hcar.2 x hxb⟩
     | ident _ | word =>
-      simp only [indexTy, Prod.mk.injEq] at hit
+      simp only [indexTy, Ty.elem, Prod.mk.injEq] at hit
       obtain ⟨rfl, -⟩ := hit
       cases s <;> simp [Ty.via] at h
     | either _ | unknown => simp [Ty.settled] at hc
-    | num w => cases w <;> simp_all [indexTy]
-    | _ => simp_all [indexTy]
+    | num w => cases w <;> simp_all [indexTy, Ty.elem]
+    | _ => simp_all [indexTy, Ty.elem]
   | .call f args, hp, hr, s :: q, b, h => by
     rw [plain_call] at hp
     rw [synth_call] at hr h
     simp only [Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true, List.any_eq_true, Bool.or_eq_false_iff,
       List.any_eq_false] at hp hr
     have hok := hp.2.resolve_left (by simpa using hr.1)
-    obtain ⟨rfl, rfl, x, hx, hxp⟩ := funTy_via h
+    obtain ⟨rfl, x, hx, hxp⟩ := funTy_via h
     have ha : args.length = 2 := by
       have := (funTy_said hr.2).2
       simpa [arityWrong] using this
@@ -1390,22 +1682,52 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
       subst hx
       have hr0 : (synth tys e0).2 = false := by simpa using hr.1 e0 (by simp)
       have hr1 : (synth tys e1).2 = false := by simpa using hr.1 e1 (by simp)
-      obtain ⟨vals, henv, hfull, x0, hx0, hxb⟩ := expr_reaches tys htys e0 (hp.1 e0 (by simp)) hr0 q b hxp
-      obtain ⟨x1, hx1, _⟩ := expr_some tys vals henv hfull e1 (hp.1 e1 (by simp)) hr1
-      have hc1 := good_ok (expr_sound tys vals henv e1 (hp.1 e1 (by simp)) hr1 _ hx1)
-      have hw := (funTy_said hr.2).1
-      simp only [List.map_cons, List.map_nil, argsWrong, numericArg, wholeArg] at hw
-      simp only [callOk, List.map_cons, List.map_nil] at hok
-      have hs1 : (synth tys e1).1.settled = true := by simp_all
-      have h1 := (count_int hs1 (by simp_all) (by simp_all) hc1).2
-      subst h1
-      refine ⟨vals, henv, hfull, .list [x0], ?_, [x0], rfl, x0, by simp, hxb⟩
-      rw [evalAll_call, ite_eq_right (by simp [refusedUnseen])]
-      refine List.mem_flatMap.2 ⟨.ok [x0, .int], ?_, by simp [funVal]⟩
-      simp only [List.map_cons, List.map_nil, outcomesOfList, List.mem_flatMap]
-      refine ⟨_, hx0, ?_⟩
-      rw [Outcome.bind_ok]
-      exact List.mem_map.2 ⟨.ok [.int], List.mem_flatMap.2 ⟨.ok .int, hx1, by simp⟩, rfl⟩
+      -- A run of `fill` of a run of its first argument, of one or of three.
+      have hrun : ∀ vals, Holds tys vals → (∀ n v, vals.lookup n = some v → v.Full) → ∀ x0,
+          .ok x0 ∈ evalAll vals e0 → .ok (.list [x0]) ∈ evalAll vals (.call "fill" [e0, e1]) ∧
+            .ok (.list [x0, x0, x0]) ∈ evalAll vals (.call "fill" [e0, e1]) := by
+        intro vals henv hfull x0 hx0
+        obtain ⟨x1, hx1, _⟩ := expr_some tys vals henv hfull e1 (hp.1 e1 (by simp)) hr1
+        have hc1 := good_ok (expr_sound tys vals henv e1 (hp.1 e1 (by simp)) hr1 _ hx1)
+        have hw := (funTy_said hr.2).1
+        simp only [List.map_cons, List.map_nil, argsWrong, numericArg, wholeArg] at hw
+        simp only [callOk, List.map_cons, List.map_nil] at hok
+        have hs1 : (synth tys e1).1.settled = true := by simp_all
+        have h1 := (count_int hs1 (by simp_all) (by simp_all) hc1).2
+        subst h1
+        have hargs : .ok [x0, .int] ∈ outcomesOfList ([e0, e1].map (evalAll vals)) := by
+          simp only [List.map_cons, List.map_nil, outcomesOfList, List.mem_flatMap]
+          refine ⟨_, hx0, ?_⟩
+          rw [Outcome.bind_ok]
+          exact List.mem_map.2 ⟨.ok [.int], List.mem_flatMap.2 ⟨.ok .int, hx1, by simp⟩, rfl⟩
+        rw [evalAll_call, ite_eq_right (by simp [refusedUnseen])]
+        exact ⟨List.mem_flatMap.2 ⟨_, hargs, by simp [funVal]⟩, List.mem_flatMap.2 ⟨_, hargs, by simp [funVal]⟩⟩
+      rcases hxp with ⟨rfl, hxp⟩ | ⟨rfl, hxp⟩
+      · obtain ⟨vals, henv, hfull, x0, hx0, hxb⟩ := expr_reaches tys htys e0 (hp.1 e0 (by simp)) hr0 q b hxp
+        exact ⟨vals, henv, hfull, .list [x0], (hrun vals henv hfull x0 hx0).1, [x0], rfl, x0, by simp, hxb⟩
+      · cases q with
+        | nil =>
+          simp only [Ty.via_nil, Option.some.injEq] at hxp
+          subst hxp
+          obtain ⟨vals, henv, hfull⟩ := env_some tys htys
+          obtain ⟨x0, hx0, _⟩ := expr_some tys vals henv hfull e0 (hp.1 e0 (by simp)) hr0
+          have hc0 := good_ok (expr_sound tys vals henv e0 (hp.1 e0 (by simp)) hr0 _ hx0)
+          refine ⟨vals, henv, hfull, _, (hrun vals henv hfull x0 hx0).2, ?_⟩
+          simp only [Value.Via, Faith]
+          exact ⟨by simp [conforms, argsConform, hc0], fun h => by cases h⟩
+        | cons s' q =>
+          cases s' with
+          | nth j =>
+            simp only [Ty.via, Tys.toList_cons, Tys.toList_nil] at hxp
+            split at hxp
+            · rename_i u hu
+              obtain ⟨rfl, hj⟩ := three_get? hu
+              obtain ⟨vals, henv, hfull, x0, hx0, hxb⟩ :=
+                expr_reaches tys htys e0 (hp.1 e0 (by simp)) hr0 q b hxp
+              exact ⟨vals, henv, hfull, _, (hrun vals henv hfull x0 hx0).2, [x0, x0, x0], x0, rfl,
+                three_get_value hj, hxb⟩
+            · simp at hxp
+          | _ => simp [Ty.via] at hxp
     | [], _, _, _, _, ha | [_], _, _, _, _, ha | _ :: _ :: _ :: _, _, _, _, _, ha => simp at ha
   | .unary op e, _, _, s :: q, b, h => by
     rcases hse : synth tys e with ⟨te, re⟩
@@ -1450,14 +1772,14 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
       rw [hsc] at hcc
       obtain ⟨rfl, rfl⟩ := boolish_ab htc hbool hcc
       exact ⟨vals, henv, hfull, v, by simp only [evalAll, List.mem_flatMap]; exact ⟨_, hvc, by simp [hv]⟩,
-        hcar v hvb⟩
+        hcar.2 v hvb⟩
     · obtain ⟨vals, henv, hfull, v, hv, hvb⟩ := expr_reaches tys htys d hpb (by simp [hsb]) q' b' (by simp [hsb, hq])
       obtain ⟨vc, hvc, _⟩ := expr_some tys vals henv hfull c hpc (by simp [hsc])
       have hcc := good_ok (expr_sound tys vals henv c hpc (by simp [hsc]) _ hvc)
       rw [hsc] at hcc
       obtain ⟨rfl, rfl⟩ := boolish_ab htc hbool hcc
       exact ⟨vals, henv, hfull, v, by simp only [evalAll, List.mem_flatMap]; exact ⟨_, hvc, by simp [hv]⟩,
-        hcar v hvb⟩
+        hcar.2 v hvb⟩
   | .entry root k, _, hr, s :: q, b, h => by
     simp only [synth] at hr h
     cases ht : tys.lookup (entryName root k) with
@@ -1506,7 +1828,7 @@ theorem prop_no_false_alarm_some (tys : List (String × Ty)) (htys : ∀ n t, ty
       (.refused ∈ evalAll vals e ∨ ∃ v, .ok v ∈ evalAll vals e ∧ accepts w v = false) := by
   cases h2 : (synth tys e).2
   · simp only [h2, Bool.false_eq_true, false_or] at h
-    obtain ⟨q, b, hq, hb⟩ := satisfies_bad w _ hx h
+    obtain ⟨q, b, hq, hb, -⟩ := satisfies_bad w _ hx h
     obtain ⟨vals, henv, hfull, v, hv, hvb⟩ := expr_reaches tys htys e hp h2 q b hq
     exact ⟨vals, henv, hfull, .inr ⟨v, hv, hb v hvb⟩⟩
   · obtain ⟨vals, henv, hfull⟩ := env_some tys htys

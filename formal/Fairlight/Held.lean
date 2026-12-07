@@ -58,6 +58,9 @@ def holds (v : Value) : Ty → Bool
   | .list t => match v with
     | .list xs => xs.all fun x => holds x t
     | _ => false
+  | .tuple ts => match v with
+    | .list xs => argsHold xs ts
+    | _ => false
   | .record wanted => match v with
     | .record fs => fs.length == wanted.length && allHold fs wanted
     | _ => false
@@ -98,6 +101,7 @@ def heldAs (v : Value) (t : Ty) : Value :=
   | .int, .num (.known .none) | .int, .num .unknown => .num .none
   | _, .either ts => if anyHolds v ts then v else (heldAsAny v ts (.either ts)).getD v
   | .list xs, .list e => .list (xs.map fun x => heldAs x e)
+  | .list xs, .tuple ts => if xs.length == ts.length then .list (heldAsArgs xs ts) else v
   | .record fs, .record wanted => .record (fs.map fun p => (p.1, heldAsField p.2 p.1 wanted))
   | .call f xs, .tagged g ts => if f == g && xs.length == ts.length then .call f (heldAsArgs xs ts) else v
   | v, _ => v

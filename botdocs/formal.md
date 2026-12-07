@@ -75,6 +75,7 @@ Each Lean definition names the Rust it transcribes.
 | `Value` | `value::Value` | `Fairlight/Ty.lean` |
 | `Ty.isText`, `Ty.members`, `Ty.widened` | `Ty::is_text`, `Ty::members`, `Ty::widened` | `Fairlight/Ty.lean` |
 | `Ty.join` | `Ty::join` | `Fairlight/Ty.lean` |
+| `Ty.elem` | `Ty::elem`, what an element of a list of the type is | `Fairlight/Ty.lean` |
 | `Ty.of` | `Ty::of` | `Fairlight/Ty.lean` |
 | `fits` | `check::fits` | `Fairlight/Fits.lean` |
 | `binTy`, `Ty.mismatch` | `check::binary_ty`, `Ty::mismatch` | `Fairlight/Binary.lean` |
@@ -120,11 +121,18 @@ travel's argument, a length, `own` or `own` less a length. A carve list's
 length is held to `relief::MAX_CARVES`, which the model has. Left out is
 a grain, which a material's table reads.
 
-A list's element type that is a union is read member by member where an
-outline or a carve is wanted; the model reads a union in a union the same
-way, which the check pass never makes, so that the two agree on every type
-the check pass makes and the model's theorems need no rule against unions
-in unions.
+A list has two types. A list literal's is a *tuple* (`Ty.tuple`), as many
+as it has, each of its type, so that `(1px, theme.bg)` says it is two and
+which is the width; two of as many join place by place, and of different
+lengths are one of the two. A list of any length (`Ty.list`) is a name's
+declared `[px]`, `fill`'s, or a tuple widened where a binding may change.
+A pair, edges, corners and an outline take a tuple of as many as their
+reader reads, each element held to its place's want, and refuse a list of
+any length, since some of its values are of a length the reader refuses.
+A carve's list's element type that is a union is read member by member;
+the model reads a union in a union the same way, which the check pass
+never makes, so that the two agree on every type the check pass makes and
+the model's theorems need no rule against unions in unions.
 
 `check::check` holds most expressions to a want by their type, which
 `satisfies` models, and some by how they are written, which `checkAt`
@@ -132,7 +140,8 @@ models: each arm of an `if`; a bare word where a setting, a motion or a
 profile is wanted; a form, each argument to its place's want by the table
 the readers read by; `linear(…)` where an albedo is; a finish's record,
 field by field; a list where a pair, edges or corners are wanted, element by
-element and by how many. `satisfies` holds a form's arguments, a
+element and by how many; a list of two where an outline is, a width and a
+finish. `satisfies` holds a form's arguments, a
 gradient's, and a finish's or an edge's fields to the same wants, by their
 types, so a form or a record held in a binding is checked where it is read
 as where it is written; the written rules add only what a type does not
@@ -169,10 +178,9 @@ every union and names each of a record's fields once, which is every type
 the check pass builds.
 
 The proof gives each refused type a witness: the type's plainest value
-(`Ty.sample`), or for a list held to a pair, edges or corners, a list of
-the witness for its element at a length the reader takes, or for a record
-of the four edges, its plainest value but at the edge refused, which is
-that edge's witness.
+(`Ty.sample`), which for a list of any length is empty; or for a tuple, or a
+record of the four edges, its plainest value but at the element or the
+edge refused, which is that element's or edge's witness.
 
 **Laws of the types** (`Proofs/Laws.lean`):
 
@@ -262,7 +270,7 @@ whole number past an `i64`, a count or a number of places past its bound,
 or `floor` or `round` of what no `i64` holds, such as the root of a negative number. The text `format`, `fixed` and
 `signed` write is a number's digits, which the model does not have: theirs
 is any string, given as the empty one. How long `fill` makes a list is its
-count: the model's list is empty, or of one, or too long. That is the one exception T1 makes, and the
+count: the model's list is empty, of one, of three, or too long. That is the one exception T1 makes, and the
 model has it rather than leaving it out.
 
 The expressions are literals, names, lists, records, fields, indexes,
@@ -341,10 +349,11 @@ t.sure w → satisfies w t → conforms v t → accepts w v
 
 It is not sure where it lets through what could be right, by design: an
 unknown, a number of unknown unit, some word, a string where a setting's
-words are wanted (its text is not known), and a list where a pair, edges or
-corners are wanted (its length is not known), nor an outline's or a
-carve's list. A form, a gradient, and a finish's or an edge's record are
-sure where each argument's or field's type is sure of its place's want.
+words are wanted (its text is not known), and a list of any length where a
+carve is wanted (how many it holds is not known). A form, a gradient, a
+finish's or an edge's record, and a tuple where a pair, edges, corners or
+an outline is wanted are sure where each argument's, field's or element's
+type is sure of its place's want.
 With `expr_sound`, that gives
 `prop_sound`: where the check pass says nothing of a plain expression, nor
 of its type at the property, and is sure of it, every run is read, or is
@@ -355,7 +364,10 @@ value of it (`satisfies_strict`), not only the witness `no_false_alarm`
 gives, but an empty list where a carve is wanted, which the carve reader
 takes as no carves and a run of the faithful kind does not make. Simple is no union, since a union is refused for a member some run
 need not make; a
-whole number of a bare number's type, which a count reads, is left out too.
+whole number of a bare number's type, which a count reads, is left out too,
+and a list of any length where a pair, edges, corners or an outline is
+wanted, which is refused for the lengths it may have while a run may make
+one of a length the reader takes (`Ty.simpleFor` in `Proofs/Check.lean`).
 A faithful run (`expr_faithful`) of an expression of a bare number's type
 makes a bare number, which a count does not read, so with it that gives
 `prop_no_false_alarm`:
@@ -380,16 +392,21 @@ e.plain → (synth e).exact → ((synth e).2 ∨ ¬ satisfies w (synth e).1) →
 ```
 
 It rests on two generalizations. A *place* in a type is a path through a
-list's elements, a record's fields and a union's members (`Ty.via`).
-`satisfies_bad`, of `satisfies_strict`: where `satisfies` refuses a type,
-some place in it is such that the reader refuses every value with a value
-of the place's type there -- a union refused for a member, a list of a union
-for an element of that member. `expr_reaches`, of `expr_bare`: for every
+list's elements, a tuple's element in a place, a record's fields, a union's
+members, and from a list of any length to a list of three of its element
+(`Ty.via`). `satisfies_bad`, of `satisfies_strict`: where `satisfies`
+refuses a type, some place in it is such that the reader refuses every
+value with a value of the place's type there -- a union refused for a
+member, a list of a union for an element of that member, a tuple for the
+element in its place, a list of any length at a pair, edges, corners or an
+outline for being of three, which none of them takes. `expr_reaches`, of `expr_bare`: for every
 place in a plain expression's type, some values of the names' types make a
 run with a value of the place's type there. A name of a union holds a value
 of the member wanted; an `if` takes the arm whose type has the place
 (`join_via`: a place in a join is a place in one side); a list, a record, a
-field, an index and `fill` reach through the part that has it.
+field, an index and `fill` reach through the part that has it. A name of a
+list of any length is given three elements, and `fill` makes three in some
+run.
 
 **A union the expression makes** (`Proofs/Every.lean`). Where no name's
 type has a union (`Ty.unionless`), every union in an expression's type is
@@ -409,6 +426,13 @@ a name of a type without unions has a value of every place's type there
 (`holds_via`), each list having an element, and an `if` and a list have the
 run that makes each part's value. The slots and the theme's entries are
 among the names, so a slot of a union type is `prop_no_false_alarm_some`'s.
+But a place from a list of any length to one of three is no place every
+value has: a name of `[px]` may hold two in every run, and a pair reads
+it. `satisfies_bad`'s place is *firm* (`Firm`), without such a step, but
+where a list of any length is refused for its length, so
+`prop_no_false_alarm_every` asks that the type be no list of any length,
+nor a union with one, where a pair, edges, corners or an outline is
+wanted; `prop_no_false_alarm_some` has those.
 
 **An expression where a want is** (`Proofs/Check.lean`), T1 and T2 of
 `checkAt`, which `prop_sound` and `prop_no_false_alarm` are the case of
@@ -472,6 +496,14 @@ a material goes was let through by `satisfies` and refused by `could_be`.
 `satisfies` now holds each to the same table the readers read by, and
 decides a material alone; `could_be` keeps only the complete check's words
 (see [Issues](issues.md#a-form-or-a-record-held-in-a-binding-was-not-checked)).
+
+Counting the rest found a list's type saying neither how many it held nor
+which element was which: `let p = (1px, 2px, 3px); padding = p` and
+`let b = (theme.bg_panel, 1px); border = b` loaded clean and were refused
+at every frame. A list literal's type is now a tuple, and a list of any length is
+refused where how many it holds is read; the outline's rule by its union's
+members, and its four lemmas, are gone (see
+[Issues](issues.md#a-list-held-in-a-binding-was-not-held-to-how-many-it-had)).
 
 Writing the model turned up three crashes in the Rust, each now fixed with
 a regression test in `tests/documents.rs`; see [Issues](issues.md#the-check-pass-and-the-evaluator-disagreed-about-types).
@@ -628,7 +660,7 @@ formal/.lake/build/bin/fairlight-oracle /tmp/q.jsonl
 
 ## Keeping it true
 
-A change to `check::Ty`, `fits`, `binary_ty`, `env::binary_values`, `Ty::join`, `Ty::widened`, `Ty::of`, `conforms`, `held_as`,
+A change to `check::Ty`, `fits`, `binary_ty`, `env::binary_values`, `Ty::join`, `Ty::widened`, `Ty::of`, `Ty::elem`, `conforms`, `held_as`,
 `satisfies` for a modelled want, or a reader in `props.rs` for one, changes
 the model too:
 
@@ -668,6 +700,11 @@ behind the `formal` feature, which only the test crate turns on.
   `model[if c { "a" } else { "b" }]`, would be `prop_no_false_alarm_every`'s,
   but the plain expressions are T1's and T2's too, which a name's union
   breaks.
+- **A list of any length at a pair, edges, corners or an outline, for
+  every value of the names.** A name of `[px]` may hold two in every run,
+  and `fill(1px, 2)` makes two, which the model, having no magnitudes, has
+  as of any length; `prop_no_false_alarm_some` covers the first, as of a
+  name's union.
 - **A union at a property, for every value of the names, a name's type
   having one.** A name of a union type holds one value, which need not be
   the refused member's, so `prop_no_false_alarm_some` says that some values

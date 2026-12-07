@@ -631,3 +631,42 @@ and an edge's to what `edge_side` reads, and takes a material alone.
 `could_be` keeps only what a complete check says; its material sentences,
 which know what is in scope, are the words of `satisfies`'s refusal. The
 regression test is `a_form_or_a_record_held_in_a_binding_is_checked_where_it_is_read`.
+
+## A list held in a binding was not held to how many it had
+
+December 2026, removing what the formal model's theorems left out.
+
+### What happened
+
+A list written where a pair, edges, corners or an outline is wanted was
+checked element by element and by how many, `size = (1px, 2px, 3px)`
+refused at load. Held in a binding it was not: `let s = (10px, 10px,
+10px); size = s`, `let p = (1px, 2px, 3px); padding = p` and `let r =
+(1px, 2px); radius = r` loaded clean and were refused at every frame. Nor
+was which element is which: `let b = (theme.bg_panel, 1px); border = b`,
+a finish where the width goes, loaded clean too, since the outline rule
+asked only that some element be a width and some a finish.
+
+### Why
+
+A list's type said neither how long it was nor which element was which:
+`(1px, theme.bg)` was a list of `px | finish`. The pair, edges and corners
+rules could only hold each element to a length, and the outline rule
+looked through the union's members, through unions in unions, for a width
+and a finish. The model counted the cost: `Ty.sure` left out every list
+at those four wants, and the outline's membership rule took four lemmas of
+its own.
+
+### What was done
+
+A list literal is typed `Ty::Tuple`: as many as it has, each of its type.
+Two of as many join place by place, and of different lengths are one of
+the two. A pair, edges, corners and an outline take a tuple of as many as
+the reader reads, each element held to its place, and refuse a list of any
+length, `[px]` or `fill(…)`'s, since some of its values are of a length
+the reader refuses. A box's carves are held to how many it takes, where a
+tuple says. Indexing a tuple, or one of several lists, gives the join of
+the elements, so `for c in if swapped { [5 rows] } else { [4 rows] }`
+still knows what a row is. A tuple widens to a list, as a binding that may
+change may change how many it holds. The regression test is
+`a_list_held_in_a_binding_says_how_many_it_holds_and_which_is_which`.

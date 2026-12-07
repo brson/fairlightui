@@ -42,6 +42,7 @@ use crate::diag::{Diag, Span};
 use crate::env::{FUNCTIONS, measured_args, measured_fraction, mixed_args};
 use crate::schema::{self, PropSpec, Want};
 use crate::unit::Unit;
+use fairlightui_core::relief::MAX_CARVES;
 
 /// What an expression is known to be.
 #[derive(Clone, PartialEq, Debug)]
@@ -54,7 +55,13 @@ pub enum Ty {
     Colour,
     Finish,
     Range,
+    /// A list of any length, each element of the type.
     List(Box<Ty>),
+    /// A list of as many elements as there are types, each of its type:
+    /// what a list literal makes, `(1px, theme.bg)`, so that a pair, edges,
+    /// corners and an outline can say how many it holds and which is which.
+    /// Never empty: `[]` is a list of unknown elements.
+    Tuple(Vec<Ty>),
     Record(Vec<(String, Ty)>),
     /// A bare name that resolved to nothing, carried so the position it lands
     /// in can say whether it is a word.
@@ -115,6 +122,11 @@ impl Ty {
                 _ => None,
             },
             (Ty::List(a), Ty::List(b)) => a.mismatch(b),
+            // Two lists are compared element by element as far as the
+            // shorter goes, so the types are compared place by place.
+            (Ty::Tuple(xs), Ty::Tuple(ys)) => xs.iter().zip(ys).find_map(|(x, y)| x.mismatch(y)),
+            (Ty::Tuple(xs), Ty::List(b)) => xs.iter().find_map(|x| x.mismatch(b)),
+            (Ty::List(a), Ty::Tuple(ys)) => ys.iter().find_map(|y| a.mismatch(y)),
             (Ty::Record(a), Ty::Record(b)) => {
                 a.iter().find_map(|(k, t)| b.iter().find(|(j, _)| j == k).and_then(|(_, u)| t.mismatch(u)))
             }
@@ -164,6 +176,7 @@ impl Ty {
             Ty::Material => "a material".into(),
             Ty::Range => "a range".into(),
             Ty::List(_) => "a list".into(),
+            Ty::Tuple(ts) => format!("a list of {}", ts.len()),
             Ty::Record(_) => "a record".into(),
             Ty::Ident(n) => format!("`{n}`"),
             Ty::Word => "a word".into(),
@@ -206,7 +219,7 @@ impl Ty {
             Ty::Finish => "a finish",
             Ty::Material => "a material",
             Ty::Range => "a range",
-            Ty::List(_) => "a list",
+            Ty::List(_) | Ty::Tuple(_) => "a list",
             Ty::Record(_) => "a record",
             Ty::Ident(_) | Ty::Word | Ty::Indexed => "a name",
             Ty::Tagged(..) => "a call",
@@ -220,6 +233,7 @@ impl Ty {
         match self {
             Ty::Unknown | Ty::Num(UnitOf::Unknown) => true,
             Ty::List(t) => t.undecided(),
+            Ty::Tuple(ts) => ts.iter().any(Ty::undecided),
             Ty::Record(fs) => fs.iter().any(|(_, t)| t.undecided()),
             _ => false,
         }
@@ -241,6 +255,8 @@ impl Ty {
             Ty::Material => "material".into(),
             Ty::Range => "range".into(),
             Ty::List(t) => format!("[{}]", t.written()),
+            // A binding is written with a list's type, which this is one of.
+            Ty::Tuple(_) => self.widened().written(),
             Ty::Record(fs) => {
                 let each: Vec<String> = fs.iter().map(|(k, t)| format!("{k}: {}", t.written())).collect();
                 format!("{{ {} }}", each.join(", "))
@@ -276,6 +292,18 @@ impl Ty {
         }
     }
 
+    /// What an element of a list of this type is: a list's element type,
+    /// the join of a tuple's, and the join of each's of one of several
+    /// lists; `None` where this is no list, or may be none.
+    fn elem(&self) -> Option<Ty> {
+        match self {
+            Ty::List(t) => Some((**t).clone()),
+            Ty::Tuple(ts) => Some(ts.iter().cloned().reduce(Ty::join).unwrap_or(Ty::Unknown)),
+            Ty::Either(ts) => ts.iter().map(Ty::elem).collect::<Option<Vec<Ty>>>()?.into_iter().reduce(Ty::join),
+            _ => None,
+        }
+    }
+
     /// Whether this is a string, of known text or not.
     fn is_text(&self) -> bool {
         match self {
@@ -304,6 +332,8 @@ impl Ty {
             Ty::Ident(_) => Ty::Word,
             Ty::Either(ts) if ts.iter().all(|t| matches!(t, Ty::Ident(_))) => Ty::Word,
             Ty::List(t) => Ty::List(Box::new(t.widened())),
+            // A binding that may change may change how many it holds.
+            Ty::Tuple(ts) => Ty::List(Box::new(ts.iter().map(Ty::widened).reduce(Ty::join).unwrap_or(Ty::Unknown))),
             Ty::Record(fs) => Ty::Record(fs.iter().map(|(k, t)| (k.clone(), t.widened())).collect()),
             t => t.clone(),
         }
@@ -323,6 +353,12 @@ impl Ty {
             }
             (a, b) if a.is_text() && b.is_text() && (a == Ty::Str || b == Ty::Str) => Ty::Str,
             (Ty::List(a), Ty::List(b)) => Ty::List(Box::new(a.join(*b))),
+            // Lists of as many are each place's join; of different lengths,
+            // or one of any length, they are one of the two, below, so that
+            // each still says how many it holds.
+            (Ty::Tuple(a), Ty::Tuple(b)) if a.len() == b.len() => {
+                Ty::Tuple(a.into_iter().zip(b).map(|(x, y)| x.join(y)).collect())
+            }
             // Records of the same fields are a record of each field's join.
             (Ty::Record(a), Ty::Record(b))
                 if a.len() == b.len() && a.iter().all(|(k, _)| b.iter().any(|(j, _)| j == k)) =>
@@ -629,8 +665,11 @@ fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
                 out.push(Diag::new(idx.span, format!("expected an index, found {}", i.kind())).about(i.describe()));
             }
             whole(&i, idx.span, "an index", out);
-            match synth(scope, base, out) {
-                Ty::List(t) => *t,
+            let t = synth(scope, base, out);
+            if let Some(each) = t.elem() {
+                return each;
+            }
+            match t {
                 // A bare name subscripted is an id, `cfg[i]`, and no longer
                 // the word it was.
                 Ty::Ident(_) | Ty::Word => Ty::Indexed,
@@ -642,10 +681,10 @@ fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
         ExprKind::Call(name, args) => call(scope, name, args, e.span, out),
 
         ExprKind::List(xs) => {
-            let mut it = xs.iter().map(|x| synth(scope, x, out));
-            match it.next() {
-                None => Ty::List(Box::new(Ty::Unknown)),
-                Some(first) => Ty::List(Box::new(it.fold(first, Ty::join))),
+            let ts: Vec<Ty> = xs.iter().map(|x| synth(scope, x, out)).collect();
+            match ts.is_empty() {
+                true => Ty::List(Box::new(Ty::Unknown)),
+                false => Ty::Tuple(ts),
             }
         }
 
@@ -1686,17 +1725,22 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
         // elements are held to above: a pair's may be a percentage of the
         // parent, and an edge's or a corner's are pixels. A square written as
         // one number is still a length, so the unit is held to the same rule
-        // it is inside a list.
+        // it is inside a list. A list holds as many as the reader reads, which
+        // a list of any length may not.
         Want::Edges | Want::Pair | Want::Corners => {
-            let each = if *want == Want::Pair { Want::Dim } else { Want::Length };
+            let (each, counts, wanted): (Want, &[usize], &str) = match want {
+                Want::Pair => (Want::Dim, &[2], "two lengths"),
+                Want::Edges => (Want::Length, &[1, 2, 4], "one, two or four lengths"),
+                _ => (Want::Length, &[4], "one length or four"),
+            };
             match ty {
-                Ty::List(t) => satisfies(&each, t, subject, span),
+                Ty::Tuple(ts) if counts.contains(&ts.len()) => ts.iter().try_for_each(|t| satisfies(&each, t, subject, span)),
                 Ty::Num(_) | Ty::Int => satisfies(&each, ty, subject, span),
-                _ => no("one or more lengths"),
+                _ => no(wanted),
             }
         }
         Want::List => match ty {
-            Ty::List(_) => Ok(()),
+            Ty::List(_) | Ty::Tuple(_) => Ok(()),
             _ => no("a list"),
         },
         // A material is a material: a name bound to none names none, and a
@@ -1746,11 +1790,21 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
                 };
                 satisfies(&want, t, &format!("a carve's `{field}`"), span)
             }),
-            Ty::List(t) => t.members().iter().try_for_each(|m| match m {
-                Ty::Record(_) => satisfies(want, m, subject, span),
-                Ty::Unknown => Ok(()),
-                m => Err(Diag::new(span, format!("a carve is a record, and this is {}", m.describe())).about(m.describe())),
-            }),
+            // The reader's sentence for too many, which a list of known
+            // length says.
+            Ty::Tuple(ts) if ts.len() > MAX_CARVES => Err(Diag::new(span, format!("a box has {} carves, and the most is {MAX_CARVES}", ts.len()))
+                .about(ty.describe())),
+            Ty::List(_) | Ty::Tuple(_) => {
+                let each = match ty {
+                    Ty::Tuple(ts) => ts.iter().flat_map(Ty::members).collect(),
+                    t => t.elem().expect("a list").members(),
+                };
+                each.iter().try_for_each(|m| match m {
+                    Ty::Record(_) => satisfies(want, m, subject, span),
+                    Ty::Unknown => Ok(()),
+                    m => Err(Diag::new(span, format!("a carve is a record, and this is {}", m.describe())).about(m.describe())),
+                })
+            }
             _ => no("a record, or a list of them"),
         },
         // `own`, and `own` less a length, which only a travel's reader reads.
@@ -1794,20 +1848,11 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
                 _ => no("a name or a call"),
             }
         }
-        // A width and a finish, of which a list's element type is the join.
-        Want::Outline => match ty {
-            Ty::List(t) => {
-                let members = t.members();
-                let width = |m: &Ty| matches!(m, Ty::Num(UnitOf::Known(Unit::Px) | UnitOf::Unknown));
-                let finish = |m: &Ty| matches!(m, Ty::Finish | Ty::Record(_));
-                let unknown = members.contains(&Ty::Unknown);
-                let fits = members.iter().all(|m| width(m) || finish(m) || *m == Ty::Unknown)
-                    && (unknown || members.iter().any(width))
-                    && (unknown || members.iter().any(finish));
-                match fits {
-                    true => Ok(()),
-                    false => no("a width and a finish"),
-                }
+        // A width and a finish, in that order, as one written is.
+        Want::Outline => match &ty {
+            Ty::Tuple(ts) if ts.len() == 2 => {
+                satisfies(&Want::Length, &ts[0], subject, span)?;
+                satisfies(&Want::Finish, &ts[1], subject, span)
             }
             _ => no("a width and a finish"),
         },
@@ -2085,6 +2130,7 @@ pub fn conforms(v: &crate::value::Value, t: &Ty) -> bool {
         (Value::Material(_), Ty::Material) => true,
         (Value::Range(..), Ty::Range) => true,
         (Value::List(xs), Ty::List(each)) => xs.iter().all(|x| conforms(x, each)),
+        (Value::List(xs), Ty::Tuple(ts)) => xs.len() == ts.len() && xs.iter().zip(ts).all(|(x, t)| conforms(x, t)),
         // Exactly its fields: a record type says what its values are.
         (Value::Record(fs), Ty::Record(wanted)) => {
             fs.len() == wanted.len()
@@ -2121,6 +2167,9 @@ pub fn held_as(v: crate::value::Value, t: &Ty) -> crate::value::Value {
             ts.iter().map(|m| held_as(v.clone(), m)).find(|w| conforms(w, t)).unwrap_or(v)
         }
         (Value::List(xs), Ty::List(each)) => Value::List(xs.iter().map(|x| held_as(x.clone(), each)).collect()),
+        (Value::List(xs), Ty::Tuple(ts)) if xs.len() == ts.len() => {
+            Value::List(xs.iter().zip(ts).map(|(x, t)| held_as(x.clone(), t)).collect())
+        }
         (Value::Record(fs), Ty::Record(wanted)) => Value::Record(
             fs.iter()
                 .map(|(k, x)| match wanted.iter().find(|(j, _)| j == k) {
@@ -2188,6 +2237,7 @@ fn has_finish(t: &Ty) -> bool {
     match t {
         Ty::Finish => true,
         Ty::List(each) => has_finish(each),
+        Ty::Tuple(ts) => ts.iter().any(has_finish),
         Ty::Record(fs) => fs.iter().any(|(_, t)| has_finish(t)),
         Ty::Either(ts) => ts.iter().any(has_finish),
         _ => false,
@@ -2221,6 +2271,7 @@ fn presentation(t: &Ty) -> Option<&'static str> {
         Ty::Finish => Some("a finish"),
         Ty::Material => Some("a material"),
         Ty::List(each) => presentation(each),
+        Ty::Tuple(ts) => ts.iter().find_map(presentation),
         Ty::Record(fs) => fs.iter().find_map(|(_, t)| presentation(t)),
         Ty::Either(ts) => ts.iter().find_map(presentation),
         _ => None,
@@ -2564,6 +2615,8 @@ pub(crate) fn fits(got: &Ty, declared: &Ty) -> bool {
             a.len() == b.len() && b.iter().all(|(k, u)| a.iter().find(|(j, _)| j == k).is_some_and(|(_, t)| fits(t, u)))
         }
         (Ty::List(a), Ty::List(b)) => fits(a, b),
+        (Ty::Tuple(xs), Ty::List(b)) => xs.iter().all(|x| fits(x, b)),
+        (Ty::Tuple(xs), Ty::Tuple(ys)) => xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| fits(x, y)),
         (a, b) => a == b,
     }
 }
@@ -2645,12 +2698,15 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
             }
             Item::For { index, binding, seq, key, body, span } => {
                 let ty = synth(scope, seq, out);
-                mixed(scope, out, seq.span, &ty);
-                let each = match ty {
-                    Ty::List(t) => *t,
-                    Ty::Range => Ty::Int,
-                    Ty::Unknown | Ty::Either(_) => Ty::Unknown,
-                    other => {
+                // One of several lists is still a list of what each holds.
+                if ty.elem().is_none() {
+                    mixed(scope, out, seq.span, &ty);
+                }
+                let each = match (ty.elem(), ty) {
+                    (Some(t), _) => t,
+                    (None, Ty::Range) => Ty::Int,
+                    (None, Ty::Unknown | Ty::Either(_)) => Ty::Unknown,
+                    (None, other) => {
                         // The evaluator's sentence, at the evaluator's span.
                         refused(scope, out, Diag::new(*span, format!("`for` needs a list or a range, found {}", other.kind())))
                     }

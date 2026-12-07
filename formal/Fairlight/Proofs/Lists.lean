@@ -10,10 +10,6 @@ terms of `List`, which is what the proofs reason with.
 
 namespace Fairlight
 
-def Tys.toList : Tys → List Ty
-  | .nil => []
-  | .cons t ts => t :: ts.toList
-
 @[simp] theorem Tys.toList_nil : Tys.nil.toList = [] := rfl
 @[simp] theorem Tys.toList_cons : (Tys.cons t ts).toList = t :: ts.toList := rfl
 
@@ -56,6 +52,53 @@ theorem anyConforms_eq (v : Value) : (ts : Tys) → anyConforms v ts = ts.toList
 theorem satisfiesAll_eq (w : Want) : (ts : Tys) → satisfiesAll w ts = ts.toList.all (satisfies w)
   | .nil => by simp [satisfiesAll]
   | .cons t ts => by rw [satisfiesAll]; simp [satisfiesAll_eq w ts]
+
+theorem argsConform_length : (xs : List Value) → (ts : Tys) → argsConform xs ts = true →
+    xs.length = ts.length
+  | [], .nil, _ => rfl
+  | _ :: xs, .cons _ ts, h => by
+    simp only [argsConform, Bool.and_eq_true] at h
+    simp [Tys.length, argsConform_length xs ts h.2]
+  | [], .cons _ _, h | _ :: _, .nil, h => by simp [argsConform] at h
+
+/-- Each element of a tuple's value is of some element type. -/
+theorem argsConform_mem : (xs : List Value) → (ts : Tys) → argsConform xs ts = true →
+    ∀ x ∈ xs, ∃ t ∈ ts.toList, conforms x t = true
+  | [], _, _ => by simp
+  | x :: xs, .cons t ts, h => by
+    simp only [argsConform, Bool.and_eq_true] at h
+    intro y hy
+    simp only [List.mem_cons] at hy
+    rcases hy with rfl | hy
+    · exact ⟨t, by simp, h.1⟩
+    · obtain ⟨u, hu, hc⟩ := argsConform_mem xs ts h.2 y hy
+      exact ⟨u, by simp [hu], hc⟩
+  | _ :: _, .nil, h => by simp [argsConform] at h
+
+/-- The place in each of two lists of types of the place in their join. -/
+theorem Tys.zipJoin_get? : (as bs : Tys) → {i : Nat} → {u : Ty} → (as.zipJoin bs).toList[i]? = some u →
+    ∃ a b, as.toList[i]? = some a ∧ bs.toList[i]? = some b ∧ u = a.join b
+  | .cons a _, .cons b _, 0, _, h => by
+    simp only [Tys.zipJoin, Tys.toList_cons, List.getElem?_cons_zero, Option.some.injEq] at h
+    exact ⟨a, b, rfl, rfl, h.symm⟩
+  | .cons _ as, .cons _ bs, _ + 1, _, h => by
+    simp only [Tys.zipJoin, Tys.toList_cons, List.getElem?_cons_succ] at h ⊢
+    exact Tys.zipJoin_get? as bs h
+  | .nil, _, _, _, h | .cons _ _, .nil, _, _, h => by simp [Tys.zipJoin] at h
+
+/-- The element of a tuple's value at a place of its type, of its type. -/
+theorem argsConform_get? : (xs : List Value) → (ts : Tys) → argsConform xs ts = true → {i : Nat} → {u : Ty} →
+    ts.toList[i]? = some u → ∃ x, xs[i]? = some x ∧ conforms x u = true
+  | x :: _, .cons t _, h, 0, _, hu => by
+    simp only [argsConform, Bool.and_eq_true] at h
+    simp only [Tys.toList_cons, List.getElem?_cons_zero, Option.some.injEq] at hu
+    subst hu; exact ⟨x, rfl, h.1⟩
+  | _ :: xs, .cons _ ts, h, _ + 1, _, hu => by
+    simp only [argsConform, Bool.and_eq_true] at h
+    simp only [Tys.toList_cons, List.getElem?_cons_succ] at hu ⊢
+    exact argsConform_get? xs ts h.2 hu
+  | [], .nil, _, _, _, hu | _ :: _, .nil, _, _, _, hu => by simp at hu
+  | [], .cons _ _, h, _, _, _ => by simp [argsConform] at h
 
 /-- Whether a value conforms to a type is whether it conforms to one of its
 members. -/

@@ -42,6 +42,9 @@ def Ty.mismatch (x y : Ty) : Bool :=
   | .either ts, y => Tys.anyMismatch ts y
   | x, .either ts => Tys.mismatchAny x ts
   | .list a, .list b => a.mismatch b
+  | .tuple xs, .tuple ys => Tys.zipMismatch xs ys
+  | .tuple xs, .list b => Tys.anyMismatch xs b
+  | .list a, .tuple ys => Tys.mismatchAny a ys
   | .record a, .record b => Fields.mismatch a b
   | .tagged f xs, .tagged g ys => f == g && Tys.zipMismatch xs ys
   | x, y => match x.quantity, y.quantity with

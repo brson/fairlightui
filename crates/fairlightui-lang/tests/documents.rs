@@ -1792,10 +1792,54 @@ fn a_form_or_a_record_held_in_a_binding_is_checked_where_it_is_read() {
         let src = format!(
             "{lets}
              scene {{ size = (60px, 60px)
-               stack {{ size = (40px, 40px); elevation = 4px; {written} }} }}"
+               stack {{ w = 40px; h = 40px; elevation = 4px; {written} }} }}"
         );
         let e = Document::parse_strict("t.fui", &src).err().unwrap_or_else(|| panic!("`{written}` should be refused at load"));
         assert!(e.contains(wanted), "`{written}`: {e}");
+    }
+}
+
+/// A list held in a binding says how many it holds and which is which, as
+/// one written in place does: a pair is two, edges one, two or four, corners
+/// four, an outline a width and then a finish, and a box no more carves than
+/// it takes. Each of the refused was let through at load and refused at
+/// every frame, its type a list of any length of the join of its elements.
+#[test]
+fn a_list_held_in_a_binding_says_how_many_it_holds_and_which_is_which() {
+    let carves = (0..9).map(|_| "{ by = k }").collect::<Vec<_>>().join(", ");
+    for (lets, written, wanted) in [
+        ("let s = (10px, 10px, 10px)".to_string(), "size = s", "`size` is two lengths, and this is a list of 3"),
+        ("let p = (1px, 2px, 3px)".to_string(), "padding = p", "`padding` is one, two or four lengths, and this is a list of 3"),
+        ("let r = (1px, 2px)".to_string(), "radius = r", "`radius` is one length or four, and this is a list of 2"),
+        ("let b = (theme.bg_panel, 1px)".to_string(), "border = b", "`border` is a length"),
+        ("let b = (1px, theme.bg_panel, 1px)".to_string(), "border = b", "`border` is a width and a finish, and this is a list of 3"),
+        (format!("let c = [{carves}]"), "carve = c", "a box has 9 carves, and the most is 8"),
+    ] {
+        let src = format!(
+            "{lets}
+             scene {{ size = (60px, 60px)
+               stack {{ id = k; size = (4px, 4px) }}
+               stack {{ w = 40px; h = 40px; elevation = 4px; {written} }} }}"
+        );
+        let e = Document::parse_strict("t.fui", &src).err().unwrap_or_else(|| panic!("`{written}` should be refused at load"));
+        assert!(e.contains(wanted), "`{written}`: {e}");
+    }
+    // Lists of as many are a list of that many, and of different lengths
+    // one of the two, each of which is read.
+    for (lets, written) in [
+        ("let p = if model.on { (1px, 2px) } else { (3px, 4px) }", "padding = p"),
+        ("let p = if model.on { (1px, 2px) } else { (1px, 2px, 3px, 4px) }", "padding = p"),
+        ("let b = (1px, theme.bg_panel)", "border = b"),
+        ("let s = (50pct, 10px)", "size = s"),
+    ] {
+        let src = format!(
+            "model {{ on: bool = false }}
+             {lets}
+             scene {{ size = (60px, 60px)
+               stack {{ w = 40px; h = 40px; elevation = 4px; {written} }} }}"
+        );
+        let doc = Document::parse_strict("t.fui", &src).unwrap_or_else(|e| panic!("`{lets}`: {e}"));
+        let _ = scene(&doc, 0.0);
     }
 }
 
@@ -3743,7 +3787,7 @@ fn what_a_let_holds_is_held_to_where_it_lands() {
         ("let p = dome", "stack { w = 4px; h = 4px; transition = p }", "`transition` is none, spring(…), and this is `dome`"),
         ("let p = wobble(2px)", "stack { w = 4px; h = 4px; profile = p }", "and this is `wobble(…)`"),
         ("let c = { by = k, x = 1 }", "stack { w = 4px; h = 4px; carve = c }", "a carve has no `x`"),
-        ("let b = [1px, 2px]", "stack { w = 4px; h = 4px; border = b }", "`border` is a width and a finish"),
+        ("let b = [1px, 2px]", "stack { w = 4px; h = 4px; border = b }", "`border` is a finish, and this is a number in px"),
     ] {
         let src = in_scene(lets, body);
         let e = Document::parse_strict("t.fui", &src).err().unwrap_or_else(|| panic!("`{lets}` should be refused"));
