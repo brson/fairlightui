@@ -100,6 +100,7 @@ pub fn value_to_json(v: &Value) -> Json {
         Value::Material(_) => json!("material"),
         Value::Range(..) => json!("range"),
         Value::List(xs) => json!({ "list": xs.iter().map(value_to_json).collect::<Vec<_>>() }),
+        Value::Tuple(xs) => json!({ "tuple": xs.iter().map(value_to_json).collect::<Vec<_>>() }),
         Value::Record(fs) => json!({ "record": fs.iter().map(|(k, x)| json!([k, value_to_json(x)])).collect::<Vec<_>>() }),
         Value::Name(n) => json!({ "name": &**n }),
         Value::Indexed(n, _) => json!({ "indexed": &**n }),
@@ -304,7 +305,10 @@ impl Gen {
                     }
                     _ => {
                         let carve = Ty::Record(vec![("by".to_string(), Ty::Ident("knob".to_string()))]);
-                        Ty::Tuple(vec![carve; self.pick(&[1, 8, 9])])
+                        match self.rng.random_range(0..2) {
+                            0 => Ty::Tuple(vec![carve; self.pick(&[2, 8, 9])]),
+                            _ => Ty::List(Box::new(carve)),
+                        }
                     }
                 }
             }
@@ -367,9 +371,9 @@ impl Gen {
             },
             5 => ("#102030".into(), json!("hex")),
             6 => {
-                let n = self.rng.random_range(0..=2);
+                let n = self.rng.random_range(0..=3);
                 let (srcs, asts): (Vec<String>, Vec<Json>) = (0..n).map(|_| self.expr(depth - 1, vars)).unzip();
-                (fmt!("[{}]", srcs.join(", ")), json!({ "list": asts }))
+                self.list_or_tuple(srcs, asts)
             }
             7 => {
                 // A record names each field once, or it does not parse.
@@ -552,7 +556,7 @@ impl Gen {
             5 => {
                 let n = self.pick(&[0, 1, 2, 3, 4, 5]);
                 let (srcs, asts): (Vec<String>, Vec<Json>) = (0..n).map(|_| self.argument(depth - 1, vars)).unzip();
-                (fmt!("[{}]", srcs.join(", ")), json!({ "list": asts }))
+                self.list_or_tuple(srcs, asts)
             }
             6 => ("#808080".into(), json!("hex")),
             // A width and a finish, as an outline is written, now and then of
@@ -565,7 +569,7 @@ impl Gen {
                         _ => self.written(depth - 1, vars),
                     })
                     .unzip();
-                (fmt!("[{}]", srcs.join(", ")), json!({ "list": asts }))
+                self.list_or_tuple(srcs, asts)
             }
             7 => {
                 let (c, ca) = match self.rng.random_range(0..2) {
@@ -657,8 +661,18 @@ impl Gen {
         }
     }
 
-    /// A join of two expressions a run makes one side of: an `if`, an
-    /// element of a list of both and a field of one of two records. Each
+    /// Parts written as a tuple, `(a, b)`, where there are two or more, as
+    /// often as not, and otherwise as a list, `[a, b]`: one in parentheses
+    /// is no tuple but the one.
+    fn list_or_tuple(&mut self, srcs: Vec<String>, asts: Vec<Json>) -> (String, Json) {
+        match srcs.len() >= 2 && self.rng.random_range(0..3) != 0 {
+            true => (fmt!("({})", srcs.join(", ")), json!({ "tuple": asts })),
+            false => (fmt!("[{}]", srcs.join(", ")), json!({ "list": asts })),
+        }
+    }
+
+    /// A join of two expressions a run makes one side of: an `if`, a list
+    /// of both, an element of one and a field of one of two records. Each
     /// side is a whole or a bare number, or a list or a record of them, as
     /// often as any expression: where a run makes one side's whole number
     /// and the join's type says a bare one.
@@ -666,13 +680,17 @@ impl Gen {
         let side = |g: &mut Self| match g.rng.random_range(0..6) {
             0 => ("1".to_string(), json!("int")),
             1 => ("2.0".to_string(), json!({ "num": "none" })),
-            2 => ("[1, 2.0]".to_string(), json!({ "list": ["int", { "num": "none" }] })),
+            2 => match g.rng.random_range(0..2) {
+                0 => ("[1, 2.0]".to_string(), json!({ "list": ["int", { "num": "none" }] })),
+                _ => ("(1, 2.0)".to_string(), json!({ "tuple": ["int", { "num": "none" }] })),
+            },
             3 => ("{ a = 1 }".to_string(), json!({ "record": [["a", "int"]] })),
             _ => g.expr(depth, vars),
         };
         let ((a, aa), (b, ba)) = (side(self), side(self));
         let c = self.pick(&["true", "false"]);
-        match self.rng.random_range(0..3) {
+        match self.rng.random_range(0..4) {
+            3 => (fmt!("[{a}, {b}]"), json!({ "list": [aa, ba] })),
             0 => (fmt!("(if {c} {{ {a} }} else {{ {b} }})"), json!({ "cond": ["bool", aa, ba] })),
             1 => {
                 let i = self.pick(&["0", "1"]);
@@ -754,7 +772,11 @@ impl Gen {
             9 => Value::Nil,
             11 => {
                 let n = self.rng.random_range(0..=4);
-                Value::List((0..n).map(|_| self.value(depth - 1)).collect::<Vec<_>>().into())
+                let xs: Vec<Value> = (0..n).map(|_| self.value(depth - 1)).collect();
+                match n >= 2 && self.rng.random_range(0..2) == 0 {
+                    true => Value::Tuple(xs.into()),
+                    false => Value::List(xs.into()),
+                }
             }
             12 => Value::Record(
                 self.keys().into_iter().map(|k| (k.to_string(), self.value(depth - 1))).collect::<Vec<_>>().into(),
@@ -788,7 +810,18 @@ impl Gen {
         // number of 0, since one of 1 is a bounce past its bound.
         let any = [num(Unit::Px), num(Unit::Pct), num(Unit::Deg), num(Unit::Ms), num(Unit::None), Value::Int(0), n("none")];
         let arg = |g: &mut Gen| g.pick(&any);
-        match self.rng.random_range(0..20) {
+        match self.rng.random_range(0..21) {
+            // Measures as a pair, edges or corners are written, of as many
+            // as one of them takes or not, as a tuple or as a list, which no
+            // reader of them takes.
+            20 => {
+                let k = self.pick(&[1, 2, 2, 3, 4, 4, 5]);
+                let xs: Vec<Value> = (0..k).map(|_| self.pick(&[num(Unit::Px), num(Unit::Px), num(Unit::Pct), num(Unit::None)])).collect();
+                match self.rng.random_range(0..3) {
+                    0 => Value::List(xs.into()),
+                    _ => Value::Tuple(xs.into()),
+                }
+            }
             0 => n(self.pick(&["none", "flat", "dome", "horizontal", "a"])),
             1 => {
                 let k = self.rng.random_range(0..=3);
@@ -852,15 +885,17 @@ impl Gen {
                     _ => num(Unit::Px),
                 };
                 let mut xs = vec![width, finish];
-                match self.rng.random_range(0..5) {
+                match self.rng.random_range(0..6) {
                     0 => xs.reverse(),
                     1 => {
                         xs.pop();
                     }
                     2 => xs.push(num(Unit::Px)),
+                    // A list of them, which is no tuple.
+                    3 => return Value::List(xs.into()),
                     _ => {}
                 }
-                Value::List(xs.into())
+                Value::Tuple(xs.into())
             }
             16 | 17 => self.carve(),
             18 => match self.pick(&[0, 1, 2, 8, 9]) {
@@ -868,7 +903,10 @@ impl Gen {
                 // how many is what is wrong with it.
                 k @ (8 | 9) => {
                     let one = Value::Record(vec![("by".to_string(), Value::Name("knob".into()))].into());
-                    Value::List(vec![one; k].into())
+                    match self.rng.random_range(0..4) {
+                        0 => Value::Tuple(vec![one; k].into()),
+                        _ => Value::List(vec![one; k].into()),
+                    }
                 }
                 k => Value::List((0..k).map(|_| self.carve()).collect::<Vec<_>>().into()),
             },
@@ -960,7 +998,7 @@ impl Gen {
                 let n = self.rng.random_range(0..=4);
                 Value::List((0..n).map(|_| self.value_of(t, depth.saturating_sub(1))).collect::<Vec<_>>().into())
             }
-            Ty::Tuple(ts) => Value::List(ts.iter().map(|t| self.value_of(t, depth.saturating_sub(1))).collect::<Vec<_>>().into()),
+            Ty::Tuple(ts) => Value::Tuple(ts.iter().map(|t| self.value_of(t, depth.saturating_sub(1))).collect::<Vec<_>>().into()),
             Ty::Record(fs) => Value::Record(
                 fs.iter().map(|(k, t)| (k.clone(), self.value_of(t, depth.saturating_sub(1)))).collect::<Vec<_>>().into(),
             ),

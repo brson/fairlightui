@@ -122,11 +122,9 @@ impl Ty {
                 _ => None,
             },
             (Ty::List(a), Ty::List(b)) => a.mismatch(b),
-            // Two lists are compared element by element as far as the
-            // shorter goes, so the types are compared place by place.
+            // Two tuples are compared place by place as far as the shorter
+            // goes, as their values are.
             (Ty::Tuple(xs), Ty::Tuple(ys)) => xs.iter().zip(ys).find_map(|(x, y)| x.mismatch(y)),
-            (Ty::Tuple(xs), Ty::List(b)) => xs.iter().find_map(|x| x.mismatch(b)),
-            (Ty::List(a), Ty::Tuple(ys)) => ys.iter().find_map(|y| a.mismatch(y)),
             (Ty::Record(a), Ty::Record(b)) => {
                 a.iter().find_map(|(k, t)| b.iter().find(|(j, _)| j == k).and_then(|(_, u)| t.mismatch(u)))
             }
@@ -176,7 +174,7 @@ impl Ty {
             Ty::Material => "a material".into(),
             Ty::Range => "a range".into(),
             Ty::List(_) => "a list".into(),
-            Ty::Tuple(ts) => format!("a list of {}", ts.len()),
+            Ty::Tuple(ts) => format!("a tuple of {}", ts.len()),
             Ty::Record(_) => "a record".into(),
             Ty::Ident(n) => format!("`{n}`"),
             Ty::Word => "a word".into(),
@@ -219,7 +217,8 @@ impl Ty {
             Ty::Finish => "a finish",
             Ty::Material => "a material",
             Ty::Range => "a range",
-            Ty::List(_) | Ty::Tuple(_) => "a list",
+            Ty::List(_) => "a list",
+            Ty::Tuple(_) => "a tuple",
             Ty::Record(_) => "a record",
             Ty::Ident(_) | Ty::Word | Ty::Indexed => "a name",
             Ty::Tagged(..) => "a call",
@@ -255,8 +254,7 @@ impl Ty {
             Ty::Material => "material".into(),
             Ty::Range => "range".into(),
             Ty::List(t) => format!("[{}]", t.written()),
-            // A binding is written with a list's type, which this is one of.
-            Ty::Tuple(_) => self.widened().written(),
+            Ty::Tuple(ts) => format!("({})", ts.iter().map(Ty::written).collect::<Vec<_>>().join(", ")),
             Ty::Record(fs) => {
                 let each: Vec<String> = fs.iter().map(|(k, t)| format!("{k}: {}", t.written())).collect();
                 format!("{{ {} }}", each.join(", "))
@@ -284,6 +282,7 @@ impl Ty {
             Value::Material(_) => Ty::Material,
             Value::Range(..) => Ty::Range,
             Value::List(xs) => Ty::List(Box::new(xs.iter().map(Ty::of).reduce(Ty::join).unwrap_or(Ty::Unknown).widened())),
+            Value::Tuple(xs) => Ty::Tuple(xs.iter().map(|x| Ty::of(x).widened()).collect()),
             Value::Record(fs) => Ty::Record(fs.iter().map(|(k, v)| (k.clone(), Ty::of(v).widened())).collect()),
             Value::Name(n) => Ty::Ident(n.to_string()),
             Value::Indexed(..) => Ty::Indexed,
@@ -293,12 +292,12 @@ impl Ty {
     }
 
     /// What an element of a list of this type is: a list's element type,
-    /// the join of a tuple's, and the join of each's of one of several
-    /// lists; `None` where this is no list, or may be none.
+    /// and the join of each's of one of several lists; `None` where this is
+    /// no list, or may be none. A tuple is no list: its places are its own,
+    /// and it is not indexed.
     fn elem(&self) -> Option<Ty> {
         match self {
             Ty::List(t) => Some((**t).clone()),
-            Ty::Tuple(ts) => Some(ts.iter().cloned().reduce(Ty::join).unwrap_or(Ty::Unknown)),
             Ty::Either(ts) => ts.iter().map(Ty::elem).collect::<Option<Vec<Ty>>>()?.into_iter().reduce(Ty::join),
             _ => None,
         }
@@ -332,8 +331,7 @@ impl Ty {
             Ty::Ident(_) => Ty::Word,
             Ty::Either(ts) if ts.iter().all(|t| matches!(t, Ty::Ident(_))) => Ty::Word,
             Ty::List(t) => Ty::List(Box::new(t.widened())),
-            // A binding that may change may change how many it holds.
-            Ty::Tuple(ts) => Ty::List(Box::new(ts.iter().map(Ty::widened).reduce(Ty::join).unwrap_or(Ty::Unknown))),
+            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(Ty::widened).collect()),
             Ty::Record(fs) => Ty::Record(fs.iter().map(|(k, t)| (k.clone(), t.widened())).collect()),
             t => t.clone(),
         }
@@ -412,9 +410,10 @@ pub struct Scope<'a> {
     /// of the expression it is bound by, a loop's sequence for a loop
     /// variable: what the evaluator holds its value as.
     bound: Vec<(Span, Ty)>,
-    /// The type given each `if`, index, field and call, by its span: what
-    /// the evaluator holds the value it makes as, so that what it makes is
-    /// of its type, `if c { 1 } else { 2.5 }` a bare number either way.
+    /// The type given each `if`, index, field, call and list, by its span:
+    /// what the evaluator holds the value it makes as, so that what it makes
+    /// is of its type, `if c { 1 } else { 2.5 }` a bare number either way and
+    /// `[1, 2.5]` a list of bare numbers.
     made: RefCell<Vec<(Span, Ty)>>,
 }
 
@@ -425,7 +424,7 @@ pub struct Checked {
     /// The type given each `let` and loop variable, by the span of what
     /// binds it, a loop's sequence for a loop variable.
     pub bound: Vec<(Span, Ty)>,
-    /// The type given each `if`, index, field and call, by its span.
+    /// The type given each `if`, index, field, call and list, by its span.
     pub made: Vec<(Span, Ty)>,
 }
 
@@ -493,7 +492,7 @@ impl<'a> Scope<'a> {
 pub fn synth(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
     let (before, said) = (scope.undecided.get(), out.len());
     let ty = synth_inner(scope, e, out);
-    if matches!(e.kind, ExprKind::Cond(..) | ExprKind::Index(..) | ExprKind::Field(..) | ExprKind::Call(..)) {
+    if matches!(e.kind, ExprKind::Cond(..) | ExprKind::Index(..) | ExprKind::Field(..) | ExprKind::Call(..) | ExprKind::List(_)) {
         scope.made.borrow_mut().push((e.span, ty.clone()));
     }
     if scope.complete && ty.undecided() && scope.undecided.get() == before && out.len() == said {
@@ -698,13 +697,13 @@ fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
 
         ExprKind::Call(name, args) => call(scope, name, args, e.span, out),
 
+        // A list's elements are of the join of their types, as an `if`'s
+        // arms are; an empty one's are of no type yet.
         ExprKind::List(xs) => {
             let ts: Vec<Ty> = xs.iter().map(|x| synth(scope, x, out)).collect();
-            match ts.is_empty() {
-                true => Ty::List(Box::new(Ty::Unknown)),
-                false => Ty::Tuple(ts),
-            }
+            Ty::List(Box::new(ts.into_iter().reduce(Ty::join).unwrap_or(Ty::Unknown)))
         }
+        ExprKind::Tuple(xs) => Ty::Tuple(xs.iter().map(|x| synth(scope, x, out)).collect()),
 
         ExprKind::Record(fs) => Ty::Record(
             fs.iter().map(|(k, v)| (k.clone(), synth(scope, v, out))).collect(),
@@ -1259,7 +1258,7 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
                 );
             }
         }
-        (ExprKind::List(xs), Want::Edges | Want::Pair | Want::Corners) => {
+        (ExprKind::Tuple(xs), Want::Edges | Want::Pair | Want::Corners) => {
             let each = match want {
                 Want::Edges | Want::Corners => Want::Length,
                 _ => Want::Dim,
@@ -1271,7 +1270,9 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
             // for too many or too few are `props.rs`'s.
             let n = xs.len();
             let refused = match want {
-                Want::Pair if n != 2 => Some(Diag::new(e.span, format!("`{name}` is two lengths, and this is a list")).about("a list")),
+                Want::Pair if n != 2 => {
+                    Some(Diag::new(e.span, format!("`{name}` is two lengths, and this is a tuple of {n}")).about(format!("a tuple of {n}")))
+                }
                 Want::Edges if !matches!(n, 1 | 2 | 4) => {
                     Some(Diag::new(e.span, format!("`{name}` takes one, two or four lengths, given {n}")))
                 }
@@ -1283,7 +1284,7 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
             };
             out.extend(refused);
         }
-        (ExprKind::List(xs), Want::Outline) => {
+        (ExprKind::Tuple(xs), Want::Outline) => {
             if let [width, finish] = &xs[..] {
                 check(scope, width, &Want::Length, name, out);
                 check(scope, finish, &Want::Finish, name, out);
@@ -1299,6 +1300,13 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
         // An empty list takes its element type from the position, so there is
         // nothing to disagree with.
         (ExprKind::List(xs), Want::List) if xs.is_empty() => {}
+
+        // Carves written out: how many is known here, and too many is said
+        // in the reader's words, which say that before what each carve is.
+        (ExprKind::List(xs), Want::Carve) if xs.len() > MAX_CARVES => {
+            synth(scope, e, out);
+            out.push(Diag::new(e.span, format!("a box has {} carves, and the most is {MAX_CARVES}", xs.len())));
+        }
 
         // Everything else: synthesize, and see whether it fits. A material
         // named by a name or a string is said in the words that know what
@@ -1763,7 +1771,7 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
             }
         }
         Want::List => match ty {
-            Ty::List(_) | Ty::Tuple(_) => Ok(()),
+            Ty::List(_) => Ok(()),
             _ => no("a list"),
         },
         // A material is a material: a name bound to none names none, and a
@@ -1813,16 +1821,8 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
                 };
                 satisfies(&want, t, &format!("a carve's `{field}`"), span)
             }),
-            // The reader's sentence for too many, which a list of known
-            // length says.
-            Ty::Tuple(ts) if ts.len() > MAX_CARVES => Err(Diag::new(span, format!("a box has {} carves, and the most is {MAX_CARVES}", ts.len()))
-                .about(ty.describe())),
-            Ty::List(_) | Ty::Tuple(_) => {
-                let each = match ty {
-                    Ty::Tuple(ts) => ts.iter().flat_map(Ty::members).collect(),
-                    t => t.elem().expect("a list").members(),
-                };
-                each.iter().try_for_each(|m| match m {
+            Ty::List(each) => {
+                each.members().iter().try_for_each(|m| match m {
                     Ty::Record(_) => satisfies(want, m, subject, span),
                     Ty::Unknown => Ok(()),
                     m => Err(Diag::new(span, format!("a carve is a record, and this is {}", m.describe())).about(m.describe())),
@@ -2047,7 +2047,7 @@ fn unbound_yet(scope: &Scope<'_>, e: &Expr, later: &[(&str, &str, &str)], out: &
             walk(a);
             walk(b);
         }
-        ExprKind::Call(_, xs) | ExprKind::List(xs) => xs.iter().for_each(walk),
+        ExprKind::Call(_, xs) | ExprKind::List(xs) | ExprKind::Tuple(xs) => xs.iter().for_each(walk),
         ExprKind::Record(fields) => fields.iter().for_each(|(_, x)| walk(x)),
         ExprKind::Cond(c, a, b) => {
             walk(c);
@@ -2115,6 +2115,7 @@ pub fn declared(t: &ast::TypeExpr) -> Ty {
         ast::TypeKind::Call(n, args) => Ty::Tagged(n.clone(), args.iter().map(declared).collect()),
         ast::TypeKind::Lit(text) => Ty::Lit(text.clone()),
         ast::TypeKind::List(each) => Ty::List(Box::new(declared(each))),
+        ast::TypeKind::Tuple(each) => Ty::Tuple(each.iter().map(declared).collect()),
         ast::TypeKind::Record(fs) => Ty::Record(fs.iter().map(|(k, t)| (k.clone(), declared(t))).collect()),
         ast::TypeKind::Either(ts) => {
             let mut all: Vec<Ty> = Vec::new();
@@ -2153,7 +2154,7 @@ pub fn conforms(v: &crate::value::Value, t: &Ty) -> bool {
         (Value::Material(_), Ty::Material) => true,
         (Value::Range(..), Ty::Range) => true,
         (Value::List(xs), Ty::List(each)) => xs.iter().all(|x| conforms(x, each)),
-        (Value::List(xs), Ty::Tuple(ts)) => xs.len() == ts.len() && xs.iter().zip(ts).all(|(x, t)| conforms(x, t)),
+        (Value::Tuple(xs), Ty::Tuple(ts)) => xs.len() == ts.len() && xs.iter().zip(ts).all(|(x, t)| conforms(x, t)),
         // Exactly its fields: a record type says what its values are.
         (Value::Record(fs), Ty::Record(wanted)) => {
             fs.len() == wanted.len()
@@ -2190,8 +2191,8 @@ pub fn held_as(v: crate::value::Value, t: &Ty) -> crate::value::Value {
             ts.iter().map(|m| held_as(v.clone(), m)).find(|w| conforms(w, t)).unwrap_or(v)
         }
         (Value::List(xs), Ty::List(each)) => Value::List(xs.iter().map(|x| held_as(x.clone(), each)).collect()),
-        (Value::List(xs), Ty::Tuple(ts)) if xs.len() == ts.len() => {
-            Value::List(xs.iter().zip(ts).map(|(x, t)| held_as(x.clone(), t)).collect())
+        (Value::Tuple(xs), Ty::Tuple(ts)) if xs.len() == ts.len() => {
+            Value::Tuple(xs.iter().zip(ts).map(|(x, t)| held_as(x.clone(), t)).collect())
         }
         (Value::Record(fs), Ty::Record(wanted)) => Value::Record(
             fs.iter()
@@ -2306,6 +2307,9 @@ fn presentation(t: &Ty) -> Option<&'static str> {
 fn against(scope: &Scope<'_>, e: &Expr, want: &Ty, name: &str, out: &mut Vec<Diag>) {
     match (&e.kind, want) {
         (ExprKind::List(xs), Ty::List(each)) => xs.iter().for_each(|x| against(scope, x, each, name, out)),
+        (ExprKind::Tuple(xs), Ty::Tuple(ts)) if xs.len() == ts.len() => {
+            xs.iter().zip(ts).for_each(|(x, t)| against(scope, x, t, name, out))
+        }
         (ExprKind::Record(fs), Ty::Record(wanted)) => {
             for (k, t) in wanted {
                 match fs.iter().find(|(j, _)| j == k) {
@@ -2546,7 +2550,7 @@ impl Uses<'_> {
                 self.expr(a);
                 self.expr(b);
             }
-            ExprKind::Call(_, xs) | ExprKind::List(xs) => xs.iter().for_each(|x| self.expr(x)),
+            ExprKind::Call(_, xs) | ExprKind::List(xs) | ExprKind::Tuple(xs) => xs.iter().for_each(|x| self.expr(x)),
             ExprKind::Record(fs) => fs.iter().for_each(|(_, x)| self.expr(x)),
             ExprKind::Cond(c, a, b) => {
                 self.expr(c);
@@ -2638,7 +2642,6 @@ pub(crate) fn fits(got: &Ty, declared: &Ty) -> bool {
             a.len() == b.len() && b.iter().all(|(k, u)| a.iter().find(|(j, _)| j == k).is_some_and(|(_, t)| fits(t, u)))
         }
         (Ty::List(a), Ty::List(b)) => fits(a, b),
-        (Ty::Tuple(xs), Ty::List(b)) => xs.iter().all(|x| fits(x, b)),
         (Ty::Tuple(xs), Ty::Tuple(ys)) => xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| fits(x, y)),
         (a, b) => a == b,
     }

@@ -23,9 +23,10 @@ mutual
 def Value.Widens : Value → Value → Prop
   | .int, w => w = .int ∨ w = .num .none
   | .list xs, .list ys => Value.WidensAll xs ys
+  | .tuple xs, .tuple ys => Value.WidensAll xs ys
   | .record fs, .record gs => Value.WidensFields fs gs
   | .call f xs, .call g ys => f = g ∧ Value.WidensAll xs ys
-  | .list _, _ | .record _, _ | .call _ _, _ => False
+  | .list _, _ | .tuple _, _ | .record _, _ | .call _ _, _ => False
   | v, w => v = w
 
 /-- Each of `ys` is the one of `xs` in its place, so made. -/
@@ -48,6 +49,7 @@ mutual
 theorem Value.Widens.refl : (v : Value) → v.Widens v
   | .int => .inl rfl
   | .list xs => Value.WidensAll.refl xs
+  | .tuple xs => Value.WidensAll.refl xs
   | .record fs => Value.WidensFields.refl fs
   | .call _ xs => ⟨rfl, Value.WidensAll.refl xs⟩
   | .num _ | .str _ | .bool | .colour | .finish | .material | .range | .name _ | .indexed _ | .nil => rfl
@@ -69,6 +71,10 @@ theorem Value.Widens.list_inv {xs : List Value} {w : Value} (h : (Value.list xs)
     ∃ ys, w = .list ys ∧ Value.WidensAll xs ys := by
   cases w <;> simp_all [Value.Widens]
 
+theorem Value.Widens.tuple_inv {xs : List Value} {w : Value} (h : (Value.tuple xs).Widens w) :
+    ∃ ys, w = .tuple ys ∧ Value.WidensAll xs ys := by
+  cases w <;> simp_all [Value.Widens]
+
 theorem Value.Widens.record_inv {fs : List (String × Value)} {w : Value} (h : (Value.record fs).Widens w) :
     ∃ gs, w = .record gs ∧ Value.WidensFields fs gs := by
   cases w <;> simp_all [Value.Widens]
@@ -88,6 +94,10 @@ theorem Value.Widens.trans : (u v w : Value) → u.Widens v → v.Widens w → u
   | .list xs, v, w, h1, h2 => by
     obtain ⟨ys, rfl, h1⟩ := Value.Widens.list_inv h1
     obtain ⟨zs, rfl, h2⟩ := Value.Widens.list_inv h2
+    exact Value.WidensAll.trans xs ys zs h1 h2
+  | .tuple xs, v, w, h1, h2 => by
+    obtain ⟨ys, rfl, h1⟩ := Value.Widens.tuple_inv h1
+    obtain ⟨zs, rfl, h2⟩ := Value.Widens.tuple_inv h2
     exact Value.WidensAll.trans xs ys zs h1 h2
   | .record fs, v, w, h1, h2 => by
     obtain ⟨gs, rfl, h1⟩ := Value.Widens.record_inv h1
@@ -126,6 +136,9 @@ theorem Value.Widens.widened : (v w : Value) → v.Widens w → v.widened = w.wi
   | .int, w, h => by rcases h with rfl | rfl <;> simp
   | .list xs, w, h => by
     obtain ⟨ys, rfl, h⟩ := Value.Widens.list_inv h
+    simp [Value.WidensAll.widened xs ys h]
+  | .tuple xs, w, h => by
+    obtain ⟨ys, rfl, h⟩ := Value.Widens.tuple_inv h
     simp [Value.WidensAll.widened xs ys h]
   | .record fs, w, h => by
     obtain ⟨gs, rfl, h⟩ := Value.Widens.record_inv h
@@ -287,7 +300,8 @@ theorem widens_heldAs (v : Value) (t : Ty) : v.Widens (heldAs v t) := by
     · rename_i xs ts _
       split
       · rename_i hl
-        show Value.WidensAll _ _
+        show Value.Widens (.tuple xs) (.tuple _)
+        simp only [Value.Widens]
         exact heldAsArgs_widens xs ts (by simpa using hl) fun x hx u => by
           have := List.sizeOf_lt_of_mem hx
           exact widens_heldAs x u

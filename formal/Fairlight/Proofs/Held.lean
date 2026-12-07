@@ -28,6 +28,9 @@ theorem key_of_lookup {fs : List (String × Value)} {k : String} {x : Value} (h 
 @[simp] theorem Value.holdsInt_list (xs : List Value) : (Value.list xs).holdsInt = xs.any Value.holdsInt := by
   rw [Value.holdsInt]; simp
 
+@[simp] theorem Value.holdsInt_tuple (xs : List Value) : (Value.tuple xs).holdsInt = xs.any Value.holdsInt := by
+  rw [Value.holdsInt]; simp
+
 @[simp] theorem Value.holdsInt_record (fs : List (String × Value)) :
     (Value.record fs).holdsInt = fs.any (·.2.holdsInt) := by
   rw [Value.holdsInt, Bool.eq_iff_iff]
@@ -153,7 +156,7 @@ theorem conforms_holds (v : Value) (t : Ty) (hn : v.holdsInt = false) (h : confo
   | tuple ts =>
     cases v <;> simp only [conforms, Bool.false_eq_true] at h
     simp only [holds]
-    simp only [Value.holdsInt_list] at hn
+    simp only [Value.holdsInt_tuple] at hn
     exact argsHold_of_argsConform ts (fun x hx t ht hc => by
       have := Tys.sizeOf_lt_of_mem ts ht
       exact conforms_holds x t hx hc) _ (by simpa using hn) h
@@ -324,7 +327,7 @@ theorem heldAs_widened (v : Value) (t : Ty) : (heldAs v t).widened = v.widened :
     · rename_i xs ts _
       split
       · rename_i hl
-        simp only [Value.widened_list, Value.list.injEq]
+        simp only [Value.widened_tuple, Value.tuple.injEq]
         exact heldAsArgs_map_widened xs ts (by simpa using hl) fun x hx u => by
           have := List.sizeOf_lt_of_mem hx
           exact heldAs_widened x u

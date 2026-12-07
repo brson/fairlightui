@@ -791,8 +791,8 @@ impl Props {
         };
         Ok(Some(match &e.value {
             Value::Num(..) => Corners::uniform(px(&e.value)?),
-            Value::List(xs) if xs.len() == 4 => Corners { tl: px(&xs[0])?, tr: px(&xs[1])?, br: px(&xs[2])?, bl: px(&xs[3])? },
-            Value::List(xs) => {
+            Value::Tuple(xs) if xs.len() == 4 => Corners { tl: px(&xs[0])?, tr: px(&xs[1])?, br: px(&xs[2])?, bl: px(&xs[3])? },
+            Value::Tuple(xs) => {
                 return Err(Diag::new(e.span, format!("`{name}` takes one length or four, given {}", xs.len()))
                     .note("four go round from the top left: `(12px, 2px, 12px, 2px)`"));
             }
@@ -809,7 +809,7 @@ impl Props {
         };
         let n: Vec<f32> = match &e.value {
             Value::Num(..) => vec![px(&e.value)?],
-            Value::List(xs) => {
+            Value::Tuple(xs) => {
                 let mut out = Vec::with_capacity(xs.len());
                 for x in xs.iter() {
                     out.push(px(x)?);
@@ -846,7 +846,7 @@ impl Props {
     fn two_dims(&self, name: Prop) -> Result<Option<(Dim, Dim)>, Diag> {
         let Some(e) = self.find(name) else { return Ok(None) };
         match &e.value {
-            Value::List(xs) if xs.len() == 2 => {
+            Value::Tuple(xs) if xs.len() == 2 => {
                 let a = dim_of(&xs[0]).ok_or_else(|| self.wrong(e, "two lengths"))?;
                 let b = dim_of(&xs[1]).ok_or_else(|| self.wrong(e, "two lengths"))?;
                 Ok(Some((a, b)))
@@ -1665,12 +1665,12 @@ mod tests {
         assert_eq!(one.opt_edges(Prop::Padding), Some(Edges::all(6.0)));
         let two = props(vec![(
             "padding",
-            Value::List(std::sync::Arc::from(vec![px(8.0), px(4.0)])),
+            Value::Tuple(std::sync::Arc::from(vec![px(8.0), px(4.0)])),
         )]);
         assert_eq!(two.opt_edges(Prop::Padding), Some(Edges::xy(8.0, 4.0)));
         let three = props(vec![(
             "pin",
-            Value::List(std::sync::Arc::from(vec![px(1.0), px(2.0), px(3.0)])),
+            Value::Tuple(std::sync::Arc::from(vec![px(1.0), px(2.0), px(3.0)])),
         )]);
         assert_eq!(three.opt_edges(Prop::Pin), None, "three is not one, two or four");
         assert!(!three.take_warnings().is_empty());

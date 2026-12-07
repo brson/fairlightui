@@ -108,6 +108,8 @@ inductive Value where
   | material
   | range
   | list (xs : List Value)
+  /-- What `(a, b, …)` makes: as many as were written, each in its place. -/
+  | tuple (xs : List Value)
   | record (fs : List (String × Value))
   | name (n : String)
   | indexed (n : String)
@@ -255,7 +257,7 @@ def Ty.widened : Ty → Ty
   | .either ts => if ts.allText then .str else if ts.allIdent then .word else .either ts
   | .ident _ => .word
   | .list t => .list t.widened
-  | .tuple ts => .list (Ty.joinAll ts.widened)
+  | .tuple ts => .tuple (Tys.ofList ts.widened)
   | .record fs => .record fs.widened
   | t => t
 
@@ -273,11 +275,10 @@ end
 mutual
 
 /-- `Ty::elem`: what an element of a list of the type is, a list's element
-type, the join of a tuple's, and the join of each's of a union of lists;
-`none` where the type is no list, or may be none. -/
+type, and the join of each's of a union of lists; `none` where the type is
+no list, or may be none. A tuple is no list, and is not indexed. -/
 def Ty.elem : Ty → Option Ty
   | .list t => some t
-  | .tuple ts => some (Ty.joinAll ts.toList)
   | .either ts => match Tys.elems ts with
     | some (e :: es) => some (Ty.joinAll (e :: es))
     | _ => none
@@ -301,6 +302,7 @@ def Ty.of : Value → Ty
   | .material => .material
   | .range => .range
   | .list xs => .list (Ty.joinAll (xs.attach.map fun ⟨x, _⟩ => Ty.of x)).widened
+  | .tuple xs => .tuple (Tys.ofList (xs.attach.map fun ⟨x, _⟩ => (Ty.of x).widened))
   | .record fs => .record (Fields.ofList (fs.attach.map fun ⟨p, _⟩ => (p.1, (Ty.of p.2).widened)))
   | .name n => .ident n
   | .indexed _ => .indexed
@@ -308,6 +310,7 @@ def Ty.of : Value → Ty
   | .nil => .unknown
 decreasing_by
   all_goals simp_wf
+  · have := List.sizeOf_lt_of_mem ‹x ∈ xs›; omega
   · have := List.sizeOf_lt_of_mem ‹x ∈ xs›; omega
   · have := List.sizeOf_lt_of_mem ‹p ∈ fs›
     cases p; simp_all; omega
@@ -342,7 +345,7 @@ def conforms (v : Value) : Ty → Bool
     | .list xs => xs.all fun x => conforms x t
     | _ => false
   | .tuple ts => match v with
-    | .list xs => argsConform xs ts
+    | .tuple xs => argsConform xs ts
     | _ => false
   | .record wanted => match v with
     | .record fs => fs.length == wanted.length && allConform fs wanted

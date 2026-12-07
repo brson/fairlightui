@@ -43,8 +43,6 @@ def Ty.mismatch (x y : Ty) : Bool :=
   | x, .either ts => Tys.mismatchAny x ts
   | .list a, .list b => a.mismatch b
   | .tuple xs, .tuple ys => Tys.zipMismatch xs ys
-  | .tuple xs, .list b => Tys.anyMismatch xs b
-  | .list a, .tuple ys => Tys.mismatchAny a ys
   | .record a, .record b => Fields.mismatch a b
   | .tagged f xs, .tagged g ys => f == g && Tys.zipMismatch xs ys
   | x, y => match x.quantity, y.quantity with
@@ -159,6 +157,7 @@ mutual
 are of different quantities. Recursion is on the first. -/
 def Value.mismatched : Value → Value → Bool
   | .list xs, .list ys => Value.listMismatched xs ys
+  | .tuple xs, .tuple ys => Value.listMismatched xs ys
   | .call f xs, .call g ys => f == g && Value.listMismatched xs ys
   | .record fs, .record gs => Value.fieldsMismatched fs gs
   | x, y => match x.quantity, y.quantity with

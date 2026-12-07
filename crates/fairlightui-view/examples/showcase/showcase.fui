@@ -185,11 +185,11 @@ model {
 //  11%,   of 0 .. 50
 //  1.0x,  of 0 .. 2
 //  16px,  of 0 .. 48
-let pages = ("SHAPES", "SURFACE", "LAYOUT", "CONTROLS", "RIG")
+let pages = ["SHAPES", "SURFACE", "LAYOUT", "CONTROLS", "RIG"]
 
 // One switch per layer of the shading chain, with what it does, so the row can
 // say what is missing rather than only which button is up.
-let layers = ({ slot = "key", name = "KEY", does = "the directional light" }, { slot = "amb", name = "AMB", does = "the fill that stops a face going black" }, { slot = "spec", name = "SPEC", does = "the sheen every dielectric has" }, { slot = "relief", name = "RELIEF", does = "normals from the elevation field" }, { slot = "ao", name = "AO", does = "occlusion in the creases, and the key's shadows" }, { slot = "bloom", name = "BLOOM", does = "glow past diffuse white" })
+let layers = [{ slot = "key", name = "KEY", does = "the directional light" }, { slot = "amb", name = "AMB", does = "the fill that stops a face going black" }, { slot = "spec", name = "SPEC", does = "the sheen every dielectric has" }, { slot = "relief", name = "RELIEF", does = "normals from the elevation field" }, { slot = "ao", name = "AO", does = "occlusion in the creases, and the key's shadows" }, { slot = "bloom", name = "BLOOM", does = "glow past diffuse white" }]
 
 // How many are off, which a document counts the only way it can: there is no
 // fold, so the six are added up as written.
@@ -209,7 +209,7 @@ let caption = if off == 0 { "switch a layer off to see what it was doing" } else
 // named strength is written as a fraction of it: `* (0.5 / 6)` is Emission::DIM
 // and `* (12 / 6)` is Emission::ALARM. The row is here rather than in the page
 // because a `let` at document scope is in scope everywhere.
-let drives = (0.5, 2, 6, 12)
+let drives = [0.5, 2, 6, 12]
 
 // The accents' own hues as paint, for a face that is the colour of its light
 // rather than a dark window in front of it. Input's blue is a touch past what
@@ -221,13 +221,13 @@ let output_face = #aed581
 // reads and writes; `max` is the top of the range it is *labelled* in. Every
 // control takes a normalized value and a display range and does the mapping
 // itself, so the slot holds 0..1 and only the readout is in milliseconds.
-let params = ({ slot = "atk", label = "ATK", unit = "ms", max = 100 }, { slot = "rel", label = "REL", unit = "ms", max = 500 }, { slot = "knee", label = "KNEE", unit = "dB", max = 24 }, { slot = "ratio", label = "RATIO", unit = ":1", max = 20 })
+let params = [{ slot = "atk", label = "ATK", unit = "ms", max = 100 }, { slot = "rel", label = "REL", unit = "ms", max = 500 }, { slot = "knee", label = "KNEE", unit = "dB", max = 24 }, { slot = "ratio", label = "RATIO", unit = ":1", max = 20 }]
 
 // Meters are outputs, not controls, so they run off the clock. A plugin
 // replaces these with a read from its own model.
-let meters = ({ label = "IN", accent = theme.accent, down = false, left = clamp(0.5 + 0.42 * sin(t * 1.1rad), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 0.4rad), 0, 1) }, { label = "GR", accent = accent_gr, down = true, left = clamp(0.5 + 0.42 * sin(t * 1.1rad + 2.1rad), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 2.5rad), 0, 1) }, { label = "OUT", accent = accent_output, down = false, left = clamp(0.5 + 0.42 * sin(t * 1.1rad + 4.2rad), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 4.6rad), 0, 1) })
+let meters = [{ label = "IN", accent = theme.accent, down = false, left = clamp(0.5 + 0.42 * sin(t * 1.1rad), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 0.4rad), 0, 1) }, { label = "GR", accent = accent_gr, down = true, left = clamp(0.5 + 0.42 * sin(t * 1.1rad + 2.1rad), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 2.5rad), 0, 1) }, { label = "OUT", accent = accent_output, down = false, left = clamp(0.5 + 0.42 * sin(t * 1.1rad + 4.2rad), 0, 1), right = clamp(0.5 + 0.42 * sin(t * 1.1rad + 4.6rad), 0, 1) }]
 
-let db_scale = ({ text = "+20", at = 0 }, { text = "-20", at = 0.5 }, { text = "-60", at = 1 })
+let db_scale = [{ text = "+20", at = 0 }, { text = "-20", at = 0.5 }, { text = "-60", at = 1 }]
 
 scene {
   size = (900px, 560px)
@@ -477,7 +477,7 @@ scene {
                 row {
                   gap = 8px; align = center
 
-                  for s in ({ p = flat, e = 3px, r = 5px }, { p = dome, e = 6px, r = 22px }, { p = bevel(4px), e = 4px, r = 5px }, { p = bevel(4px), e = -4px, r = 5px }, { p = groove(2px), e = -1px, r = 5px }) {
+                  for s in [{ p = flat, e = 3px, r = 5px }, { p = dome, e = 6px, r = 22px }, { p = bevel(4px), e = 4px, r = 5px }, { p = bevel(4px), e = -4px, r = 5px }, { p = groove(2px), e = -1px, r = 5px }] {
                     stack {
                       size = (44px, 44px); radius = s.r
                       finish = { albedo = theme.knob_surface.albedo, material = anodised_aluminium }
@@ -507,7 +507,7 @@ scene {
                 row {
                   gap = 6px; align = center
 
-                  for d in ({ m = rubber, c = #2f2f31 }, { m = matte_plastic, c = #4a5568 }, { m = anodised_aluminium, c = #6b6b6b }, { m = gloss_lacquer, c = #8a3f3a }, { m = glass, c = #2b3a3f }) {
+                  for d in [{ m = rubber, c = #2f2f31 }, { m = matte_plastic, c = #4a5568 }, { m = anodised_aluminium, c = #6b6b6b }, { m = gloss_lacquer, c = #8a3f3a }, { m = glass, c = #2b3a3f }] {
                     stack {
                       size = (36px, 36px); radius = 18px
                       finish = { albedo = d.c, material = d.m }
@@ -522,7 +522,7 @@ scene {
                 row {
                   gap = 6px; align = center
 
-                  for d in ({ m = cast_metal, c = aluminium.albedo }, { m = bare_aluminium, c = aluminium.albedo }, { m = polished_metal, c = steel.albedo }, { m = polished_metal, c = gold.albedo }, { m = polished_metal, c = copper.albedo }) {
+                  for d in [{ m = cast_metal, c = aluminium.albedo }, { m = bare_aluminium, c = aluminium.albedo }, { m = polished_metal, c = steel.albedo }, { m = polished_metal, c = gold.albedo }, { m = polished_metal, c = copper.albedo }] {
                     stack {
                       size = (36px, 36px); radius = 18px
                       finish = { albedo = d.c, material = d.m }
@@ -546,7 +546,7 @@ scene {
                 row {
                   gap = 6px; align = center
 
-                  for m in (bare_aluminium, grain_weak, grain_strong, brushed_metal, turned_metal) {
+                  for m in [bare_aluminium, grain_weak, grain_strong, brushed_metal, turned_metal] {
                     stack {
                       size = (36px, 36px); radius = 18px
                       finish = { albedo = steel.albedo, material = m }
@@ -634,7 +634,7 @@ scene {
                 // muted channel's indicator goes out with
                 // it. Greying out is a dim, never a paler
                 // colour.
-                for r in ({ label = "ACTIVE", d = 1 }, { label = "MUTED", d = 0.55 }, { label = "DISABLED", d = 0.3 }) {
+                for r in [{ label = "ACTIVE", d = 1 }, { label = "MUTED", d = 0.55 }, { label = "DISABLED", d = 0.3 }] {
                   stack {
                     h = 28px; radius = 4px
                     finish = theme.bg_panel; elevation = 1.5px
@@ -674,7 +674,7 @@ scene {
                   grow = 1; gap = 16px; justify = center
                   align = center
 
-                  for e in (1px, 3px, 7px, 12px) {
+                  for e in [1px, 3px, 7px, 12px] {
                     stack {
                       size = (38px, 76px); radius = 3px
                       finish = theme.bg_panel; elevation = e
@@ -806,7 +806,7 @@ scene {
                   stack {
                     grow = 1
 
-                    for m in ({ text = "0", at = 0 }, { text = "-12", at = 0.25 }, { text = "-24", at = 0.5 }, { text = "-48", at = 0.8 }, { text = "-inf", at = 1 }) {
+                    for m in [{ text = "0", at = 0 }, { text = "-12", at = 0.25 }, { text = "-24", at = 0.5 }, { text = "-48", at = 0.8 }, { text = "-inf", at = 1 }] {
                       text {
                         content = m.text; at = (0px, 0px)
                         w = 100pct; place_y = m.at
@@ -822,7 +822,7 @@ scene {
                 lib_cell {
                   caption = "ALIGN AND JUSTIFY"; w = 300px
 
-                  for j in (start, center, space_between) {
+                  for j in [start, center, space_between] {
                     stack {
                       h = 24px; radius = 2px
                       finish = theme.bg_backdrop
@@ -1106,7 +1106,7 @@ scene {
                     row {
                       gap = 6px
 
-                      for r in ({ p = flat, e = 3px, d = 5px }, { p = dome, e = 6px, d = 22px }, { p = bevel(4px), e = 4px, d = 5px }, { p = bevel(4px), e = -4px, d = 5px }, { p = groove(2px), e = -1px, d = 5px }) {
+                      for r in [{ p = flat, e = 3px, d = 5px }, { p = dome, e = 6px, d = 22px }, { p = bevel(4px), e = 4px, d = 5px }, { p = bevel(4px), e = -4px, d = 5px }, { p = groove(2px), e = -1px, d = 5px }] {
                         stack {
                           size = (44px, 44px)
                           radius = r.d
@@ -1126,7 +1126,7 @@ scene {
                     row {
                       gap = 6px
 
-                      for m in ({ c = aluminium.albedo, mat = bare_aluminium }, { c = steel.albedo, mat = polished_metal }, { c = gold.albedo, mat = turned_metal }) {
+                      for m in [{ c = aluminium.albedo, mat = bare_aluminium }, { c = steel.albedo, mat = polished_metal }, { c = gold.albedo, mat = turned_metal }] {
                         stack {
                           size = (44px, 44px)
                           radius = 22px
@@ -1162,7 +1162,7 @@ scene {
                     row {
                       gap = 10px; align = center
 
-                      for e in (1px, 4px, 9px, 14px) {
+                      for e in [1px, 4px, 9px, 14px] {
                         stack {
                           size = (26px, 44px)
                           radius = 3px

@@ -135,10 +135,6 @@ mutual
 
 theorem Ty.elem_wf : (t : Ty) → t.wf = true → ∀ u, t.elem = some u → u.wf = true
   | .list e, hw, u, h => by simp only [Ty.elem, Option.some.injEq] at h; subst h; simpa [Ty.wf] using hw
-  | .tuple ts, hw, u, h => by
-    simp only [Ty.elem, Option.some.injEq] at h
-    subst h
-    exact Ty.joinAll_wf ((Ty.wf_tuple_iff ts).1 hw).2
   | .either ts, hw, u, h => by
     simp only [Ty.elem] at h
     split at h
@@ -149,6 +145,7 @@ theorem Ty.elem_wf : (t : Ty) → t.wf = true → ∀ u, t.elem = some u → u.w
     · cases h
   | .num _, _, _, h | .int, _, _, h | .str, _, _, h | .bool, _, _, h | .colour, _, _, h | .finish, _, _, h
   | .range, _, _, h | .record _, _, _, h | .ident _, _, _, h | .word, _, _, h | .tagged _ _, _, _, h
+  | .tuple _, _, _, h
   | .indexed, _, _, h | .material, _, _, h | .lit _, _, _, h | .unknown, _, _, h => by simp [Ty.elem] at h
 
 theorem Tys.elems_wf : (ts : Tys) → ts.wf = true → ∀ es, Tys.elems ts = some es → ∀ e ∈ es, e.wf = true

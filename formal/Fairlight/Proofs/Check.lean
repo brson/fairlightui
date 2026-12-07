@@ -28,7 +28,7 @@ namespace Fairlight
 /-- The expressions `check` has a rule of its own for, by how they are
 written; the rest it types. -/
 def Expr.formed : Expr → Bool
-  | .cond _ _ _ | .var _ | .tag _ _ | .record _ | .list _ => true
+  | .cond _ _ _ | .var _ | .tag _ _ | .record _ | .list _ | .tuple _ => true
   | _ => false
 
 theorem checkAt_other (env : List (String × Ty)) (w : Want) (e : Expr) (h : e.formed = false) :
@@ -93,12 +93,17 @@ theorem checkAt_record_other (env : List (String × Ty)) (w : Want) (fs : List (
   simp [hw]
 
 theorem checkAt_list (env : List (String × Ty)) (w : Want) (xs : List Expr) :
-    checkAt env w (.list xs) = if w.isListed then (xs.any fun x => checkAt env w.each x) || !w.counts.contains xs.length
+    checkAt env w (.list xs) = if w == .list && xs.isEmpty then false
+      else if w == .carve && maxCarves < xs.length then true else typeSays env w (.list xs) := by
+  rw [checkAt.eq_def]
+
+theorem checkAt_tuple (env : List (String × Ty)) (w : Want) (xs : List Expr) :
+    checkAt env w (.tuple xs) = if w.isListed then (xs.any fun x => checkAt env w.each x) || !w.counts.contains xs.length
       else if w == .outline then
         match xs with
         | [width, finish] => checkAt env .length width || checkAt env .finish finish
         | _ => true
-      else if w == .list && xs.isEmpty then false else typeSays env w (.list xs) := by
+      else typeSays env w (.tuple xs) := by
   rw [checkAt.eq_def]
   simp only
   by_cases hl : w.isListed = true
@@ -152,13 +157,15 @@ def Expr.sureAt (env : List (String × Ty)) (w : Want) : Expr → Bool
         | some fw => p.2.sureAt env fw
         | none => true
     else (synth env (.record fs)).1.sure w
-  | .list xs =>
+  | .tuple xs =>
     if w.isListed then xs.attach.all fun ⟨x, _⟩ => x.sureAt env w.each
     else if w == .outline then
       match _hxs : xs with
       | [width, finish] => width.sureAt env .length && finish.sureAt env .finish
       | _ => true
-    else if w == .list && xs.isEmpty then true
+    else (synth env (.tuple xs)).1.sure w
+  | .list xs =>
+    if w == .list && xs.isEmpty then true
     else (synth env (.list xs)).1.sure w
   | e => (synth env e).1.sure w
 termination_by e => sizeOf e
@@ -234,12 +241,16 @@ theorem sureAt_record_other (env : List (String × Ty)) (w : Want) (fs : List (S
   simp [hw]
 
 theorem sureAt_list (env : List (String × Ty)) (w : Want) (xs : List Expr) :
-    (Expr.list xs).sureAt env w = if w.isListed then xs.all fun x => x.sureAt env w.each
+    (Expr.list xs).sureAt env w = if w == .list && xs.isEmpty then true else (synth env (.list xs)).1.sure w := by
+  rw [Expr.sureAt.eq_def]
+
+theorem sureAt_tuple (env : List (String × Ty)) (w : Want) (xs : List Expr) :
+    (Expr.tuple xs).sureAt env w = if w.isListed then xs.all fun x => x.sureAt env w.each
       else if w == .outline then
         match xs with
         | [width, finish] => width.sureAt env .length && finish.sureAt env .finish
         | _ => true
-      else if w == .list && xs.isEmpty then true else (synth env (.list xs)).1.sure w := by
+      else (synth env (.tuple xs)).1.sure w := by
   rw [Expr.sureAt.eq_def]
   simp only
   by_cases hl : w.isListed = true
@@ -460,11 +471,16 @@ theorem int_quiet (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n = so
     rw [checkAt_record_other _ _ _ (by simp)] at hc
     rw [sureAt_record_other _ _ _ (by simp)] at hu
     exact ⟨(typeSays_false hc).2, hu⟩
+  | .tuple xs, _, hc, hu => by
+    rw [checkAt_tuple] at hc
+    rw [sureAt_tuple] at hu
+    simp only [Want.isListed, Bool.false_eq_true, ite_false, show (Want.int == .outline) = false from rfl] at hc hu
+    exact ⟨(typeSays_false hc).2, hu⟩
   | .list xs, _, hc, hu => by
     rw [checkAt_list] at hc
     rw [sureAt_list] at hu
-    simp only [Want.isListed, Bool.false_eq_true, ite_false, show (Want.int == .outline) = false from rfl,
-      show (Want.int == .list) = false from rfl, Bool.false_and] at hc hu
+    simp only [show (Want.int == .list) = false from rfl, show (Want.int == .carve) = false from rfl,
+      Bool.false_and, Bool.false_eq_true, ite_false] at hc hu
     exact ⟨(typeSays_false hc).2, hu⟩
   | .int, _, hc, hu | .num _, _, hc, hu | .str _, _, hc, hu | .bool, _, hc, hu | .hex, _, hc, hu
   | .field _ _, _, hc, hu | .index _ _, _, hc, hu | .range _ _, _, hc, hu | .call _ _, _, hc, hu
@@ -697,6 +713,16 @@ theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) 
     rw [checkAt_list] at hc
     rw [sureAt_list] at hu
     have hp' := hp
+    simp only [Expr.plain, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff] at hp'
+    have hle : (w == .list && xs.isEmpty) = false := by simp [hp'.1]
+    simp only [hle, Bool.false_eq_true, ite_false] at hc hu
+    split at hc
+    · cases hc
+    · exact type_sound henv htys hp hc hu
+  | w, .tuple xs, hp, hc, hu => by
+    rw [checkAt_tuple] at hc
+    rw [sureAt_tuple] at hu
+    have hp' := hp
     simp only [Expr.plain, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true,
       List.mem_attach, forall_const, Subtype.forall] at hp'
     by_cases hl : w.isListed = true
@@ -742,9 +768,8 @@ theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) 
           simp only [accepts, reads] at hx hy
           simp [accepts, reads, hx, hy]
         | [], _, hc, _ | [_], _, hc, _ | _ :: _ :: _ :: _, _, hc, _ => simp at hc
-      · have hle : (w == .list && xs.isEmpty) = false := by simp [hp'.1]
-        have hwo' : (w == .outline) = false := by simp [hwo]
-        simp only [hl, hle, hwo', Bool.false_eq_true, ite_false] at hc hu
+      · have hwo' : (w == .outline) = false := by simp [hwo]
+        simp only [hl, hwo', Bool.false_eq_true, ite_false] at hc hu
         exact type_sound henv htys hp hc hu
   | _, .int, hp, hc, hu | _, .num _, hp, hc, hu | _, .str _, hp, hc, hu | _, .bool, hp, hc, hu
   | _, .hex, hp, hc, hu | _, .field _ _, hp, hc, hu | _, .index _ _, hp, hc, hu | _, .range _ _, hp, hc, hu
@@ -765,25 +790,6 @@ decreasing_by
 
 /-! ## Where each type is one -/
 
-/-- `Ty.simple` where `w` is wanted, and no list of any length where a pair,
-edges, corners or an outline is: a list of as many as the reader reads is
-of that type and read. -/
-def Ty.simpleFor (w : Want) (t : Ty) : Bool :=
-  t.simple && !((w.isListed || w == .outline) && t matches .list _)
-
-theorem Ty.simpleFor_simple {w : Want} {t : Ty} (h : t.simpleFor w = true) : t.simple = true := by
-  simp only [Ty.simpleFor, Bool.and_eq_true] at h; exact h.1
-
-theorem Ty.simpleFor_list {w : Want} {t : Ty} (h : t.simpleFor w = true) :
-    (w.isListed || w == .outline) = true → ∀ l, t ≠ .list l := by
-  intro hw l hl
-  subst hl
-  simp [Ty.simpleFor, hw] at h
-
-theorem Ty.simpleFor_of_simple {w : Want} {t : Ty} (hw : (w.isListed || w == .outline) = false)
-    (h : t.simple = true) : t.simpleFor w = true := by
-  simp [Ty.simpleFor, h, hw]
-
 /-- Whether each type `check` holds to a want, where it holds `e` to `w`,
 has no union in it (`Ty.simple`). -/
 def Expr.simpleAt (env : List (String × Ty)) (w : Want) : Expr → Bool
@@ -791,7 +797,7 @@ def Expr.simpleAt (env : List (String × Ty)) (w : Want) : Expr → Bool
   | .var n =>
     match w, env.lookup n with
     | .oneOf _, none | .motion, none | .profile, none => true
-    | _, _ => (synth env (.var n)).1.simpleFor w
+    | _, _ => (synth env (.var n)).1.simple
   | .tag g args =>
     if w == .profile || w == .motion || w == .travel then
       match tagWants w g with
@@ -801,21 +807,21 @@ def Expr.simpleAt (env : List (String × Ty)) (w : Want) : Expr → Bool
       match _h : args with
       | [a, f, t] => a.simpleAt env .angle && f.simpleAt env .colour && t.simpleAt env .colour
       | _ => true
-    else (synth env (.tag g args)).1.simpleFor w
+    else (synth env (.tag g args)).1.simple
   | .record fs =>
     if w == .finish then
       (synth env (.record fs)).1.simple && fs.attach.all fun ⟨p, _⟩ => match finishWant p.1 with
         | some fw => p.2.simpleAt env fw
         | none => true
-    else (synth env (.record fs)).1.simpleFor w
-  | .list xs =>
+    else (synth env (.record fs)).1.simple
+  | .tuple xs =>
     if w.isListed then xs.attach.all fun ⟨x, _⟩ => x.simpleAt env w.each
     else if w == .outline then
       match _hxs : xs with
       | [width, finish] => width.simpleAt env .length && finish.simpleAt env .finish
       | _ => true
-    else (synth env (.list xs)).1.simpleFor w
-  | e => (synth env e).1.simpleFor w
+    else (synth env (.tuple xs)).1.simple
+  | e => (synth env e).1.simple
 termination_by e => sizeOf e
 decreasing_by
   all_goals simp_wf
@@ -827,7 +833,7 @@ decreasing_by
     | (subst _hxs; simp; omega)
 
 theorem simpleAt_other (env : List (String × Ty)) (w : Want) (e : Expr) (h : e.formed = false) :
-    e.simpleAt env w = (synth env e).1.simpleFor w := by
+    e.simpleAt env w = (synth env e).1.simple := by
   cases e <;> simp [Expr.formed] at h <;> (rw [Expr.simpleAt] <;> simp)
 
 theorem simpleAt_cond (env : List (String × Ty)) (w : Want) (c a b : Expr) :
@@ -837,7 +843,7 @@ theorem simpleAt_cond (env : List (String × Ty)) (w : Want) (c a b : Expr) :
 theorem simpleAt_var (env : List (String × Ty)) (w : Want) (n : String) :
     (Expr.var n).simpleAt env w = match w, env.lookup n with
       | .oneOf _, none | .motion, none | .profile, none => true
-      | _, _ => (synth env (.var n)).1.simpleFor w := by
+      | _, _ => (synth env (.var n)).1.simple := by
   rw [Expr.simpleAt.eq_def]
 
 theorem simpleAt_form (env : List (String × Ty)) (w : Want) (hw : w = .profile ∨ w = .motion ∨ w = .travel) (g : String)
@@ -860,7 +866,7 @@ theorem simpleAt_gradient (env : List (String × Ty)) (args : List Expr) :
 
 theorem simpleAt_tag_other (env : List (String × Ty)) (w : Want) (g : String) (args : List Expr)
     (hw : ¬(w = .profile ∨ w = .motion ∨ w = .travel)) (hg : ¬(w = .albedo ∧ g = "linear")) :
-    (Expr.tag g args).simpleAt env w = (synth env (.tag g args)).1.simpleFor w := by
+    (Expr.tag g args).simpleAt env w = (synth env (.tag g args)).1.simple := by
   rw [Expr.simpleAt.eq_def]
   simp only [not_or, not_and] at hw hg
   have h1 : (w == .profile || w == .motion || w == .travel) = false := by simp [hw.1, hw.2.1, hw.2.2]
@@ -883,17 +889,21 @@ theorem simpleAt_finish (env : List (String × Ty)) (fs : List (String × Expr))
     | none => true)
 
 theorem simpleAt_record_other (env : List (String × Ty)) (w : Want) (fs : List (String × Expr)) (hw : w ≠ .finish) :
-    (Expr.record fs).simpleAt env w = (synth env (.record fs)).1.simpleFor w := by
+    (Expr.record fs).simpleAt env w = (synth env (.record fs)).1.simple := by
   rw [Expr.simpleAt.eq_def]
   simp [hw]
 
 theorem simpleAt_list (env : List (String × Ty)) (w : Want) (xs : List Expr) :
-    (Expr.list xs).simpleAt env w = if w.isListed then xs.all fun x => x.simpleAt env w.each
+    (Expr.list xs).simpleAt env w = (synth env (.list xs)).1.simple := by
+  rw [Expr.simpleAt.eq_def]
+
+theorem simpleAt_tuple (env : List (String × Ty)) (w : Want) (xs : List Expr) :
+    (Expr.tuple xs).simpleAt env w = if w.isListed then xs.all fun x => x.simpleAt env w.each
       else if w == .outline then
         match xs with
         | [width, finish] => width.simpleAt env .length && finish.simpleAt env .finish
         | _ => true
-      else (synth env (.list xs)).1.simpleFor w := by
+      else (synth env (.tuple xs)).1.simple := by
   rw [Expr.simpleAt.eq_def]
   simp only
   by_cases hl : w.isListed = true
@@ -943,13 +953,12 @@ something of a plain expression held to a want by its type, a type with no
 union, some run is refused or is refused by the reader. -/
 theorem type_no_false_alarm {tys : List (String × Ty)} {vals : List (String × Value)} (henv : Holds tys vals)
     (htys : ∀ n t, tys.lookup n = some t → t.wf = true) (hfull : ∀ n v, vals.lookup n = some v → v.Full) {w : Want} {e : Expr} (hp : e.plain tys = true)
-    (hn : (synth tys e).1.simpleFor w = true) (hc : typeSays tys w e = true) : Bad tys vals w e := by
+    (hn : (synth tys e).1.simple = true) (hc : typeSays tys w e = true) : Bad tys vals w e := by
   unfold typeSays at hc
   rcases hs : synth tys e with ⟨t, r⟩
   rw [hs] at hn
   simp only [hs, Bool.or_eq_true, Bool.not_eq_true'] at hc
-  exact prop_no_false_alarm tys vals henv htys hfull e hp w (by rw [hs]; exact Ty.simpleFor_simple hn)
-    (by rw [hs]; exact Ty.simpleFor_list hn) (by rw [hs]; exact hc)
+  exact prop_no_false_alarm tys vals henv htys hfull e hp w (by rw [hs]; exact hn) (by rw [hs]; exact hc)
 
 theorem Both.and {R S : β → α → Prop} {xs : List β} {as : List α} (hr : Both R xs as) (hs : Both S xs as) :
     Both (fun x a => R x a ∧ S x a) xs as := by
@@ -1116,7 +1125,7 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
     | some t =>
       simp only [hl] at hc hn
       have hc' : typeSays tys w (.var n) = true := by cases w <;> simpa using hc
-      have hn' : (synth tys (.var n)).1.simpleFor w = true := by cases w <;> simpa using hn
+      have hn' : (synth tys (.var n)).1.simple = true := by cases w <;> simpa using hn
       exact type_no_false_alarm henv htys hfull hp hn' hc'
     | none =>
       have hv : vals.lookup n = none := by
@@ -1185,9 +1194,7 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
         -- An argument is said something of, by its type.
         have ha0 := (List.of_mem_zip hm).1
         have hs0 := hn a0 ha0
-        have hs0' : (synth tys a0).1.simpleFor aw = true :=
-          Ty.simpleFor_of_simple (part_unlisted (tagWants_part hwg aw (List.of_mem_zip hm).2)) hs0
-        rcases type_no_false_alarm henv htys hfull (hpa a0 ha0) hs0' hsay with hr | ⟨x, hx, hxb⟩
+        rcases type_no_false_alarm henv htys hfull (hpa a0 ha0) hs0 hsay with hr | ⟨x, hx, hxb⟩
         · rcases hbad a0 ha0 (fun _ => False) (.inr hr) with ⟨as, -, hb⟩ | hr'
           · obtain ⟨a, -, ha⟩ := hb.left ha0
             exact absurd (ha rfl) id
@@ -1354,7 +1361,36 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
     have hp' := hp
     simp only [Expr.plain, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true,
       List.mem_attach, forall_const, Subtype.forall] at hp'
-    have hev : evalAll tys vals (.list xs) = (outcomesOfList (xs.map (evalAll tys vals))).map (·.map .list) := by
+    have hle : (w == .list && xs.isEmpty) = false := by simp [hp'.1]
+    simp only [hle, Bool.false_eq_true, ite_false] at hc
+    split at hc
+    · -- More carves than a box takes: the run's list is refused for how many, or a part is refused.
+      rename_i hmany
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hmany
+      obtain ⟨rfl, hmany⟩ := hmany
+      have hall : ∀ x ∈ xs, (∃ v, .ok v ∈ evalAll tys vals x) ∨ .refused ∈ evalAll tys vals x := fun x hx => by
+        rcases expr_either tys vals henv htys hfull x (hp'.2 x hx)
+          (expr_no_false_alarm tys vals henv htys hfull x (hp'.2 x hx)) with ⟨v, hv, -⟩ | h
+        · exact .inl ⟨v, hv⟩
+        · exact .inr h
+      have hev : evalAll tys vals (.list xs) =
+          heldAll (synth tys (.list xs)).1 ((outcomesOfList (xs.map (evalAll tys vals))).map (·.map .list)) := by
+        simp only [evalAll]
+        rw [List.attach_map_val (l := xs) (f := evalAll tys vals)]
+      rw [Bad, hev]
+      rcases parts_any (evalAll tys vals) xs hall with ⟨as, has, hlen⟩ | hr
+      · refine .inr ⟨_, ok_heldAll _ (List.mem_map.2 ⟨_, has, rfl⟩), accepts_widens (widens_heldAs _ _) ?_⟩
+        simp only [accepts, Value.widened_list, reads, List.length_map, hlen, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+        exact .inl (by omega)
+      · exact .inl (refused_heldAll _ (List.mem_map.2 ⟨_, hr, rfl⟩))
+    · exact type_no_false_alarm henv htys hfull hp hn hc
+  | w, .tuple xs, hp, hn, hc => by
+    rw [checkAt_tuple] at hc
+    rw [simpleAt_tuple] at hn
+    have hp' := hp
+    simp only [Expr.plain, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true,
+      List.mem_attach, forall_const, Subtype.forall] at hp'
+    have hev : evalAll tys vals (.tuple xs) = (outcomesOfList (xs.map (evalAll tys vals))).map (·.map .tuple) := by
       simp only [evalAll]
       rw [List.attach_map_val (l := xs) (f := evalAll tys vals)]
     have hall : ∀ x ∈ xs, (∃ v, .ok v ∈ evalAll tys vals x) ∨ .refused ∈ evalAll tys vals x := fun x hx => by
@@ -1390,9 +1426,9 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
         -- A run of the list with each element's value of which `P` holds, or a refusal.
         have hrun : ∀ (x0 : Expr), x0 ∈ xs → ∀ (ew : Want), x0.simpleAt tys ew = true → checkAt tys ew x0 = true →
             (∀ as : List Value, as.length = xs.length → Both (fun x a => x = x0 → accepts ew a = false) xs as →
-              accepts .outline (.list as) = false) →
-            .refused ∈ (outcomesOfList (xs.map (evalAll tys vals))).map (·.map Value.list) ∨
-              ∃ v, .ok v ∈ (outcomesOfList (xs.map (evalAll tys vals))).map (·.map Value.list) ∧
+              accepts .outline (.tuple as) = false) →
+            .refused ∈ (outcomesOfList (xs.map (evalAll tys vals))).map (·.map Value.tuple) ∨
+              ∃ v, .ok v ∈ (outcomesOfList (xs.map (evalAll tys vals))).map (·.map Value.tuple) ∧
                 accepts .outline v = false := by
           intro x0 hx0 ew hn0 hc0 hbad
           rcases check_no_false_alarm tys vals henv htys hfull ew x0 (hp'.2 x0 hx0) hn0 hc0 with hr | ⟨x, hx, hxb⟩
@@ -1427,9 +1463,8 @@ theorem check_no_false_alarm (tys : List (String × Ty)) (vals : List (String ×
             match as, hlen with
             | [_], _ | _ :: _ :: _ :: _, _ => simp [accepts, reads]
           · exact .inl (List.mem_map.2 ⟨_, hr, rfl⟩)
-      · have hle : (w == .list && xs.isEmpty) = false := by simp [hp'.1]
-        have hwo' : (w == .outline) = false := by simp [hwo]
-        simp only [hl, hle, hwo', Bool.false_eq_true, ite_false] at hc hn
+      · have hwo' : (w == .outline) = false := by simp [hwo]
+        simp only [hl, hwo', Bool.false_eq_true, ite_false] at hc hn
         exact type_no_false_alarm henv htys hfull hp hn hc
   | _, .int, hp, hn, hc | _, .num _, hp, hn, hc | _, .str _, hp, hn, hc | _, .bool, hp, hn, hc
   | _, .hex, hp, hn, hc | _, .field _ _, hp, hn, hc | _, .index _ _, hp, hn, hc | _, .range _ _, hp, hn, hc

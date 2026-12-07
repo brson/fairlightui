@@ -17,13 +17,14 @@ an `i64`: `evalAll` is every outcome some run could have, both arms of an
 indexed and none, and every whole-number sum and its overflow. Nor does it
 know what text `format`, `fixed` and `signed` write, which is a number's
 digits: theirs is any text, given as the empty one; or how long `fill`
-makes a list: it is empty, of one, of three, or too long. An outcome is
+makes a list: it is empty, of one, or too long. An outcome is
 a value, a refusal, or `past`: a refusal for a magnitude, which no type
 says.
 
-What an `if`, an index, a field and a call of a function make is held as
-the check pass's type for it (`heldAll`, `Env::made`), as a binding holds
-its value: `if c { 1 } else { 2.5 }` makes a bare number either way, so
+What an `if`, an index, a field, a call of a function and a list make is
+held as the check pass's type for it (`heldAll`, `Env::made`), as a binding
+holds its value: `if c { 1 } else { 2.5 }` makes a bare number either way,
+and `[1, 2.5]` a list of bare numbers, so
 an expression means the same written in place as bound to a name. So
 `evalAll` takes the names' types as well as their values.
 
@@ -51,6 +52,7 @@ inductive Expr where
   | hex
   | var (n : String)
   | list (es : List Expr)
+  | tuple (es : List Expr)
   | record (fs : List (String × Expr))
   | field (e : Expr) (k : String)
   | index (e i : Expr)
@@ -266,7 +268,10 @@ def synth (env : List (String × Ty)) : Expr → Ty × Bool
   | .var n => ((env.lookup n).getD (boundTy n), false)
   | .list es =>
     let rs := es.attach.map fun ⟨e, _⟩ => synth env e
-    (if rs.isEmpty then .list .unknown else .tuple (Tys.ofList (rs.map (·.1))), rs.any (·.2))
+    (.list (Ty.joinAll (rs.map (·.1))), rs.any (·.2))
+  | .tuple es =>
+    let rs := es.attach.map fun ⟨e, _⟩ => synth env e
+    (.tuple (Tys.ofList (rs.map (·.1))), rs.any (·.2))
   | .record fs =>
     let rs := fs.attach.map fun ⟨p, _⟩ => (p.1, synth env p.2)
     (.record (Fields.ofList (rs.map fun r => (r.1, r.2.1))), rs.any (·.2.2))
@@ -429,7 +434,7 @@ def funVal (f : String) (vs : List Value) : List (Outcome Value) :=
     | v :: rest => if v.quantity.isSome then (wholes rest).map (·.map fun _ => .str "") else [.refused]
     | [] => [.refused]
   else if f == "fill" then match vs with
-    | [v, .int] => [.past, .ok (.list []), .ok (.list [v]), .ok (.list [v, v, v])]
+    | [v, .int] => [.past, .ok (.list []), .ok (.list [v])]
     | _ => [.refused]
   else if f == "sin" || f == "cos" then match vs with
     | [.num u] => if u.isAngle then [.ok (.num .none)] else [.refused]
@@ -452,8 +457,8 @@ def refusedUnseen (f : String) (n : Nat) : Bool :=
   (f == "fill" && n != 2) || ((f == "fixed" || f == "signed") && !(n == 2 || n == 3))
 
 /-- Each outcome's value as the type `t` holds it: what `env::eval` makes
-of an `if`, an index, a field and a call of a function, held as the check
-pass's type for it, as a binding is (`Env::made`). -/
+of an `if`, an index, a field, a call of a function and a list, held as the
+check pass's type for it, as a binding is (`Env::made`). -/
 def heldAll (t : Ty) (os : List (Outcome Value)) : List (Outcome Value) :=
   os.map (·.map (heldAs · t))
 
@@ -466,8 +471,10 @@ def evalAll (tys : List (String × Ty)) (env : List (String × Value)) : Expr �
   | .bool => [.ok .bool]
   | .hex => [.ok .colour]
   | .var n => [.ok ((env.lookup n).getD (boundVal n))]
-  | .list es =>
-    (outcomesOfList (es.attach.map fun ⟨e, _⟩ => evalAll tys env e)).map (·.map .list)
+  | .list es => heldAll (synth tys (.list es)).1
+    ((outcomesOfList (es.attach.map fun ⟨e, _⟩ => evalAll tys env e)).map (·.map .list))
+  | .tuple es =>
+    (outcomesOfList (es.attach.map fun ⟨e, _⟩ => evalAll tys env e)).map (·.map .tuple)
   | .record fs =>
     (outcomesOfList (fs.attach.map fun ⟨p, _⟩ => (evalAll tys env p.2).map (·.map (p.1, ·)))).map (·.map .record)
   | .field e k => heldAll (synth tys (.field e k)).1 ((evalAll tys env e).flatMap (·.bind (fieldVal · k)))

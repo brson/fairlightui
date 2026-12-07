@@ -133,7 +133,7 @@ struct Program {
     /// Where each material in the table is defined: its module, and its
     /// place in that module's `materials` block.
     material_defs: Vec<(MaterialId, usize, usize)>,
-    /// The type the check pass gave each `if`, index, field and call in
+    /// The type the check pass gave each `if`, index, field, call and list in
     /// each module, which a frame holds what each makes as; nothing until
     /// the check pass has run.
     made: Option<Rc<[crate::env::Made]>>,

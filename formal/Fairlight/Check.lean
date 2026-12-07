@@ -96,13 +96,16 @@ def checkAt (env : List (String × Ty)) (w : Want) : Expr → Bool
           | some fw => checkAt env fw p.2
           | none => true
     else typeSays env w (.record fs)
-  | .list xs =>
+  | .tuple xs =>
     if w.isListed then (xs.attach.any fun ⟨x, _⟩ => checkAt env w.each x) || !w.counts.contains xs.length
     else if w == .outline then
       match _hxs : xs with
       | [width, finish] => checkAt env .length width || checkAt env .finish finish
       | _ => true
-    else if w == .list && xs.isEmpty then false
+    else typeSays env w (.tuple xs)
+  | .list xs =>
+    if w == .list && xs.isEmpty then false
+    else if w == .carve && maxCarves < xs.length then true
     else typeSays env w (.list xs)
   | e => typeSays env w e
 termination_by e => sizeOf e

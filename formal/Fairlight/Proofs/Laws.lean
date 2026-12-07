@@ -151,7 +151,7 @@ theorem conforms_join_left (v : Value) (a b : Ty) (h : conforms v a = true) :
       split
       · next hl =>
         cases v with
-        | list xs =>
+        | tuple xs =>
           simp only [conforms] at h ⊢
           exact args_join_left xs as bs (by simpa using hl) h
         | _ => simp [conforms] at h
@@ -210,7 +210,7 @@ theorem conforms_join_right (v : Value) (a b : Ty) (h : conforms v b = true) :
       split
       · next hl =>
         cases v with
-        | list xs =>
+        | tuple xs =>
           simp only [conforms] at h ⊢
           exact args_join_right xs as bs (by simpa using hl) h
         | _ => simp [conforms] at h
@@ -307,11 +307,9 @@ theorem conforms_widened (v : Value) (t : Ty) (h : conforms v t = true) : confor
     | _ => simp_all [conforms]
   | tuple ts =>
     cases v with
-    | list xs =>
-      simp only [Ty.widened, conforms, List.all_eq_true] at h ⊢
-      intro x hx
-      obtain ⟨u, hu, hc⟩ := args_widened xs ts h x hx
-      exact conforms_joinAll hu hc
+    | tuple xs =>
+      simp only [Ty.widened, conforms] at h ⊢
+      exact args_widened xs ts h
     | _ => simp [conforms] at h
   | int => cases v <;> simp_all [Ty.widened, conforms]
   | _ => simpa [Ty.widened] using h
@@ -330,16 +328,12 @@ theorem fields_widened (xs : List (String × Value)) (fs : Fields) (h : allConfo
 
 /-- Each element of a tuple's value is of some element type widened. -/
 theorem args_widened : (xs : List Value) → (ts : Tys) → argsConform xs ts = true →
-    ∀ x ∈ xs, ∃ t ∈ Tys.widened ts, conforms x t = true
-  | [], .nil, _ => by simp
+    argsConform xs (Tys.ofList (Tys.widened ts)) = true
+  | [], .nil, _ => by simp [Tys.widened, Tys.ofList, argsConform]
   | x :: xs, .cons t ts, h => by
     simp only [argsConform, Bool.and_eq_true] at h
-    intro y hy
-    simp only [List.mem_cons] at hy
-    rcases hy with rfl | hy
-    · exact ⟨t.widened, by simp [Tys.widened], conforms_widened y t h.1⟩
-    · obtain ⟨u, hu, hc⟩ := args_widened xs ts h.2 y hy
-      exact ⟨u, by simp [Tys.widened, hu], hc⟩
+    simp only [Tys.widened, Tys.ofList, argsConform, Bool.and_eq_true]
+    exact ⟨conforms_widened x t h.1, args_widened xs ts h.2⟩
   | [], .cons _ _, h | _ :: _, .nil, h => by simp [argsConform] at h
 
 end
@@ -347,13 +341,14 @@ end
 /-- Whether a value holds a list or a record, which are what `Value.WF`
 says something of. -/
 def Value.isCompound : Value → Bool
-  | .list _ | .record _ | .call _ _ => true
+  | .list _ | .tuple _ | .record _ | .call _ _ => true
   | _ => false
 
 /-- The names of each record in a value are distinct. A record the language
 builds has them so; one a host writes may not. -/
 inductive Value.WF : Value → Prop
   | list {xs : List Value} : (∀ x ∈ xs, WF x) → WF (.list xs)
+  | tuple {xs : List Value} : (∀ x ∈ xs, WF x) → WF (.tuple xs)
   | record {fs : List (String × Value)} : (fs.map Prod.fst).Nodup → (∀ p ∈ fs, WF p.2) → WF (.record fs)
   | call {n : String} {xs : List Value} : (∀ x ∈ xs, WF x) → WF (.call n xs)
   | other {v : Value} : v.isCompound = false → WF v
@@ -395,6 +390,13 @@ theorem conforms_of {v : Value} (h : v.WF) : conforms v (Ty.of v) = true := by
     rintro _ ⟨p, hp, rfl⟩
     rw [lookup_of_mem fs hn p hp]
     simpa using conforms_widened _ _ (ih p hp)
+  | @tuple xs _ ih =>
+    rw [Ty.of]
+    simp only [conforms]
+    have : (xs.attach.map fun ⟨x, _⟩ => (Ty.of x).widened) = xs.map fun x => (Ty.of x).widened := by
+      simp
+    rw [this]
+    exact argsConform_map _ xs fun x hx => conforms_widened _ _ (ih x hx)
   | @call n xs _ ih =>
     rw [Ty.of]
     simp only [conforms, beq_self_eq_true, Bool.true_and]

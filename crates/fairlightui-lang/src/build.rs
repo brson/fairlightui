@@ -399,7 +399,7 @@ pub(crate) fn outline_of(p: &Props, v: &Value, span: Span, name: Prop) -> Result
         Diag::new(span, format!("`{name}` is a width and a finish, as `(1px, theme.bg_panel)`"))
             .note("written out, a finish is `{ albedo = #4a4a4a, emission = #4fc3f7, material = lens }`")
     };
-    let Value::List(xs) = v else { return Err(bad()) };
+    let Value::Tuple(xs) = v else { return Err(bad()) };
     if xs.len() != 2 {
         return Err(bad());
     }

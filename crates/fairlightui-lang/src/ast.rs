@@ -204,6 +204,8 @@ pub enum TypeKind {
     Lit(String),
     /// `[T]`.
     List(Box<TypeExpr>),
+    /// `(T, U, …)`: a tuple of as many, each of its type.
+    Tuple(Vec<TypeExpr>),
     /// `{ name: T, … }`: a record with at least these fields.
     Record(Vec<(String, TypeExpr)>),
     /// `T | U`.
@@ -293,7 +295,10 @@ pub enum ExprKind {
     Field(Box<Expr>, String),
     Index(Box<Expr>, Box<Expr>),
     Call(Word, Vec<Expr>),
+    /// `[a, b, …]`: a list, of any length, its elements one type.
     List(Vec<Expr>),
+    /// `(a, b, …)`: a tuple, as many as are written, each its own type.
+    Tuple(Vec<Expr>),
     Record(Vec<(String, Expr)>),
     Range(Box<Expr>, Box<Expr>),
     Unary(&'static str, Box<Expr>),

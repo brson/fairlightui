@@ -67,6 +67,22 @@ theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
     simp only [synth, List.any_map, List.any_eq_true, List.mem_attach, true_and, Subtype.exists,
       Function.comp_apply] at hr
     obtain ⟨e, he, hre⟩ := hr
+    simp only [evalAll]
+    refine refused_heldAll _ ?_
+    simp only [List.mem_map]
+    refine ⟨.refused, outcomesOfList_refused (fun x => evalAll tys vals x.1) es.attach ?_
+      ⟨⟨e, he⟩, List.mem_attach _ _, expr_no_false_alarm tys vals henv htys hfull e (hp.2 e he) hre⟩, rfl⟩
+    rintro ⟨x, hx⟩ _
+    rcases expr_either tys vals henv htys hfull x (hp.2 x hx)
+      (expr_no_false_alarm tys vals henv htys hfull x (hp.2 x hx)) with ⟨v, hv, _⟩ | h
+    · exact .inl ⟨v, hv⟩
+    · exact .inr h
+  | .tuple es, hp, hr => by
+    simp only [Expr.plain, Bool.and_eq_true, List.all_eq_true, List.mem_attach, forall_const,
+      Subtype.forall] at hp
+    simp only [synth, List.any_map, List.any_eq_true, List.mem_attach, true_and, Subtype.exists,
+      Function.comp_apply] at hr
+    obtain ⟨e, he, hre⟩ := hr
     simp only [evalAll, List.mem_map]
     refine ⟨.refused, outcomesOfList_refused (fun x => evalAll tys vals x.1) es.attach ?_
       ⟨⟨e, he⟩, List.mem_attach _ _, expr_no_false_alarm tys vals henv htys hfull e (hp.2 e he) hre⟩, rfl⟩

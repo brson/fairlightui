@@ -294,7 +294,7 @@ pub struct Env<'a> {
     /// Which scope this is, while tracing: each instance's is its own, and
     /// a copy of a scope is the same scope.
     scope: u64,
-    /// The type the check pass gave each `if`, index, field and call, by
+    /// The type the check pass gave each `if`, index, field, call and list, by
     /// module: what `eval` holds the value each makes as. Nothing while the
     /// document loads, before the check pass has run, when what is
     /// evaluated is a slot's first value, a material or the prelude's theme,
@@ -302,7 +302,7 @@ pub struct Env<'a> {
     made: Option<Rc<[Made]>>,
 }
 
-/// The type the check pass gave each `if`, index, field and call in a
+/// The type the check pass gave each `if`, index, field, call and list in a
 /// module, by where it is written.
 pub type Made = FxHashMap<(usize, usize), Ty>;
 
@@ -1194,7 +1194,7 @@ impl<'a> Env<'a> {
         self.theme = theme;
     }
 
-    /// Hold what each `if`, index, field and call makes as the check pass's
+    /// Hold what each `if`, index, field, call and list makes as the check pass's
     /// type for it.
     pub fn set_made(&mut self, made: Rc<[Made]>) {
         self.made = Some(made);
@@ -1211,7 +1211,7 @@ impl<'a> Env<'a> {
         let Some(made) = &self.made else { return v };
         let t = made[self.instance.module]
             .get(&(e.span.start, e.span.end))
-            .expect("the check pass types every `if`, index, field and call a frame evaluates");
+            .expect("the check pass types every `if`, index, field, call and list a frame evaluates");
         crate::check::held_as(v, t)
     }
 
@@ -1542,13 +1542,21 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
             if let Value::Name(text) = &b {
                 return Ok(Value::Indexed(text.clone(), n));
             }
+            // The check pass's sentence: a tuple's places are its own.
+            if let Value::Tuple(_) = &b {
+                return Err(Diag::new(e.span, "cannot index a tuple"));
+            }
             let v = b.index(n).ok_or_else(|| Diag::new(e.span, format!("index {n} is past the end of {}", b.kind())))?;
             Ok(env.made(e, v))
         }
 
         ExprKind::List(xs) => {
             let vs: Result<Vec<Value>, Diag> = xs.iter().map(|x| eval(x, env)).collect();
-            Ok(Value::List(Arc::from(vs?)))
+            Ok(env.made(e, Value::List(Arc::from(vs?))))
+        }
+        ExprKind::Tuple(xs) => {
+            let vs: Result<Vec<Value>, Diag> = xs.iter().map(|x| eval(x, env)).collect();
+            Ok(Value::Tuple(Arc::from(vs?)))
         }
 
         ExprKind::Record(fs) => {

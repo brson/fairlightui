@@ -193,7 +193,7 @@ def satisfies (w : Want) (t : Ty) : Bool :=
       | .record fs => isEdges fs && satisfiesFields .length fs
       | t => listed .edges t
     | .corners => listed .corners t
-    | .list => (t matches .list _ | .tuple _)
+    | .list => (t matches .list _)
     | .ident => (t matches .ident _ | .str | .indexed)
     | .oneOf names => match t with
       | .ident n => names.contains n
@@ -227,7 +227,6 @@ def satisfies (w : Want) (t : Ty) : Bool :=
     | .carve => match t with
       | .record fs => fs.hasKey "by" && satisfiesCarve fs
       | .list e => carveMembers e
-      | .tuple ts => ts.length ≤ maxCarves && carveMemberAll ts
       | _ => false
 termination_by (sizeOf t, 1)
 
@@ -360,11 +359,13 @@ def isPx : Value → Bool
 def Value.widened : Value → Value
   | .int => .num .none
   | .list xs => .list (xs.attach.map fun ⟨x, _⟩ => x.widened)
+  | .tuple xs => .tuple (xs.attach.map fun ⟨x, _⟩ => x.widened)
   | .record fs => .record (fs.attach.map fun ⟨p, _⟩ => (p.1, p.2.widened))
   | .call n xs => .call n (xs.attach.map fun ⟨x, _⟩ => x.widened)
   | v => v
 decreasing_by
   all_goals simp_wf
+  · have := List.sizeOf_lt_of_mem ‹x ∈ xs›; omega
   · have := List.sizeOf_lt_of_mem ‹x ∈ xs›; omega
   · have := List.sizeOf_lt_of_mem ‹p ∈ fs›
     cases p; simp_all; omega
@@ -372,6 +373,10 @@ decreasing_by
 
 @[simp] theorem Value.widened_list (xs : List Value) :
     (Value.list xs).widened = .list (xs.map Value.widened) := by
+  rw [Value.widened]; simp
+
+@[simp] theorem Value.widened_tuple (xs : List Value) :
+    (Value.tuple xs).widened = .tuple (xs.map Value.widened) := by
   rw [Value.widened]; simp
 
 @[simp] theorem Value.widened_record (fs : List (String × Value)) :
@@ -523,20 +528,20 @@ def reads (w : Want) (v : Value) : Bool :=
     | .str s => names.contains s
     | _ => false
   | .pair => match v with
-    | .list [a, b] => dimOf a && dimOf b
+    | .tuple [a, b] => dimOf a && dimOf b
     | .num _ => dimOf v
     | .name "auto" => true
     | _ => false
   | .edges => match v with
     | .num _ => isPx v
-    | .list xs => xs.all isPx && [1, 2, 4].contains xs.length
+    | .tuple xs => xs.all isPx && [1, 2, 4].contains xs.length
     | .record fs =>
       fs.length == 4 && edgeNames.all (fun n => fs.any (·.1 == n))
         && edgeNames.all fun n => (fs.lookup n).any isPx
     | _ => false
   | .corners => match v with
     | .num _ => isPx v
-    | .list xs => xs.length == 4 && xs.all isPx
+    | .tuple xs => xs.length == 4 && xs.all isPx
     | _ => false
   | .motion => match v with
     | .name n => n == "none"
@@ -556,7 +561,7 @@ def reads (w : Want) (v : Value) : Bool :=
     | .call n args => (tagWants .travel n).any (formOk n · args)
     | _ => false
   | .outline => match v with
-    | .list [w, f] => isPx w && finishReads f
+    | .tuple [w, f] => isPx w && finishReads f
     | _ => false
   | .carve => match v with
     | .list xs => xs.length ≤ maxCarves && xs.all carveOne

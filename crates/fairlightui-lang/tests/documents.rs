@@ -1828,21 +1828,22 @@ fn a_form_or_a_record_held_in_a_binding_is_checked_where_it_is_read() {
     }
 }
 
-/// A list held in a binding says how many it holds and which is which, as
+/// A tuple held in a binding says how many it holds and which is which, as
 /// one written in place does: a pair is two, edges one, two or four, corners
-/// four, an outline a width and then a finish, and a box no more carves than
-/// it takes. Each of the refused was let through at load and refused at
-/// every frame, its type a list of any length of the join of its elements.
+/// four, an outline a width and then a finish. Each of the refused was let
+/// through at load and refused at every frame, its type a list of any length
+/// of the join of its elements. How many carves a list holds is known where
+/// it is written.
 #[test]
 fn a_list_held_in_a_binding_says_how_many_it_holds_and_which_is_which() {
     let carves = (0..9).map(|_| "{ by = k }").collect::<Vec<_>>().join(", ");
     for (lets, written, wanted) in [
-        ("let s = (10px, 10px, 10px)".to_string(), "size = s", "`size` is two lengths, and this is a list of 3"),
-        ("let p = (1px, 2px, 3px)".to_string(), "padding = p", "`padding` is one, two or four lengths, and this is a list of 3"),
-        ("let r = (1px, 2px)".to_string(), "radius = r", "`radius` is one length or four, and this is a list of 2"),
+        ("let s = (10px, 10px, 10px)".to_string(), "size = s", "`size` is two lengths, and this is a tuple of 3"),
+        ("let p = (1px, 2px, 3px)".to_string(), "padding = p", "`padding` is one, two or four lengths, and this is a tuple of 3"),
+        ("let r = (1px, 2px)".to_string(), "radius = r", "`radius` is one length or four, and this is a tuple of 2"),
         ("let b = (theme.bg_panel, 1px)".to_string(), "border = b", "`border` is a length"),
-        ("let b = (1px, theme.bg_panel, 1px)".to_string(), "border = b", "`border` is a width and a finish, and this is a list of 3"),
-        (format!("let c = [{carves}]"), "carve = c", "a box has 9 carves, and the most is 8"),
+        ("let b = (1px, theme.bg_panel, 1px)".to_string(), "border = b", "`border` is a width and a finish, and this is a tuple of 3"),
+        ("let c = 0".to_string(), &format!("carve = [{carves}]"), "a box has 9 carves, and the most is 8"),
     ] {
         let src = format!(
             "{lets}
@@ -1853,7 +1854,7 @@ fn a_list_held_in_a_binding_says_how_many_it_holds_and_which_is_which() {
         let e = Document::parse_strict("t.fui", &src).err().unwrap_or_else(|| panic!("`{written}` should be refused at load"));
         assert!(e.contains(wanted), "`{written}`: {e}");
     }
-    // Lists of as many are a list of that many, and of different lengths
+    // Tuples of as many are a tuple of that many, and of different lengths
     // one of the two, each of which is read.
     for (lets, written) in [
         ("let p = if model.on { (1px, 2px) } else { (3px, 4px) }", "padding = p"),
@@ -3397,7 +3398,7 @@ scene { size = (40px, 40px) }
     for (src, says) in [
         ("scene { size = (40px, 40px); stack { w: px = 1px } }", "a type is written on a model slot or a prop, and this is in `stack`"),
         ("let x = { w: px = 1px }\nscene { size = (40px, 40px) }", "a type is written on a model slot or a prop, and this is a record's field"),
-        ("model { x: = 1 }\nscene { size = (40px, 40px) }", "a type is a name, a string, `[T]`, `{ name: T }` or `name(T)`"),
+        ("model { x: = 1 }\nscene { size = (40px, 40px) }", "a type is a name, a string, `[T]`, `(T, U)`, `{ name: T }` or `name(T)`"),
         ("model { x: [str, str] = [] }\nscene { size = (40px, 40px) }", "a list type is `[T]`"),
         ("model { x: str }\nscene { size = (40px, 40px) }", "`x: …` is followed by its value"),
     ] {
@@ -3742,12 +3743,12 @@ fn an_edge_or_a_corner_is_pixels_and_a_pair_may_be_a_percentage() {
     scene(&doc, 0.0);
 }
 
-/// A list literal for a pair, edges or corners holds as many as the reader
+/// A tuple written for a pair, edges or corners holds as many as the reader
 /// takes, which is known where it is written.
 #[test]
 fn a_literal_pair_edges_or_corners_holds_as_many_as_it_takes() {
     for (prop, said) in [
-        ("size = (1px, 0px, 1px, 5px)", "`size` is two lengths, and this is a list"),
+        ("size = (1px, 0px, 1px, 5px)", "`size` is two lengths, and this is a tuple of 4"),
         ("padding = (1px, 2px, 3px)", "`padding` takes one, two or four lengths, given 3"),
         ("radius = (1px, 2px)", "`radius` takes one length or four, given 2"),
     ] {
@@ -3816,7 +3817,7 @@ fn what_a_let_holds_is_held_to_where_it_lands() {
         ("let p = dome", "stack { w = 4px; h = 4px; transition = p }", "`transition` is none, spring(…), and this is `dome`"),
         ("let p = wobble(2px)", "stack { w = 4px; h = 4px; profile = p }", "and this is `wobble(…)`"),
         ("let c = { by = k, x = 1 }", "stack { w = 4px; h = 4px; carve = c }", "a carve has no `x`"),
-        ("let b = [1px, 2px]", "stack { w = 4px; h = 4px; border = b }", "`border` is a finish, and this is a number in px"),
+        ("let b = (1px, 2px)", "stack { w = 4px; h = 4px; border = b }", "`border` is a finish, and this is a number in px"),
     ] {
         let src = in_scene(lets, body);
         let e = Document::parse_strict("t.fui", &src).err().unwrap_or_else(|| panic!("`{lets}` should be refused"));
@@ -4049,8 +4050,8 @@ fn a_join_of_different_types_is_a_union() {
     for (lets, body, said) in [
         ("let x = if model.on { 1px } else { 1deg }", "stack { w = x }", "this is a number in deg"),
         ("let x = if model.on { 1px } else { \"a\" }", "stack { w = x }", "this is a string"),
-        ("let xs = [1px, 1deg]", "row { padding = xs }", "this is a number in deg"),
-        ("let xs = [1px, 2]", "row { padding = xs }", "this is a bare number"),
+        ("let xs = (1px, 1deg)", "row { padding = xs }", "this is a number in deg"),
+        ("let xs = (1px, 2)", "row { padding = xs }", "this is a bare number"),
     ] {
         let src = doc(lets, body);
         let e = Document::parse_strict("t.fui", &src).map(|_| ()).expect_err(&src);
@@ -4083,4 +4084,36 @@ fn a_finish_is_a_props_whole_type() {
     let src = "props { looks: [finish] = [theme.accent] }\nscene { size = (40px, 40px) }";
     let said = strictly(src);
     assert!(said.contains("`looks`'s type has a finish inside it, and a finish is only a prop's whole type"), "{said}");
+}
+
+/// A tuple, `(a, b)`, holds as many as are written, each in its place, and is
+/// what a pair, edges, corners and an outline read; a list, `[a, b]`, holds
+/// any number, and is what a loop runs over and an index reads. Neither is
+/// the other, however many a list holds.
+#[test]
+fn a_tuple_is_written_in_parentheses_and_a_list_in_brackets() {
+    let doc = |lets: &str, body: &str| format!("scene {{ size = (100px, 40px); {lets}; {body} }}");
+    for (src, said) in [
+        (doc("let p = [1px, 2px]", "row { padding = p }"), "`padding` is one, two or four lengths, and this is a list"),
+        (doc("let p = 1px", "row { padding = [p, p] }"), "`padding` is one, two or four lengths, and this is a list"),
+        (doc("let t = (1, 2)", "text { content = \"{t[0]}\" }"), "cannot index a tuple"),
+        (doc("let t = (1px, 2px)", "for x in t { stack { w = x } }"), "a tuple"),
+        (
+            "component part {\n  props { pad: [px] = (1px, 2px) }\n  scene { size = (20px, 20px); row { padding = pad } }\n}\nscene { size = (40px, 40px); part { } }".to_string(),
+            "a tuple",
+        ),
+    ] {
+        let e = Document::parse_strict("t.fui", &src).map(|_| ()).expect_err(&src);
+        assert!(e.contains(said), "{src}\n{e}");
+    }
+    for src in [
+        doc("let p = (1px, 2px)", "row { padding = p }"),
+        doc("let xs = [1px, 2px, 3px]", "for x in xs { stack { w = x } }"),
+        "component part {\n  props { pad: (px, px) = (1px, 2px) }\n  scene { size = (20px, 20px); row { padding = pad } }\n}\nscene { size = (40px, 40px); part { pad = (3px, 4px) } }".to_string(),
+    ] {
+        let d = Document::parse_strict("t.fui", &src).unwrap_or_else(|e| panic!("{src}\n{e}"));
+        let mut m = FixedMetrics::default();
+        d.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{src}\n{e}"));
+        assert_eq!(d.take_warnings().concat(), "", "{src}");
+    }
 }

@@ -21,7 +21,7 @@ const PER_SEED: usize = 20;
 /// `conforms_of` assumes.
 fn distinct(v: &Value) -> bool {
     match v {
-        Value::List(xs) | Value::Call(_, xs) => xs.iter().all(distinct),
+        Value::List(xs) | Value::Tuple(xs) | Value::Call(_, xs) => xs.iter().all(distinct),
         Value::Record(fs) => {
             fs.iter().enumerate().all(|(i, (k, _))| fs[..i].iter().all(|(j, _)| j != k)) && fs.iter().all(|(_, x)| distinct(x))
         }

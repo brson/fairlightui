@@ -21,6 +21,7 @@ rule is what it is.
 - [A form or a record held in a binding was not checked](#a-form-or-a-record-held-in-a-binding-was-not-checked) -- fixed
 - [A list held in a binding was not held to how many it had](#a-list-held-in-a-binding-was-not-held-to-how-many-it-had) -- fixed
 - [An `if` made a whole number where its type said a bare one](#an-if-made-a-whole-number-where-its-type-said-a-bare-one) -- fixed
+- [A pair and a list were one kind of value](#a-pair-and-a-list-were-one-kind-of-value) -- fixed
 
 ## A component's root positioned its instances
 
@@ -717,4 +718,37 @@ the check pass says nothing of to its type.
 In the model, `evalAll` takes the names' types and holds the same four as
 theirs, every run of a plain expression makes what its type holds
 (`expr_sound`, of `holds` now), and `expr_bare` and its lemmas are gone.
+
+## A pair and a list were one kind of value
+
+December 2026, from what the formal model's theorems left out.
+
+### What happened
+
+`(40px, 40px)` and `[40px, 40px]` were the same value, a list, which the
+parser said in a comment: nothing distinguished them. [A list held in a
+binding was not held to how many it had](#a-list-held-in-a-binding-was-not-held-to-how-many-it-had)
+gave a list written out a type of as many as it held, but a list of any
+length, a prop typed `[px]`, was still read as a pair wherever it held two,
+so the check pass's refusal of one at a `size` held only of some of its
+values, and the formal model needed a step from a list of any length to a
+list of three, and theorems that left such a list out.
+
+### Why
+
+The language had one bracket for two things: a fixed set of places, each
+its own, and a sequence to loop over.
+
+### What was done
+
+A parenthesis of two or more is a tuple, `(a, b)`, a value of its own
+(`Value::Tuple`) and a type of its own written `(T, U)`; a bracket is a
+list. A pair, edges, corners and an outline read a tuple and refuse a
+list; a loop and an index read a list and refuse a tuple, in the same
+sentence at load and at a frame. A list's elements are of the join of
+their types, and the evaluator holds a list literal's value as its type,
+as it does an `if`'s, so `[1, 2.5]` is a list of bare numbers.
+`showcase.fui` wrote seventeen tables and loops' lists in parentheses,
+now brackets. The regression test is
+`a_tuple_is_written_in_parentheses_and_a_list_in_brackets`.
 

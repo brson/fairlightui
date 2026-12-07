@@ -275,7 +275,7 @@ fn type_expr(s: &mut Stream<'_>) -> Result<TypeExpr, Diag> {
 }
 
 /// One alternative of a type: a name, a variable, a tagged value's
-/// `name(T, …)`, a string, `[T]` or `{ name: T, … }`.
+/// `name(T, …)`, a string, `[T]`, `(T, U, …)` or `{ name: T, … }`.
 fn type_atom(s: &mut Stream<'_>) -> Result<TypeExpr, Diag> {
     let span = s.here();
     let groups = |inner| -> Result<Vec<Cursor<'_>>, Diag> {
@@ -319,6 +319,18 @@ fn type_atom(s: &mut Stream<'_>) -> Result<TypeExpr, Diag> {
         sub.expect_end("a list's element type")?;
         return Ok(TypeExpr { kind: TypeKind::List(Box::new(each)), span });
     }
+    if let Some(inner) = s.branch(Sigil::ParenOpen) {
+        let mut each = Vec::new();
+        for toks in groups(inner)? {
+            let mut sub = Stream::new(s.db, toks, s.source, span_of(toks));
+            each.push(type_expr(&mut sub)?);
+            sub.expect_end("a tuple's element type")?;
+        }
+        if each.len() < 2 {
+            return Err(Diag::new(span, "a tuple type is `(T, U, …)`, two types or more"));
+        }
+        return Ok(TypeExpr { kind: TypeKind::Tuple(each), span });
+    }
     if let Some(inner) = s.branch(Sigil::BraceOpen) {
         let mut fields = Vec::new();
         for toks in groups(inner)? {
@@ -337,7 +349,7 @@ fn type_atom(s: &mut Stream<'_>) -> Result<TypeExpr, Diag> {
         }
         return Ok(TypeExpr { kind: TypeKind::Record(fields), span });
     }
-    Err(Diag::new(span, "a type is a name, a string, `[T]`, `{ name: T }` or `name(T)`")
+    Err(Diag::new(span, "a type is a name, a string, `[T]`, `(T, U)`, `{ name: T }` or `name(T)`")
         .note("`str`, `bool`, `colour`, `finish`, `range`, `number`, `int`, `word`, a unit such as `px`, a word such as `center`, or a variable such as `T`"))
 }
 
@@ -789,11 +801,11 @@ fn primary(s: &mut Stream<'_>) -> Result<Expr, Diag> {
             out.push(expr(&mut sub)?);
             sub.expect_end("a value")?;
         }
-        // A one-element parenthesis is a grouping; more is a tuple, which this
-        // language spells as a list because nothing distinguishes them.
+        // A one-element parenthesis is a grouping; more is a tuple, as many
+        // as are written, each in its place.
         return Ok(match out.len() {
             1 => out.pop().expect("checked by the caller"),
-            _ => Expr::new(ExprKind::List(out), span),
+            _ => Expr::new(ExprKind::Tuple(out), span),
         });
     }
     if let Some(inner) = s.branch(Sigil::BracketOpen) {
@@ -1012,7 +1024,7 @@ fn shift(e: &mut Expr, by: usize) {
             shift(a, by);
             shift(b, by);
         }
-        ExprKind::Call(_, xs) | ExprKind::List(xs) => xs.iter_mut().for_each(|x| shift(x, by)),
+        ExprKind::Call(_, xs) | ExprKind::List(xs) | ExprKind::Tuple(xs) => xs.iter_mut().for_each(|x| shift(x, by)),
         ExprKind::Record(fs) => fs.iter_mut().for_each(|(_, v)| shift(v, by)),
         ExprKind::Unary(_, x) => shift(x, by),
         ExprKind::Cond(c, a, b) => {
@@ -1306,6 +1318,9 @@ mod tests {
             ExprKind::List(xs) => {
                 format!("[{}]", xs.iter().map(show).collect::<Vec<_>>().join(","))
             }
+            ExprKind::Tuple(xs) => {
+                format!("({})", xs.iter().map(show).collect::<Vec<_>>().join(","))
+            }
             ExprKind::Record(fs) => format!(
                 "{{{}}}",
                 fs.iter().map(|(k, v)| format!("{k}={}", show(v))).collect::<Vec<_>>().join(",")
@@ -1426,9 +1441,9 @@ mod tests {
     }
 
     #[test]
-    fn a_list_is_brackets_or_a_parenthesis_holding_more_than_one() {
+    fn a_list_is_brackets_and_a_tuple_a_parenthesis_holding_more_than_one() {
         assert_eq!(expr("[1, 2, 3]"), "[1,2,3]");
-        assert_eq!(expr("(1, 2)"), "[1,2]");
+        assert_eq!(expr("(1, 2)"), "(1,2)");
         // One thing in parentheses is a grouping, not a list of one.
         assert_eq!(expr("(1)"), "1");
         assert_eq!(expr("[1]"), "[1]");

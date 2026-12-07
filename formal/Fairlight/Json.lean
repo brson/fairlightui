@@ -137,6 +137,7 @@ partial def Value.fromJson (j : Json) : Except String Value := do
   | "num" => return .num (← Unit.fromJson v)
   | "str" => return .str (← v.getStr?)
   | "list" => return .list (← (← v.getArr?).toList.mapM Value.fromJson)
+  | "tuple" => return .tuple (← (← v.getArr?).toList.mapM Value.fromJson)
   | "record" => do
     let fs ← (← v.getArr?).toList.mapM fun f => do
       let (k, x) ← pair f
@@ -156,6 +157,7 @@ partial def Value.toJson : Value → Json
   | .bool => "bool" | .colour => "colour" | .finish => "finish"
   | .material => "material" | .range => "range" | .nil => "nil"
   | .list xs => Json.mkObj [("list", Json.arr (xs.map Value.toJson).toArray)]
+  | .tuple xs => Json.mkObj [("tuple", Json.arr (xs.map Value.toJson).toArray)]
   | .record fs => Json.mkObj [("record", Json.arr (fs.map fun (k, x) => Json.arr #[k, x.toJson]).toArray)]
   | .name n => Json.mkObj [("name", n)]
   | .indexed n => Json.mkObj [("indexed", n)]
@@ -172,6 +174,7 @@ partial def Expr.fromJson (j : Json) : Except String Expr := do
   | "str" => return .str (← v.getStr?)
   | "var" => return .var (← v.getStr?)
   | "list" => return .list (← (← v.getArr?).toList.mapM Expr.fromJson)
+  | "tuple" => return .tuple (← (← v.getArr?).toList.mapM Expr.fromJson)
   | "record" => return .record (← (← v.getArr?).toList.mapM fun f => do
       let (k, e) ← pair f
       return ((← k.getStr?), (← Expr.fromJson e)))

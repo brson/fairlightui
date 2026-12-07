@@ -46,7 +46,12 @@ pub enum Value {
     /// component is the caller's whatever the component calls it.
     Material(MaterialId),
     Range(f32, f32),
+    /// A list, of any length, what `[…]` and `fill` make.
     List(Arc<[Value]>),
+    /// A tuple, what `(a, b, …)` makes: as many as were written, each in its
+    /// place. Where a pair, edges, corners or an outline is read, and not a
+    /// list, which is no tuple however many it holds.
+    Tuple(Arc<[Value]>),
     Record(Arc<[(String, Value)]>),
     /// A bare identifier that named no binding: `dome`, `own`, `center`.
     /// What it means is the receiving property's business.
@@ -129,7 +134,7 @@ impl PartialEq for Value {
             (Value::Finish(a, _), Value::Finish(b, _)) => a == b,
             (Value::Material(a), Value::Material(b)) => a == b,
             (Value::Range(a, b), Value::Range(c, d)) => a.to_bits() == c.to_bits() && b.to_bits() == d.to_bits(),
-            (Value::List(a), Value::List(b)) => Arc::ptr_eq(a, b) || a[..] == b[..],
+            (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => Arc::ptr_eq(a, b) || a[..] == b[..],
             (Value::Record(a), Value::Record(b)) => Arc::ptr_eq(a, b) || a[..] == b[..],
             (Value::Name(a), Value::Name(b)) => a == b,
             (Value::Indexed(a, i), Value::Indexed(b, j)) => a == b && i == j,
@@ -165,6 +170,7 @@ impl Value {
         match self {
             Value::Int(n) => Value::num(*n as f32),
             Value::List(xs) if xs.iter().any(Value::holds_int) => Value::List(xs.iter().map(Value::widened).collect()),
+            Value::Tuple(xs) if xs.iter().any(Value::holds_int) => Value::Tuple(xs.iter().map(Value::widened).collect()),
             Value::Record(fs) if fs.iter().any(|(_, v)| v.holds_int()) => {
                 Value::Record(fs.iter().map(|(k, v)| (k.clone(), v.widened())).collect())
             }
@@ -177,7 +183,7 @@ impl Value {
     pub fn holds_int(&self) -> bool {
         match self {
             Value::Int(_) => true,
-            Value::List(xs) | Value::Call(_, xs) => xs.iter().any(Value::holds_int),
+            Value::List(xs) | Value::Tuple(xs) | Value::Call(_, xs) => xs.iter().any(Value::holds_int),
             Value::Record(fs) => fs.iter().any(|(_, v)| v.holds_int()),
             _ => false,
         }
@@ -199,6 +205,7 @@ impl Value {
             Value::Name(n) => format!("`{n}`"),
             Value::Call(n, _) => format!("`{n}(…)`"),
             Value::Bool(_) => "true or false".to_string(),
+            Value::Tuple(xs) => format!("a tuple of {}", xs.len()),
             other => other.kind().to_string(),
         }
     }
@@ -218,6 +225,7 @@ impl Value {
             Value::Material(_) => "a material",
             Value::Range(..) => "a range",
             Value::List(_) => "a list",
+            Value::Tuple(_) => "a tuple",
             Value::Record(_) => "a record",
             Value::Name(_) | Value::Indexed(..) => "a name",
             Value::Call(..) => "a call",
@@ -302,7 +310,7 @@ impl Value {
             (Value::Name(a), Value::Name(b)) => a == b,
             (Value::Indexed(a, i), Value::Indexed(b, j)) => a == b && i == j,
             (Value::Nil, Value::Nil) => true,
-            (Value::List(a), Value::List(b)) => {
+            (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.equals(y))
             }
             (Value::Finish(a, _), Value::Finish(b, _)) => a == b,
@@ -330,7 +338,7 @@ impl Value {
                 let ((_, u), (_, v)) = (self.quantity().expect("a number"), other.quantity().expect("a number"));
                 (!u.same_quantity(v)).then_some((u, v))
             }
-            (Value::List(a), Value::List(b)) => pairs(a, b),
+            (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => pairs(a, b),
             (Value::Call(f, a), Value::Call(g, b)) if f == g => pairs(a, b),
             (Value::Record(a), Value::Record(b)) => a
                 .iter()
@@ -359,6 +367,10 @@ impl Value {
             Value::List(xs) => {
                 let parts: Vec<String> = xs.iter().map(|x| x.display()).collect();
                 format!("[{}]", parts.join(" "))
+            }
+            Value::Tuple(xs) => {
+                let parts: Vec<String> = xs.iter().map(|x| x.display()).collect();
+                format!("({})", parts.join(", "))
             }
             Value::Finish(..) => "<finish>".to_string(),
             Value::Material(_) => "<material>".to_string(),

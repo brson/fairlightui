@@ -145,7 +145,7 @@ postfix   := primary ('.' IDENT | '[' expr ']')*
 primary   := number | string | 'true' | 'false' | colour | IDENT | call
            | '(' expr ')' | tuple | list | record | cond
 call      := IDENT '(' (expr sep)* ')'          // a function, or a tagged value
-tuple     := '(' expr (',' expr)+ ')'           // a list
+tuple     := '(' expr (',' expr)+ ')'           // as many as written, each its own type
 list      := '[' (expr sep)* ']'
 record    := '{' (IDENT '=' expr sep)* '}'
 cond      := 'if' expr '{' expr '}' 'else' '{' expr '}'
@@ -176,8 +176,15 @@ A call's parenthesis and an index's bracket are written against what precedes
 them: `f(x)` is a call, `f (x)` a name followed by a value. A call to a name
 that is not one of the functions is a **tagged value** -- `bevel(2px)`,
 `vertical(own)`, `spring(150ms)` -- whose meaning is the receiving property's.
-A parenthesis holding one value groups it and holding more is a list, so
-`(40px, 40px)` and `[40px, 40px]` are the same value.
+A parenthesis holding one value groups it, and holding more is a **tuple**:
+as many as are written, each in its place and of its own type, `(40px,
+40px)` a size and `(1px, theme.bg_panel)` an outline. A bracket is a
+**list**: any number, `[]` included, of the join of its elements' types,
+which a loop runs over and an index reads. They are different values.
+`size`, `padding`, `radius`, `pin` and `border` read a tuple and refuse a
+list, however many it holds; `for` and an index read a list and refuse a
+tuple, whose places are not numbered from a variable; `carve`, `animates`
+and a `[T]` prop take a list.
 
 A value-position `if` has exactly two arms of one value each, and no
 `else if`. A member `if` takes `else if` chains, and its `else` follows the
@@ -263,7 +270,7 @@ made there is made bare: `if c { 1 } else { 2.5 }` is a number either way,
 as are `[1, 2.5][0]` and a field one of two records has as a whole number
 and the other as a bare one, so `xs[if c { 1 } else { 2.5 }]` is refused,
 as `xs[i / 2]` is, whichever arm would run. An expression means the same written in
-place as bound to a name: what an `if`, an index, a field or a call makes,
+place as bound to a name: what an `if`, a list, an index, a field or a call makes,
 and what a `let`, a loop variable, a prop or a slot holds, is of its type.
 
 A bare name that is not bound is not an error where it is written: it is a
@@ -1063,16 +1070,19 @@ takes it.
 | a name starting with a capital, `T` | a type variable, below |
 | any other name | that word: `center` |
 | `"left"` | a string of that text |
-| `[T]` | a list of `T` |
+| `[T]` | a list of `T`, of any length |
+| `(T, U, …)` | a tuple of those, two or more, each in its place: `(px, px)` |
 | `{ name: T, … }` | a record of exactly those fields, each named once |
 | `T \| U` | either: `start \| center \| end` is a setting's words |
 
-**A list written out says how many it holds and what each is**:
-`(10px, 4px)` is two lengths, and `(1px, theme.bg_panel)` a width and a
-finish, so bound to a `let` it is still checked where it lands as a
-`size`, a `padding`, a `radius` or a `border`. A list of any length, a prop
-typed `[px]` or what `fill` makes, is refused there: how many it holds is
-not known, and those properties read how many.
+**A tuple says how many it holds and what each is**: `(10px, 4px)` is two
+lengths, and `(1px, theme.bg_panel)` a width and a finish, so bound to a
+`let` it is still checked where it lands as a `size`, a `padding`, a
+`radius` or a `border`. A list is refused there whatever it holds, a prop
+typed `[px]`, what `fill` makes and `[1px, 2px]` alike: those properties
+read a tuple. A list's elements are of one type, the join of what is
+written: `[1, 2.5]` is a list of numbers, made bare, as an `if`'s arms
+are.
 
 **A prop or slot that says no type is refused**, in every load, as a file
 that will not parse is: `gain = 0` could be a level a slider writes `0.37`

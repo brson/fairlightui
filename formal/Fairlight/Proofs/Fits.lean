@@ -128,21 +128,10 @@ theorem fits_sound (v : Value) (g d : Ty) (hg : g.definite = true) (hf : fits g 
       simp only [conforms, List.all_eq_true] at hc ⊢
       exact fun x hx => fits_sound x a b (by simpa [Ty.definite] using hg) hf (hc x hx)
     | _ => simp [conforms] at hc
-  case tuple.list ts b =>
-    simp only [fits] at hf
-    cases v with
-    | list xs =>
-      simp only [conforms, List.all_eq_true] at hc ⊢
-      intro x hx
-      obtain ⟨t, ht, hct⟩ := argsConform_mem xs ts hc x hx
-      rw [fitsAll_eq, List.all_eq_true] at hf
-      have := Tys.sizeOf_lt_of_mem ts ht
-      exact fits_sound x t b (Tys.definite_of_mem ts (by simpa [Ty.definite] using hg) ht) (hf t ht) hct
-    | _ => simp [conforms] at hc
   case tuple.tuple xs ys =>
     simp only [fits] at hf
     cases v with
-    | list vs =>
+    | tuple vs =>
       simp only [conforms] at hc ⊢
       exact fitsArgs_sound vs xs ys (by simpa [Ty.definite] using hg) hf hc
     | _ => simp [conforms] at hc
