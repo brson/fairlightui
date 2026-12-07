@@ -254,3 +254,33 @@ android-test pkg="fairlightui-gpu":
         adb push "$t" /data/local/tmp/ > /dev/null
         adb shell "cd /data/local/tmp && ./$(basename "$t")"
     done
+
+# Check that every crate would publish, without publishing any.
+#
+# Manifests only. `--no-verify` skips building each packaged crate, which is
+# the slow half and says nothing a normal build does not.
+publish-check:
+    cargo publish --dry-run --workspace --no-verify
+
+# Publish the workspace in one shot.
+#
+# Right for a release of crates that are all already up, which rate limits
+# barely touch: a new version of an existing name gets a burst of thirty and a
+# refill a minute. Wrong for a first publish and wrong for resuming a run that
+# stopped part way, because cargo checks the whole set against the index
+# before it uploads anything and fails on the first crate already published.
+# Use `publish-drip` for those.
+publish:
+    cargo publish --workspace
+
+# Publish the workspace a crate at a time, waiting out the rate limit.
+#
+# A new crate name is limited to one per ten minutes after a burst of five, so
+# a first publish of this workspace stops after five and 429s, and cargo has
+# no way to pace itself. This reads the index to see what is already up,
+# excludes it, publishes what is left, and sleeps when the registry says to.
+# It verifies the whole workspace once at the start and publishes
+# `--no-verify` thereafter, so the waiting is not spent rebuilding.
+# Interruptible and re-runnable. See `botdocs/release.md`.
+publish-drip:
+    uv run --no-project scripts/publish-drip.py

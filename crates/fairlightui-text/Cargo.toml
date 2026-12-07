@@ -1,13 +1,14 @@
 [package]
 name = "fairlightui-text"
-version = "0.1.0"
-license = "Apache-2.0 OR MIT"
-authors = ["Brian Anderson <andersrb@gmail.com>"]
-edition = "2024"
+version.workspace = true
+license.workspace = true
+authors.workspace = true
+edition.workspace = true
+repository.workspace = true
 description = "Font loading, layout and Slug outline data for fairlightui"
 
 [dependencies]
-fairlightui-core = { path = "../fairlightui-core" }
+fairlightui-core.workspace = true
 harfrust = "0.16"
 skrifa = "0.50"
 unicode-linebreak = "0.1.5"

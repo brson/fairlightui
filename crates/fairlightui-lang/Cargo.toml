@@ -1,9 +1,10 @@
 [package]
 name = "fairlightui-lang"
-version = "0.1.0"
-license = "Apache-2.0 OR MIT"
-authors = ["Brian Anderson <andersrb@gmail.com>"]
-edition = "2024"
+version.workspace = true
+license.workspace = true
+authors.workspace = true
+edition.workspace = true
+repository.workspace = true
 description = "The .fui document language for fairlightui"
 
 [features]
@@ -24,8 +25,8 @@ formal = []
 [dependencies]
 bcts = "0.8.0"
 salsa = "0.28.5"
-fairlightui-core = { path = "../fairlightui-core" }
-fairlightui-icons = { path = "../fairlightui-icons" }
+fairlightui-core.workspace = true
+fairlightui-icons.workspace = true
 # FxHash, for the model's and a file's names, looked up for every one an
 # element reads: the names are the document's, so SipHash's resistance to a
 # chosen key buys nothing. Direct rather than through `rmx`, which re-exports
@@ -34,5 +35,5 @@ fairlightui-icons = { path = "../fairlightui-icons" }
 rustc-hash = "2.1.3"
 
 [dev-dependencies]
-fairlightui-test = { path = "../fairlightui-test" }
+fairlightui-test.workspace = true
 rmx.workspace = true

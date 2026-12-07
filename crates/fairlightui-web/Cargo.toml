@@ -1,9 +1,10 @@
 [package]
 name = "fairlightui-web"
-version = "0.1.0"
-license = "Apache-2.0 OR MIT"
-authors = ["Brian Anderson <andersrb@gmail.com>"]
-edition = "2024"
+version.workspace = true
+license.workspace = true
+authors.workspace = true
+edition.workspace = true
+repository.workspace = true
 description = "fairlightui in a web page: a WebGPU canvas"
 
 [lib]
@@ -12,15 +13,15 @@ description = "fairlightui in a web page: a WebGPU canvas"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-fairlightui-core = { path = "../fairlightui-core" }
-fairlightui-host = { path = "../fairlightui-host", features = ["document"] }
-fairlightui-lang = { path = "../fairlightui-lang" }
+fairlightui-core.workspace = true
+fairlightui-host = { workspace = true, features = ["document"] }
+fairlightui-lang.workspace = true
 
 # Everything that touches the browser. Off the web the crate is the event
 # translation and nothing else, so a native `cargo test --all` neither builds
 # web-sys nor links a module nobody loads.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-fairlightui-gpu = { path = "../fairlightui-gpu" }
+fairlightui-gpu.workspace = true
 js-sys = "0.3.107"
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"

@@ -3,6 +3,7 @@ version = "0.1.0"
 license = "Apache-2.0 OR MIT"
 authors = ["Brian Anderson <andersrb@gmail.com>"]
 edition = "2024"
+repository = "https://github.com/brson/fairlightui"
 
 [workspace]
 resolver = "2"
@@ -33,6 +34,28 @@ rmx.version = "0.0.13"
 rmx.features = [
   "rmx-profile-portable",
 ]
+
+# The crates of this workspace, by version as well as by path: cargo will not
+# publish a dependency that has only a path, and a release bumps them here
+# with `[workspace.package]`'s version. The formal tests are left out, being
+# `publish = false` with nothing depending on them. Some here are
+# `publish = false` too, and are listed so that every crate names its
+# siblings the same way; see botdocs/release.md.
+fairlightui = { version = "0.1.0", path = "crates/fairlightui" }
+fairlightui-android = { version = "0.1.0", path = "crates/fairlightui-android" }
+fairlightui-baseview = { version = "0.1.0", path = "crates/fairlightui-baseview" }
+fairlightui-cli = { version = "0.1.0", path = "crates/fairlightui-cli" }
+fairlightui-core = { version = "0.1.0", path = "crates/fairlightui-core" }
+fairlightui-gen = { version = "0.1.0", path = "crates/fairlightui-gen" }
+fairlightui-gpu = { version = "0.1.0", path = "crates/fairlightui-gpu" }
+fairlightui-host = { version = "0.1.0", path = "crates/fairlightui-host" }
+fairlightui-icons = { version = "0.1.0", path = "crates/fairlightui-icons" }
+fairlightui-lang = { version = "0.1.0", path = "crates/fairlightui-lang" }
+fairlightui-mobile = { version = "0.1.0", path = "crates/fairlightui-mobile" }
+fairlightui-test = { version = "0.1.0", path = "crates/fairlightui-test" }
+fairlightui-text = { version = "0.1.0", path = "crates/fairlightui-text" }
+fairlightui-view = { version = "0.1.0", path = "crates/fairlightui-view" }
+fairlightui-web = { version = "0.1.0", path = "crates/fairlightui-web" }
 
 # Full DWARF for this workspace and its dependencies is the bulk of a target
 # directory. `line-tables-only` keeps the file and line that a backtrace

@@ -36,6 +36,7 @@ Read in this order:
 - [The web host](web.md) -- fairlightui in a page, and testing it in a headless browser
 - [Android](android.md) -- the Android host, its APK, and the emulator
 - [Continuous integration](ci.md) -- what GitHub Actions runs, and on which platforms
+- [Releasing](release.md) -- versioning, what publishes, and publishing to crates.io
 
 ## Reports and primers
 

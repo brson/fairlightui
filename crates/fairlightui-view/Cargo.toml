@@ -1,17 +1,18 @@
 [package]
 name = "fairlightui-view"
-version = "0.1.0"
-license = "Apache-2.0 OR MIT"
-authors = ["Brian Anderson <andersrb@gmail.com>"]
-edition = "2024"
+version.workspace = true
+license.workspace = true
+authors.workspace = true
+edition.workspace = true
+repository.workspace = true
 description = "Viewer for fairlightui scenes: a window, or a PNG"
 
 [dependencies]
-fairlightui-core = { path = "../fairlightui-core", features = ["serde"] }
-fairlightui-gpu = { path = "../fairlightui-gpu" }
-fairlightui-host = { path = "../fairlightui-host", features = ["document"] }
-fairlightui-lang = { path = "../fairlightui-lang" }
-fairlightui-text = { path = "../fairlightui-text" }
+fairlightui-core = { workspace = true, features = ["serde"] }
+fairlightui-gpu.workspace = true
+fairlightui-host = { workspace = true, features = ["document"] }
+fairlightui-lang.workspace = true
+fairlightui-text.workspace = true
 png = "0.18"
 postcard = { version = "1", features = ["alloc"] }
 pollster = "1.0"
@@ -21,7 +22,7 @@ winit = "0.30"
 
 [dev-dependencies]
 # For `examples/glyphs/main.rs`; the viewer itself draws no icons.
-fairlightui-icons = { path = "../fairlightui-icons" }
+fairlightui-icons.workspace = true
 pollster = "1.0"
 rmx.workspace = true
 

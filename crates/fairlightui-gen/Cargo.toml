@@ -4,16 +4,17 @@ version.workspace = true
 license.workspace = true
 authors.workspace = true
 edition.workspace = true
+repository.workspace = true
 description = "Generated .fui documents, for benchmarking and for testing the language"
 
 [dependencies]
 rmx.workspace = true
-fairlightui-icons.path = "../fairlightui-icons"
-fairlightui-lang.path = "../fairlightui-lang"
+fairlightui-icons.workspace = true
+fairlightui-lang.workspace = true
 
 [dev-dependencies]
-fairlightui-core.path = "../fairlightui-core"
-fairlightui-text.path = "../fairlightui-text"
+fairlightui-core.workspace = true
+fairlightui-text.workspace = true
 
 [[bin]]
 name = "fairlightui-gen"

@@ -1,17 +1,18 @@
 [package]
 name = "fairlightui-gpu"
-version = "0.1.0"
-license = "Apache-2.0 OR MIT"
-authors = ["Brian Anderson <andersrb@gmail.com>"]
-edition = "2024"
+version.workspace = true
+license.workspace = true
+authors.workspace = true
+edition.workspace = true
+repository.workspace = true
 description = "wgpu renderer for fairlightui: G-buffer, deferred lighting, output transforms"
 
 [dev-dependencies]
-fairlightui-text = { path = "../fairlightui-text" }
+fairlightui-text.workspace = true
 pollster = "1.0"
 
 [dependencies]
-fairlightui-core = { path = "../fairlightui-core" }
+fairlightui-core.workspace = true
 bytemuck = { version = "1", features = ["derive"] }
 web-time = "1.1"
 wgpu = "30"

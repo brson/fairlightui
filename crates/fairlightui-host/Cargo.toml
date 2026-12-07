@@ -1,20 +1,21 @@
 [package]
 name = "fairlightui-host"
-version = "0.1.0"
-license = "Apache-2.0 OR MIT"
-authors = ["Brian Anderson <andersrb@gmail.com>"]
-edition = "2024"
+version.workspace = true
+license.workspace = true
+authors.workspace = true
+edition.workspace = true
+repository.workspace = true
 description = "What every fairlightui host shares: the App trait, and the editor between input and a scene"
 
 # No window library: `fairlightui-view` brings winit and `fairlightui-baseview`
 # brings baseview, and each needs only this from the other.
 [dependencies]
-fairlightui-core = { path = "../fairlightui-core" }
-fairlightui-gpu = { path = "../fairlightui-gpu" }
-fairlightui-text = { path = "../fairlightui-text" }
+fairlightui-core.workspace = true
+fairlightui-gpu.workspace = true
+fairlightui-text.workspace = true
 web-time = "1.1"
 # Optional so that an editor drawn in Rust does not carry a parser.
-fairlightui-lang = { path = "../fairlightui-lang", optional = true }
+fairlightui-lang = { workspace = true, optional = true }
 
 [features]
 # `DocumentApp`: a `.fui` file as an `App`, reloaded when it is saved.

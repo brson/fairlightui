@@ -12,9 +12,12 @@ use std::time::SystemTime;
 
 /// The prelude as it was when this crate was built.
 ///
+/// `uilib/` in this crate is a link to the repository's, which cargo follows
+/// when it packages the crate, so a published crate carries the prelude too.
+///
 /// What a [`Bundle`] starts from. [`Disk`] reads the prelude from its file
 /// instead, so that an edit to it is seen without a rebuild.
-pub const PRELUDE: &str = include_str!("../../../uilib/prelude.fui");
+pub const PRELUDE: &str = include_str!("../uilib/prelude.fui");
 
 /// A set of files a document can be read from.
 pub trait Files {
@@ -66,7 +69,9 @@ impl Files for Disk {
 }
 
 /// Where [`Disk`] reads the prelude from: `FAIRLIGHTUI_PRELUDE`, or
-/// `uilib/prelude.fui` in the source tree this crate was built from.
+/// `uilib/prelude.fui` in the source tree this crate was built from, which
+/// is the repository's own through this crate's link to it, or the copy in
+/// a packaged crate.
 ///
 /// The prelude is every document's starting point -- its materials, theme,
 /// palette and rig. Read from disk it is a file like any other, watched and
@@ -75,7 +80,7 @@ impl Files for Disk {
 pub fn prelude_path() -> PathBuf {
     match std::env::var_os("FAIRLIGHTUI_PRELUDE") {
         Some(p) if !p.is_empty() => PathBuf::from(p),
-        _ => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../uilib/prelude.fui")),
+        _ => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/uilib/prelude.fui")),
     }
 }
 

@@ -1,22 +1,24 @@
 [package]
 name = "fairlightui-android"
-version = "0.1.0"
-license = "Apache-2.0 OR MIT"
-authors = ["Brian Anderson <andersrb@gmail.com>"]
-edition = "2024"
+version.workspace = true
+license.workspace = true
+authors.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish = false
 description = "fairlightui on Android: a NativeActivity drawn with wgpu"
 
 [dependencies]
-fairlightui-core = { path = "../fairlightui-core" }
-fairlightui-host = { path = "../fairlightui-host", features = ["document"] }
-fairlightui-lang = { path = "../fairlightui-lang" }
+fairlightui-core.workspace = true
+fairlightui-host = { workspace = true, features = ["document"] }
+fairlightui-lang.workspace = true
 
 # Everything that touches the activity. Off Android the crate is the touch
 # translation and nothing else, so a native `cargo test --all` builds no
 # windowing for a platform it cannot run.
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15.1"
-fairlightui-gpu = { path = "../fairlightui-gpu" }
+fairlightui-gpu.workspace = true
 # For what the NDK does not say, or does not say right: the scheme.
 jni = "0.22.4"
 # For the system property that turns timing on.

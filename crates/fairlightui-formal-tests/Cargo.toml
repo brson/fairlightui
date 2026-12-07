@@ -5,9 +5,10 @@ version.workspace = true
 license.workspace = true
 authors.workspace = true
 edition.workspace = true
+repository.workspace = true
 publish = false
 
 [dependencies]
 rmx.workspace = true
-fairlightui-core = { path = "../fairlightui-core" }
-fairlightui-lang = { path = "../fairlightui-lang", features = ["formal"] }
+fairlightui-core.workspace = true
+fairlightui-lang = { workspace = true, features = ["formal"] }
