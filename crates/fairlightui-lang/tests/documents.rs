@@ -3610,9 +3610,16 @@ fn a_count_and_a_loop_are_bounded() {
     assert!(fill("1e30").contains("a count is a whole number, and this is a bare number"), "{}", fill("1e30"));
     let each = |range: &str| strictly(&format!("scene {{ size = (40px, 40px); column {{ for i in {range} {{ stack {{ size = (1px, 1px) }} }} }} }}"));
     assert_eq!(each("-2 .. 2"), "");
-    assert!(each("0 .. 1e30").contains(&format!("a `for` takes at most {most} steps")), "{}", each("0 .. 1e30"));
-    assert!(each("0 .. 2.5").contains("a `for` steps over whole numbers, found `0 .. 2.5`"), "{}", each("0 .. 2.5"));
-    assert!(each("0 .. 1 / 0").contains("a `for` steps over whole numbers"), "{}", each("0 .. 1 / 0"));
+    let past = format!("0 .. {}", most + 1);
+    assert!(each(&past).contains(&format!("a `for` takes at most {most} steps")), "{}", each(&past));
+    let far = "-9223372036854775807 .. 9223372036854775807";
+    assert!(each(far).contains(&format!("a `for` takes at most {most} steps")), "{}", each(far));
+    // An end is a whole number as a property's is, so a number with no unit
+    // that is not one is refused where it runs, and so is one that is.
+    assert_eq!(each("0 .. floor(10 / 5)"), "");
+    for range in ["0 .. 2.5", "0 .. 1e30", "0 .. 1 / 0", "0 .. 2.0", "0 .. 10 / 5"] {
+        assert!(each(range).contains("a `for`'s end is a whole number, and this is a bare number"), "{range}: {}", each(range));
+    }
     // An end in a unit is never whole, and was once counted as its number.
     assert!(each("0 .. 3px").contains("a `for`'s end is a whole number, and this is a number in px"), "{}", each("0 .. 3px"));
     // A `number` end could be whole, which only a complete load refuses.
@@ -3972,7 +3979,7 @@ fn a_counts_ends_are_numbers() {
     let said = |e: &str| Document::parse("t.fui", src(e).as_str()).unwrap_or_else(|d| panic!("{d}")).take_warnings().join("\n");
     assert_eq!(said("0 .. 2"), "");
     assert!(said("0 .. 2px").contains("a `for`'s end is a whole number"), "{}", said("0 .. 2px"));
-    assert!(said("\"a\" .. 2").contains("expected a number, found a string"), "{}", said("\"a\" .. 2"));
+    assert!(said("\"a\" .. 2").contains("a `for`'s end is a whole number, and this is a string"), "{}", said("\"a\" .. 2"));
 }
 
 /// Each of a record's four edges is a length, as each of a list's is. The
@@ -4099,4 +4106,19 @@ fn an_instances_id_is_checked_where_it_is_written() {
     assert!(px.contains("`id` is a name, or a name and an index, and this is a number in px"), "{px}");
     let half = completely(&src("(u, 2.5)"));
     assert!(half.contains("an index is a whole number, and this is a bare number"), "{half}");
+}
+
+/// A `for`'s `key` is a number, a string or a name, which the check pass
+/// worked out the type of and did not hold to one, so a loop not drawn
+/// loaded with any.
+#[test]
+fn a_fors_key_is_checked_where_it_is_written() {
+    let src = |k: &str| format!("model {{ off: bool = false; xs: [{{ id: str }}] = [{{ id = \"a\" }}] }}\nscene {{ size = (40px, 40px); if model.off {{ column {{ for x in model.xs key {k} {{ stack {{ size = (1px, 1px) }} }} }} }} }}");
+    for good in ["x.id", "1", "true", "a"] {
+        assert_eq!(completely(&src(good)), "", "{good}");
+    }
+    for bad in ["[x.id]", "#808080", "(x.id, 1)", "{ k = x.id }", "if true { x.id } else { [1] }"] {
+        let said = strictly(&src(bad));
+        assert!(said.contains("a `for` key is a number, a string or a name"), "{bad}: {said}");
+    }
 }

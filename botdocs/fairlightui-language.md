@@ -1231,7 +1231,7 @@ document. Which slots a controller may write is what `in` and `out` say.
 | --- | --- |
 | `for x in xs { … }` | once per element of a list |
 | `for (i, x) in xs { … }` | with the index, from 0 |
-| `for i in 0 .. 8 { … }` | counts: half-open, whole steps, so eight times; whole bounds, and at most 65536 steps. `..` is a `for`'s alone, and is refused anywhere else |
+| `for i in 0 .. 8 { … }` | counts: half-open, whole steps, so eight times; whole bounds, each a whole number as an `int` property is, so `0 .. 2.0` is refused, and at most 65536 steps. `..` is a `for`'s alone, and is refused anywhere else |
 | `for x in xs key x.id { … }` | each repetition named by its key rather than its place |
 | `if c { … }` | `c` must be a boolean |
 | `if c { … } else if d { … } else { … }` | `else` on the closing brace's line |

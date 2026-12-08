@@ -21,6 +21,7 @@ use rmx::serde_json::{Value as Json, json};
 use fairlightui_lang::check::{self, Ty, UnitOf};
 use fairlightui_lang::diag::Span;
 use fairlightui_lang::formal;
+use fairlightui_lang::schema::Want;
 use fairlightui_lang::unit::Unit;
 use fairlightui_lang::value::Value;
 use fairlightui_formal_tests::*;
@@ -296,8 +297,12 @@ fn checks_agree() {
             for &w in &wants {
                 let wj = want_to_json(w);
                 let rust = formal::check(&src, &vars, &formal::Globals::default(), w);
-                asked.push((fmt!("seed {seed}: `{src}` at {wj} with {}", Json::Array(env.clone())), json!({ "check": [env, wj, ast] }), rust));
+                asked.push((fmt!("seed {seed}: `{src}` at {wj} with {}", Json::Array(env.clone())), json!({ "check": [env, wj, ast.clone()] }), rust));
             }
+            // A `for`'s end, which is checked as a whole number is.
+            let rust = formal::count_end(&src, &vars, &formal::Globals::default());
+            let wj = want_to_json(Want::Int);
+            asked.push((fmt!("seed {seed}: `{src}` as a `for`'s end with {}", Json::Array(env.clone())), json!({ "check": [env, wj, ast] }), rust));
         }
     }
     let answers = ask_oracle(&asked.iter().map(|(_, q, _)| q.clone()).collect::<Vec<_>>());

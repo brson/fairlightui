@@ -94,7 +94,7 @@ scene {
           }
           lib_button { id = undo; slot = model.undo; value = model.undo + 1; label = "UNDO" }
         }
-        for bi in 0 .. model.n / 5 {
+        for bi in 0 .. floor(model.n / 5) {
           row {
             gap = 2px
             for bj in 0 .. 5 {
@@ -111,7 +111,7 @@ scene {
         // Row clues, read left to right and ending at the board.
         column {
           gap = 6px
-          for bi in 0 .. model.n / 5 {
+          for bi in 0 .. floor(model.n / 5) {
             column {
               gap = 2px
               for bj in 0 .. 5 {
@@ -125,14 +125,14 @@ scene {
         // The grid, in blocks of five each way so the eye can count.
         column {
           gap = 6px
-          for bi in 0 .. model.n / 5 {
+          for bi in 0 .. floor(model.n / 5) {
             column {
               gap = 2px
               for bj in 0 .. 5 {
                 let r = bi * 5 + bj
                 row {
                   gap = 6px
-                  for ci in 0 .. model.n / 5 {
+                  for ci in 0 .. floor(model.n / 5) {
                     row {
                       gap = 2px
                       for cj in 0 .. 5 {

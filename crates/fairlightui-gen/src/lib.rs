@@ -250,6 +250,23 @@ impl Gen {
         }
     }
 
+    /// A `for`'s key over the count `i`, one for each repetition, or made
+    /// wrong, one that is no key: a list, a tuple or a finish.
+    fn key(&mut self, i: &str) -> String {
+        match self.wild() {
+            false => match self.rng.random_range(0..3) {
+                0 => i.to_string(),
+                1 => format!("{i} * 2"),
+                _ => format!("\"k{{{i}}}\""),
+            },
+            true => match self.rng.random_range(0..3) {
+                0 => format!("[{i}]"),
+                1 => format!("(k, {i})"),
+                _ => self.finish(),
+            },
+        }
+    }
+
     fn pick<'a, T>(&mut self, xs: &'a [T]) -> &'a T {
         &xs[self.rng.random_range(0..xs.len())]
     }
@@ -301,7 +318,11 @@ impl Gen {
             self.fresh += 1;
             let n = self.rng.random_range(1..=5).to_string();
             let n = self.whole(n);
-            writeln!(out, "{pad}for {var} in 0 .. {n} {{").unwrap();
+            let key = match self.chance(0.3) {
+                true => format!(" key {}", self.key(&var)),
+                false => String::new(),
+            };
+            writeln!(out, "{pad}for {var} in 0 .. {n}{key} {{").unwrap();
             self.loops.push(var);
             self.element(indent + 1, depth, in_line, out);
             self.loops.pop();

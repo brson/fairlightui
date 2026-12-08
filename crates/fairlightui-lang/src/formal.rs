@@ -63,6 +63,15 @@ pub fn check(src: &str, vars: &[(String, Ty)], globals: &Globals, want: Want) ->
     crate::check::check_alone(vars, &slots, &theme, &want, &e)
 }
 
+/// Whether the check pass says anything of `src` as one end of a `for`'s
+/// count, which the model has as `checkAt` at `.int`.
+pub fn count_end(src: &str, vars: &[(String, Ty)], globals: &Globals) -> bool {
+    let e = crate::parse::parse_expr(src).unwrap_or_else(|d| panic!("`{src}` does not parse: {}", d.message));
+    let slots: Vec<(String, Ty)> = globals.slots.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect();
+    let theme: Vec<String> = globals.theme.iter().map(|(n, _)| n.clone()).collect();
+    crate::check::count_end_alone(vars, &slots, &theme, &e)
+}
+
 pub fn fits(got: &Ty, declared: &Ty) -> bool {
     crate::check::fits(got, declared, true)
 }

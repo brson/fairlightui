@@ -944,6 +944,19 @@ pub(crate) fn check_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: 
     !out.is_empty()
 }
 
+/// `count_end` in a normal check over these names: whether it says
+/// anything of `e` as a `for`'s end.
+#[cfg(feature = "formal")]
+pub(crate) fn count_end_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], e: &Expr) -> bool {
+    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete: false, undecided: Cell::new(0) };
+    for (n, t) in vars {
+        scope.push(n, t.clone());
+    }
+    let mut out = Vec::new();
+    count_end(&scope, e, &mut out);
+    !out.is_empty()
+}
+
 /// `binary_ty` in a normal check with nothing in scope: the type of
 /// `x op y`, and whether the pass says anything is wrong with it.
 #[cfg(feature = "formal")]
@@ -1113,13 +1126,19 @@ pub(crate) fn binary_ty(scope: &Scope<'_>, op: &str, x: Ty, y: Ty, span: Span, a
 
 /// Verify an expression against what its position wants.
 pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec<Diag>) {
+    check_as(scope, e, want, name, &format!("`{name}`"), out)
+}
+
+/// [`check`], with what a mistake in the value's type calls the position:
+/// `subject`, where `check` says the property's name.
+fn check_as(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, subject: &str, out: &mut Vec<Diag>) {
     match (&e.kind, want) {
         // Both arms of a conditional are in the position the whole is, so a
         // bad one is refused where it is written rather than at the `if`.
         (ExprKind::Cond(c, a, b), _) => {
             condition(scope, c, e.span, out);
-            check(scope, a, want, name, out);
-            check(scope, b, want, name, out);
+            check_as(scope, a, want, name, subject, out);
+            check_as(scope, b, want, name, subject, out);
             // Its type, which the evaluator holds what it makes as, is not
             // otherwise worked out here. Said of nothing: the arms are.
             let undecided = scope.undecided.get();
@@ -1269,13 +1288,13 @@ pub fn check(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, out: &mut Vec
         // is in scope, which `satisfies` has not.
         _ => {
             let ty = synth(scope, e, out);
-            match satisfies(want, &ty, &format!("`{name}`"), e.span) {
+            match satisfies(want, &ty, subject, e.span) {
                 Err(d) => out.push(match want {
                     Want::Finish => unknown_material(scope, &ty, e.span).unwrap_or(d),
                     Want::Material => not_material(scope, &ty, e.span).unwrap_or(d),
                     _ => d,
                 }),
-                Ok(()) => out.extend(could_be(scope, want, &ty, name, e.span)),
+                Ok(()) => out.extend(could_be(scope, want, &ty, subject, e.span)),
             }
         }
     }
@@ -1327,7 +1346,7 @@ fn not_material(scope: &Scope<'_>, ty: &Ty, span: Span) -> Option<Diag> {
 /// What a complete check says of a value `satisfies` lets through because
 /// it could be right: a word or a string of unknown text where only some
 /// are taken.
-fn could_be(scope: &Scope<'_>, want: &Want, ty: &Ty, name: &str, span: Span) -> Option<Diag> {
+fn could_be(scope: &Scope<'_>, want: &Want, ty: &Ty, subject: &str, span: Span) -> Option<Diag> {
     let members = ty.members();
     if !scope.complete {
         return None;
@@ -1353,23 +1372,49 @@ fn could_be(scope: &Scope<'_>, want: &Want, ty: &Ty, name: &str, span: Span) -> 
     };
     if some_words && members.contains(&Ty::Word) {
         return Some(
-            Diag::new(span, format!("`{name}` {takes}, and this could be any word"))
+            Diag::new(span, format!("{subject} {takes}, and this could be any word"))
                 .about("a word")
                 .note("a prop or slot typed by its default holds whichever word it is given")
                 .help("say which words in its type: `align: start | center | end = center`"),
         );
     }
-    if let Some(d) = maybe_fraction(want, ty, &format!("`{name}`"), span) {
+    if let Some(d) = maybe_fraction(want, ty, subject, span) {
         return Some(d);
     }
     if some_strings && members.contains(&Ty::Str) {
         return Some(
-            Diag::new(span, format!("`{name}` {takes}, and this could be any string"))
+            Diag::new(span, format!("{subject} {takes}, and this could be any string"))
                 .about("a string")
                 .note("a string's text is known only where it is written whole, as \"center\""),
         );
     }
     None
+}
+
+/// What a `for`'s count calls either of its ends, here and where it runs.
+pub(crate) const END: &str = "a `for`'s end";
+
+/// One end of a `for`'s count, which is a whole number as a property's is,
+/// and is checked by `check`, the model's `checkAt .int`, in words of its
+/// own.
+fn count_end(scope: &Scope<'_>, x: &Expr, out: &mut Vec<Diag>) {
+    check_as(scope, x, &Want::Int, END, END, out)
+}
+
+/// A `for`'s `key`, which names a repetition by `Value::identity`: a
+/// number, a string, a flag or a name, in the evaluator's sentence for any
+/// other. One of several is each of them, as where a property reads it.
+fn repetition_key(scope: &Scope<'_>, k: &Expr, out: &mut Vec<Diag>) {
+    let t = synth(scope, k, out);
+    let keyless = |m: &Ty| {
+        matches!(m, Ty::Colour | Ty::Finish | Ty::Material | Ty::List(_) | Ty::Tuple(_) | Ty::Record(_) | Ty::Tagged(..))
+    };
+    if let Some(m) = t.members().iter().find(|m| keyless(m)) {
+        out.push(
+            Diag::new(k.span, format!("a `for` key is a number, a string or a name, and this is {}", m.describe()))
+                .about("not a key"),
+        );
+    }
 }
 
 /// Where a whole number is wanted, alone, as an id's index or as a carve's
@@ -2707,18 +2752,9 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
                             }
                         }
                     }
-                    // Its ends are numbers, in the evaluator's sentence for
-                    // one that is not, and whole ones, as an index is.
                     Over::Count(a, b) => {
-                        for x in [a, b] {
-                            let t = synth(scope, x, out);
-                            mixed(scope, out, x.span, &t);
-                            if !(t.numeric() || matches!(t, Ty::Unknown | Ty::Either(_))) {
-                                let d = Diag::new(x.span, format!("expected a number, found {}", t.kind()));
-                                out.push(d.about(t.describe()));
-                            }
-                            whole(scope, &t, x.span, "a `for`'s end", out);
-                        }
+                        count_end(scope, a, out);
+                        count_end(scope, b, out);
                         Ty::Int
                     }
                 };
@@ -2732,7 +2768,7 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
                 crate::formal::typed(seq.site(), binding, &each);
                 scope.push(binding, each);
                 if let Some(k) = key {
-                    synth(scope, k, out);
+                    repetition_key(scope, k, out);
                 }
                 items(scope, body, parent, out);
                 scope.truncate(inner);

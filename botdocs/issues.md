@@ -985,3 +985,42 @@ of 1,000 seeds, 1 of them in the 400 it runs; made to refuse one in a
 normal load, the oracle disagrees on 906 of 4,800 expressions. The
 regression tests are `a_count_and_a_loop_are_bounded`,
 `a_counts_ends_are_numbers` and `an_instances_id_is_checked_where_it_is_written`.
+
+## A `for`'s key was not checked, and its ends were checked by a copy
+
+December 2026, from looking for what the check pass typed and never held
+to anything, after an instance's `id`.
+
+### What was wrong
+
+A `for`'s `key` was synthesised and nothing more, so `key [x.id]`, a
+colour or a finish loaded in every mode and was refused at every frame, or,
+in a branch not drawn, never. The generator wrote no keys.
+
+A `for`'s ends were checked by a rule written for them, a number and then
+a whole one, beside the one `check` has for a property's whole number,
+which the model has as `checkAt .int`. Asked together, the two disagreed
+on an `if` of an unknown and something else: `check` puts each arm in the
+position, and the copy took the arms' join, which was unknown. And where it
+ran, an end was any number with no fraction, `0 .. 2.0`, as an index and a
+property's whole number are not.
+
+### What was done
+
+A key is checked where it is written (`check::repetition_key`): a number,
+a string, a flag or a name, each of several being one. The generator
+writes one on some counts, and now and then one that is none.
+
+An end is checked by `check` itself, at `.int`, in words of its own
+(`check::count_end`, by way of `check_as`, which `check` is, given the
+subject a mistake calls the position), and read where it runs as a
+property's whole number is (`doc::end`), so `0 .. 2.0` and `0 .. n / 5`
+are refused, as `xs[2.0]` is. The expression oracle asks `count_end` of
+every expression it checks at `.int`. The nonogram board counted
+`0 .. model.n / 5`, which is `0 .. floor(model.n / 5)` now.
+
+Made to say nothing of a key, the generator's T1 property fails on seed
+243 of its 400; made to say nothing of an end, the oracle disagrees on
+2,041 of 90,000 checks. The regression tests are
+`a_fors_key_is_checked_where_it_is_written`, `a_count_and_a_loop_are_bounded`
+and `a_counts_ends_are_numbers`.

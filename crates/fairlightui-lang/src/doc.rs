@@ -28,7 +28,7 @@ use crate::build::{self, Bound};
 use crate::diag::{Diag, Span, Warnings};
 use crate::files;
 use fairlightui_vio::{DynFs, Fs};
-use crate::env::{Closed, Env, Inputs, Instance, MOST, Model, Read, Slot, Trace, element_number, eval, number};
+use crate::env::{Closed, Env, Inputs, Instance, MOST, Model, Read, Slot, Trace, element_number, eval};
 use crate::unit::Unit;
 use crate::schema::{self, Prop};
 use crate::props::{Entry, Props, This};
@@ -1944,8 +1944,8 @@ impl<'p> Pass<'p> {
                                 .note("`for i in a .. b` counts from `a` up to `b`")),
                         }),
                         // Half-open, as the loop reads.
-                        ast::Over::Count(a, b) => number(a, env)
-                            .and_then(|lo| Ok((lo, number(b, env)?)))
+                        ast::Over::Count(a, b) => end(a, env)
+                            .and_then(|lo| Ok((lo, end(b, env)?)))
                             .and_then(|(lo, hi)| steps(lo, hi).map_err(|m| Diag::new(seq.span(), m))),
                     };
                     match each {
@@ -3821,18 +3821,23 @@ fn rig_value(want: schema::Want, v: &Value, name: Prop, span: Span) -> Result<Ri
     }
 }
 
+/// One end of a `for`'s count: a whole number, as a property that wants
+/// one reads it, in `check`'s words for one that is not.
+fn end(e: &ast::Expr, env: &Env<'_>) -> Result<i64, Diag> {
+    match eval(e, env)? {
+        Value::Int(n) => Ok(n),
+        v => Err(Diag::new(e.span, crate::env::not_whole(crate::check::END, &v.described())).about(v.described())),
+    }
+}
+
 /// The numbers a `for` over `lo .. hi` steps through: whole steps from `lo`,
 /// short of `hi`, as the language reference says, and at most [`MOST`].
-fn steps(lo: f32, hi: f32) -> Result<Vec<Value>, String> {
-    use crate::value::format_num;
-    if [lo, hi].iter().any(|b| !b.is_finite() || b.fract() != 0.0) {
-        return Err(format!("a `for` steps over whole numbers, found `{} .. {}`", format_num(lo), format_num(hi)));
+fn steps(lo: i64, hi: i64) -> Result<Vec<Value>, String> {
+    let n = hi.saturating_sub(lo).max(0);
+    if n > MOST as i64 {
+        return Err(format!("a `for` takes at most {MOST} steps, and `{lo} .. {hi}` is more"));
     }
-    let n = (hi - lo).max(0.0);
-    if n > MOST as f32 {
-        return Err(format!("a `for` takes at most {MOST} steps, and `{} .. {}` is more", format_num(lo), format_num(hi)));
-    }
-    Ok((0..n as i64).map(|k| Value::int(lo as i64 + k)).collect())
+    Ok((lo..hi).map(Value::int).collect())
 }
 
 /// [`rig_value`] for a field that is a number, as every material field is.

@@ -23,7 +23,7 @@ how they are written:
 
 | Lean | Rust |
 |------|------|
-| `checkAt` | `check::check`, whether it says anything |
+| `checkAt` | `check::check`, whether it says anything; at `.int`, also `check::count_end` |
 | `condSays` | `check::condition` |
 | `Ty.notMaterial` | `check::not_material` |
 | `Ty.unknownMaterial` | `check::unknown_material` |

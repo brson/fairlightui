@@ -88,7 +88,7 @@ Each Lean definition names the Rust it transcribes.
 | `satisfies` | `check::satisfies`, whether it is `Ok` | `Fairlight/Want.lean` |
 | `reads`, `accepts` | `Props::read`, whether it is `Ok`, of the value as it was written | `Fairlight/Want.lean` |
 | `tagWants`, `formOk`, `partReads` | `check::tagged`'s table of a form's arguments, which the profile and motion readers read by; the readers of a form's argument and a finish's field | `Fairlight/Want.lean` |
-| `checkAt` | `check::check`, whether it says anything of an expression where a want is | `Fairlight/Check.lean` |
+| `checkAt` | `check::check`, whether it says anything of an expression where a want is; at `.int`, also `check::count_end`, a `for`'s end | `Fairlight/Check.lean` |
 
 A `Value` keeps only what a modelled rule reads: a number's unit and not its
 magnitude, that a whole number is one, a string's text, a list's, a
