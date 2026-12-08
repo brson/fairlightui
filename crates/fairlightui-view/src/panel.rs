@@ -22,9 +22,18 @@ pub fn scale(ui: f32) -> f32 {
     SCALE * ui
 }
 
-/// Where a panel's document is: beside this file, in the source tree.
+/// The panels' documents, embedded, as `crates/fairlightui-view/src/<name>`.
+pub static FILES: fairlightui_vio::Table = include!(concat!(env!("OUT_DIR"), "/panels.rs"));
+
+/// Where a panel's document is: beside this file, among the resources.
 pub fn path(file: &str) -> PathBuf {
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).join(file)
+    PathBuf::from("@res/crates/fairlightui-view/src").join(file)
+}
+
+/// The files a panel is read from: the standard ones, with the panels among
+/// the resources.
+pub fn files() -> Result<fairlightui_vio::DynFs, String> {
+    fairlightui_lang::files::standard_with(&[FILES]).map_err(|e| format!("the working directory: {e}"))
 }
 
 /// A panel's document, reloaded when any file it was read from is saved.
@@ -52,7 +61,7 @@ pub enum Refresh {
 
 impl PanelDoc {
     pub fn open(name: &'static str, path: PathBuf) -> Result<PanelDoc, String> {
-        let doc = Document::open(&path)?;
+        let doc = Document::open_in(files()?, &path)?;
         let stamp = doc.stamp();
         Ok(PanelDoc { doc, name, path, stamp, reported: None })
     }
@@ -66,7 +75,7 @@ impl PanelDoc {
         }
         self.stamp = self.doc.stamp();
         let name = self.name;
-        let fresh = Document::open(&self.path).and_then(|mut fresh| {
+        let fresh = files().and_then(|fs| Document::open_in(fs, &self.path)).and_then(|mut fresh| {
             let scheme = self.doc.scheme();
             fresh.set_scheme(scheme).map_err(|e| format!("will not draw {scheme}\n{e}"))?;
             Ok(fresh)

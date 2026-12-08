@@ -1,114 +1,141 @@
 //! Where a document and the files it uses are read from.
 //!
 //! A document names its components by path, relative to itself, and every
-//! document starts from the prelude. On a desktop those are files on disk,
-//! which is [`Disk`]. A browser has no disk, so a page hands the document
-//! every file it needs up front, as a [`Bundle`].
+//! document starts from the prelude. All of them are read through a
+//! [`DynFs`]: on a desktop, [`standard`], the host's files with the files
+//! the crates carry mounted beside them at [`RES`]. A browser has no disk,
+//! so a page hands the document every file it needs up front, as a
+//! [`Bundle`].
+//!
+//! # The resources
+//!
+//! `@res` is a tree laid out as the repository is: `@res/uilib/knob.fui` is
+//! the knob, and the viewer's own documents are at
+//! `@res/crates/fairlightui-view/src/`. So a resource using `../uilib/` from
+//! where it sits finds the library, embedded or not.
+//!
+//! Where the tree comes from is [`Resources`]: a checkout's files when the
+//! crates were built from one, so that an edit is seen and reloaded, and the
+//! files embedded in the crates when not. `FAIRLIGHTUI_RESOURCES` overrides
+//! both, with a directory or with `embedded`.
 
-use std::collections::HashMap;
-use std::io;
-use std::path::{Component, Path, PathBuf};
-use std::time::SystemTime;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::{env, io};
+
+use fairlightui_vio::{DynFs, HostFs, MemFs, MountFs, StaticFs, Table};
+
+/// The name the resources are mounted at.
+pub const RES: &str = "@res";
+
+/// Where the prelude is among the resources.
+pub const PRELUDE_PATH: &str = "@res/uilib/prelude.fui";
 
 /// The prelude as it was when this crate was built.
-///
-/// `uilib/` in this crate is a link to the repository's, which cargo follows
-/// when it packages the crate, so a published crate carries the prelude too.
-///
-/// What a [`Bundle`] starts from. [`Disk`] reads the prelude from its file
-/// instead, so that an edit to it is seen without a rebuild.
-pub const PRELUDE: &str = include_str!("../uilib/prelude.fui");
+pub use fairlightui_uilib::PRELUDE;
 
-/// A set of files a document can be read from.
-pub trait Files {
-    /// What names the same file as `path`, however `path` was written.
-    ///
-    /// Two `use`s are one module when their keys are equal, and a cycle is
-    /// found by comparing keys. An error means there is no such file.
-    fn key(&self, path: &Path) -> io::Result<PathBuf>;
-
-    /// The text of the file at `path`.
-    fn read(&self, path: &Path) -> io::Result<String>;
-
-    /// When the file at `path` last changed, for a host deciding whether to
-    /// reload. `None` where that cannot be known, which compares equal to
-    /// itself, so a file that never says is never reloaded.
-    fn modified(&self, path: &Path) -> Option<SystemTime>;
-
-    /// Whether a file can change after it is read, which is whether a host
-    /// has any reason to look.
-    fn can_change(&self) -> bool;
-
-    /// Where the prelude is in these files.
-    fn prelude(&self) -> PathBuf;
-}
-
-/// The file system, with the prelude where [`prelude_path`] says it is.
-pub struct Disk;
-
-impl Files for Disk {
-    fn key(&self, path: &Path) -> io::Result<PathBuf> {
-        std::fs::canonicalize(path)
-    }
-
-    fn read(&self, path: &Path) -> io::Result<String> {
-        std::fs::read_to_string(path)
-    }
-
-    fn modified(&self, path: &Path) -> Option<SystemTime> {
-        std::fs::metadata(path).and_then(|m| m.modified()).ok()
-    }
-
-    fn can_change(&self) -> bool {
-        true
-    }
-
-    fn prelude(&self) -> PathBuf {
-        prelude_path()
-    }
-}
-
-/// Where [`Disk`] reads the prelude from: `FAIRLIGHTUI_PRELUDE`, or
-/// `uilib/prelude.fui` in the source tree this crate was built from, which
-/// is the repository's own through this crate's link to it, or the copy in
-/// a packaged crate.
+/// Where the prelude is read from: `FAIRLIGHTUI_PRELUDE`, a path on the
+/// host, or [`PRELUDE_PATH`].
 ///
 /// The prelude is every document's starting point -- its materials, theme,
-/// palette and rig. Read from disk it is a file like any other, watched and
-/// reloaded with the document; a host with no checkout reads it from a
-/// [`Bundle`], which embeds it.
+/// palette and rig. Read from the checkout it is a file like any other,
+/// watched and reloaded with the document.
 pub fn prelude_path() -> PathBuf {
-    match std::env::var_os("FAIRLIGHTUI_PRELUDE") {
+    match env::var_os("FAIRLIGHTUI_PRELUDE") {
         Some(p) if !p.is_empty() => PathBuf::from(p),
-        _ => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/uilib/prelude.fui")),
+        _ => PathBuf::from(PRELUDE_PATH),
     }
+}
+
+/// The prelude's text, from where [`prelude_path`] says it is, through
+/// [`standard`].
+pub fn read_prelude() -> io::Result<String> {
+    standard()?.read_to_string(&prelude_path())
+}
+
+/// Where [`RES`] is read from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Resources {
+    /// The files the crates carry.
+    Embedded,
+    /// A directory laid out as the repository is.
+    Dir(PathBuf),
+}
+
+impl Resources {
+    /// What `FAIRLIGHTUI_RESOURCES` says: `embedded`, or a directory. When
+    /// it is unset or empty, the checkout the crates were built from, or the
+    /// embedded files if they were not built from one.
+    pub fn from_env() -> Resources {
+        match env::var_os("FAIRLIGHTUI_RESOURCES") {
+            Some(v) if v == "embedded" => Resources::Embedded,
+            Some(v) if !v.is_empty() => Resources::Dir(PathBuf::from(v)),
+            _ => match fairlightui_uilib::CHECKOUT {
+                Some(root) => Resources::Dir(PathBuf::from(root)),
+                None => Resources::Embedded,
+            },
+        }
+    }
+
+    /// The resources as a filesystem: uilib and `tables`, when embedded.
+    ///
+    /// A directory has whatever is in it, `tables`' files included, since a
+    /// table is named as its files are in the repository.
+    pub fn fs(&self, tables: &[Table]) -> DynFs {
+        match self {
+            Resources::Embedded => embedded(tables),
+            Resources::Dir(dir) => Arc::new(HostFs::at(dir)),
+        }
+    }
+}
+
+fn embedded(tables: &[Table]) -> DynFs {
+    let all: Vec<Table> = [fairlightui_uilib::FILES].into_iter().chain(tables.iter().copied()).collect();
+    Arc::new(StaticFs::from_tables(&all))
+}
+
+/// The host's files, at the working directory, with the resources at
+/// [`RES`] from [`Resources::from_env`].
+pub fn standard() -> io::Result<DynFs> {
+    standard_with(&[])
+}
+
+/// The same, with `tables` among the resources when they are embedded: a
+/// host's own documents, as the viewer's panels.
+pub fn standard_with(tables: &[Table]) -> io::Result<DynFs> {
+    let host: DynFs = Arc::new(HostFs::new()?);
+    Ok(Arc::new(MountFs::new(host).mount(RES, Resources::from_env().fs(tables))))
 }
 
 /// Files held in memory, for a host with no file system.
 ///
-/// Paths are compared as written, after `.` and `..` are resolved, so a
+/// Paths are taken apart lexically, after `.` and `..` are resolved, so a
 /// document at `swatches/controls.fui` that uses `../uilib/button.fui` finds
-/// the file inserted as `uilib/button.fui`. Nothing in a bundle changes once
-/// it is made, so nothing read from one is ever reloaded.
+/// the file inserted as `uilib/button.fui`. The embedded resources are at
+/// [`RES`], so the prelude is there whatever is inserted. Nothing in a
+/// bundle changes once it is made, so nothing read from one is ever
+/// reloaded.
 pub struct Bundle {
-    files: HashMap<PathBuf, String>,
+    files: MemFs,
 }
 
 impl Bundle {
-    /// The path the embedded prelude is at.
-    pub const PRELUDE_PATH: &str = "prelude.fui";
+    /// The path the prelude is at.
+    pub const PRELUDE_PATH: &str = PRELUDE_PATH;
 
-    /// A bundle holding only the prelude, [`PRELUDE`], at
-    /// [`PRELUDE_PATH`](Bundle::PRELUDE_PATH).
+    /// A bundle holding only the resources.
     pub fn new() -> Bundle {
-        let mut b = Bundle { files: HashMap::new() };
-        b.insert(Self::PRELUDE_PATH, PRELUDE);
-        b
+        Bundle { files: MemFs::new() }
     }
 
     /// Add the file at `path`, replacing any already there.
     pub fn insert(&mut self, path: impl AsRef<Path>, src: impl Into<String>) {
-        self.files.insert(normal(path.as_ref()), src.into());
+        self.files.add_file(path, src.into());
+    }
+
+    /// The bundle as a filesystem to open documents in.
+    pub fn fs(self) -> DynFs {
+        Arc::new(MountFs::new(Arc::new(self.files)).mount(RES, embedded(&[])))
     }
 }
 
@@ -118,83 +145,33 @@ impl Default for Bundle {
     }
 }
 
-impl Files for Bundle {
-    fn key(&self, path: &Path) -> io::Result<PathBuf> {
-        let key = normal(path);
-        match self.files.contains_key(&key) {
-            true => Ok(key),
-            false => Err(not_bundled()),
-        }
-    }
-
-    fn read(&self, path: &Path) -> io::Result<String> {
-        self.files.get(&normal(path)).cloned().ok_or_else(not_bundled)
-    }
-
-    fn modified(&self, _path: &Path) -> Option<SystemTime> {
-        None
-    }
-
-    fn can_change(&self) -> bool {
-        false
-    }
-
-    fn prelude(&self) -> PathBuf {
-        PathBuf::from(Self::PRELUDE_PATH)
-    }
-}
-
-fn not_bundled() -> io::Error {
-    io::Error::new(io::ErrorKind::NotFound, "not in the bundle")
-}
-
-/// `path` with `.` dropped and each `..` taking the name before it.
-///
-/// Lexical, which is all a bundle can be: it has no links to follow. A `..`
-/// with no name before it is kept, so a path out of the bundle's root stays
-/// distinct from one inside it.
-fn normal(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for c in path.components() {
-        match c {
-            Component::CurDir => {}
-            Component::ParentDir => match out.components().next_back() {
-                Some(Component::Normal(_)) => {
-                    out.pop();
-                }
-                Some(Component::RootDir | Component::Prefix(_)) => {}
-                Some(Component::ParentDir | Component::CurDir) | None => out.push(".."),
-            },
-            other => out.push(other),
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_path_is_resolved_as_written() {
-        for (written, normalised) in [
-            ("swatches/../uilib/button.fui", "uilib/button.fui"),
-            ("./uilib/./button.fui", "uilib/button.fui"),
-            ("../button.fui", "../button.fui"),
-            ("a/../../b.fui", "../b.fui"),
-            ("/../b.fui", "/b.fui"),
-        ] {
-            assert_eq!(normal(Path::new(written)), PathBuf::from(normalised), "{written}");
-        }
-    }
+    use fairlightui_vio::Fs;
 
     #[test]
     fn a_bundle_finds_a_file_however_it_is_named() {
         let mut b = Bundle::new();
         b.insert("./uilib/button.fui", "x");
-        assert_eq!(b.read(Path::new("swatches/../uilib/button.fui")).unwrap(), "x");
-        assert_eq!(b.key(Path::new("uilib/button.fui")).unwrap(), b.key(Path::new("a/../uilib/button.fui")).unwrap());
-        assert_eq!(b.key(Path::new("uilib/knob.fui")).unwrap_err().kind(), io::ErrorKind::NotFound);
-        assert_eq!(b.read(&b.prelude()).unwrap(), PRELUDE);
+        let fs = b.fs();
+        assert_eq!(fs.read_to_string(Path::new("swatches/../uilib/button.fui")).unwrap(), "x");
+        assert_eq!(
+            fs.canonicalize(Path::new("uilib/button.fui")).unwrap(),
+            fs.canonicalize(Path::new("a/../uilib/button.fui")).unwrap()
+        );
+        assert_eq!(fs.canonicalize(Path::new("uilib/knob.fui")).unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(fs.read_to_string(Path::new(Bundle::PRELUDE_PATH)).unwrap(), PRELUDE);
+    }
+
+    /// A resource's `../uilib/` finds the library, as it does in the
+    /// repository.
+    #[test]
+    fn the_embedded_resources_are_laid_out_as_the_repository() {
+        static VIEW: Table = &[("crates/view/src/panel.fui", b"use \"../../../uilib/knob.fui\" as knob")];
+        let fs = MountFs::new(Arc::new(MemFs::new())).mount(RES, embedded(&[VIEW]));
+        let used = Path::new("@res/crates/view/src").join("../../../uilib/knob.fui");
+        assert_eq!(fs.canonicalize(&used).unwrap(), Path::new("@res/uilib/knob.fui"));
+        assert!(fs.read_to_string(Path::new("@res/crates/view/src/panel.fui")).is_ok());
     }
 }

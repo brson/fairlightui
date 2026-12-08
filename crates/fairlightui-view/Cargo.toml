@@ -12,12 +12,16 @@ fairlightui-gpu.workspace = true
 fairlightui-host = { workspace = true, features = ["document"] }
 fairlightui-lang.workspace = true
 fairlightui-text.workspace = true
+fairlightui-vio.workspace = true
 png = "0.18"
 postcard = { version = "1", features = ["alloc"] }
 pollster = "1.0"
 web-time = "1.1"
 wgpu = "30"
 winit = "0.30"
+
+[build-dependencies]
+fairlightui-vio.workspace = true
 
 [dev-dependencies]
 # For `examples/glyphs/main.rs`; the viewer itself draws no icons.

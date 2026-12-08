@@ -6,7 +6,45 @@ the other `.fui` resources embedded in the crates that use them, and a way to
 read them off disk instead while working on them. Modelled on datalove's
 `datalove-vio` (`crates/datalove-vio` and `botdocs/plan-vio.md` in
 brson/datalove), with a view to the two becoming one crate. Written December
-2026; nothing here is implemented.
+2026. An interim form is implemented, described next; the rest of this is the
+plan it is a step towards.
+
+## What is implemented
+
+The crate and the packaging, without the module syntax.
+
+- **`crates/fairlightui-vio`**: datalove-vio's `Fs`, `HostFs`, `MemFs` and
+  `StaticFs`, with `modified`, `canonicalize`, `StaticFs::from_tables`,
+  `MountFs`, and `embed`, which a build script calls to write a table and a
+  test calls to hold it to the directory.
+- **`uilib/` is the crate `fairlightui-uilib`**, which embeds its `.fui`
+  files as `uilib/<name>` and says whether it was built from a checkout:
+  `.git` in its parent, and a build for the host's own target.
+- **`fairlightui-view` embeds `src/*.fui`** as
+  `crates/fairlightui-view/src/<name>`, and opens its sidebar and browser at
+  `@res/crates/fairlightui-view/src/`.
+- **The language reads everything through a `DynFs`.** `Files` and `Disk`
+  are gone. `files::standard()` is the host's files with one mount, `@res`,
+  and the prelude is `@res/uilib/prelude.fui` unless `FAIRLIGHTUI_PRELUDE`
+  says otherwise. `Bundle` is a `MemFs` with the embedded `@res` beside it.
+  `Document::rewrite` writes through the document's filesystem.
+
+The difference from the plan below is that there is one mount, `@res`, laid
+out as the repository is, rather than a mount per library. The panels'
+`use "../../../uilib/panel.fui"` then resolves among the embedded files as
+it does in the checkout, so no `use` changed. `@res` is the checkout when
+the crates were built from one, so editing uilib or a panel reloads as
+before, and the embedded copies otherwise. `FAIRLIGHTUI_RESOURCES` overrides
+both, with a directory or `embedded`. `just test` and CI run the suite as
+built, then the language, host, viewer and generator crates again with
+`FAIRLIGHTUI_RESOURCES=embedded`; `tests/resources.rs` in the language fails
+if a run is not in the mode it was asked for.
+
+What is left of the plan: a document outside the checkout cannot `use` the
+controls, having only `../uilib/` to name them by, which is
+`plan-modules.md`'s `use uilib/knob`; the swatches and Android's build
+script; the viewer's other I/O, scene files, PNGs, fonts. A `..` under `@res`
+is passed to the mount, so with a checkout mounted it can climb out of it.
 
 ## Why
 

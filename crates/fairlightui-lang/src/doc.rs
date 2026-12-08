@@ -26,7 +26,8 @@ use fairlightui_core::ui::Action;
 use crate::ast::{self, Scheme};
 use crate::build::{self, Bound};
 use crate::diag::{Diag, Span, Warnings};
-use crate::files::{Disk, Files};
+use crate::files;
+use fairlightui_vio::{DynFs, Fs};
 use crate::env::{Closed, Env, Inputs, Instance, MOST, Model, Read, Slot, Trace, element_number, eval, number};
 use crate::unit::Unit;
 use crate::schema::{self, Prop};
@@ -67,7 +68,7 @@ struct Module {
     path: String,
     src: String,
     ast: ast::Document,
-    /// What `path` resolves to in the document's [`Files`], which is how two
+    /// What `path` canonicalizes to in the document's files, which is how two
     /// `use`s of one file are told to be the same module.
     key: PathBuf,
     /// The module of the document this is written inside, for a component
@@ -394,7 +395,7 @@ struct PreludeScheme {
 pub struct Document {
     prog: Program,
     /// Where `modules` were read from, and where a reload reads them again.
-    source: Rc<dyn Files>,
+    source: DynFs,
     /// Which of each file's schemed blocks are in force.
     scheme: Scheme,
     /// The last frame's instances' own slots and their defaults, those
@@ -487,15 +488,15 @@ impl Document {
     /// default and reported, and only a file that will not parse or has no
     /// `scene` costs the picture.
     ///
-    /// What it uses, and the prelude, are read from [`Disk`].
+    /// What it uses, and the prelude, are read from [`files::standard`].
     pub fn parse(path: impl Into<String>, src: impl Into<String>) -> Result<Document, String> {
-        Self::load(Rc::new(Disk), path, src, Mode::Lax)
+        Self::load(standard()?, path, src, Mode::Lax)
     }
 
     /// The same, reading what it uses and the prelude from `files`, against
     /// which `path` is where the document is.
     pub fn parse_in(
-        files: Rc<dyn Files>,
+        files: DynFs,
         path: impl Into<String>,
         src: impl Into<String>,
     ) -> Result<Document, String> {
@@ -511,7 +512,7 @@ impl Document {
         path: impl Into<String>,
         src: impl Into<String>,
     ) -> Result<Document, String> {
-        Self::load(Rc::new(Disk), path, src, Mode::Strict)
+        Self::load(standard()?, path, src, Mode::Strict)
     }
 
     /// The same, and holding every expression to a type known at load.
@@ -522,11 +523,11 @@ impl Document {
         path: impl Into<String>,
         src: impl Into<String>,
     ) -> Result<Document, String> {
-        Self::load(Rc::new(Disk), path, src, Mode::Complete)
+        Self::load(standard()?, path, src, Mode::Complete)
     }
 
     fn load(
-        files: Rc<dyn Files>,
+        files: DynFs,
         path: impl Into<String>,
         src: impl Into<String>,
         mode: Mode,
@@ -583,7 +584,7 @@ impl Document {
     /// Whether a file this document was read from can change, which is
     /// whether a host has any reason to watch [`files`](Self::files).
     pub fn can_change(&self) -> bool {
-        self.source.can_change()
+        self.stamp().iter().any(Option::is_some)
     }
 
     /// Every file this document was read from, itself first, which is what a
@@ -596,7 +597,7 @@ impl Document {
     /// a later stamp. A file that cannot be read stamps as `None`, which still
     /// differs from a stamp from when it could.
     pub fn stamp(&self) -> Vec<Option<std::time::SystemTime>> {
-        self.files().map(|f| self.source.modified(Path::new(f))).collect()
+        self.files().map(|f| self.source.modified(Path::new(f)).ok().flatten()).collect()
     }
 
     /// Render `d` against the module it is in.
@@ -617,26 +618,27 @@ impl Document {
     }
 
     pub fn open(path: impl AsRef<Path>) -> Result<Document, String> {
-        Self::open_with(Rc::new(Disk), path.as_ref(), Mode::Lax)
+        Self::open_with(standard()?, path.as_ref(), Mode::Lax)
     }
 
     /// The same, refusing anything it would otherwise have repaired.
     pub fn open_strict(path: impl AsRef<Path>) -> Result<Document, String> {
-        Self::open_with(Rc::new(Disk), path.as_ref(), Mode::Strict)
+        Self::open_with(standard()?, path.as_ref(), Mode::Strict)
     }
 
     /// The same, and holding every expression to a type known at load.
     pub fn open_complete(path: impl AsRef<Path>) -> Result<Document, String> {
-        Self::open_with(Rc::new(Disk), path.as_ref(), Mode::Complete)
+        Self::open_with(standard()?, path.as_ref(), Mode::Complete)
     }
 
     /// Open the document at `path` in `files`.
-    pub fn open_in(files: Rc<dyn Files>, path: impl AsRef<Path>) -> Result<Document, String> {
+    pub fn open_in(files: DynFs, path: impl AsRef<Path>) -> Result<Document, String> {
         Self::open_with(files, path.as_ref(), Mode::Lax)
     }
 
-    fn open_with(files: Rc<dyn Files>, path: &Path, mode: Mode) -> Result<Document, String> {
-        let src = files.read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    /// Open the document at `path` in `files`, in `mode`.
+    pub fn open_with(files: DynFs, path: &Path, mode: Mode) -> Result<Document, String> {
+        let src = files.read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         Self::load(files, path.display().to_string(), src, mode)
     }
 
@@ -2836,9 +2838,9 @@ fn set_rig_field(rig: &mut Lighting, prop: Prop, v: RigValue) {
 ///
 /// It may hold the four blocks that are values every document starts from,
 /// and nothing that is a document of its own.
-fn load_prelude(files: &dyn Files, modules: &mut Vec<Module>) -> Result<usize, String> {
-    let path = files.prelude();
-    let src = files.read(&path).map_err(|e| format!("{}: cannot read the prelude: {e}", path.display()))?;
+fn load_prelude(files: &dyn Fs, modules: &mut Vec<Module>) -> Result<usize, String> {
+    let path = files::prelude_path();
+    let src = files.read_to_string(&path).map_err(|e| format!("{}: cannot read the prelude: {e}", path.display()))?;
     let at = load_module(files, modules, &mut Vec::new(), path.display().to_string(), src)?;
     let m = &modules[at];
     let ast = &m.ast;
@@ -2936,7 +2938,7 @@ pub(crate) fn not_an_argument(e: &ast::Element, comp: &ast::Document, p: &ast::P
 /// `stack` is the chain of files being loaded, which is what a cycle is
 /// detected against. Returns the module's index.
 fn load_module(
-    files: &dyn Files,
+    files: &dyn Fs,
     modules: &mut Vec<Module>,
     stack: &mut Vec<PathBuf>,
     path: String,
@@ -2945,7 +2947,7 @@ fn load_module(
     let ast = crate::parse::parse(&src).map_err(|d| d.render(&path, &src))?;
     // A document parsed from a string may name a file that is not there, and
     // is its own module whatever it is called.
-    let key = files.key(Path::new(&path)).unwrap_or_else(|_| PathBuf::from(&path));
+    let key = files.canonicalize(Path::new(&path)).unwrap_or_else(|_| PathBuf::from(&path));
     // A file another uses with no scene is definitions; the document opened
     // and the prelude are neither, whatever they hold.
     let defs = !stack.is_empty() && ast.scene.is_none();
@@ -2973,7 +2975,7 @@ struct Written {
 /// what that document could use in turn. Those names are all one written in
 /// a file shares with it, so `use` lines are all that moving it out adds.
 fn add_module(
-    files: &dyn Files,
+    files: &dyn Fs,
     modules: &mut Vec<Module>,
     stack: &mut Vec<PathBuf>,
     at: Written,
@@ -3033,7 +3035,7 @@ fn add_module(
         fresh(&visible, &u.alias, u.span)?;
         let file = dir.join(&u.path);
         let key = files
-            .key(&file)
+            .canonicalize(&file)
             .map_err(|e| fail(Diag::new(u.span, format!("cannot read `{}`: {e}", file.display()))))?;
         if let Some(at) = stack.iter().position(|k| *k == key) {
             let chain: Vec<String> = stack[at..].iter().chain([&key]).map(|k| k.display().to_string()).collect();
@@ -3045,7 +3047,7 @@ fn add_module(
             Some(j) => j,
             None => {
                 let text = files
-                    .read(&file)
+                    .read_to_string(&file)
                     .map_err(|e| fail(Diag::new(u.span, format!("cannot read `{}`: {e}", file.display()))))?;
                 load_module(files, modules, stack, file.display().to_string(), text)?
             }
@@ -3374,11 +3376,12 @@ impl Hosted {
     pub fn rewrite(&mut self, edit: &SourceEdit) -> Result<(), String> {
         self.edits += 1;
         let file = Path::new(&*edit.file);
-        let src = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let fs = self.doc.source.clone();
+        let src = fs.read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
         let Some(now) = edit.apply(&src) else {
             return Err(format!("{}: `{}` is no longer at {}..{}; not rewritten", file.display(), edit.was, edit.start, edit.end));
         };
-        std::fs::write(file, now).map_err(|e| format!("{}: {e}", file.display()))?;
+        fs.write(file, now.as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
         let mut doc = Document::open_with(self.doc.source.clone(), Path::new(&self.path()), self.doc.mode)?;
         doc.model.carry(&self.doc.model);
         self.reload(doc)
@@ -3388,7 +3391,7 @@ impl Hosted {
     ///
     /// `make` is given each instance's path. The file is the component's,
     /// named however the host likes; it is matched to the documents' `use`s
-    /// by its key in the document's [`Files`].
+    /// by its canonical path in the document's files.
     pub fn control(
         &mut self,
         file: impl AsRef<Path>,
@@ -3398,7 +3401,7 @@ impl Hosted {
         let key = self
             .doc
             .source
-            .key(file)
+            .canonicalize(file)
             .unwrap_or_else(|e| panic!("a controlled component is a file: {}: {e}", file.display()));
         self.factories.push((key, Box::new(make)));
     }
@@ -4249,4 +4252,9 @@ mod tests {
         );
         assert_eq!(ends, [(80.0, 0.0, 20.0, 10.0)]);
     }
+}
+
+/// The standard files, as a document's error.
+fn standard() -> Result<DynFs, String> {
+    files::standard().map_err(|e| format!("the working directory: {e}"))
 }

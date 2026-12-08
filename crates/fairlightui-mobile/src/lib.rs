@@ -8,7 +8,6 @@
 
 #[cfg(target_os = "android")]
 mod app {
-    use std::rc::Rc;
 
     use fairlightui_android::{AndroidApp, Bundle};
     use fairlightui_host::document::DocumentApp;
@@ -22,7 +21,7 @@ mod app {
         let mut bundle = Bundle::new();
         bundle.insert(DOCUMENT, include_str!("../../../swatches/mobile.fui"));
         fairlightui_android::run(android, move || {
-            let doc = Document::open_in(Rc::new(bundle), DOCUMENT).unwrap_or_else(|e| panic!("{e}"));
+            let doc = Document::open_in(bundle.fs(), DOCUMENT).unwrap_or_else(|e| panic!("{e}"));
             DocumentApp::new(doc)
         });
     }

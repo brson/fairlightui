@@ -29,7 +29,7 @@ fn faces(d: &Document) -> Vec<Finish> {
 #[test]
 fn the_prelude_is_found_where_it_is_said_to_be_and_must_be_whole() {
     let dir = tempdir().expect("a temporary directory");
-    let standard = std::fs::read_to_string(fairlightui_lang::files::prelude_path()).expect("the prelude");
+    let standard = fairlightui_lang::files::read_prelude().expect("the prelude");
     let path = dir.path().join("prelude.fui");
     let with = |text: &str| {
         std::fs::write(&path, text).unwrap();

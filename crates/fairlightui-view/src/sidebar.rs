@@ -379,7 +379,7 @@ mod tests {
     fn the_tables_are_written_from_rust_and_the_document_agrees_with_them() {
         // The document carries defaults for being opened alone. They are the
         // same names, or the sidebar looks different before its first frame.
-        let doc = fairlightui_lang::Document::open(path()).unwrap_or_else(|e| panic!("{e}"));
+        let doc = fairlightui_lang::Document::open_in(panel::files().unwrap(), path()).unwrap_or_else(|e| panic!("{e}"));
         let names = |slot: &str| -> Vec<String> {
             let Some(Value::List(xs)) = doc.model.get(slot) else { panic!("no list `{slot}`") };
             xs.iter()
@@ -398,7 +398,7 @@ mod tests {
         // Each name the document writes into `act`, found in its source, so
         // a switch added there without a command here fails now rather than
         // when it is clicked.
-        let src = std::fs::read_to_string(path()).unwrap();
+        let src = panel::files().unwrap().read_to_string(&path()).unwrap();
         let mut names = 0;
         for line in src.lines().filter(|l| l.contains("slot = model.act")) {
             let (_, after) = line.split_once("value = \"").expect("a momentary switch writes a name");

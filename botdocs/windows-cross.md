@@ -58,27 +58,22 @@ diffuse-white scale.
 mingw debug info is enormous: the dev viewer has measured over ten times the
 size of an MSVC build of the same code. Build `--release` if that is in the way.
 
-**Files read from the source tree.** Four paths are compiled in with
-`env!("CARGO_MANIFEST_DIR")`, so a cross-built binary holds Linux paths:
-
-| file | read by | override |
-| --- | --- | --- |
-| `uilib/prelude.fui` | every `.fui` document | `FAIRLIGHTUI_PRELUDE` |
-| `crates/fairlightui-view/src/inspector.fui` | the viewer's sidebar, on by default | none; `--no-inspector` skips it |
-| `crates/fairlightui-view/src/browser.fui` | the viewer's browser, opened with the sidebar | none; `--no-inspector` skips it |
-| `crates/fairlightui-lang/examples/compressor.fui` | the compressor demo and tests | none |
-
-Whether these resolve on Windows is untested. A rooted path resolves against the
-current directory's root, which for a process started from the checkout in WSL
-is the `\\wsl.localhost\<distro>` share, so they may well. If they do not, point
-the prelude at a path Windows can read and forward the variable across interop,
-which passes only what `WSLENV` names:
+**Files read from the source tree.** The prelude, the uilib controls and the
+viewer's sidebar and browser are resources, at `@res` (`plan-vio.md`). A
+native build from a checkout reads them from it, but a cross build is never
+told of the checkout, so the Windows binary reads the copies embedded in it
+and needs nothing from WSL. To work on them from Windows with reloading,
+point it at the checkout, forwarding the variable across interop, which
+passes only what `WSLENV` names:
 
 ```
-WSLENV=FAIRLIGHTUI_PRELUDE FAIRLIGHTUI_PRELUDE=uilib/prelude.fui just view-win --no-inspector doc.fui
+WSLENV=FAIRLIGHTUI_RESOURCES FAIRLIGHTUI_RESOURCES='\\wsl.localhost\<distro>\<checkout>' just view-win doc.fui
 ```
 
-A sidebar or browser that cannot be read exits the viewer with the error.
+One path is still compiled in with `env!("CARGO_MANIFEST_DIR")`, so the
+cross-built binary holds a Linux path for it:
+`crates/fairlightui-lang/examples/compressor.fui`, for the compressor demo
+and tests. Whether it resolves on Windows is untested.
 
 ## Opening on the HDR display
 

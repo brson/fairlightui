@@ -64,11 +64,15 @@ impl DocumentApp {
 /// `mode` is how the document is loaded: a complete load says more, and
 /// refuses at the first frame that repairs anything.
 pub fn check(path: &std::path::Path, mode: fairlightui_lang::Mode) -> Vec<String> {
-    let opened = match mode {
-        fairlightui_lang::Mode::Lax => Document::open(path),
-        fairlightui_lang::Mode::Strict => Document::open_strict(path),
-        fairlightui_lang::Mode::Complete => Document::open_complete(path),
-    };
+    match fairlightui_lang::files::standard() {
+        Ok(files) => check_in(files, path, mode),
+        Err(e) => vec![format!("the working directory: {e}")],
+    }
+}
+
+/// The same, for the document at `path` in `files`.
+pub fn check_in(files: fairlightui_lang::DynFs, path: &std::path::Path, mode: fairlightui_lang::Mode) -> Vec<String> {
+    let opened = Document::open_with(files, path, mode);
     let doc = match opened {
         Ok(doc) => doc,
         Err(e) => return vec![e],
@@ -175,14 +179,13 @@ mod tests {
     #[test]
     fn a_bundled_document_waits_for_input() {
         use fairlightui_lang::Bundle;
-        use std::rc::Rc;
-        let still = Document::parse_in(Rc::new(Bundle::new()), "still.fui", GOOD).unwrap();
+        let still = Document::parse_in(Bundle::new().fs(), "still.fui", GOOD).unwrap();
         let app = DocumentApp::new(still);
         assert_eq!(app.title(), "fairlightui - still.fui");
         assert_eq!(app.next_frame(0.0), NextFrame::Idle);
 
         let ticking = "scene { size = (10px, 10px); stack { w = 4px + sin(t) * 1px } }";
-        let ticking = Document::parse_in(Rc::new(Bundle::new()), "ticking.fui", ticking).unwrap();
+        let ticking = Document::parse_in(Bundle::new().fs(), "ticking.fui", ticking).unwrap();
         let app = DocumentApp::new(ticking);
         app.scene(0.0, &mut FixedMetrics::default());
         assert_eq!(app.next_frame(0.0), NextFrame::Now);

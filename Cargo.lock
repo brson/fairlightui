@@ -1279,6 +1279,8 @@ dependencies = [
  "fairlightui-core",
  "fairlightui-icons",
  "fairlightui-test",
+ "fairlightui-uilib",
+ "fairlightui-vio",
  "rustc-hash 2.1.3",
  "rustmax 0.0.13",
  "salsa",
@@ -1311,6 +1313,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fairlightui-uilib"
+version = "0.1.0"
+dependencies = [
+ "fairlightui-vio",
+]
+
+[[package]]
 name = "fairlightui-view"
 version = "0.1.0"
 dependencies = [
@@ -1320,6 +1329,7 @@ dependencies = [
  "fairlightui-icons",
  "fairlightui-lang",
  "fairlightui-text",
+ "fairlightui-vio",
  "png",
  "pollster",
  "postcard",
@@ -1327,6 +1337,13 @@ dependencies = [
  "web-time",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "fairlightui-vio"
+version = "0.1.0"
+dependencies = [
+ "rustmax 0.0.13",
 ]
 
 [[package]]

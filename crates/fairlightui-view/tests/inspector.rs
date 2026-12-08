@@ -622,6 +622,7 @@ fn a_wider_sidebar_lays_its_controls_out_across_its_width() {
 
 #[test]
 fn the_sidebar_document_says_nothing_is_wrong_with_it() {
-    let said = fairlightui_view::document::check(&fairlightui_view::sidebar::path(), fairlightui_lang::Mode::Complete);
+    let files = fairlightui_view::panel::files().unwrap();
+    let said = fairlightui_view::document::check_in(files, &fairlightui_view::sidebar::path(), fairlightui_lang::Mode::Complete);
     assert!(said.is_empty(), "{}", said.concat());
 }

@@ -23,16 +23,15 @@ Everything but four crates, which are `publish = false`:
 ## Files outside a crate
 
 A packaged crate has only what is under its own directory, so a crate that
-reads the repository's files at build time cannot publish. `fairlightui-lang`
-embeds the prelude, and has `uilib/` as a symlink to the repository's
-`uilib/`: cargo follows the link when it packages, so the published crate has
-a real `uilib/` and `files::prelude_path` finds it there.
+reads the repository's files at build time cannot publish. `uilib/` is a
+crate of its own, `fairlightui-uilib`, rooted at the library, so its files
+are inside it; `fairlightui-view` embeds its own panels from its `src/`. Both
+are read through `@res`; see `plan-vio.md`.
 
 Reading a file at run time by a path from `CARGO_MANIFEST_DIR` builds fine
-from a packaged crate and then fails when it runs. `fairlightui-view` does
-this for its inspector and browser panels, whose `.fui` files `use` the
-repository's `uilib/` by relative path. An installed viewer will not find
-them.
+from a packaged crate and then fails when it runs. What is left of that is
+the compressor demo, `crates/fairlightui-lang/examples/compressor.fui`, which
+the viewer's `compressor` module reads for benchmarks and tests.
 
 ## The patched wgpu
 

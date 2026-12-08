@@ -5,8 +5,13 @@ win := "x86_64-pc-windows-gnu"
 default:
     just --list
 
+# The suite reads the resources -- uilib, and the viewer's own documents --
+# from this checkout, as a build from it does by default. The crates that
+# read them are run again with the copies embedded in the crates, which is
+# what an installed build reads; see `botdocs/plan-vio.md`.
 test:
     cargo test --all
+    FAIRLIGHTUI_RESOURCES=embedded cargo test -p fairlightui-lang -p fairlightui-host -p fairlightui-view -p fairlightui-gen
 
 # Build the Lean model of the check pass in formal/, which checks its proofs,
 # and the oracle the Rust is tested against. Any warning fails it, a `sorry`

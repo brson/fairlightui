@@ -958,8 +958,9 @@ A document changes any of them with a block of the same name:
 | `lighting` | overrides the fields it names and keeps the prelude's for the rest |
 
 To change the defaults for *every* document, point `FAIRLIGHTUI_PRELUDE` at a
-prelude of your own; without it a document reads the one in the source tree
-the language was built from. It is evaluated once, at load, so nothing in it
+prelude of your own; without it a document reads the one in the checkout the
+language was built from, or, built from anywhere else, the one embedded in
+the `fairlightui-uilib` crate. It is evaluated once, at load, so nothing in it
 may read the model or the clock; each scheme must give the same roles, and
 its `lighting` every field. Editing it reloads whatever is open.
 

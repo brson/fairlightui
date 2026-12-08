@@ -96,8 +96,9 @@ struct Vocab {
 fn vocab() -> &'static Vocab {
     static VOCAB: OnceLock<Vocab> = OnceLock::new();
     VOCAB.get_or_init(|| {
-        let path = fairlightui_lang::files::prelude_path();
-        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("reading {}: {e}", path.display()));
+        let text = fairlightui_lang::files::read_prelude().unwrap_or_else(|e| {
+            panic!("reading {}: {e}", fairlightui_lang::files::prelude_path().display())
+        });
         let pre = fairlightui_lang::parse::parse(&text).unwrap_or_else(|d| panic!("{}", d.render("prelude.fui", &text)));
         let dark = pre.shared.resolved(&pre.schemes[fairlightui_lang::Scheme::Dark.index()]);
         Vocab {

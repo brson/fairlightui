@@ -11,8 +11,9 @@
 // evaluated once, when a document is opened, so nothing here may read the
 // model or the clock.
 //
-// A document finds it at `FAIRLIGHTUI_PRELUDE`, or failing that here, in the
-// source tree the language was built from.
+// A document finds it at `FAIRLIGHTUI_PRELUDE`, or failing that at
+// `@res/uilib/prelude.fui`: this file in the checkout the language was built
+// from, or the copy embedded in the `fairlightui-uilib` crate.
 
 // The standard table: what the theme below is made of, and nothing more.
 // `default` is what a finish that names no material gets, text included. A

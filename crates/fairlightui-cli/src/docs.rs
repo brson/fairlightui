@@ -226,13 +226,13 @@ pub fn demo_html(html: &str, prefix: &str) -> (String, Vec<String>) {
 /// rather than the page.
 fn demo_bundle(root: &Path, doc: &str) -> AnyResult<String> {
     let opened = Document::open(root.join(doc)).map_err(|e| A!("{e}"))?;
-    let prelude = fs::canonicalize(prelude_path())?;
+    let prelude = prelude_path();
     let mut files = BTreeMap::new();
     for file in opened.files() {
-        let file = fs::canonicalize(file)?;
-        if file == prelude {
+        if Path::new(file) == prelude {
             continue;
         }
+        let file = fs::canonicalize(file)?;
         let rel = file.strip_prefix(root).with_context(|| format!("{} is outside the repository", file.display()))?;
         let rel = rel.to_str().context("a path that is not UTF-8")?.replace('\\', "/");
         files.insert(rel, fs::read_to_string(&file)?);

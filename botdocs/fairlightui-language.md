@@ -1007,10 +1007,12 @@ must give every field. Each may be per scheme, and then every scheme must give
 every role and every rig field. It holds those four blocks and nothing else,
 is evaluated once per scheme at load against an empty model at `t = 0`, and is
 a file of the document like any other, so editing it reloads what is open. It
-is found at `FAIRLIGHTUI_PRELUDE`, or in the source tree the language was
-built from. A document read from a `Bundle`, the in-memory files a host with
-no file system reads from, gets the prelude as it was when the language was
-built, embedded in it.
+is found at `FAIRLIGHTUI_PRELUDE`, or at `@res/uilib/prelude.fui` among the
+resources: the checkout the language was built from, or else the copy
+embedded in the `fairlightui-uilib` crate, as `FAIRLIGHTUI_RESOURCES` can
+also say (`files.rs` in `fairlightui-lang`). A document read from a `Bundle`,
+the in-memory files a host with no file system reads from, gets the embedded
+prelude.
 
 ### `model`
 

@@ -1,0 +1,17 @@
+[package]
+name = "fairlightui-uilib"
+description = "The fairlightui control library and prelude, as .fui documents carried in the crate"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+# The crate root is the library itself, so its `.fui` files are inside it and
+# are packaged with it. A crate under `crates/` embedding them would reach
+# above its own root, which cargo does not package. Datalove's system library
+# is a crate for the same reason.
+[dependencies]
+fairlightui-vio.workspace = true
+
+[build-dependencies]
+fairlightui-vio.workspace = true

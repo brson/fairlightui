@@ -26,6 +26,8 @@ bcts = "0.8.0"
 salsa = "0.28.5"
 fairlightui-core.workspace = true
 fairlightui-icons.workspace = true
+fairlightui-uilib.workspace = true
+fairlightui-vio.workspace = true
 # FxHash, for the model's and a file's names, looked up for every one an
 # element reads: the names are the document's, so SipHash's resistance to a
 # chosen key buys nothing. Direct rather than through `rmx`, which re-exports

@@ -42,6 +42,12 @@ jobs:
             libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
       - name: Test
         run: cargo test --all --no-fail-fast
+      # Again with the resources embedded in the crates rather than read from
+      # the checkout, as `just test` runs them.
+      - name: Test with embedded resources
+        env:
+          FAIRLIGHTUI_RESOURCES: embedded
+        run: cargo test --no-fail-fast -p fairlightui-lang -p fairlightui-host -p fairlightui-view -p fairlightui-gen
 
   formal:
     name: formal

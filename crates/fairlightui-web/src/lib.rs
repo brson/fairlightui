@@ -55,7 +55,6 @@ pub use fairlightui_lang::Bundle;
 
 #[cfg(target_arch = "wasm32")]
 mod js {
-    use std::rc::Rc;
 
     use fairlightui_host::document::DocumentApp;
     use fairlightui_lang::{Bundle, Document};
@@ -120,7 +119,7 @@ mod js {
             let text = entry.get(1).as_string().ok_or_else(|| JsError::new(&format!("{path}: not a string")))?;
             bundle.insert(path, text);
         }
-        let doc = Document::open_in(Rc::new(bundle), &path).map_err(|e| JsError::new(&e))?;
+        let doc = Document::open_in(bundle.fs(), &path).map_err(|e| JsError::new(&e))?;
         let running = crate::start(canvas, DocumentApp::new(doc), scheme).await.map_err(|e| JsError::new(&e))?;
         Ok(DocumentView { running: Some(running) })
     }
