@@ -921,14 +921,36 @@ impl Document {
             (0..self.prog.modules.len()).map(|mi| defs_types(&self.prog.modules, mi, &shared, &mut exported)).collect();
         let defs: Vec<Vec<(&str, crate::check::Ty)>> =
             defs.iter().map(|ds| ds.iter().map(|(a, t)| (a.as_str(), t.clone())).collect()).collect();
-        let components: Vec<crate::check::Component<'_>> = self
-            .prog
-            .modules
-            .iter()
-            .zip(&defs)
-            .zip(&shared)
-            .map(|((m, defs), shared)| crate::check::interface(&m.ast, defs, shared))
-            .collect();
+        // Each after those it uses, whose interfaces say what a parameter
+        // passed on to theirs is held to. A file cannot use itself, so there
+        // is an order.
+        let modules = &self.prog.modules;
+        let mut order: Vec<usize> = Vec::new();
+        fn after_uses(modules: &[Module], m: usize, order: &mut Vec<usize>) {
+            if order.contains(&m) {
+                return;
+            }
+            for &(_, j) in &modules[m].uses {
+                after_uses(modules, j, order);
+            }
+            order.push(m);
+        }
+        for m in 0..modules.len() {
+            after_uses(modules, m, &mut order);
+        }
+        let mut made: Vec<Option<crate::check::Component<'_>>> = (0..modules.len()).map(|_| None).collect();
+        for &mi in &order {
+            let m = &modules[mi];
+            let uses: Vec<(&str, &crate::check::Component<'_>)> = m
+                .uses
+                .iter()
+                .filter(|(_, j)| !modules[*j].defs)
+                .map(|(alias, j)| (alias.as_str(), made[*j].as_ref().expect("used before")))
+                .collect();
+            let c = crate::check::interface(&m.ast, &uses, &defs[mi], &shared[mi]);
+            made[mi] = Some(c);
+        }
+        let components: Vec<crate::check::Component<'_>> = made.into_iter().map(|c| c.expect("every module")).collect();
         for (mi, defs) in defs.iter().enumerate() {
             let m = &self.prog.modules[mi];
             let uses: Vec<(&str, &crate::check::Component<'_>)> = m

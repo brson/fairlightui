@@ -1969,7 +1969,7 @@ pub fn document(
 
     // A parameter a variable makes generic is opaque, which is what lets a
     // caller give it any type.
-    for (p, var, at) in generics(ast).misused {
+    for (p, var, at) in generics(ast, uses).misused {
         let name = match p {
             Param::Prop(i) => ast.props[i].0.as_str(),
             Param::Slot(i) => ast.model[i].0.as_str(),
@@ -1977,7 +1977,7 @@ pub fn document(
         out.push(
             Diag::new(at, format!("`{name}` is `{var}`, which is whatever its caller gives, and this uses it as one type"))
                 .about(format!("a use of `{var}`"))
-                .note("a parameter of a variable's type is only written by a control, compared or interpolated")
+                .note("a parameter of a variable's type is only written by a control, compared, interpolated or passed on to a generic one")
                 .help(format!("give `{name}` a type of its own if the component needs one")),
         );
     }
@@ -2352,7 +2352,15 @@ fn against(scope: &Scope<'_>, e: &Expr, want: &Ty, name: &str, out: &mut Vec<Dia
 /// What a component takes, typed as `document` types it in its own scope.
 ///
 /// Says nothing: `document` checks the same module and says it there.
-pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) -> Component<'a> {
+///
+/// `uses` are the interfaces of the components it uses, which say what a
+/// parameter passed on to one of theirs is held to.
+pub fn interface<'a>(
+    ast: &'a ast::Document,
+    uses: &[(&str, &Component<'_>)],
+    defs: &[(&str, Ty)],
+    shared: &Shared<'_>,
+) -> Component<'a> {
     let mut quiet = Vec::new();
     let unbound = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
     let slots: Vec<(String, Ty)> = ast
@@ -2381,7 +2389,7 @@ pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Share
             props.push((name.clone(), t));
         }
     }
-    let generic = generics(ast).groups;
+    let generic = generics(ast, uses).groups;
     Component { ast, props, slots, generic }
 }
 
@@ -2389,25 +2397,30 @@ pub fn interface<'a>(ast: &'a ast::Document, defs: &[(&str, Ty)], shared: &Share
 /// each group shares.
 ///
 /// There is no trait system, so a generic parameter has to be opaque: the
-/// body may do with it only what every value supports. That is three things,
+/// body may do with it only what every value supports. That is four things,
 /// and a parameter is generic when every use of it is one of them:
 ///
 /// - written by a control: `bind = model.slot` on a box whose `value` (and
 ///   `alt_value`, if it says one) is a parameter, the payload it writes;
 /// - compared: `model.slot == value`, either side a parameter;
-/// - interpolated: `"{value}"`, which displays any value.
+/// - interpolated: `"{value}"`, which displays any value;
+/// - passed on: given whole to a generic parameter of a component it uses,
+///   which holds it as opaquely, by `uses`' interfaces.
 ///
-/// The first two say that the parameters involved hold one type, and put them
-/// in one group. A parameter declared with a variable, `value: T`, is
+/// All but the third say that the parameters involved hold one type, and put
+/// them in one group. A parameter declared with a variable, `value: T`, is
 /// generic because it says so, with every other naming `T`, and any other
-/// use of it -- arithmetic, a field, a property, an argument to another
-/// component -- is a mistake.
-fn generics(ast: &ast::Document) -> Generics {
+/// use of it -- arithmetic, a field, a property, an argument to a component's
+/// parameter of a type of its own, or to a generic one with a value -- is a
+/// mistake.
+fn generics(ast: &ast::Document, uses: &[(&str, &Component<'_>)]) -> Generics {
     let mut u = Uses {
         ast,
+        uses,
         params: (0..ast.props.len()).map(Param::Prop).chain((0..ast.model.len()).map(Param::Slot)).collect(),
         parent: Vec::new(),
         concrete: Vec::new(),
+        typed: Vec::new(),
     };
     u.parent = (0..u.params.len()).collect();
     u.concrete = vec![None; u.params.len()];
@@ -2422,6 +2435,7 @@ fn generics(ast: &ast::Document) -> Generics {
         _ => None,
     };
     let vars: Vec<Option<String>> = u.params.iter().map(|p| var(*p)).collect();
+    u.typed = vars.iter().map(Option::is_none).collect();
     for i in 0..u.params.len() {
         if let Some(j) = (0..i).find(|&j| vars[j].is_some() && vars[j] == vars[i]) {
             u.join(i, j);
@@ -2482,7 +2496,11 @@ struct Generics {
 /// parameter.
 struct Uses<'a> {
     ast: &'a ast::Document,
+    /// The components it uses, by element name.
+    uses: &'a [(&'a str, &'a Component<'a>)],
     params: Vec<Param>,
+    /// Whether each parameter says a type of its own rather than a variable.
+    typed: Vec<bool>,
     /// A union-find over `params`: the parameters that hold one type.
     parent: Vec<usize>,
     /// Where a parameter was first used at a type of its own.
@@ -2596,6 +2614,9 @@ impl Uses<'_> {
     /// An element's properties, where a box that writes a parameter into a
     /// slot parameter is the one use that is not an expression's.
     fn element(&mut self, e: &ast::Element) {
+        if let Some(&(_, callee)) = self.uses.iter().find(|(n, _)| *n == e.name) {
+            return self.instance(e, callee);
+        }
         let get = |name: &str| e.props.iter().find(|p| p.name == name).map(|p| &p.value);
         let boxed = matches!(e.name.as_str(), "row" | "column" | "stack");
         let slot = get("bind").and_then(|b| self.param(b)).filter(|i| matches!(self.params[*i], Param::Slot(_)));
@@ -2611,6 +2632,51 @@ impl Uses<'_> {
             let slot = slot.expect("written");
             for i in payloads.into_iter().flatten() {
                 self.join(slot, i);
+            }
+        }
+    }
+
+    /// An instance's arguments. One that is a parameter passed whole to a
+    /// generic parameter of the callee is passed on rather than used, since
+    /// the callee holds it as opaquely, and the callee holds all it is given
+    /// in one of its groups to one type: those that are parameters here of a
+    /// variable's type join, and with anything else there, a value or a
+    /// parameter of a type of its own, each is used at that type.
+    fn instance(&mut self, e: &ast::Element, callee: &Component<'_>) {
+        let group = |name: &str| {
+            let q = (callee.ast.props.iter().position(|(n, ..)| n == name).map(Param::Prop))
+                .or_else(|| callee.ast.model.iter().position(|(n, ..)| n == name).map(Param::Slot))?;
+            callee.generic.iter().position(|g| g.contains(&q))
+        };
+        // Into each group of the callee's: the parameters of a variable's
+        // type passed to it, and where it is given anything else.
+        let mut into: Vec<(usize, Vec<usize>, Option<Span>)> = Vec::new();
+        for p in &e.props {
+            let Some(g) = group(&p.name) else {
+                self.expr(&p.value);
+                continue;
+            };
+            let at = match into.iter().position(|(h, ..)| *h == g) {
+                Some(k) => k,
+                None => {
+                    into.push((g, Vec::new(), None));
+                    into.len() - 1
+                }
+            };
+            match self.param(&p.value) {
+                Some(i) if !self.typed[i] => into[at].1.push(i),
+                _ => {
+                    self.expr(&p.value);
+                    into[at].2.get_or_insert(p.value.span);
+                }
+            }
+        }
+        for (_, passed, other) in into {
+            match other {
+                Some(span) => passed.iter().for_each(|&i| {
+                    self.concrete[i].get_or_insert(span);
+                }),
+                None => passed.windows(2).for_each(|w| self.join(w[0], w[1])),
             }
         }
     }

@@ -1597,3 +1597,41 @@ fn a_library_or_module_not_there_is_said_with_what_is() {
     let e = said("use uilib as b\nscene { size = (1px, 1px) }");
     assert!(e.contains("`uilib` is a library, and the module in it is missing"), "{e}");
 }
+
+/// A variable's parameter passed whole to a generic parameter of another
+/// component is passed on, not used: the callee holds it as opaquely. What
+/// the callee holds to one type is one type here too, and passed with a
+/// value, a parameter is used at that value's type.
+#[test]
+fn a_variable_passed_on_to_a_generic_parameter_stays_generic() {
+    let said = |choice: &str, instance: &str, model: &str| {
+        let main = format!("use \"choice.fui\" as choice\nmodel {{ {model} }}\nscene {{ size = (100px, 100px); {instance} }}\n");
+        let (_dir, main) = files(&[("main.fui", main.as_str()), ("choice.fui", choice), ("toggle.fui", TOGGLE)]);
+        match Document::open_strict(&main) {
+            Ok(doc) => doc.scene(0.0, &mut FixedMetrics::default()).err().unwrap_or_default(),
+            Err(e) => e,
+        }
+    };
+    let choice = |types: (&str, &str), args: &str| {
+        format!(
+            "use \"toggle.fui\" as toggle\nprops {{ value: {} = 0 }}\nmodel {{ slot: {} = 0 }}\n\
+             scene {{ size = (40px, 20px); toggle {{ id = pick; {args} }} }}\n",
+            types.0, types.1
+        )
+    };
+    let passed = choice(("T", "T"), "slot = model.slot; value = value");
+    assert_eq!(said(&passed, "choice { id = c; slot = model.x; value = 2 }", "x: int = 0"), "");
+    assert_eq!(said(&passed, "choice { id = c; slot = model.x; value = \"b\" }", "x: str = \"a\""), "");
+    let s = said(&passed, "choice { id = c; slot = model.x; value = true }", "x: int = 0");
+    assert!(s.contains("`choice`'s `value` and `slot` hold one type"), "{s}");
+
+    // Two variables passed to one group of the callee's are one type.
+    let joined = choice(("T", "U"), "slot = model.slot; value = value");
+    let s = said(&joined, "choice { id = c; slot = model.x; value = true }", "x: int = 0");
+    assert!(s.contains("`choice`'s `value` and `slot` hold one type"), "{s}");
+
+    // Passed with a value, a variable's parameter is used at its type.
+    let fixed = choice(("T", "T"), "slot = model.slot; value = 3");
+    let s = said(&fixed, "choice { id = c; slot = model.x; value = 2 }", "x: int = 0");
+    assert!(s.contains("`slot` is `T`, which is whatever its caller gives, and this uses it as one type"), "{s}");
+}

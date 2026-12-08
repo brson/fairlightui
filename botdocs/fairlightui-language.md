@@ -1329,16 +1329,19 @@ what makes the check sound across the boundary.
 **A parameter typed by a variable is generic.** `value: T = 1` and
 `slot: T = 0` say that the two hold one type, whatever the caller gives,
 and an instance's pair takes the type of the first given, or its default's.
-Inside the component they are opaque: written by a control, compared or
-interpolated, and any other use of one is said there, at the use, rather
+Inside the component they are opaque: written by a control, compared,
+interpolated or passed on, and any other use of one is said there, at the use, rather
 than at every caller. A variable is scoped to its file's interface.
 
 **A generic parameter is opaque.** There is
 no trait system, so a generic parameter is opaque: the body may do with it
 only what every value supports. That is to write it into a slot through a
 control -- `bind = model.slot; value = value` on a `row`, `column` or `stack`
--- to compare it, `model.slot == value`, or to interpolate it, `"{value}"`.
-The first two say the parameters involved hold one type, so each instance is
+-- to compare it, `model.slot == value`, to interpolate it, `"{value}"`, or
+to pass it on whole to a generic parameter of a component it uses,
+`lib_button { slot = model.slot; value = value }`, which holds it as
+opaquely. All but interpolating say the parameters involved hold one type,
+the last as the component passed to holds its own, so each instance is
 held to giving them one: `uilib/switch.fui` takes a bool slot and a bool
 `value` as readily as a number and a number, and refuses a number and a
 bool. Any other use is said at the use, in the component.

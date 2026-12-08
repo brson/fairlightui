@@ -1024,3 +1024,33 @@ Made to say nothing of a key, the generator's T1 property fails on seed
 2,041 of 90,000 checks. The regression tests are
 `a_fors_key_is_checked_where_it_is_written`, `a_count_and_a_loop_are_bounded`
 and `a_counts_ends_are_numbers`.
+
+## A generic parameter could not be passed on to another component's
+
+December 2026, from the nonogram's `choice.fui`, which warned twice.
+
+### What was wrong
+
+`choice` has `value: T` and `slot: T`, and passes both to `lib_button`,
+whose `value` and `slot` are `T` too. The check pass held a generic
+parameter to three uses, written by a control, compared and interpolated,
+and named an argument to another component a mistake, so it said `choice`
+used each "as one type". Passing a parameter whole to a generic one keeps it
+as opaque as any of the three: the callee does no more with it than they
+do.
+
+### What was done
+
+Passing on is a fourth use (`Uses::instance`). A parameter of a variable's
+type given whole to a generic parameter of a component the document uses
+is not a use at a type, and those given to one of the callee's groups join
+in one here, since the callee holds the group to one type: a `choice` with
+`value: T` and `slot: U` passed to `lib_button`'s pair holds them to one
+type at its callers too. Given to a group with anything else, a value or a
+parameter of a type of its own, a variable's parameter is used at that
+type, and said to be. For this a component's generic groups are worked out
+after those of the components it uses, which `Document` now computes in
+that order.
+
+The regression test is
+`a_variable_passed_on_to_a_generic_parameter_stays_generic`.
