@@ -11,10 +11,10 @@ use fairlightui_lang::Document;
 
 const WILD: Config = Config { nodes: 30, depth: 4, wild: 0.01 };
 
-/// How many seeds each property tries: 400, or `FUI_GEN_SEEDS` for a longer
+/// How many seeds each property tries: 1,000, or `FUI_GEN_SEEDS` for a longer
 /// hunt, with `FUI_GEN_WILD` for another rate of mistakes.
 fn seeds() -> u64 {
-    std::env::var("FUI_GEN_SEEDS").map_or(400, |s| s.parse().expect("FUI_GEN_SEEDS is a count"))
+    std::env::var("FUI_GEN_SEEDS").map_or(1000, |s| s.parse().expect("FUI_GEN_SEEDS is a count"))
 }
 
 fn wild() -> Config {

@@ -51,6 +51,9 @@ pub fn generate(seed: u64, config: &Config) -> String {
         lets: Vec::new(),
         model: Vec::new(),
         loops: Vec::new(),
+        records: Vec::new(),
+        sure: Vec::new(),
+        unsure: 0,
         props: Vec::new(),
         comps: Vec::new(),
         fresh: 0,
@@ -112,12 +115,28 @@ fn vocab() -> &'static Vocab {
 /// The properties generated, of those an element reads.
 ///
 /// The rest are left out until the generator knows how to write them
-/// validly: a control's `id`, `bind` and `role` need one another, and the
-/// placement properties `at`, `pin` and the like need a parent that places.
+/// validly: a control's `id`, `bind` and `role` need one another, and are
+/// written together by `Gen::control`.
 const GENERATED: &[Prop] = &[
     Prop::W,
     Prop::H,
     Prop::Size,
+    Prop::MinW,
+    Prop::MinH,
+    Prop::MaxW,
+    Prop::MaxH,
+    Prop::Basis,
+    Prop::AlignSelf,
+    Prop::Aspect,
+    Prop::Square,
+    Prop::Visible,
+    Prop::At,
+    Prop::Pin,
+    Prop::PinX,
+    Prop::PlaceX,
+    Prop::PlaceY,
+    Prop::Cursor,
+    Prop::Seed,
     Prop::Gap,
     Prop::Align,
     Prop::Justify,
@@ -148,6 +167,7 @@ const GENERATED: &[Prop] = &[
     Prop::Stroke,
     Prop::Cap,
     Prop::Name,
+    Prop::Carve,
 ];
 
 const WORDS: &[&str] = &[
@@ -216,6 +236,13 @@ struct Gen {
     model: Vec<(String, Slot)>,
     /// The `for` bindings in scope, innermost last.
     loops: Vec<String>,
+    /// The records a `for` over a list binds, innermost last.
+    records: Vec<String>,
+    /// The controls' ids in scope that a frame is sure to have, which a
+    /// carve may name: none in a `for`, an `if` or an instance's body.
+    sure: Vec<String>,
+    /// How many `if`s and instance bodies are around what is written.
+    unsure: usize,
     /// The props in scope, inside a component.
     props: Vec<(String, Kind)>,
     /// The components written so far, which what follows may use.
@@ -267,6 +294,36 @@ impl Gen {
         }
     }
 
+    /// A carve by a control a frame is sure to have, or made wrong, one that
+    /// names nothing or has no `by`.
+    fn carve(&mut self) -> String {
+        if self.wild() {
+            return self.pick(&["{ by = 3px }", "{ gap = 2px }", "{ by = (c, 0.5) }"]).to_string();
+        }
+        let by = self.sure[self.rng.random_range(0..self.sure.len())].clone();
+        match self.rng.random_range(0..3) {
+            0 => format!("{{ by = {by} }}"),
+            1 => format!("{{ by = {by}, gap = {} }}", px(self.rng.random_range(0..=4))),
+            _ => format!("[{{ by = {by}, fillet = {} }}]", px(self.rng.random_range(0..=4))),
+        }
+    }
+
+    /// A list of records with an `id` and a `name` each, both different in
+    /// each, bound by a `let`: an old one or a new one.
+    fn rows(&mut self) -> String {
+        let old: Vec<String> = self.lets.iter().filter(|(n, _)| n.starts_with("rows")).map(|(n, _)| n.clone()).collect();
+        if !old.is_empty() && self.chance(0.6) {
+            return self.pick(&old).clone();
+        }
+        let name = format!("rows{}", old.len());
+        let n = self.rng.random_range(1..=4);
+        let start = self.rng.random_range(0..WORDS.len());
+        let rows: Vec<String> =
+            (0..n).map(|k| format!("{{ id = {k}, name = \"{}\" }}", WORDS[(start + k) % WORDS.len()])).collect();
+        self.lets.push((name.clone(), format!("[{}]", rows.join(", "))));
+        name
+    }
+
     fn pick<'a, T>(&mut self, xs: &'a [T]) -> &'a T {
         &xs[self.rng.random_range(0..xs.len())]
     }
@@ -313,7 +370,7 @@ impl Gen {
     fn item(&mut self, indent: usize, depth: usize, in_line: bool, out: &mut String) {
         let pad = "  ".repeat(indent);
         let roll = self.rng.random_range(0..10);
-        if roll == 0 && self.loops.len() < 2 {
+        if roll == 0 && self.loops.len() < 2 && self.chance(0.5) {
             let var = format!("i{}", self.fresh);
             self.fresh += 1;
             let n = self.rng.random_range(1..=5).to_string();
@@ -327,6 +384,22 @@ impl Gen {
             self.element(indent + 1, depth, in_line, out);
             self.loops.pop();
             writeln!(out, "{pad}}}").unwrap();
+        } else if roll == 0 && self.loops.len() < 2 {
+            // Over a list of records, keyed by one of their fields.
+            let (j, r) = (format!("j{}", self.fresh), format!("r{}", self.fresh));
+            self.fresh += 1;
+            let rows = self.rows();
+            let key = match self.wild() {
+                false => self.pick(&[format!("{r}.id"), format!("{r}.name"), j.clone()]).clone(),
+                true => self.pick(&[r.clone(), format!("[{r}.id]")]).clone(),
+            };
+            writeln!(out, "{pad}for ({j}, {r}) in {rows} key {key} {{").unwrap();
+            self.loops.push(j);
+            self.records.push(r);
+            self.element(indent + 1, depth, in_line, out);
+            self.records.pop();
+            self.loops.pop();
+            writeln!(out, "{pad}}}").unwrap();
         } else if roll == 1 {
             let flags: Vec<String> = self.props.iter().filter(|(_, k)| *k == Kind::Flag).map(|(n, _)| n.clone()).collect();
             let cond = match flags.is_empty() || self.chance(0.5) {
@@ -334,9 +407,11 @@ impl Gen {
                 false => self.pick(&flags).clone(),
             };
             writeln!(out, "{pad}if {cond} {{").unwrap();
+            self.unsure += 1;
             self.element(indent + 1, depth, in_line, out);
             writeln!(out, "{pad}}} else {{").unwrap();
             self.element(indent + 1, depth, in_line, out);
+            self.unsure -= 1;
             writeln!(out, "{pad}}}").unwrap();
         } else {
             self.element(indent, depth, in_line, out);
@@ -389,12 +464,18 @@ impl Gen {
         // schema cannot say "one of these", so it is written here.
         let stroked = spec.name == "path" && self.chance(0.5);
         let mut painted = false;
-        let generated: Vec<PropSpec> =
-            specs.iter().filter(|q| GENERATED.contains(&q.name) && !matches!(q.want, Want::Refused(_))).copied().collect();
+        // A carve names a node, and there may be none it can be sure of yet.
+        let carvable = !self.sure.is_empty();
+        let generated: Vec<PropSpec> = specs
+            .iter()
+            .filter(|q| GENERATED.contains(&q.name) && !matches!(q.want, Want::Refused(_)) && (carvable || q.name != Prop::Carve))
+            .copied()
+            .collect();
         for p in specs {
             let required = matches!(p.default, schema::Default_::Required { .. }) || (stroked && p.name == Prop::Stroke);
             let refused = matches!(p.want, Want::Refused(_));
-            if refused || !GENERATED.contains(&p.name) || !allowed(p.name) || !(required || self.chance(0.15)) {
+            let nothing_to_carve = p.name == Prop::Carve && !carvable;
+            if refused || nothing_to_carve || !GENERATED.contains(&p.name) || !allowed(p.name) || !(required || self.chance(0.15)) {
                 continue;
             }
             let v = match self.wild() {
@@ -444,11 +525,17 @@ impl Gen {
                 Prop::Weight => (self.rng.random_range(3..=7) * 100).to_string(),
                 Prop::Grow | Prop::Shrink => self.rng.random_range(0..=2).to_string(),
                 Prop::Dim => format!("{:.1}", self.rng.random_range(3..=10) as f32 / 10.0),
+                Prop::Aspect => self.pick(&["1.0", "1.5", "0.5", "2.0"]).to_string(),
+                Prop::PlaceX | Prop::PlaceY => format!("{:.1}", self.rng.random_range(0..=10) as f32 / 10.0),
                 other => todo!("a ratio for `{other}`"),
             },
             Want::Int => match p.name {
                 Prop::Lines => {
                     let n = self.rng.random_range(1..=3).to_string();
+                    self.whole(n)
+                }
+                Prop::Seed => {
+                    let n = self.rng.random_range(0..=99).to_string();
                     self.whole(n)
                 }
                 other => todo!("a whole number for `{other}`"),
@@ -475,6 +562,7 @@ impl Gen {
                 }
             },
             Want::Motion => self.pick(MOTIONS).to_string(),
+            Want::Carve => self.carve(),
             Want::Str => match p.name {
                 Prop::Content => self.content(),
                 Prop::D => format!("\"{}\"", self.pick(CURVES)),
@@ -548,6 +636,11 @@ impl Gen {
             true => format!("{{{}}}", self.bind(Kind::Word)),
             false => self.pick(WORDS).to_string(),
         };
+        if let Some(r) = self.records.last().cloned()
+            && self.chance(0.5)
+        {
+            return format!("\"{{{r}.name}}\"");
+        }
         match self.loops.last().cloned() {
             Some(i) if self.chance(0.6) => format!("\"{word} {{{i}}}\""),
             _ => format!("\"{word}\""),
@@ -570,6 +663,9 @@ impl Gen {
         let pad = "  ".repeat(indent);
         let id = format!("c{}", self.fresh);
         self.fresh += 1;
+        if self.loops.is_empty() && self.unsure == 0 {
+            self.sure.push(id.clone());
+        }
         let id = match self.loops.last().cloned() {
             Some(i) => format!("({id}, {})", self.whole(i)),
             None => id,
@@ -760,6 +856,8 @@ impl Gen {
             std::mem::take(&mut self.model),
             std::mem::take(&mut self.loops),
             std::mem::replace(&mut self.props, props),
+            std::mem::take(&mut self.records),
+            std::mem::take(&mut self.sure),
         );
         let budget = self.rng.random_range(3..=10).min(self.left);
         let left = std::mem::replace(&mut self.left, budget);
@@ -776,6 +874,8 @@ impl Gen {
             std::mem::replace(&mut self.loops, outer.2),
             std::mem::replace(&mut self.props, outer.3),
         );
+        self.records = outer.4;
+        self.sure = outer.5;
 
         writeln!(out, "component {name} {{").unwrap();
         if !decls.is_empty() {
@@ -865,12 +965,14 @@ impl Gen {
                 Some(_) => self.rng.random_range(1..=4),
                 None => self.rng.random_range(0..=2),
             };
+            self.unsure += 1;
             for _ in 0..count {
                 if self.left == 0 {
                     break;
                 }
                 self.item(indent + 1, depth - 1, true, out);
             }
+            self.unsure -= 1;
         }
         writeln!(out, "{pad}}}").unwrap();
     }
