@@ -2,7 +2,6 @@
 name = "fairlightui"
 description = "A GPU UI toolkit whose drawing carries physical surface metadata, lit by a deferred pass"
 version.workspace = true
-license.workspace = true
 authors.workspace = true
 edition.workspace = true
 repository.workspace = true
