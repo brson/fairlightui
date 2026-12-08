@@ -343,6 +343,10 @@ pub fn repo_root() -> AnyResult<PathBuf> {
 mod tests {
     use super::*;
 
+    /// Held by a test that builds the site, since every build stages its
+    /// assets in the one directory, which the pages link to.
+    static BUILDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn highlights_fui_blocks_only() {
         let html = "<pre><code class=\"language-fui\">row { label = &quot;a &lt; b&quot; }\n</code></pre>\
@@ -382,6 +386,7 @@ mod tests {
     /// stylesheet looks for them.
     #[test]
     fn builds() {
+        let _building = BUILDING.lock().unwrap_or_else(|e| e.into_inner());
         let root = repo_root().unwrap();
         let out = root.join("target/www-test");
         let code = stand_in_code(&root, "target/www-test-code");
@@ -424,6 +429,7 @@ mod tests {
     /// The production build puts the tracker on every page, once.
     #[test]
     fn production_pages_are_tracked() {
+        let _building = BUILDING.lock().unwrap_or_else(|e| e.into_inner());
         let root = repo_root().unwrap();
         let out = root.join("target/www-test-production");
         let code = stand_in_code(&root, "target/www-test-production-code");
