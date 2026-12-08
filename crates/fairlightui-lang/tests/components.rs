@@ -1563,3 +1563,37 @@ scene {
     let (_d, path) = files(&[("main.fui", pinned), ("strip.fui", STRIP)]);
     assert_eq!(rects(&open(&path)), [(0.0, 30.0, 100.0, 10.0)]);
 }
+
+/// A library module is named from the library, so a document anywhere can
+/// use one, and a module the library itself uses by a relative path is the
+/// same module as one the document names from the library.
+#[test]
+fn a_library_module_is_found_wherever_the_document_is() {
+    let (_dir, main) = files(&[(
+        "deep/down/main.fui",
+        "use uilib/button as lib_button\nuse uilib/style as style\n\
+         scene { size = (80px, 40px); lib_button { id = go; label = \"Go\" } }",
+    )]);
+    let doc = open(&main);
+    assert!(texts(&doc).iter().any(|t| t == "Go"), "{:?}", texts(&doc));
+    let read: Vec<&str> = doc.files().collect();
+    assert_eq!(read.iter().filter(|f| f.ends_with("style.fui")).count(), 1, "style is two modules: {read:?}");
+    assert!(read.contains(&"@res/uilib/button.fui"), "{read:?}");
+}
+
+/// A library or a module that is not there is said where it is written,
+/// with what is there.
+#[test]
+fn a_library_or_module_not_there_is_said_with_what_is() {
+    let said = |src: &str| {
+        let (_dir, main) = files(&[("main.fui", src)]);
+        Document::open_strict(&main).err().expect("refused")
+    };
+    let e = said("use uilb/button as b\nscene { size = (1px, 1px) }");
+    assert!(e.contains("there is no library `uilb`") && e.contains("did you mean `uilib`"), "{e}");
+    let e = said("use uilib/buton as b\nscene { size = (1px, 1px) }");
+    assert!(e.contains("`uilib` has no module `buton`") && e.contains("did you mean `button`"), "{e}");
+    assert!(e.contains("available:") && e.contains(" knob ") && !e.contains("prelude"), "{e}");
+    let e = said("use uilib as b\nscene { size = (1px, 1px) }");
+    assert!(e.contains("`uilib` is a library, and the module in it is missing"), "{e}");
+}

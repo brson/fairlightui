@@ -1,7 +1,7 @@
 // A section panel: a raised plate in `theme.bg_panel`, or a recess when
 // `inset`, holding whatever its caller puts in it.
 //
-//     use "../uilib/panel.fui" as lib_panel
+//     use uilib/panel as lib_panel
 //     lib_panel { pad = 8px; text { … } text { … } }
 //     lib_panel { inset; grow = 1; pad = 7px; row { grow = 1; … } }
 //

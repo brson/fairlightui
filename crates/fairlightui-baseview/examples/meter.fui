@@ -4,8 +4,8 @@
 // `level` is the bars' fill, 0 to 1, which the host writes every frame; in the
 // plugin it comes from `MeterState`.
 
-use "../../../uilib/panel.fui" as lib_panel
-use "../../../uilib/stereo_meter.fui" as lib_stereo_meter
+use uilib/panel as lib_panel
+use uilib/stereo_meter as lib_stereo_meter
 
 model {
   level: number = 0.6

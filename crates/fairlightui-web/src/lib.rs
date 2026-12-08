@@ -14,8 +14,7 @@
 //! await init();
 //! const view = await openDocument(canvas, {
 //!   "swatches/controls.fui": "...",
-//!   "uilib/button.fui": "...",
-//!   "uilib/switch.fui": "...",
+//!   "swatches/parts/fader.fui": "...",
 //! }, "swatches/controls.fui");
 //! // Or always dark, on a page that is:
 //! // await openDocument(canvas, files, path, "dark");
@@ -24,7 +23,8 @@
 //! ```
 //!
 //! The files are a [`Bundle`]: paths are relative to each other, and the
-//! prelude is the one built into the module. An application with an `App` of
+//! prelude and uilib, which a document names as `use uilib/button`, are
+//! built into the module. An application with an `App` of
 //! its own builds its own module and calls [`start`].
 //!
 //! # When it draws

@@ -48,10 +48,10 @@ written as though saved beside `uilib/`, and each passes `--check`.
 ## 1. The short version
 
 ```fui
-use "../uilib/panel.fui" as lib_panel
-use "../uilib/knob.fui" as lib_knob
-use "../uilib/button.fui" as lib_button
-use "../uilib/meter.fui" as lib_meter
+use uilib/panel as lib_panel
+use uilib/knob as lib_knob
+use uilib/button as lib_button
+use uilib/meter as lib_meter
 
 model {
   gain: number = 0.5
@@ -346,7 +346,7 @@ something other than the accent is handed it, `accent = warning`.
 A `theme` block replaces roles, for the document and every component it uses:
 
 ```fui
-use "../uilib/knob.fui" as lib_knob
+use uilib/knob as lib_knob
 
 theme {
   bg_inset = { albedo = #303a48, material = matte_plastic }

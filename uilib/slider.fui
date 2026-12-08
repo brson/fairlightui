@@ -1,6 +1,6 @@
 // A labelled horizontal slider with a readout.
 //
-//     use "../uilib/slider.fui" as lib_slider
+//     use uilib/slider as lib_slider
 //     lib_slider { id = atk; slot = model.atk; label = "ATK"; unit = "ms"; range = { lo = 0, hi = 100 } }
 //
 // The slot holds 0 to 1, as every control's does; `range` only labels it, so

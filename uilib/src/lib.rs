@@ -2,10 +2,9 @@
 //!
 //! The `.fui` files beside this crate's manifest are the library: the
 //! prelude every document is written over, and the controls a document
-//! `use`s. They are embedded as [`FILES`], each named as it is from the
-//! repository's root, `uilib/knob.fui`, so that a document using
-//! `../uilib/knob.fui` from a sibling directory finds the same file embedded
-//! as in a checkout.
+//! `use`s, as `use uilib/knob as lib_knob`. They are embedded as [`FILES`],
+//! each named as it is from the repository's root, `uilib/knob.fui`, and the
+//! language reads them at `@res/uilib/`.
 
 use fairlightui_vio::{StaticFs, Table};
 

@@ -2,7 +2,7 @@
 // ellipsis where the line is too narrow; or, as a `heading`, the name alone,
 // bolder, opening a group of them.
 //
-//     use "../uilib/field_row.fui" as lib_field_row
+//     use uilib/field_row as lib_field_row
 //     lib_field_row { name = "gap"; value = "4px" }
 //     lib_field_row { name = "gap"; value = "spacing * 2"; note = "8px" }
 //     lib_field_row { name = "PROPS"; heading = true }

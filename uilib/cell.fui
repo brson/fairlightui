@@ -1,7 +1,7 @@
 // A captioned cell: a small heading over an inset panel, holding whatever the
 // caller puts in it.
 //
-//     use "../uilib/cell.fui" as lib_cell
+//     use uilib/cell as lib_cell
 //     lib_cell { caption = "PROFILE"; w = 300px; row { … } }
 //     lib_cell { caption = "METERS"; grow = 1; across; gap = 4px; stereo_meter { … } }
 //

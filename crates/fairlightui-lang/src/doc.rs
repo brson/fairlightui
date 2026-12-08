@@ -3033,7 +3033,12 @@ fn add_module(
     let dir = Path::new(&path).parent().map(Path::to_path_buf).unwrap_or_default();
     for u in uses_ast {
         fresh(&visible, &u.alias, u.span)?;
-        let file = dir.join(&u.path);
+        let file = match &u.target {
+            ast::UseTarget::File(p) => dir.join(p),
+            ast::UseTarget::Library { library, library_span, module, module_span } => {
+                library_file(files, library, *library_span, module, *module_span).map_err(fail)?
+            }
+        };
         let key = files
             .canonicalize(&file)
             .map_err(|e| fail(Diag::new(u.span, format!("cannot read `{}`: {e}", file.display()))))?;
@@ -4252,6 +4257,28 @@ mod tests {
         );
         assert_eq!(ends, [(80.0, 0.0, 20.0, 10.0)]);
     }
+}
+
+/// The file of `module` in `library`, or why there is none.
+fn library_file(files: &dyn Fs, library: &str, library_span: Span, module: &str, module_span: Span) -> Result<PathBuf, Diag> {
+    let names = || files::LIBRARIES.iter().map(|(n, _)| *n);
+    let Some((_, dir)) = files::LIBRARIES.iter().find(|(n, _)| *n == library) else {
+        return Err(Diag::new(library_span, format!("there is no library `{library}`"))
+            .about("not a library")
+            .did_you_mean(library, names())
+            .note(format!("the libraries are {}; a file is named by a quoted path, relative to this one", names().collect::<Vec<_>>().join(" "))));
+    };
+    let dir = Path::new(dir);
+    let file = dir.join(format!("{module}.fui"));
+    if files.is_file(&file) {
+        return Ok(file);
+    }
+    let modules = files::library_modules(files, dir)
+        .map_err(|e| Diag::new(library_span, format!("cannot read the library `{library}` at {}: {e}", dir.display())))?;
+    Err(Diag::new(module_span, format!("`{library}` has no module `{module}`"))
+        .about("not in the library")
+        .did_you_mean(module, modules.iter().map(String::as_str))
+        .note(format!("available: {}", modules.join(" "))))
 }
 
 /// The standard files, as a document's error.

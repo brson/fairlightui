@@ -31,6 +31,27 @@ pub const RES: &str = "@res";
 /// Where the prelude is among the resources.
 pub const PRELUDE_PATH: &str = "@res/uilib/prelude.fui";
 
+/// The libraries a `use` can name, and where each is among the files.
+///
+/// `use uilib/knob as lib_knob` is `@res/uilib/knob.fui`, wherever the
+/// document using it is.
+pub const LIBRARIES: &[(&str, &str)] = &[("uilib", "@res/uilib")];
+
+/// The modules a `use` may name in the library at `dir`: its `.fui` files
+/// but the prelude, which no document uses, by name without the extension,
+/// in order.
+pub fn library_modules(files: &dyn fairlightui_vio::Fs, dir: &Path) -> io::Result<Vec<String>> {
+    let mut names: Vec<String> = files
+        .list_dir(dir)?
+        .iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "fui"))
+        .filter_map(|p| p.file_stem().and_then(|s| s.to_str()).map(str::to_string))
+        .filter(|n| n != "prelude")
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
 /// The prelude as it was when this crate was built.
 pub use fairlightui_uilib::PRELUDE;
 

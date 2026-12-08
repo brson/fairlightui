@@ -16,9 +16,9 @@
 // Opened in the viewer on its own, it draws the starting finish and the
 // controls do nothing that lasts.
 
-use "../../../../uilib/panel.fui" as lib_panel
-use "../../../../uilib/switch.fui" as lib_switch
-use "../../../../uilib/stacked_slider.fui" as lib_stacked_slider
+use uilib/panel as lib_panel
+use uilib/switch as lib_switch
+use uilib/stacked_slider as lib_stacked_slider
 
 materials {
   edited = { roughness = 0.6, metallic = 0, specular = 0.5 }

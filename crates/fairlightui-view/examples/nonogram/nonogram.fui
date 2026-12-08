@@ -24,8 +24,8 @@
 // The file is reloaded when it or any of them is saved, and the game keeps
 // its place.
 
-use "../../../../uilib/button.fui" as lib_button
-use "../../../../uilib/heading.fui" as lib_heading
+use uilib/button as lib_button
+use uilib/heading as lib_heading
 use "setting.fui" as setting
 use "choice.fui" as choice
 use "board.fui" as board

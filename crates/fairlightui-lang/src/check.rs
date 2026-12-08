@@ -3402,7 +3402,7 @@ mod tests {
     /// reads one; this pass said the component had no such thing.
     #[test]
     fn an_instance_takes_a_seed() {
-        let src = "use \"../../uilib/button.fui\" as lib_button\n\
+        let src = "use uilib/button as lib_button\n\
                    model { tab: number = 0 }\n\
                    scene { size = (60px, 28px)\n  lib_button { id = b; slot = model.tab; seed = 3 } }\n";
         let all = said(src);

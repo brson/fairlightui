@@ -1,7 +1,7 @@
 // One line of a tree: indented by its depth, with a chevron to open or
 // close what is under it, a name, and a note beside it in a quieter voice.
 //
-//     use "../uilib/tree_row.fui" as lib_tree_row
+//     use uilib/tree_row as lib_tree_row
 //     lib_tree_row {
 //       id = (row, i); select = model.sel; toggle = model.toggle; index = i
 //       depth = 2; open = 1; label = "stack"; note = "#knob"; selected = false

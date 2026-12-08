@@ -16,11 +16,11 @@
 // shaper knows; `main.rs` asks it about the paragraph this document drew and
 // writes the answers into the `para_*` slots.
 
-use "../../../../uilib/button.fui" as lib_button
-use "../../../../uilib/slider.fui" as lib_slider
-use "../../../../uilib/switch.fui" as lib_switch
-use "../../../../uilib/bar.fui" as lib_bar
-use "../../../../uilib/cell.fui" as lib_cell
+use uilib/button as lib_button
+use uilib/slider as lib_slider
+use uilib/switch as lib_switch
+use uilib/bar as lib_bar
+use uilib/cell as lib_cell
 
 materials {
   polished_metal = { roughness = 0.06, metallic = 1, specular = 0.5 }

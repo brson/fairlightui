@@ -17,11 +17,11 @@
 // on show into `items`, and how many there are and which page this is into
 // the slots after it, before each frame; everything else is here.
 
-use "../../../../uilib/bar.fui" as lib_bar
-use "../../../../uilib/button.fui" as lib_button
-use "../../../../uilib/panel.fui" as lib_panel
-use "../../../../uilib/slider.fui" as lib_slider
-use "../../../../uilib/switch.fui" as lib_switch
+use uilib/bar as lib_bar
+use uilib/button as lib_button
+use uilib/panel as lib_panel
+use uilib/slider as lib_slider
+use uilib/switch as lib_switch
 use "glyph.fui" as glyph
 
 materials {

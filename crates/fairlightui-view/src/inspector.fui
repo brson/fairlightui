@@ -16,12 +16,12 @@
 // Lit by the prelude's rig and in the prelude's theme, never the viewed
 // scene's, so it stays legible whatever is done to the scene's light.
 
-use "../../../uilib/panel.fui" as lib_panel
-use "../../../uilib/switch.fui" as lib_switch
-use "../../../uilib/toggle.fui" as lib_toggle
-use "../../../uilib/stacked_slider.fui" as lib_stacked_slider
-use "../../../uilib/sash.fui" as lib_sash
-use "../../../uilib/float_switch.fui" as lib_float_switch
+use uilib/panel as lib_panel
+use uilib/switch as lib_switch
+use uilib/toggle as lib_toggle
+use uilib/stacked_slider as lib_stacked_slider
+use uilib/sash as lib_sash
+use uilib/float_switch as lib_float_switch
 
 // All written by the host. What is here is only what it is before the first
 // frame, which is also what opening this file on its own shows.

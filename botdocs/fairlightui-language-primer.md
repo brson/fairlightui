@@ -120,7 +120,7 @@ scene {
 And the smallest with a control in it:
 
 ```fui
-use "../uilib/knob.fui" as lib_knob
+use uilib/knob as lib_knob
 
 model { gain: number = 0.5 }
 
@@ -135,8 +135,8 @@ scene {
 }
 ```
 
-There are no built-in controls: the knob is a component from `uilib/` (§9),
-and the path is relative to the file that says it.
+There are no built-in controls: the knob is a component from the `uilib`
+library (§9), found wherever the document is.
 
 ### What goes at the top level
 
@@ -144,7 +144,8 @@ All optional except `scene`:
 
 | block | what it is | more |
 | --- | --- | --- |
-| `use "file.fui" as name` | a component, used as the element `name` | §9 |
+| `use uilib/knob as name` | a library's component, used as the element `name` | §9 |
+| `use "file.fui" as name` | a file's component, used as the element `name` | §9 |
 | `component name { … }` | a component written in this file, holding what a file would | §9 |
 | `defs name { … }` | definitions written in this file, read as `name.x` | §9 |
 | `model { … }` | the state this document owns; a slot may be marked `in` or `out` | §6, §9 |
@@ -879,7 +880,7 @@ A list of records plus a `for` is how one control is repeated down a table of
 parameters, and `model[p.slot]` indexes the model by a computed name:
 
 ```fui
-use "../uilib/slider.fui" as lib_slider
+use uilib/slider as lib_slider
 
 model { attack: number = 0.2; release: number = 0.6 }
 
@@ -918,7 +919,7 @@ than jump: position, size, elevation, dim, corner radii and colour, of it and
 of everything inside it.
 
 ```fui
-use "../uilib/toggle.fui" as lib_toggle
+use uilib/toggle as lib_toggle
 
 model { open: bool = false }
 
@@ -965,7 +966,7 @@ none, it appears at once whatever `appear` says. It is inherited too.
 | `grow` | fading, and from half size about its centre |
 
 ```fui
-use "../uilib/button.fui" as lib_button
+use uilib/button as lib_button
 
 model { count: int = 3 }
 
@@ -1003,7 +1004,7 @@ a file as one: `uilib/button.fui` opens in the viewer on its own, and is also
 what this uses:
 
 ```fui
-use "../uilib/button.fui" as lib_button
+use uilib/button as lib_button
 
 model { fresh: int = 0 }
 
@@ -1014,8 +1015,9 @@ scene {
 }
 ```
 
-`use` goes at the top level, its path relative to the file that says it, and
-the name after `as` is the element. A built-in's name, an alias used twice
+`use` goes at the top level and names a library's module, as `uilib/button`,
+or a file, quoted, its path relative to the file that says it; the name after
+`as` is the element. A built-in's name, an alias used twice
 and a file that ends up using itself are refused, and a file with no `scene`
 is definitions rather than a component (below). Each
 file is loaded once however many use it. The uilib components are
@@ -1121,7 +1123,7 @@ scene {
 
 ```fui
 use "labelled.fui" as labelled
-use "../uilib/toggle.fui" as lib_toggle
+use uilib/toggle as lib_toggle
 
 model { a: bool = false; b: bool = false }
 
@@ -1264,7 +1266,7 @@ draws and announces.
 | `bar.fui` | `gap = 5px`, `align = center` | none | a raised row padded 5px: a tab row, a toolbar; as tall as what it holds |
 
 And one set of definitions, `style.fui`, which the controls read and a
-document may too, `use "../uilib/style.fui" as style`:
+document may too, `use uilib/style as style`:
 
 | name | | |
 | --- | --- | --- |

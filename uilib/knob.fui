@@ -1,6 +1,6 @@
 // A rotary control with a dB readout.
 //
-//     use "../uilib/knob.fui" as lib_knob
+//     use uilib/knob as lib_knob
 //     lib_knob { id = gain; slot = model.gain; label = "GAIN"; diameter = 64px; range = { lo = -60, hi = 12 } }
 //
 // The slot holds 0 to 1, and `range` is the dB it spans: the readout above is

@@ -12,8 +12,8 @@
 // height, and a matte one shows its highlight, shadow and occlusion growing
 // as it comes up.
 
-use "../uilib/button.fui" as lib_button
-use "../uilib/toggle.fui" as lib_toggle
+use uilib/button as lib_button
+use uilib/toggle as lib_toggle
 
 model {
   auto: bool = true

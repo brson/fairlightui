@@ -1,7 +1,7 @@
 // A slider with its name and readout on a line of their own above the track,
 // for a narrow column.
 //
-//     use "../uilib/stacked_slider.fui" as lib_stacked_slider
+//     use uilib/stacked_slider as lib_stacked_slider
 //     lib_stacked_slider { id = bloom; slot = model.bloom; label = "BLOOM THRESHOLD"; range = { lo = 0, hi = 4 }; unit = "x" }
 //
 // For a column too narrow to give a name thirty pixels beside its track: the

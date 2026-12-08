@@ -117,14 +117,14 @@ palette {
 // these are the closest legal approximations and they are deliberately dark.
 // Every group on every page is a captioned cell, the same one each time, and
 // the buttons and switches are the library's too.
-use "../../../../uilib/cell.fui" as lib_cell
-use "../../../../uilib/button.fui" as lib_button
-use "../../../../uilib/knob.fui" as lib_knob
-use "../../../../uilib/slider.fui" as lib_slider
-use "../../../../uilib/response_slider.fui" as lib_response_slider
-use "../../../../uilib/stereo_meter.fui" as lib_stereo_meter
-use "../../../../uilib/switch.fui" as lib_switch
-use "../../../../uilib/bar.fui" as lib_bar
+use uilib/cell as lib_cell
+use uilib/button as lib_button
+use uilib/knob as lib_knob
+use uilib/slider as lib_slider
+use uilib/response_slider as lib_response_slider
+use uilib/stereo_meter as lib_stereo_meter
+use uilib/switch as lib_switch
+use uilib/bar as lib_bar
 
 // The state the document owns. The tab row writes `page`, page four writes the
 // control values, and the SHADING row writes the six switches the rig reads.

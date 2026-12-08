@@ -30,7 +30,7 @@
 // - HDR is emission from one to eight times diffuse white. In SDR the
 //   brighter ones clip alike; with headroom they part.
 
-use "../uilib/style.fui" as style
+use uilib/style as style
 
 // What a finger wants, and the amber the system's bars are tinted.
 defs phone {

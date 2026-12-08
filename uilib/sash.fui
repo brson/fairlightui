@@ -1,6 +1,6 @@
 // The edge of a panel, dragged across to make the panel wider or narrower.
 //
-//     use "../uilib/sash.fui" as lib_sash
+//     use uilib/sash as lib_sash
 //     lib_sash { id = edge; slot = model.edge; travel = 300px; at = (0px, 0px); w = 6px; h = 100pct }
 //
 // The slot holds 0 to 1 over `travel` of drag, rising to the right as a

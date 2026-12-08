@@ -6,8 +6,8 @@
 // material they use at the standard table's, so the picture moves only when
 // this file does and each line is a place to start changing it.
 
-use "../uilib/button.fui" as lib_button
-use "../uilib/toggle.fui" as lib_toggle
+use uilib/button as lib_button
+use uilib/toggle as lib_toggle
 
 model {
   tab: int = 0

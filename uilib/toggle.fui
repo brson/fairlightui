@@ -1,6 +1,6 @@
 // A toggle: a switch that flips a true-or-false slot, lit while it is true.
 //
-//     use "../uilib/toggle.fui" as lib_toggle
+//     use uilib/toggle as lib_toggle
 //     lib_toggle { id = ao; slot = model.ao; label = "AO" }
 //
 // A switch selects a value; a toggle flips one, which is what a switch was

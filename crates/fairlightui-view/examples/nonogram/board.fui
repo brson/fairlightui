@@ -32,7 +32,7 @@
 // the board is the placeholders below: an empty grid that takes clicks and
 // strokes, with no puzzle behind it.
 
-use "../../../../uilib/button.fui" as lib_button
+use uilib/button as lib_button
 use "clue.fui" as clue
 
 palette {

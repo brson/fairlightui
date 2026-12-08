@@ -146,6 +146,12 @@
     (should (eq (fui--face-of src "props") 'font-lock-keyword-face))
     (should (eq (fui--face-of src "children") 'font-lock-keyword-face))))
 
+(ert-deftest fui-a-library-use-names-an-element ()
+  (let ((src "use uilib/button as lib_button\nscene { size = (1px, 1px) }\n"))
+    (should (eq (fui--face-of src "use") 'font-lock-keyword-face))
+    (should (eq (fui--face-of src "as") 'font-lock-keyword-face))
+    (should (eq (fui--face-of src "lib_button") 'font-lock-function-name-face))))
+
 (ert-deftest fui-a-slot-is-marked-in-or-out ()
   (let ((src "model {\n  in fresh = 0\n  out solved = false\n}\n"))
     (should (eq (fui--face-of src "in") 'font-lock-keyword-face))

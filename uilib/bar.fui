@@ -1,7 +1,7 @@
 // A bar: a raised panel holding a row of whatever the caller puts in it, 5px
 // from its edges and `gap` apart. A tab row, a row of switches, a toolbar.
 //
-//     use "../uilib/bar.fui" as lib_bar
+//     use uilib/bar as lib_bar
 //     lib_bar { for (i, name) in pages { lib_button { … } } }
 //
 // It is as tall as the tallest thing in it, plus its padding, so what it holds

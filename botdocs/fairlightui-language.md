@@ -807,7 +807,8 @@ stroke sits on the plane its path sits on.
 
 | at the top level | holds | |
 | --- | --- | --- |
-| `use "path.fui" as name` | | a component, as a new element name |
+| `use library/module as name` | | a library's component, as a new element name |
+| `use "path.fui" as name` | | a file's component, as a new element name |
 | `component name { … }` | what a file holds | a component written in this file |
 | `defs name { … }` | `let`, `palette`, `materials`, `use`, `defs` | definitions written in this file, read as `name.x` |
 | `let name = expr` | | a document binding |
@@ -1287,7 +1288,7 @@ a file as one: `uilib/button.fui` opens in the viewer on its own, and is also
 what this uses:
 
 ```fui
-use "../uilib/button.fui" as lib_button
+use uilib/button as lib_button
 
 model { fresh: int = 0 }
 
@@ -1297,8 +1298,15 @@ scene {
 }
 ```
 
-The `use` path is relative to the file that says it and written out, with
-nothing interpolated. Each file is loaded once however many use it; a file
+A `use` names a library's module, unquoted and without the `.fui`, or a file,
+quoted. A library module is found wherever the document is: `uilib` is the
+one library, the controls of `uilib/`, read from the checkout the language
+was built from or else embedded in it (`plan-vio.md`). A misspelt library or
+module is said with the nearest and with what there is. A file's path is
+relative to the file that says it and written out, with nothing
+interpolated; a document's own components are files beside it, and inside
+uilib the controls use each other that way, `use "style.fui" as style`.
+Each file is loaded once however many use it, by either form; a file
 that ends up using itself is refused with the chain; a file with no `scene`
 is definitions, below, and not an element. The alias may not be a built-in's name or one already used in
 the file.
@@ -1443,13 +1451,13 @@ comment.
 ```fui
 // compressor.fui
 
-use "../../../uilib/button.fui" as lib_button
-use "../../../uilib/heading.fui" as lib_heading
-use "../../../uilib/panel.fui" as lib_panel
-use "../../../uilib/knob.fui" as lib_knob
-use "../../../uilib/slider.fui" as lib_slider
-use "../../../uilib/response_slider.fui" as lib_response_slider
-use "../../../uilib/stereo_meter.fui" as lib_stereo_meter
+use uilib/button as lib_button
+use uilib/heading as lib_heading
+use uilib/panel as lib_panel
+use uilib/knob as lib_knob
+use uilib/slider as lib_slider
+use uilib/response_slider as lib_response_slider
+use uilib/stereo_meter as lib_stereo_meter
 
 lighting {
   key_azimuth = -25deg

@@ -120,14 +120,29 @@ impl Blocks {
 
 pub use fairlightui_core::ui::Scheme;
 
-/// `use "../uilib/button.fui" as button`.
+/// `use uilib/button as button`, or `use "parts/fader.fui" as fader`.
 #[derive(Clone, Debug)]
 pub struct Use {
-    /// As written, relative to the file that says it.
-    pub path: String,
+    pub target: UseTarget,
     /// The element name it is used by.
     pub alias: String,
     pub span: Span,
+}
+
+/// What a `use` names.
+#[derive(Clone, Debug)]
+pub enum UseTarget {
+    /// A file, as written, relative to the file that says it.
+    File(String),
+    /// A module of a library, by the library's name and the module's path in
+    /// it without the `.fui`: `uilib/button` is library `uilib`, module
+    /// `button`.
+    Library {
+        library: String,
+        library_span: Span,
+        module: String,
+        module_span: Span,
+    },
 }
 
 /// `component fader { … }` or `defs sizes { … }`: a component or a set of

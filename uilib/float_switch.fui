@@ -1,7 +1,7 @@
 // A switch that floats over anything: a Lucide icon in white on a ring of
 // black, with nothing behind it, so it reads on whatever is beneath it.
 //
-//     use "../uilib/float_switch.fui" as lib_float_switch
+//     use uilib/float_switch as lib_float_switch
 //     lib_float_switch { id = open; slot = model.collapsed; value = false; icon = "panel-right-open"; label = "SHOW SIDEBAR" }
 //
 // For what is left of a panel folded away over a scene: pressing it writes

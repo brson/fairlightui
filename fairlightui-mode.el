@@ -168,8 +168,11 @@ value."
     (,(concat "\\_<\\(let\\)\\_>[ \t]+\\(" fairlightui--ident "\\)")
      (1 font-lock-keyword-face) (2 font-lock-variable-name-face))
 
-    ;; `use "button.fui" as lib_button', whose alias is an element.
-    (,(concat "^\\(use\\)\\_>[ \t]+\"[^\"\n]*\"[ \t]+\\(as\\)\\_>[ \t]+\\("
+    ;; `use uilib/button as lib_button' or `use "button.fui" as lib_button',
+    ;; whose alias is an element.
+    (,(concat "^\\(use\\)\\_>[ \t]+\\(?:\"[^\"\n]*\"\\|"
+              fairlightui--ident "\\(?:/" fairlightui--ident "\\)+\\)"
+              "[ \t]+\\(as\\)\\_>[ \t]+\\("
               fairlightui--ident "\\)")
      (1 font-lock-keyword-face)
      (2 font-lock-keyword-face)

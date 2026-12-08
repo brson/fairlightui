@@ -2614,7 +2614,7 @@ fn a_written_seed_is_the_seed_and_two_instances_differ_without_one() {
     // are the same and two given none are not.
     let doc = Document::parse(
         "t.fui",
-        "use \"../../uilib/panel.fui\" as lib_panel\n\
+        "use uilib/panel as lib_panel\n\
          scene { size = (100px, 40px)\n\
            row { pin = 0px\n\
              stack { w = 10px; seed = 7; finish = theme.bg_panel }\n\
@@ -2693,7 +2693,7 @@ fn two_elements_given_one_seed_match_but_are_still_two() {
     // or two plates that are meant to look alike would animate as one.
     let doc = Document::parse(
         "t.fui",
-        "use \"../../uilib/panel.fui\" as lib_panel\n\
+        "use uilib/panel as lib_panel\n\
          scene { size = (100px, 40px)\n\
            row { pin = 0px\n\
              lib_panel { w = 20px; seed = 3 }\n\

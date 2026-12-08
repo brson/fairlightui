@@ -12,7 +12,7 @@
 //
 // Things coming and going -- `appear` -- are `appear.fui`'s.
 
-use "../uilib/toggle.fui" as lib_toggle
+use uilib/toggle as lib_toggle
 
 model {
   auto: bool = true

@@ -1,6 +1,6 @@
 // A latching switch: a button's shape, lit more faintly, for "this is on".
 //
-//     use "../uilib/switch.fui" as lib_switch
+//     use uilib/switch as lib_switch
 //     lib_switch { id = fit; slot = model.zoom; value = "fit"; label = "FIT" }
 //
 // It selects: several bound to one slot are a row of choices, one lit. One

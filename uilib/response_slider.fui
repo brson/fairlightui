@@ -1,7 +1,7 @@
 // The detented response slider: a short track from FAST to SLOW with five
 // detent dots along it.
 //
-//     use "../uilib/response_slider.fui" as lib_response_slider
+//     use uilib/response_slider as lib_response_slider
 //     lib_response_slider { id = resp; slot = model.response }
 //
 // The slot holds 0 to 1. The control inside is `hit`, the travel the thumb

@@ -3,8 +3,10 @@
 Whether fairlightui should adopt bcts's module system, and what of datalove's
 module logic it could share. A companion to `plan-vio.md`, which needs a
 name for uilib that is not a path and left open what it looks like. Written
-December 2026, from bcts 0.8.0 and datalove's master; nothing here is
-implemented.
+December 2026, from bcts 0.8.0 and datalove's master. The syntax is
+implemented: `use uilib/knob as lib_knob` beside quoted paths, with
+`files::LIBRARIES` naming the one library and where it is, and a
+did-you-mean over libraries and modules. Nothing of bcts is adopted.
 
 ## In short
 

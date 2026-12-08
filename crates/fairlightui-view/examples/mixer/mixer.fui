@@ -13,13 +13,13 @@
 // The document is reloaded when it is saved, and keeps the faders where they
 // were.
 
-use "../../../../uilib/button.fui" as lib_button
-use "../../../../uilib/heading.fui" as lib_heading
-use "../../../../uilib/panel.fui" as lib_panel
-use "../../../../uilib/knob.fui" as lib_knob
-use "../../../../uilib/slider.fui" as lib_slider
-use "../../../../uilib/meter.fui" as lib_meter
-use "../../../../uilib/stereo_meter.fui" as lib_stereo_meter
+use uilib/button as lib_button
+use uilib/heading as lib_heading
+use uilib/panel as lib_panel
+use uilib/knob as lib_knob
+use uilib/slider as lib_slider
+use uilib/meter as lib_meter
+use uilib/stereo_meter as lib_stereo_meter
 
 palette {
   bg = { albedo = #343434, material = matte_plastic }

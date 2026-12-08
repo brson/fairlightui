@@ -397,20 +397,40 @@ fn for_member(s: &mut Stream<'_>, span: Span) -> Result<Member, Diag> {
 
 fn use_member(s: &mut Stream<'_>, span: Span) -> Result<Member, Diag> {
     let bad = || {
-        Diag::new(span, "`use` is `use \"path.fui\" as name`")
-            .note("the path is relative to this file, and the name is the element it is used as")
+        Diag::new(span, "`use` is `use library/module as name` or `use \"path.fui\" as name`")
+            .note("a library module is named from the library, as `uilib/knob`; a file is relative to this one")
+            .note("the name is the element it is used as")
     };
-    let path = expr(s).map_err(|_| bad())?;
-    let ExprKind::Str { parts, holes } = path.kind else { return Err(bad()) };
-    if !holes.is_empty() {
-        return Err(Diag::new(path.span, "a `use` path is written out, with nothing spliced in"));
-    }
+    let target = match s.name() {
+        Some((library, library_span)) => {
+            let mut module = Vec::new();
+            let mut module_span: Option<Span> = None;
+            while s.eat(Sigil::SlashForward) {
+                let (part, at) = s.name().ok_or_else(bad)?;
+                module.push(part);
+                module_span = Some(module_span.map_or(at, |m| Span::new(m.start, at.end)));
+            }
+            let Some(module_span) = module_span else {
+                return Err(Diag::new(library_span, format!("`{library}` is a library, and the module in it is missing"))
+                    .note(format!("as `use {library}/knob as lib_knob`")));
+            };
+            crate::ast::UseTarget::Library { library, library_span, module: module.join("/"), module_span }
+        }
+        None => {
+            let path = expr(s).map_err(|_| bad())?;
+            let ExprKind::Str { parts, holes } = path.kind else { return Err(bad()) };
+            if !holes.is_empty() {
+                return Err(Diag::new(path.span, "a `use` path is written out, with nothing spliced in"));
+            }
+            crate::ast::UseTarget::File(parts.concat())
+        }
+    };
     if !s.eat_word("as") {
         return Err(bad());
     }
     let (alias, _) = s.name().ok_or_else(bad)?;
     s.expect_end("a `use`")?;
-    Ok(Member::Use(crate::ast::Use { path: parts.concat(), alias, span }))
+    Ok(Member::Use(crate::ast::Use { target, alias, span }))
 }
 
 fn if_member(s: &mut Stream<'_>, span: Span) -> Result<Member, Diag> {

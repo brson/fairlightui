@@ -1,6 +1,6 @@
 // A section heading: bold, centred across whatever width it is given.
 //
-//     use "../uilib/heading.fui" as lib_heading
+//     use uilib/heading as lib_heading
 //     lib_heading { content = "RESPONSE" }
 //     lib_heading { content = "NONOGRAM"; type_size = 14px; tracking = 3px }
 //

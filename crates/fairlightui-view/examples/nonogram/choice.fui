@@ -6,7 +6,7 @@
 // A choice that is not on offer is its label, dimmed, and cannot be pressed.
 // The button is `pick`, so the one above is pressed as `level[2]/pick/hit`.
 
-use "../../../../uilib/button.fui" as lib_button
+use uilib/button as lib_button
 
 props {
   label: str = "EASY"

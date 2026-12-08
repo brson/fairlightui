@@ -7,18 +7,18 @@
 // two more indicator hues, to show a control lit in something other than the
 // theme's accent, which is what a caller's `accent = …` is for.
 
-use "../uilib/bar.fui" as lib_bar
-use "../uilib/button.fui" as lib_button
-use "../uilib/cell.fui" as lib_cell
-use "../uilib/heading.fui" as lib_heading
-use "../uilib/knob.fui" as lib_knob
-use "../uilib/meter.fui" as lib_meter
-use "../uilib/panel.fui" as lib_panel
-use "../uilib/response_slider.fui" as lib_response_slider
-use "../uilib/slider.fui" as lib_slider
-use "../uilib/stacked_slider.fui" as lib_stacked_slider
-use "../uilib/stereo_meter.fui" as lib_stereo_meter
-use "../uilib/toggle.fui" as lib_toggle
+use uilib/bar as lib_bar
+use uilib/button as lib_button
+use uilib/cell as lib_cell
+use uilib/heading as lib_heading
+use uilib/knob as lib_knob
+use uilib/meter as lib_meter
+use uilib/panel as lib_panel
+use uilib/response_slider as lib_response_slider
+use uilib/slider as lib_slider
+use uilib/stacked_slider as lib_stacked_slider
+use uilib/stereo_meter as lib_stereo_meter
+use uilib/toggle as lib_toggle
 
 model {
   tab: int = 0

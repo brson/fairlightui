@@ -1,6 +1,6 @@
 // One channel of a level meter.
 //
-//     use "../uilib/meter.fui" as lib_meter
+//     use uilib/meter as lib_meter
 //     lib_meter { level = model.left; accent = warning }
 //
 // A sunk track and a lit fill `level` of the way up it, or down it if

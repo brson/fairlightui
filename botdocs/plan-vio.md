@@ -40,10 +40,10 @@ built, then the language, host, viewer and generator crates again with
 `FAIRLIGHTUI_RESOURCES=embedded`; `tests/resources.rs` in the language fails
 if a run is not in the mode it was asked for.
 
-What is left of the plan: a document outside the checkout cannot `use` the
-controls, having only `../uilib/` to name them by, which is
-`plan-modules.md`'s `use uilib/knob`; the swatches and Android's build
-script; the viewer's other I/O, scene files, PNGs, fonts. A `..` under `@res`
+A document names a control as `use uilib/knob as lib_knob`, which reads
+`@res/uilib/knob.fui` wherever the document is (`plan-modules.md`).
+
+What is left of the plan: the swatches and Android's build script; the viewer's other I/O, scene files, PNGs, fonts. A `..` under `@res`
 is passed to the mount, so with a checkout mounted it can climb out of it.
 
 ## Why

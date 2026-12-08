@@ -1,7 +1,7 @@
 // A vertical scrollbar: a groove, and a thumb as long as the share of the
 // content that is in view.
 //
-//     use "../uilib/scrollbar.fui" as lib_scrollbar
+//     use uilib/scrollbar as lib_scrollbar
 //     lib_scrollbar { id = bar; slot = model.top; shown = 0.25; track = 200px; h = 100pct }
 //
 // The slot holds 1 with the top in view and 0 with the bottom, which is the

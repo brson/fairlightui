@@ -11,14 +11,14 @@
 // Drawn at ten sevenths of its size, times `--ui-scale`, in the sidebar's
 // units, and lit by the prelude's rig and in its theme.
 
-use "../../../uilib/panel.fui" as lib_panel
-use "../../../uilib/switch.fui" as lib_switch
-use "../../../uilib/toggle.fui" as lib_toggle
-use "../../../uilib/sash.fui" as lib_sash
-use "../../../uilib/scrollbar.fui" as lib_scrollbar
-use "../../../uilib/tree_row.fui" as lib_tree_row
-use "../../../uilib/field_row.fui" as lib_field_row
-use "../../../uilib/float_switch.fui" as lib_float_switch
+use uilib/panel as lib_panel
+use uilib/switch as lib_switch
+use uilib/toggle as lib_toggle
+use uilib/sash as lib_sash
+use uilib/scrollbar as lib_scrollbar
+use uilib/tree_row as lib_tree_row
+use uilib/field_row as lib_field_row
+use uilib/float_switch as lib_float_switch
 
 // All written by the host. What is here is what opening this file on its
 // own shows.

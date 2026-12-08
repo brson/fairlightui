@@ -4,13 +4,13 @@
 // document said all of it. Everything in it is live: no callbacks, no property
 // declarations, no `apply`. Its controls are the library's, from `uilib/`.
 
-use "../../../uilib/button.fui" as lib_button
-use "../../../uilib/heading.fui" as lib_heading
-use "../../../uilib/panel.fui" as lib_panel
-use "../../../uilib/knob.fui" as lib_knob
-use "../../../uilib/slider.fui" as lib_slider
-use "../../../uilib/response_slider.fui" as lib_response_slider
-use "../../../uilib/stereo_meter.fui" as lib_stereo_meter
+use uilib/button as lib_button
+use uilib/heading as lib_heading
+use uilib/panel as lib_panel
+use uilib/knob as lib_knob
+use uilib/slider as lib_slider
+use uilib/response_slider as lib_response_slider
+use uilib/stereo_meter as lib_stereo_meter
 
 lighting {
   key_azimuth = -25deg

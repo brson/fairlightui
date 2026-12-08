@@ -219,8 +219,8 @@ pub fn demo_html(html: &str, prefix: &str) -> (String, Vec<String>) {
 }
 
 /// The bundle a demo's document is opened from: `{ path, files }`, every
-/// file it reads but the prelude, which the module has, by its path from the
-/// repository root.
+/// file it reads but the prelude and the resources, which the module has, by
+/// its path from the repository root.
 ///
 /// Opened here, from disk, so a demo that will not load fails the build
 /// rather than the page.
@@ -229,7 +229,7 @@ fn demo_bundle(root: &Path, doc: &str) -> AnyResult<String> {
     let prelude = prelude_path();
     let mut files = BTreeMap::new();
     for file in opened.files() {
-        if Path::new(file) == prelude {
+        if Path::new(file) == prelude || Path::new(file).starts_with(fairlightui_lang::files::RES) {
             continue;
         }
         let file = fs::canonicalize(file)?;
@@ -405,8 +405,8 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(out.join("web/demos/swatches-library.json")).unwrap()).unwrap();
         assert_eq!(bundle["path"], "swatches/library.fui");
         assert!(bundle["files"]["swatches/library.fui"].is_string());
-        assert!(bundle["files"]["uilib/knob.fui"].is_string());
-        assert!(bundle["files"].as_object().unwrap().keys().all(|k| !k.ends_with("prelude.fui")));
+        let names: Vec<&String> = bundle["files"].as_object().unwrap().keys().collect();
+        assert!(names.iter().all(|k| !k.starts_with("uilib/") && !k.starts_with("@res")), "{names:?}");
 
         assert!(out.join("index.html").exists());
         assert!(out.join("botdocs/index.html").exists());
