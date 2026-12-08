@@ -3,7 +3,12 @@
 //! The offscreen renderer is already covered by `fairlightui-gpu`'s own tests
 //! and is what `--png` uses, so it is the reference here. If a window and an
 //! image disagree, the disagreement is this crate's: same scene, same
-//! renderer, different owner of the target.
+//! renderer, same adapter, different owner of the target.
+//!
+//! The same adapter because a window may be able to present only on one that
+//! is not the best: under Xvfb on a machine with a GPU, the window draws on
+//! llvmpipe while an image would draw on the GPU, and two drivers round
+//! differently by more than the tolerance here.
 //!
 //! Needs an X server. `cargo test` without one says so and passes rather than
 //! failing for a reason that has nothing to do with the code.
@@ -39,17 +44,17 @@ impl fairlightui_baseview::App for Meter {
     }
 }
 
-/// Render the scene without a window, the way `--png` does.
-fn offscreen() -> Image {
-    offscreen_at(common::WIDTH as u32, common::HEIGHT as u32)
+/// Render the scene without a window, the way `--png` does, on `adapter`.
+fn offscreen(adapter: &wgpu::AdapterInfo) -> Image {
+    offscreen_at(common::WIDTH as u32, common::HEIGHT as u32, adapter)
 }
 
 /// The same, fitted to `w` by `h`.
-fn offscreen_at(w: u32, h: u32) -> Image {
+fn offscreen_at(w: u32, h: u32, adapter: &wgpu::AdapterInfo) -> Image {
     let mut shaper = fairlightui_text::bundled::shaper();
     let scene = common::meter_scene(LEVEL, &mut shaper);
 
-    let mut renderer = pollster::block_on(fairlightui_gpu::Renderer::new()).expect("device");
+    let mut renderer = pollster::block_on(renderer_on(adapter));
     let fit = Fit::contain(
         Size::new(common::WIDTH, common::HEIGHT),
         fairlightui_core::window::DeviceSize::from_whole((w, h)),
@@ -69,8 +74,26 @@ fn offscreen_at(w: u32, h: u32) -> Image {
     renderer.render_to_image(&frame, w, h)
 }
 
-/// Render the scene through a window, and hand back the last frame.
-fn in_a_window(nested: bool) -> Image {
+/// A renderer on the adapter `info` describes, made afresh.
+async fn renderer_on(info: &wgpu::AdapterInfo) -> fairlightui_gpu::Renderer {
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = info.backend.into();
+    let instance = wgpu::Instance::new(desc);
+    let adapter = instance
+        .enumerate_adapters(info.backend.into())
+        .await
+        .into_iter()
+        .find(|a| {
+            let i = a.get_info();
+            i.name == info.name && i.device == info.device && i.driver == info.driver
+        })
+        .unwrap_or_else(|| panic!("the window's adapter, {} ({:?}), is not found again", info.name, info.backend));
+    fairlightui_gpu::Renderer::with_adapter(&adapter).await.expect("device")
+}
+
+/// Render the scene through a window, and hand back the last frame and the
+/// adapter it was drawn on.
+fn in_a_window(nested: bool) -> (Image, wgpu::AdapterInfo) {
     let options =
         fairlightui_baseview::Options::new(f64::from(common::WIDTH), f64::from(common::HEIGHT))
             .with_natural(Size::new(common::WIDTH, common::HEIGHT));
@@ -78,8 +101,8 @@ fn in_a_window(nested: bool) -> Image {
 }
 
 /// Render the scene through a window opened with `options`, and hand back the
-/// last frame.
-fn capture(nested: bool, options: fairlightui_baseview::Options) -> Image {
+/// last frame and the adapter it was drawn on.
+fn capture(nested: bool, options: fairlightui_baseview::Options) -> (Image, wgpu::AdapterInfo) {
     let capture = fairlightui_baseview::Capture::new();
     let options = options.with_frames(4).with_capture(capture.clone());
 
@@ -91,7 +114,7 @@ fn capture(nested: bool, options: fairlightui_baseview::Options) -> Image {
     .expect("window");
     window.run_until_closed().expect("run");
 
-    capture.take().expect("a captured frame")
+    (capture.take().expect("a captured frame"), capture.adapter().expect("the adapter of a captured frame"))
 }
 
 /// How far apart two renders are, as the worst channel difference.
@@ -121,11 +144,11 @@ fn a_window_draws_what_an_image_draws() {
         return;
     }
 
-    let reference = offscreen();
-    assert_not_uniform(&reference, "the offscreen render");
-
-    let windowed = in_a_window(false);
+    let (windowed, adapter) = in_a_window(false);
     assert_not_uniform(&windowed, "the windowed render");
+
+    let reference = offscreen(&adapter);
+    assert_not_uniform(&reference, "the offscreen render");
 
     // Not bit-exact: the two targets are different textures and, on a
     // swapchain, a different format. A couple of levels is the encode
@@ -145,8 +168,8 @@ fn a_scene_is_fitted_at_its_own_size_by_default() {
     }
 
     let (w, h) = (common::WIDTH as u32 * 2, common::HEIGHT as u32 * 2);
-    let reference = offscreen_at(w, h);
-    let windowed = capture(false, fairlightui_baseview::Options::new(f64::from(w), f64::from(h)));
+    let (windowed, adapter) = capture(false, fairlightui_baseview::Options::new(f64::from(w), f64::from(h)));
+    let reference = offscreen_at(w, h, &adapter);
     let worst = worst_difference(&reference, &windowed);
     assert!(worst <= 2, "the window and the image fitted to it differ by {worst}");
 }
@@ -159,9 +182,9 @@ fn a_parented_window_draws_the_same() {
         return;
     }
 
-    let reference = offscreen();
-    let nested = in_a_window(true);
+    let (nested, adapter) = in_a_window(true);
     assert_not_uniform(&nested, "the nested render");
+    let reference = offscreen(&adapter);
 
     let worst = worst_difference(&reference, &nested);
     assert!(worst <= 2, "the nested window and the image differ by {worst}");

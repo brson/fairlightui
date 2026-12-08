@@ -152,7 +152,13 @@ pub type Logger = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 
 /// Somewhere for a test to find the last frame that was drawn.
 #[derive(Clone, Default)]
-pub struct Capture(std::sync::Arc<std::sync::Mutex<Option<fairlightui_gpu::Image>>>);
+pub struct Capture(std::sync::Arc<std::sync::Mutex<Captured>>);
+
+#[derive(Default)]
+struct Captured {
+    image: Option<fairlightui_gpu::Image>,
+    adapter: Option<wgpu::AdapterInfo>,
+}
 
 impl Capture {
     pub fn new() -> Self {
@@ -161,11 +167,22 @@ impl Capture {
 
     /// The last frame, if one was captured.
     pub fn take(&self) -> Option<fairlightui_gpu::Image> {
-        self.0.lock().expect("capture").take()
+        self.0.lock().expect("capture").image.take()
     }
 
-    fn put(&self, image: fairlightui_gpu::Image) {
-        *self.0.lock().expect("capture") = Some(image);
+    /// The adapter the frames were drawn on, once one was.
+    ///
+    /// For a test comparing a frame with one drawn without a window, which
+    /// must be drawn on the same adapter: two drivers round differently, and
+    /// a window may be able to present only on one that is not the best.
+    pub fn adapter(&self) -> Option<wgpu::AdapterInfo> {
+        self.0.lock().expect("capture").adapter.clone()
+    }
+
+    fn put(&self, image: fairlightui_gpu::Image, adapter: wgpu::AdapterInfo) {
+        let mut captured = self.0.lock().expect("capture");
+        captured.image = Some(image);
+        captured.adapter = Some(adapter);
     }
 }
 
@@ -429,6 +446,7 @@ struct Gpu {
     /// Declared first so it is dropped first.
     swapchain: Swapchain,
     renderer: Renderer,
+    adapter: wgpu::AdapterInfo,
 }
 
 impl Gpu {
@@ -516,7 +534,7 @@ impl Gpu {
                 ),
             );
 
-            Ok(Gpu { swapchain, renderer })
+            Ok(Gpu { swapchain, renderer, adapter: adapter.get_info() })
         })
     }
 
@@ -666,7 +684,7 @@ impl WindowHandler for Host {
             && gpu.swapchain.config().usage.contains(wgpu::TextureUsages::COPY_SRC)
         {
             match gpu.read_back(&target.frame.texture) {
-                Ok(image) => capture.put(image),
+                Ok(image) => capture.put(image, gpu.adapter.clone()),
                 Err(e) => return Err(HandlerError::from_boxed(e.into())),
             }
         }
