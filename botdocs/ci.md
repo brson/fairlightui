@@ -20,8 +20,11 @@ draws with lavapipe. Neither winit nor baseview links X at build time; they
 load the X and xkbcommon libraries when they run, so only the runtime
 packages are installed.
 
-The baseview tests read `DISPLAY` and the job sets none, so they skip there
-as they do in `just test`; `just test-plugin-window` is where they run.
+The baseview tests read `DISPLAY` and the job sets none, so they skip in the
+main test step as they do in `just test`. A step after it runs them under
+`xvfb-run`, one thread at a time, as `just test-plugin-window` does. They
+compare a window's frame with an image drawn on the same adapter, which on
+the runner is lavapipe for both.
 
 What the macOS and Windows runners give wgpu is up to GitHub's images: the
 macOS runner has Metal, and Windows has WARP through DX12. Either may run

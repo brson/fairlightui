@@ -48,6 +48,11 @@ jobs:
         env:
           FAIRLIGHTUI_RESOURCES: embedded
         run: cargo test --no-fail-fast -p fairlightui-lang -p fairlightui-host -p fairlightui-view -p fairlightui-gen
+      # The plugin-window tests read `DISPLAY` and skip without one, so they
+      # run again under Xvfb, as `just test-plugin-window` runs them.
+      - name: Test plugin windows
+        if: runner.os == 'Linux'
+        run: xvfb-run -a cargo test --no-fail-fast -p fairlightui-baseview -- --test-threads=1
 
   formal:
     name: formal
