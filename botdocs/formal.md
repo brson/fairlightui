@@ -256,7 +256,7 @@ magnitude:
 
 ```
 Holds tys vals → (∀ n t, tys.lookup n = some t → t.wf) → e.plain tys → (synth tys e).2 = false →
-  ∀ o ∈ evalAll tys vals e, o = .past ∨ ∃ v, o = .ok v ∧ conforms v (synth tys e).1
+  ∀ o ∈ evalAll vals e, o = .past ∨ ∃ v, o = .ok v ∧ conforms v (synth tys e).1
 ```
 
 No value is changed to fit a type: `if c { 1 } else { 2.5 }` makes a whole

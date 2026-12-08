@@ -1209,7 +1209,7 @@ the names' types, each list in them with an element, make a run with a
 value of the place's type at the place. -/
 def Reached (tys : List (String × Ty)) (e : Expr) (q : List Pick) (b : Ty) : Prop :=
   ∃ vals, Holds tys vals ∧ (∀ n v, vals.lookup n = some v → v.Full) ∧
-    ∃ v, .ok v ∈ evalAll tys vals e ∧ Made v q b
+    ∃ v, .ok v ∈ evalAll vals e ∧ Made v q b
 
 /-- Whether a type has no place in it but itself. -/
 def Ty.stepless : Ty → Bool
@@ -1304,7 +1304,7 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
         expr_reaches tys htys e (hp.2 e he) (by simpa using hr e he) q' b' hq'
       obtain ⟨as, has, hb⟩ := outcomesOfList_some
         (R := fun (y : {e // e ∈ es}) (a : Value) => y.1 = e → Made a q' b')
-        (fun x => evalAll tys vals x.1) es.attach
+        (fun x => evalAll vals x.1) es.attach
         (fun ⟨y, hy⟩ _ => by
           by_cases hye : y = e
           · subst hye; exact ⟨x, hx, fun _ => hxv⟩
@@ -1332,7 +1332,7 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
           expr_reaches tys htys e (hp.2 e he) (by simpa using hr e he) q b h
         obtain ⟨as, has, hb⟩ := outcomesOfList_some
           (R := fun (y : {e // e ∈ es}) (a : Value) => y.1 = e → Made a q b)
-          (fun x => evalAll tys vals x.1) es.attach
+          (fun x => evalAll vals x.1) es.attach
           (fun ⟨y, hy⟩ _ => by
             by_cases hye : y = e
             · subst hye; exact ⟨x, hx, fun _ => hxv⟩
@@ -1360,7 +1360,7 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
           expr_reaches tys htys pr.2 (hp.2 pr hpr) (by simpa using hr pr hpr) q b h
         obtain ⟨kvs, has, hb⟩ := outcomesOfList_some
           (R := fun (y : {p // p ∈ fs}) (kv : String × Value) => kv.1 = y.1.1 ∧ (y.1 = pr → Made kv.2 q b))
-          (fun x => (evalAll tys vals x.1.2).map (·.map (x.1.1, ·))) fs.attach
+          (fun x => (evalAll vals x.1.2).map (·.map (x.1.1, ·))) fs.attach
           (fun ⟨y, hy⟩ _ => by
             by_cases hyq : y = pr
             · subst hyq; exact ⟨(y.1, x), List.mem_map.2 ⟨_, hx, rfl⟩, rfl, fun _ => hxb⟩
@@ -1410,7 +1410,7 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
       rw [hse] at hcv
       cases v <;> simp only [conforms, Bool.false_eq_true] at hcv
       have hrun : ∀ x, .ok x ∈ fieldVal .finish k →
-          .ok (x) ∈ evalAll tys vals (.field e k) := fun x hx => by
+          .ok (x) ∈ evalAll vals (.field e k) := fun x hx => by
         simp only [evalAll]; exact (List.mem_flatMap.2 ⟨_, hv, by simpa using hx⟩)
       simp only [fieldTy] at hft
       split at hft
@@ -1463,8 +1463,8 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
     simp only [Bool.false_eq, Bool.or_eq_false_iff, Bool.not_eq_false'] at hsnd
     -- A run of the index, a whole number, and of what it indexes, an
     -- element at the place.
-    have hrun : ∀ vals, Holds tys vals → (∀ n v, vals.lookup n = some v → v.Full) → ∀ v, .ok v ∈ evalAll tys vals e →
-        ∀ x, .ok x ∈ indexVal v → .ok (x) ∈ evalAll tys vals (.index e i) :=
+    have hrun : ∀ vals, Holds tys vals → (∀ n v, vals.lookup n = some v → v.Full) → ∀ v, .ok v ∈ evalAll vals e →
+        ∀ x, .ok x ∈ indexVal v → .ok (x) ∈ evalAll vals (.index e i) :=
         fun vals henv hfull v hv x hx => by
       obtain ⟨vi, hvi, _⟩ := expr_some tys vals henv htys hfull i hp.1.2 (by simp [hsi])
       have hci := good_ok (expr_sound tys vals henv htys i hp.1.2 (by simp [hsi]) _ hvi)
@@ -1510,8 +1510,8 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
       have hr1 : (synth tys e1).2 = false := by simpa using hr.1 e1 (by simp)
       -- A run of `fill` of a run of its first argument, of one.
       have hrun : ∀ vals, Holds tys vals → (∀ n v, vals.lookup n = some v → v.Full) → ∀ x0,
-          .ok x0 ∈ evalAll tys vals e0 →
-            .ok (.list [x0]) ∈ evalAll tys vals (.call "fill" [e0, e1]) := by
+          .ok x0 ∈ evalAll vals e0 →
+            .ok (.list [x0]) ∈ evalAll vals (.call "fill" [e0, e1]) := by
         intro vals henv hfull x0 hx0
         obtain ⟨x1, hx1, _⟩ := expr_some tys vals henv htys hfull e1 (hp.1 e1 (by simp)) hr1
         have hc1 := good_ok (expr_sound tys vals henv htys e1 (hp.1 e1 (by simp)) hr1 _ hx1)
@@ -1521,7 +1521,7 @@ theorem expr_reaches (tys : List (String × Ty)) (htys : ∀ n t, tys.lookup n =
         have hs1 : (synth tys e1).1.settled = true := by simp_all
         have h1 := (count_int hs1 (by simp_all [wholesSure, wholeArg]) (by simp_all) (by simp_all) hc1).2
         subst h1
-        have hargs : .ok [x0, .int] ∈ outcomesOfList ([e0, e1].map (evalAll tys vals)) := by
+        have hargs : .ok [x0, .int] ∈ outcomesOfList ([e0, e1].map (evalAll vals)) := by
           simp only [List.map_cons, List.map_nil, outcomesOfList, List.mem_flatMap]
           refine ⟨_, hx0, ?_⟩
           rw [Outcome.bind_ok]
@@ -1633,7 +1633,7 @@ theorem prop_no_false_alarm_some (tys : List (String × Ty)) (htys : ∀ n t, ty
     (e : Expr) (hp : e.plain tys = true) (w : Want) (hx : (synth tys e).1.exact = true)
     (h : (synth tys e).2 = true ∨ satisfies w (synth tys e).1 = false) :
     ∃ vals, Holds tys vals ∧ (∀ n v, vals.lookup n = some v → v.Full) ∧
-      (.refused ∈ evalAll tys vals e ∨ ∃ v, .ok v ∈ evalAll tys vals e ∧ accepts w v = false) := by
+      (.refused ∈ evalAll vals e ∨ ∃ v, .ok v ∈ evalAll vals e ∧ accepts w v = false) := by
   cases h2 : (synth tys e).2
   · simp only [h2, Bool.false_eq_true, false_or] at h
     obtain ⟨q, b, hq, hb⟩ := satisfies_bad w _ hx (synth_wf tys htys e hp) h

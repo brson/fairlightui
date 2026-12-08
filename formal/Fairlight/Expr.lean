@@ -440,42 +440,42 @@ def refusedUnseen (f : String) (n : Nat) : Bool :=
 
 /-- Every outcome `env::eval` could have, of the names typed in `tys`
 holding the values in `env`. -/
-def evalAll (tys : List (String × Ty)) (env : List (String × Value)) : Expr → List (Outcome Value)
+def evalAll (env : List (String × Value)) : Expr → List (Outcome Value)
   | .int => [.ok .int]
   | .num u => [.ok (.num u)]
   | .str s => [.ok (.str s)]
   | .bool => [.ok .bool]
   | .hex => [.ok .colour]
   | .var n => [.ok ((env.lookup n).getD (boundVal n))]
-  | .list es => ((outcomesOfList (es.attach.map fun ⟨e, _⟩ => evalAll tys env e)).map (·.map .list))
+  | .list es => ((outcomesOfList (es.attach.map fun ⟨e, _⟩ => evalAll env e)).map (·.map .list))
   | .tuple es =>
-    (outcomesOfList (es.attach.map fun ⟨e, _⟩ => evalAll tys env e)).map (·.map .tuple)
+    (outcomesOfList (es.attach.map fun ⟨e, _⟩ => evalAll env e)).map (·.map .tuple)
   | .record fs =>
-    (outcomesOfList (fs.attach.map fun ⟨p, _⟩ => (evalAll tys env p.2).map (·.map (p.1, ·)))).map (·.map .record)
-  | .field e k => ((evalAll tys env e).flatMap (·.bind (fieldVal · k)))
-  | .index e i => ((evalAll tys env i).flatMap (·.bind fun vi => match vi with
-      | .int => .past :: (evalAll tys env e).flatMap (·.bind indexVal)
+    (outcomesOfList (fs.attach.map fun ⟨p, _⟩ => (evalAll env p.2).map (·.map (p.1, ·)))).map (·.map .record)
+  | .field e k => ((evalAll env e).flatMap (·.bind (fieldVal · k)))
+  | .index e i => ((evalAll env i).flatMap (·.bind fun vi => match vi with
+      | .int => .past :: (evalAll env e).flatMap (·.bind indexVal)
       | _ => [.refused]))
   | .tag n args =>
-    (outcomesOfList (args.attach.map fun ⟨e, _⟩ => evalAll tys env e)).map (·.map (.call n))
+    (outcomesOfList (args.attach.map fun ⟨e, _⟩ => evalAll env e)).map (·.map (.call n))
   | .call f args => (if refusedUnseen f args.length then [.refused]
-    else (outcomesOfList (args.attach.map fun ⟨e, _⟩ => evalAll tys env e)).flatMap (·.bind (funVal f)))
-  | .unary op e => (evalAll tys env e).flatMap (·.bind fun v =>
+    else (outcomesOfList (args.attach.map fun ⟨e, _⟩ => evalAll env e)).flatMap (·.bind (funVal f)))
+  | .unary op e => (evalAll env e).flatMap (·.bind fun v =>
       .ofOption (unaryVal op v) :: if op == "-" && v matches .int then [.past] else [])
   | .binary op a b =>
-    (evalAll tys env a).flatMap (·.bind fun va =>
+    (evalAll env a).flatMap (·.bind fun va =>
       if op == "and" || op == "or" then
         if va matches .bool then
-          .ok .bool :: (evalAll tys env b).flatMap (·.bind fun vb => if vb matches .bool then [.ok .bool] else [.refused])
+          .ok .bool :: (evalAll env b).flatMap (·.bind fun vb => if vb matches .bool then [.ok .bool] else [.refused])
         else [.refused]
-      else (evalAll tys env b).flatMap (·.bind fun vb =>
+      else (evalAll env b).flatMap (·.bind fun vb =>
         .ofOption (evalBin op va vb) :: if overflows op va vb then [.past] else []))
-  | .cond c a b => ((evalAll tys env c).flatMap (·.bind fun vc => if vc matches .bool then evalAll tys env a ++ evalAll tys env b else [.refused]))
+  | .cond c a b => ((evalAll env c).flatMap (·.bind fun vc => if vc matches .bool then evalAll env a ++ evalAll env b else [.refused]))
   | .entry root k => [.ofOption (env.lookup (entryName root k))]
-  | .slotAt i => ((evalAll tys env i).flatMap (·.bind fun v => match v with
+  | .slotAt i => ((evalAll env i).flatMap (·.bind fun v => match v with
     | .str s => [.ofOption (env.lookup (entryName "model" s))]
     | _ => [.refused]))
-  | .text hs => (outcomesOfList (hs.attach.map fun ⟨e, _⟩ => evalAll tys env e)).map (·.map fun _ => .str "")
+  | .text hs => (outcomesOfList (hs.attach.map fun ⟨e, _⟩ => evalAll env e)).map (·.map fun _ => .str "")
 decreasing_by
   all_goals simp_wf
   all_goals first

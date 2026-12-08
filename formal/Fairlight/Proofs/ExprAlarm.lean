@@ -35,8 +35,8 @@ theorem ab_binary_refuses (op : String) (hop : op ∈ arithOps) (x y : Ty) (a b 
 /-- A plain part has a value of its type, or a refusal, among its outcomes. -/
 theorem expr_either (tys : List (String × Ty)) (vals : List (String × Value)) (henv : Holds tys vals)
     (htys : ∀ n t, tys.lookup n = some t → t.wf = true) (hfull : ∀ n v, vals.lookup n = some v → v.Full) (e : Expr) (hp : e.plain tys = true)
-    (h2 : (synth tys e).2 = true → .refused ∈ evalAll tys vals e) :
-    (∃ v, .ok v ∈ evalAll tys vals e ∧ conforms v (synth tys e).1 = true ∧ v.Full) ∨ .refused ∈ evalAll tys vals e := by
+    (h2 : (synth tys e).2 = true → .refused ∈ evalAll vals e) :
+    (∃ v, .ok v ∈ evalAll vals e ∧ conforms v (synth tys e).1 = true ∧ v.Full) ∨ .refused ∈ evalAll vals e := by
   cases hr : (synth tys e).2
   · obtain ⟨v, hv, hf⟩ := expr_some tys vals henv htys hfull e hp hr
     exact .inl ⟨v, hv, good_ok (expr_sound tys vals henv htys e hp hr _ hv), hf⟩
@@ -55,7 +55,7 @@ expression, its names holding values of their types and every list in them
 an element, some run of the evaluator is refused for what a value is. -/
 theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × Value)) (henv : Holds tys vals)
     (htys : ∀ n t, tys.lookup n = some t → t.wf = true) (hfull : ∀ n v, vals.lookup n = some v → v.Full) :
-    (e : Expr) → e.plain tys = true → (synth tys e).2 = true → .refused ∈ evalAll tys vals e
+    (e : Expr) → e.plain tys = true → (synth tys e).2 = true → .refused ∈ evalAll vals e
   | .int, _, hr | .num _, _, hr | .str _, _, hr | .bool, _, hr | .hex, _, hr | .var _, _, hr => by
     simp [synth] at hr
   | .list es, hp, hr => by
@@ -66,7 +66,7 @@ theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
     obtain ⟨e, he, hre⟩ := hr
     simp only [evalAll]
     simp only [List.mem_map]
-    refine ⟨.refused, outcomesOfList_refused (fun x => evalAll tys vals x.1) es.attach ?_
+    refine ⟨.refused, outcomesOfList_refused (fun x => evalAll vals x.1) es.attach ?_
       ⟨⟨e, he⟩, List.mem_attach _ _, expr_no_false_alarm tys vals henv htys hfull e (hp.2 e he) hre⟩, rfl⟩
     rintro ⟨x, hx⟩ _
     rcases expr_either tys vals henv htys hfull x (hp.2 x hx)
@@ -80,7 +80,7 @@ theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
       Function.comp_apply] at hr
     obtain ⟨e, he, hre⟩ := hr
     simp only [evalAll, List.mem_map]
-    refine ⟨.refused, outcomesOfList_refused (fun x => evalAll tys vals x.1) es.attach ?_
+    refine ⟨.refused, outcomesOfList_refused (fun x => evalAll vals x.1) es.attach ?_
       ⟨⟨e, he⟩, List.mem_attach _ _, expr_no_false_alarm tys vals henv htys hfull e (hp.2 e he) hre⟩, rfl⟩
     rintro ⟨x, hx⟩ _
     rcases expr_either tys vals henv htys hfull x (hp.2 x hx)
@@ -94,7 +94,7 @@ theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
       Function.comp_apply] at hr
     obtain ⟨p, hpm, hre⟩ := hr
     simp only [evalAll, List.mem_map]
-    refine ⟨.refused, outcomesOfList_refused (fun x => (evalAll tys vals x.1.2).map (·.map (x.1.1, ·))) fs.attach ?_
+    refine ⟨.refused, outcomesOfList_refused (fun x => (evalAll vals x.1.2).map (·.map (x.1.1, ·))) fs.attach ?_
       ⟨⟨p, hpm⟩, List.mem_attach _ _,
         List.mem_map.2 ⟨_, expr_no_false_alarm tys vals henv htys hfull p.2 (hp.2 p hpm) hre, rfl⟩⟩, rfl⟩
     rintro ⟨q, hq⟩ _
@@ -108,7 +108,7 @@ theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
       Function.comp_apply] at hr
     obtain ⟨e, he, hre⟩ := hr
     simp only [evalAll, List.mem_map]
-    refine ⟨.refused, outcomesOfList_refused (fun x => evalAll tys vals x.1) args.attach ?_
+    refine ⟨.refused, outcomesOfList_refused (fun x => evalAll vals x.1) args.attach ?_
       ⟨⟨e, he⟩, List.mem_attach _ _, expr_no_false_alarm tys vals henv htys hfull e (hp e he) hre⟩, rfl⟩
     rintro ⟨x, hx⟩ _
     rcases expr_either tys vals henv htys hfull x (hp x hx)
@@ -164,7 +164,7 @@ theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
     rename_i hu
     by_cases hc : ∃ e ∈ args, (synth tys e).2 = true
     · obtain ⟨e, he, hre⟩ := hc
-      refine refused_flatMap (outcomesOfList_refused (evalAll tys vals) args (fun x hx => ?_)
+      refine refused_flatMap (outcomesOfList_refused (evalAll vals) args (fun x hx => ?_)
         ⟨e, he, expr_no_false_alarm tys vals henv htys hfull e (hp.1 e he) hre⟩)
       rcases expr_either tys vals henv htys hfull x (hp.1 x hx)
         (expr_no_false_alarm tys vals henv htys hfull x (hp.1 x hx)) with ⟨v, hv, _⟩ | h
@@ -174,7 +174,7 @@ theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
       have hrf := hr.resolve_left hc
       simp only [not_exists, not_and, Bool.not_eq_true] at hc
       obtain ⟨vs, hvs, hb⟩ := outcomesOfList_some
-        (R := fun e a => Faith (synth tys e).1 a) (evalAll tys vals) args
+        (R := fun e a => Faith (synth tys e).1 a) (evalAll vals) args
         (fun e he => by
           obtain ⟨v, hv, hf, _⟩ := expr_faithful tys vals henv htys hfull e (hp.1 e he) (hc e he)
           exact ⟨v, hv, hf⟩)
@@ -314,7 +314,7 @@ theorem expr_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
     simp only [List.any_eq_true, List.mem_attach, true_and, Subtype.exists] at hr
     obtain ⟨e, he, hre⟩ := hr
     simp only [evalAll, List.mem_map]
-    refine ⟨.refused, outcomesOfList_refused (fun x => evalAll tys vals x.1) hs.attach ?_
+    refine ⟨.refused, outcomesOfList_refused (fun x => evalAll vals x.1) hs.attach ?_
       ⟨⟨e, he⟩, List.mem_attach _ _, expr_no_false_alarm tys vals henv htys hfull e (hp.1 e he) hre⟩, rfl⟩
     rintro ⟨x, hx⟩ _
     rcases expr_either tys vals henv htys hfull x (hp.1 x hx)

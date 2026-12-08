@@ -56,7 +56,7 @@ run that makes a value its type holds, with every list in it full. -/
 theorem expr_faithful (tys : List (String × Ty)) (vals : List (String × Value)) (henv : Holds tys vals)
     (htys : ∀ n t, tys.lookup n = some t → t.wf = true)
     (hfull : ∀ n v, vals.lookup n = some v → v.Full) (e : Expr) (hp : e.plain tys = true)
-    (hr : (synth tys e).2 = false) : ∃ v, .ok v ∈ evalAll tys vals e ∧ conforms v (synth tys e).1 = true ∧ v.Full := by
+    (hr : (synth tys e).2 = false) : ∃ v, .ok v ∈ evalAll vals e ∧ conforms v (synth tys e).1 = true ∧ v.Full := by
   obtain ⟨v, hv, hf⟩ := expr_some tys vals henv htys hfull e hp hr
   exact ⟨v, hv, good_holds (expr_sound tys vals henv htys e hp hr _ hv), hf⟩
 

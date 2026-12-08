@@ -43,7 +43,7 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
     (htys : ∀ n t, tys.lookup n = some t → t.wf = true) (hfull : ∀ n v, vals.lookup n = some v → v.Full)
     (hun : ∀ n t, tys.lookup n = some t → t.unionless = true) :
     (e : Expr) → e.plain tys = true → (synth tys e).2 = false → (q : List Pick) → (b : Ty) →
-    (synth tys e).1.via q = some b → ∃ v, .ok v ∈ evalAll tys vals e ∧ Made v q b
+    (synth tys e).1.via q = some b → ∃ v, .ok v ∈ evalAll vals e ∧ Made v q b
   | e, hp, hr, [], b, h => by
     simp only [Ty.via_nil, Option.some.injEq] at h
     subst h
@@ -85,7 +85,7 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
         expr_reaches_every tys vals henv htys hfull hun e (hp.2 e he) (by simpa using hr e he) q' b' hq'
       obtain ⟨as, has, hb⟩ := outcomesOfList_some
         (R := fun (y : {e // e ∈ es}) (a : Value) => y.1 = e → Made a q' b')
-        (fun x => evalAll tys vals x.1) es.attach
+        (fun x => evalAll vals x.1) es.attach
         (fun ⟨y, hy⟩ _ => by
           by_cases hye : y = e
           · subst hye; exact ⟨x, hx, fun _ => hxv⟩
@@ -112,7 +112,7 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
           expr_reaches_every tys vals henv htys hfull hun e (hp.2 e he) (by simpa using hr e he) q b h
         obtain ⟨as, has, hb⟩ := outcomesOfList_some
           (R := fun (y : {e // e ∈ es}) (a : Value) => y.1 = e → Made a q b)
-          (fun x => evalAll tys vals x.1) es.attach
+          (fun x => evalAll vals x.1) es.attach
           (fun ⟨y, hy⟩ _ => by
             by_cases hye : y = e
             · subst hye; exact ⟨x, hx, fun _ => hxv⟩
@@ -139,7 +139,7 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
           expr_reaches_every tys vals henv htys hfull hun pr.2 (hp.2 pr hpr) (by simpa using hr pr hpr) q b h
         obtain ⟨kvs, has, hb⟩ := outcomesOfList_some
           (R := fun (y : {p // p ∈ fs}) (kv : String × Value) => kv.1 = y.1.1 ∧ (y.1 = pr → Made kv.2 q b))
-          (fun x => (evalAll tys vals x.1.2).map (·.map (x.1.1, ·))) fs.attach
+          (fun x => (evalAll vals x.1.2).map (·.map (x.1.1, ·))) fs.attach
           (fun ⟨y, hy⟩ _ => by
             by_cases hyq : y = pr
             · subst hyq; exact ⟨(y.1, x), List.mem_map.2 ⟨_, hx, rfl⟩, rfl, fun _ => hxb⟩
@@ -187,7 +187,7 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
       rw [hse] at hcv
       cases v <;> simp only [conforms, Bool.false_eq_true] at hcv
       have hrun : ∀ x, .ok x ∈ fieldVal .finish k →
-          .ok (x) ∈ evalAll tys vals (.field e k) := fun x hx => by
+          .ok (x) ∈ evalAll vals (.field e k) := fun x hx => by
         simp only [evalAll]; exact (List.mem_flatMap.2 ⟨_, hv, by simpa using hx⟩)
       simp only [fieldTy] at hft
       split at hft
@@ -238,8 +238,8 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
     have hsnd := indexTy_snd te ti
     rw [hit] at hsnd
     simp only [Bool.false_eq, Bool.or_eq_false_iff, Bool.not_eq_false'] at hsnd
-    have hrun : ∀ v, .ok v ∈ evalAll tys vals e → ∀ x, .ok x ∈ indexVal v →
-        .ok (x) ∈ evalAll tys vals (.index e i) :=
+    have hrun : ∀ v, .ok v ∈ evalAll vals e → ∀ x, .ok x ∈ indexVal v →
+        .ok (x) ∈ evalAll vals (.index e i) :=
       fun v hv x hx => by
         obtain ⟨vi, hvi, _⟩ := expr_some tys vals henv htys hfull i hp.1.2 (by simp [hsi])
         have hci := good_ok (expr_sound tys vals henv htys i hp.1.2 (by simp [hsi]) _ hvi)
@@ -396,7 +396,7 @@ theorem prop_no_false_alarm_every (tys : List (String × Ty)) (vals : List (Stri
     (hun : ∀ n t, tys.lookup n = some t → t.unionless = true)
     (e : Expr) (hp : e.plain tys = true) (w : Want) (hx : (synth tys e).1.exact = true)
     (h : (synth tys e).2 = true ∨ satisfies w (synth tys e).1 = false) :
-    .refused ∈ evalAll tys vals e ∨ ∃ v, .ok v ∈ evalAll tys vals e ∧ accepts w v = false := by
+    .refused ∈ evalAll vals e ∨ ∃ v, .ok v ∈ evalAll vals e ∧ accepts w v = false := by
   cases h2 : (synth tys e).2
   · simp only [h2, Bool.false_eq_true, false_or] at h
     obtain ⟨q, b, hq, hb⟩ := satisfies_bad w _ hx (synth_wf tys htys e hp) h

@@ -1069,7 +1069,7 @@ the property's reader, or is refused for a magnitude. -/
 theorem prop_sound (tys : List (String × Ty)) (vals : List (String × Value)) (henv : Holds tys vals)
     (htys : ∀ n t, tys.lookup n = some t → t.wf = true) (e : Expr) (hp : e.plain tys = true) (h2 : (synth tys e).2 = false) (w : Want)
     (hu : (synth tys e).1.sure w = true) (hs : satisfies w (synth tys e).1 = true) :
-    ∀ o ∈ evalAll tys vals e, o = .past ∨ ∃ v, o = .ok v ∧ accepts w v = true := by
+    ∀ o ∈ evalAll vals e, o = .past ∨ ∃ v, o = .ok v ∧ accepts w v = true := by
   intro o ho
   rcases expr_sound tys vals henv htys e hp h2 o ho with h | ⟨v, rfl, hc⟩
   · exact .inl h
@@ -1082,7 +1082,7 @@ theorem prop_no_false_alarm (tys : List (String × Ty)) (vals : List (String × 
     (htys : ∀ n t, tys.lookup n = some t → t.wf = true) (hfull : ∀ n v, vals.lookup n = some v → v.Full) (e : Expr) (hp : e.plain tys = true) (w : Want)
     (hn : (synth tys e).1.simple = true)
     (h : (synth tys e).2 = true ∨ satisfies w (synth tys e).1 = false) :
-    .refused ∈ evalAll tys vals e ∨ ∃ v, .ok v ∈ evalAll tys vals e ∧ accepts w v = false := by
+    .refused ∈ evalAll vals e ∨ ∃ v, .ok v ∈ evalAll vals e ∧ accepts w v = false := by
   cases h2 : (synth tys e).2
   · simp only [h2, Bool.false_eq_true, false_or] at h
     obtain ⟨v, hv, hh, hvf⟩ := expr_faithful tys vals henv htys hfull e hp h2

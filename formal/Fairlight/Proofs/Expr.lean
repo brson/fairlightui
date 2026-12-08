@@ -1254,9 +1254,9 @@ theorem plain_call (env : List (String × Ty)) (f : String) (args : List Expr) :
   rw [Expr.plain]
   simp [Function.comp_def]
 
-theorem evalAll_call (tys : List (String × Ty)) (vals : List (String × Value)) (f : String) (args : List Expr) :
-    evalAll tys vals (.call f args) = (if refusedUnseen f args.length then [.refused]
-      else (outcomesOfList (args.map (evalAll tys vals))).flatMap (·.bind (funVal f))) := by
+theorem evalAll_call (vals : List (String × Value)) (f : String) (args : List Expr) :
+    evalAll vals (.call f args) = (if refusedUnseen f args.length then [.refused]
+      else (outcomesOfList (args.map (evalAll vals))).flatMap (·.bind (funVal f))) := by
   rw [evalAll]
   simp
 
@@ -1380,7 +1380,7 @@ the type the check pass gave it, or is refused for a magnitude. -/
 theorem expr_sound (tys : List (String × Ty)) (vals : List (String × Value)) (henv : Holds tys vals)
     (htys : ∀ n t, tys.lookup n = some t → t.wf = true) :
     (e : Expr) → e.plain tys = true → (synth tys e).2 = false →
-    ∀ o ∈ evalAll tys vals e, Good (synth tys e).1 o
+    ∀ o ∈ evalAll vals e, Good (synth tys e).1 o
   | .int, _, _ => by simp [evalAll, synth, Good, conforms]
   | .num u, _, _ => by simp [evalAll, synth, Good, conforms]
   | .str _, _, _ => by simp [evalAll, synth, Good, conforms]
@@ -1402,7 +1402,7 @@ theorem expr_sound (tys : List (String × Ty)) (vals : List (String × Value)) (
     simp only [List.mem_map] at ho
     obtain ⟨o', ho', rfl⟩ := ho
     rcases outcomesOfList_good (R := fun (x : {e // e ∈ es}) a => conforms a (synth tys x.1).1 = true)
-      (fun x => evalAll tys vals x.1) es.attach
+      (fun x => evalAll vals x.1) es.attach
       (fun ⟨e, he⟩ _ o ho => expr_sound tys vals henv htys e (hp.2 e he) (by simpa using hr e he) o ho)
       o' ho' with rfl | ⟨as, rfl, h⟩
     · exact .inl rfl
@@ -1421,7 +1421,7 @@ theorem expr_sound (tys : List (String × Ty)) (vals : List (String × Value)) (
     simp only [evalAll, List.mem_map] at ho
     obtain ⟨o', ho', rfl⟩ := ho
     rcases outcomesOfList_good (R := fun (x : {e // e ∈ es}) a => conforms a (synth tys x.1).1 = true)
-      (fun x => evalAll tys vals x.1) es.attach
+      (fun x => evalAll vals x.1) es.attach
       (fun ⟨e, he⟩ _ o ho => expr_sound tys vals henv htys e (hp.2 e he) (by simpa using hr e he) o ho)
       o' ho' with rfl | ⟨as, rfl, h⟩
     · exact .inl rfl
@@ -1435,7 +1435,7 @@ theorem expr_sound (tys : List (String × Ty)) (vals : List (String × Value)) (
     obtain ⟨o', ho', rfl⟩ := ho
     rcases outcomesOfList_good
       (R := fun (x : {p // p ∈ fs}) (q : String × Value) => q.1 = x.1.1 ∧ conforms q.2 (synth tys x.1.2).1 = true)
-      (fun x => (evalAll tys vals x.1.2).map (·.map (x.1.1, ·))) fs.attach
+      (fun x => (evalAll vals x.1.2).map (·.map (x.1.1, ·))) fs.attach
       (fun ⟨p, hpm⟩ _ o ho => by
         simp only [List.mem_map] at ho
         obtain ⟨o2, ho2, rfl⟩ := ho
@@ -1498,7 +1498,7 @@ theorem expr_sound (tys : List (String × Ty)) (vals : List (String × Value)) (
     simp only [evalAll, List.mem_map] at ho
     obtain ⟨o', ho', rfl⟩ := ho
     rcases outcomesOfList_good (R := fun (x : {e // e ∈ args}) a => conforms a (synth tys x.1).1 = true)
-      (fun x => evalAll tys vals x.1) args.attach
+      (fun x => evalAll vals x.1) args.attach
       (fun ⟨e, he⟩ _ o ho => expr_sound tys vals henv htys e (hp e he) (by simpa using hr e he) o ho)
       o' ho' with rfl | ⟨as, rfl, h⟩
     · exact .inl rfl
@@ -1517,7 +1517,7 @@ theorem expr_sound (tys : List (String × Ty)) (vals : List (String × Value)) (
     intro o ho
     simp only [List.mem_flatMap] at ho
     obtain ⟨o', ho', ho⟩ := ho
-    rcases outcomesOfList_good (R := fun e a => conforms a (synth tys e).1 = true) (evalAll tys vals) args
+    rcases outcomesOfList_good (R := fun e a => conforms a (synth tys e).1 = true) (evalAll vals) args
       (fun e he o ho => (expr_sound tys vals henv htys e (hp.1 e he) (by simpa using hr.1 e he) o ho)) o' ho' with
       rfl | ⟨vs, rfl, hb⟩
     · simp only [Outcome.bind_past, List.mem_singleton] at ho
@@ -1640,7 +1640,7 @@ theorem expr_sound (tys : List (String × Ty)) (vals : List (String × Value)) (
     simp only [evalAll, List.mem_map] at ho
     obtain ⟨o', ho', rfl⟩ := ho
     rcases outcomesOfList_good (R := fun (_ : {e // e ∈ hs}) (_ : Value) => True)
-      (fun x => evalAll tys vals x.1) hs.attach
+      (fun x => evalAll vals x.1) hs.attach
       (fun ⟨e, he⟩ _ o ho => by
         rcases expr_sound tys vals henv htys e (hp.1 e he) (by simpa using hr e he) o ho with rfl | ⟨v, rfl, _⟩
         · exact .inl rfl
@@ -1727,7 +1727,7 @@ theorem index_some {t : Ty} {v : Value} (hs : t.settled = true) (hb : t.indexabl
 outcomes, with an element in every list, of names holding the same. -/
 theorem expr_some (tys : List (String × Ty)) (vals : List (String × Value)) (henv : Holds tys vals)
     (htys : ∀ n t, tys.lookup n = some t → t.wf = true) (hfull : ∀ n v, vals.lookup n = some v → v.Full) :
-    (e : Expr) → e.plain tys = true → (synth tys e).2 = false → ∃ v, .ok v ∈ evalAll tys vals e ∧ v.Full
+    (e : Expr) → e.plain tys = true → (synth tys e).2 = false → ∃ v, .ok v ∈ evalAll vals e ∧ v.Full
   | .int, _, _ => ⟨.int, by simp [evalAll], .other rfl⟩
   | .num u, _, _ => ⟨.num u, by simp [evalAll], .other rfl⟩
   | .str s, _, _ => ⟨.str s, by simp [evalAll], .other rfl⟩
@@ -1743,7 +1743,7 @@ theorem expr_some (tys : List (String × Ty)) (vals : List (String × Value)) (h
       List.mem_attach, forall_const, Subtype.forall] at hp
     simp only [synth, List.any_map, List.any_eq_false, List.mem_attach, forall_const, Subtype.forall] at hr
     obtain ⟨as, has, h⟩ := outcomesOfList_some (R := fun (_ : {e // e ∈ es}) (a : Value) => a.Full)
-      (fun x => evalAll tys vals x.1) es.attach
+      (fun x => evalAll vals x.1) es.attach
       (fun ⟨e, he⟩ _ => expr_some tys vals henv htys hfull e (hp.2 e he) (by simpa using hr e he))
     have hf : (Value.list as).Full := by
       refine .list ?_ ?_
@@ -1761,7 +1761,7 @@ theorem expr_some (tys : List (String × Ty)) (vals : List (String × Value)) (h
       List.mem_attach, forall_const, Subtype.forall] at hp
     simp only [synth, List.any_map, List.any_eq_false, List.mem_attach, forall_const, Subtype.forall] at hr
     obtain ⟨as, has, h⟩ := outcomesOfList_some (R := fun (_ : {e // e ∈ es}) (a : Value) => a.Full)
-      (fun x => evalAll tys vals x.1) es.attach
+      (fun x => evalAll vals x.1) es.attach
       (fun ⟨e, he⟩ _ => expr_some tys vals henv htys hfull e (hp.2 e he) (by simpa using hr e he))
     refine ⟨.tuple as, by simp only [evalAll, List.mem_map]; exact ⟨_, has, rfl⟩, .tuple ?_⟩
     intro a ha
@@ -1773,7 +1773,7 @@ theorem expr_some (tys : List (String × Ty)) (vals : List (String × Value)) (h
     simp only [synth, List.any_map, List.any_eq_false, List.mem_attach, forall_const, Subtype.forall] at hr
     obtain ⟨kvs, has, h⟩ := outcomesOfList_some
       (R := fun (_ : {p // p ∈ fs}) (q : String × Value) => q.2.Full)
-      (fun x => (evalAll tys vals x.1.2).map (·.map (x.1.1, ·))) fs.attach
+      (fun x => (evalAll vals x.1.2).map (·.map (x.1.1, ·))) fs.attach
       (fun ⟨p, hpm⟩ _ => by
         obtain ⟨v, hv, hf⟩ := expr_some tys vals henv htys hfull p.2 (hp.2 p hpm) (by simpa using hr p hpm)
         exact ⟨(p.1, v), List.mem_map.2 ⟨_, hv, rfl⟩, hf⟩)
@@ -1822,7 +1822,7 @@ theorem expr_some (tys : List (String × Ty)) (vals : List (String × Value)) (h
     simp only [Expr.plain, List.all_eq_true, List.mem_attach, forall_const, Subtype.forall] at hp
     simp only [synth, List.any_map, List.any_eq_false, List.mem_attach, forall_const, Subtype.forall] at hr
     obtain ⟨as, has, h⟩ := outcomesOfList_some (R := fun (_ : {e // e ∈ args}) (a : Value) => a.Full)
-      (fun x => evalAll tys vals x.1) args.attach
+      (fun x => evalAll vals x.1) args.attach
       (fun ⟨e, he⟩ _ => expr_some tys vals henv htys hfull e (hp e he) (by simpa using hr e he))
     refine ⟨.call n as, by simp only [evalAll, List.mem_map]; exact ⟨_, has, rfl⟩, .call ?_⟩
     intro a ha
@@ -1836,7 +1836,7 @@ theorem expr_some (tys : List (String × Ty)) (vals : List (String × Value)) (h
     have hok := hp.2.resolve_left (by simpa using hr.1)
     have hlen : (args.map fun e => (synth tys e).1).length = args.length := by simp
     obtain ⟨vs, hvs, hb⟩ := outcomesOfList_some
-      (R := fun e a => conforms a (synth tys e).1 = true ∧ a.Full) (evalAll tys vals) args
+      (R := fun e a => conforms a (synth tys e).1 = true ∧ a.Full) (evalAll vals) args
       (fun e he => by
         have hre : (synth tys e).2 = false := by simpa using hr.1 e he
         obtain ⟨v, hv, hf⟩ := expr_some tys vals henv htys hfull e (hp.1 e he) hre
@@ -1936,7 +1936,7 @@ theorem expr_some (tys : List (String × Ty)) (vals : List (String × Value)) (h
     rw [synth_text hp.2] at hr
     simp only [List.any_eq_false, List.mem_attach, forall_const, Subtype.forall] at hr
     obtain ⟨as, has, -⟩ := outcomesOfList_some (R := fun (_ : {e // e ∈ hs}) (_ : Value) => True)
-      (fun x => evalAll tys vals x.1) hs.attach
+      (fun x => evalAll vals x.1) hs.attach
       (fun ⟨e, he⟩ _ => by
         obtain ⟨v, hv, _⟩ := expr_some tys vals henv htys hfull e (hp.1 e he) (by simpa using hr e he)
         exact ⟨v, hv, trivial⟩)
