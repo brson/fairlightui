@@ -234,6 +234,21 @@ impl Gen {
         self.wild > 0.0 && self.chance(self.wild)
     }
 
+    /// `n`, for a position that wants a whole number, or made wrong, a
+    /// `number`: a level a knob drags, or a literal with a half.
+    ///
+    /// A `number` there could be whole, so a load that is not complete
+    /// takes it and the frame finds it is not; a complete load refuses it.
+    fn whole(&mut self, n: String) -> String {
+        match self.wild() {
+            false => n,
+            true => match self.chance(0.5) {
+                true => format!("model.{}", self.slot(Slot::Level)),
+                false => format!("{}.5", self.rng.random_range(0..=2)),
+            },
+        }
+    }
+
     fn pick<'a, T>(&mut self, xs: &'a [T]) -> &'a T {
         &xs[self.rng.random_range(0..xs.len())]
     }
@@ -283,7 +298,8 @@ impl Gen {
         if roll == 0 && self.loops.len() < 2 {
             let var = format!("i{}", self.fresh);
             self.fresh += 1;
-            let n = self.rng.random_range(1..=5);
+            let n = self.rng.random_range(1..=5).to_string();
+            let n = self.whole(n);
             writeln!(out, "{pad}for {var} in 0 .. {n} {{").unwrap();
             self.loops.push(var);
             self.element(indent + 1, depth, in_line, out);
@@ -409,7 +425,10 @@ impl Gen {
                 other => todo!("a ratio for `{other}`"),
             },
             Want::Int => match p.name {
-                Prop::Lines => self.rng.random_range(1..=3).to_string(),
+                Prop::Lines => {
+                    let n = self.rng.random_range(1..=3).to_string();
+                    self.whole(n)
+                }
                 other => todo!("a whole number for `{other}`"),
             },
             Want::LineWeight => match self.chance(0.7) {
@@ -529,8 +548,8 @@ impl Gen {
         let pad = "  ".repeat(indent);
         let id = format!("c{}", self.fresh);
         self.fresh += 1;
-        let id = match self.loops.last() {
-            Some(i) => format!("({id}, {i})"),
+        let id = match self.loops.last().cloned() {
+            Some(i) => format!("({id}, {})", self.whole(i)),
             None => id,
         };
         let (w, h) = (self.rng.random_range(2..=8) * 5, self.rng.random_range(2..=8) * 5);
@@ -583,7 +602,8 @@ impl Gen {
             _ => {
                 let n = self.rng.random_range(4..=16);
                 let s = self.slot(Slot::Cells(n));
-                let j = self.rng.random_range(0..n);
+                let j = self.rng.random_range(0..n).to_string();
+                let j = self.whole(j);
                 let cell = format!("model.{s}[{j}]");
                 lines.push(format!("bind = {cell}; value = if {cell} == 2 {{ 0 }} else {{ {cell} + 1 }}; role = button"));
                 if self.chance(0.5) {
@@ -778,8 +798,8 @@ impl Gen {
         };
         let id = format!("u{}", self.fresh);
         self.fresh += 1;
-        let id = match self.loops.last() {
-            Some(i) => format!("({id}, {i})"),
+        let id = match self.loops.last().cloned() {
+            Some(i) => format!("({id}, {})", self.whole(i)),
             None => id,
         };
         writeln!(out, "{pad}{name} {{").unwrap();

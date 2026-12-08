@@ -3,8 +3,8 @@
 //!
 //! Generates types, values and wants from seeds, and asks the Rust and the
 //! oracle the same questions: whether a type satisfies a want, whether the
-//! reader accepts a value, whether a binding of a type holds a value and as
-//! what, and what two types join to, a type widens to and a value's type is.
+//! reader accepts a value, whether a value is of a type, and what two types
+//! join to, a type widens to and a value's type is.
 //!
 //! Needs the oracle built (`just formal-build`), so it runs only when asked:
 //!
@@ -18,9 +18,10 @@
 use rmx::prelude::*;
 use rmx::serde_json::{Value as Json, json};
 
-use fairlightui_lang::check::{self, Ty};
+use fairlightui_lang::check::{self, Ty, UnitOf};
 use fairlightui_lang::diag::Span;
 use fairlightui_lang::formal;
+use fairlightui_lang::unit::Unit;
 use fairlightui_lang::value::Value;
 use fairlightui_formal_tests::*;
 
@@ -207,6 +208,24 @@ fn expressions_agree() {
             let src = fmt!("f.{k}");
             let rust = formal::expr(&src, &vars, &vals, &formal::Globals::default());
             let ast = json!({ "field": [{ "var": "f" }, k] });
+            asked.push((fmt!("seed {seed}: `{src}` with {}", Json::Array(env.clone())), json!({ "expr": [env, ast] }), rust, false));
+        }
+        // An index that is a bare number, which random expressions seldom
+        // reach: one that could be whole, which only a complete check
+        // refuses, held whole or not, and written either way.
+        let n = g.pick(&[Value::Int(1), Value::Num(1.0, Unit::None)]);
+        let bare = Ty::Num(UnitOf::Known(Unit::None));
+        let vars = vec![("n".to_string(), bare.clone())];
+        let vals = vec![("n".to_string(), n.clone())];
+        let env = vec![json!(["n", ty_to_json(&bare), value_to_json(&n)])];
+        for (i, ia) in [
+            ("n", json!({ "var": "n" })),
+            ("2.0", json!({ "num": "none" })),
+            ("(if true { 1 } else { 2.0 })", json!({ "cond": ["bool", "int", { "num": "none" }] })),
+        ] {
+            let src = fmt!("[1, 2][{i}]");
+            let rust = formal::expr(&src, &vars, &vals, &formal::Globals::default());
+            let ast = json!({ "index": [{ "list": ["int", "int"] }, ia] });
             asked.push((fmt!("seed {seed}: `{src}` with {}", Json::Array(env.clone())), json!({ "expr": [env, ast] }), rust, false));
         }
     }

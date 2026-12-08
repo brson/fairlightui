@@ -948,3 +948,40 @@ declarations to 2,393. The regression tests are
 `a_whole_number_stays_whole_where_its_type_says_number` and
 `a_number_slot_holds_a_whole_number_as_written`.
 
+
+## A `for`'s ends and an instance's `id` were not held to whole numbers
+
+December 2026, from the document generator, once it wrote a `number` where
+a whole one is wanted.
+
+### What was wrong
+
+The reference says a `for`'s bounds are whole, and the check pass asked
+only that they be numbers. `for i in 0 .. 3px` loaded in every mode and ran
+three times, the evaluator reading the number and dropping its unit, and a
+complete load took `for i in 0 .. model.n` with `n: number` and refused it
+at the frame. An instance's `id` was synthesised and never checked, so
+`id = (u7, 2.5)`, or `id = 3px`, loaded in every mode and was refused at
+every frame; a control's `id` was held to what an id is.
+
+The generator wrote neither, and neither the expression oracle nor the
+document generator had a `number` index often enough to notice a check
+that went wrong of one: the oracle saw 1 in 1,300 expressions, and the
+generator none.
+
+### What was done
+
+A count's ends go through `check::whole`, as an index does: one in a unit
+is refused, and a `number` is a could-be, which a complete load refuses.
+An instance's `id` is checked against `Want::Ident`, as a control's is.
+`a_counts_ends_are_numbers` held `0 .. 2px` to loading with nothing said,
+which the reference does not, and now holds it to being refused.
+
+The document generator writes, now and then made wrong, a `number` for a
+count's end, an index, a `lines` and an id's index (`Gen::whole`), and the
+expression oracle asks of a bare-number index in every seed. Made to take a
+`number` index in a complete load, the generator's T1 property fails on 7
+of 1,000 seeds, 1 of them in the 400 it runs; made to refuse one in a
+normal load, the oracle disagrees on 906 of 4,800 expressions. The
+regression tests are `a_count_and_a_loop_are_bounded`,
+`a_counts_ends_are_numbers` and `an_instances_id_is_checked_where_it_is_written`.

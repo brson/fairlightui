@@ -400,7 +400,15 @@ impl Gen {
                     }
                     _ => self.expr(depth - 1, vars),
                 };
-                let (i, ia) = self.expr(depth - 1, vars);
+                // Now and then a bare number, which could be whole and so is
+                // taken as an index by any check but a complete one.
+                let (i, ia) = match self.rng.random_range(0..4) {
+                    0 => self.pick(&[
+                        ("2.0".to_string(), json!({ "num": "none" })),
+                        ("(if true { 1 } else { 2.0 })".to_string(), json!({ "cond": ["bool", "int", { "num": "none" }] })),
+                    ]),
+                    _ => self.expr(depth - 1, vars),
+                };
                 (fmt!("({e})[{i}]"), json!({ "index": [ea, ia] }))
             }
             10 => {

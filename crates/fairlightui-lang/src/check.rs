@@ -2708,7 +2708,7 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
                         }
                     }
                     // Its ends are numbers, in the evaluator's sentence for
-                    // one that is not.
+                    // one that is not, and whole ones, as an index is.
                     Over::Count(a, b) => {
                         for x in [a, b] {
                             let t = synth(scope, x, out);
@@ -2717,6 +2717,7 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
                                 let d = Diag::new(x.span, format!("expected a number, found {}", t.kind()));
                                 out.push(d.about(t.describe()));
                             }
+                            whole(scope, &t, x.span, "a `for`'s end", out);
                         }
                         Ty::Int
                     }
@@ -2801,7 +2802,8 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &Component<'_>, out: &mut
     let mut given: Vec<(Param, Ty, Span)> = Vec::new();
     for p in &e.props {
         if p.name == "id" {
-            synth(scope, &p.value, out);
+            // Read as a control's is, a name or one with a whole number.
+            check(scope, &p.value, &Want::Ident, &p.name, out);
         } else if let Some(i) = index(&comp.props, &p.name)
             && comp.props[i].1 == Ty::Finish
         {

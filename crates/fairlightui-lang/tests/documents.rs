@@ -3613,6 +3613,12 @@ fn a_count_and_a_loop_are_bounded() {
     assert!(each("0 .. 1e30").contains(&format!("a `for` takes at most {most} steps")), "{}", each("0 .. 1e30"));
     assert!(each("0 .. 2.5").contains("a `for` steps over whole numbers, found `0 .. 2.5`"), "{}", each("0 .. 2.5"));
     assert!(each("0 .. 1 / 0").contains("a `for` steps over whole numbers"), "{}", each("0 .. 1 / 0"));
+    // An end in a unit is never whole, and was once counted as its number.
+    assert!(each("0 .. 3px").contains("a `for`'s end is a whole number, and this is a number in px"), "{}", each("0 .. 3px"));
+    // A `number` end could be whole, which only a complete load refuses.
+    let src = "model { n: number = 2 }\nscene { size = (40px, 40px); column { for i in 0 .. model.n { stack { size = (1px, 1px) } } } }";
+    assert_eq!(strictly(src), "");
+    assert!(completely(src).contains("a `for`'s end is a whole number, and this is a bare number"), "{}", completely(src));
 }
 
 /// A name in a string's hole that names nothing is a misspelling, since it
@@ -3958,12 +3964,14 @@ fn a_finish_answers_its_albedo_as_written() {
 }
 
 /// A count's ends are numbers, which the evaluator refused and the check
-/// pass did not look at.
+/// pass did not look at, and whole ones, so one in a unit is refused too,
+/// where the evaluator counted it as its number.
 #[test]
 fn a_counts_ends_are_numbers() {
     let src = |e: &str| format!("model {{ x: bool = false }}\nscene {{ size = (40px, 40px); if model.x {{ column {{ for i in {e} {{ stack {{ size = (1px, 1px) }} }} }} }} }}\n");
     let said = |e: &str| Document::parse("t.fui", src(e).as_str()).unwrap_or_else(|d| panic!("{d}")).take_warnings().join("\n");
-    assert_eq!(said("0 .. 2px"), "");
+    assert_eq!(said("0 .. 2"), "");
+    assert!(said("0 .. 2px").contains("a `for`'s end is a whole number"), "{}", said("0 .. 2px"));
     assert!(said("\"a\" .. 2").contains("expected a number, found a string"), "{}", said("\"a\" .. 2"));
 }
 
@@ -4079,4 +4087,16 @@ fn a_tuple_is_written_in_parentheses_and_a_list_in_brackets() {
         d.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{src}\n{e}"));
         assert_eq!(d.take_warnings().concat(), "", "{src}");
     }
+}
+
+/// An instance's `id` is read as a control's is, a name or one with a whole
+/// number, and was not checked at load at all.
+#[test]
+fn an_instances_id_is_checked_where_it_is_written() {
+    let src = |id: &str| format!("component k {{ scene {{ size = (10px, 10px) }} }}\nscene {{ size = (40px, 40px); column {{ k {{ id = {id} }} }} }}");
+    assert_eq!(completely(&src("(u, 2)")), "");
+    let px = strictly(&src("3px"));
+    assert!(px.contains("`id` is a name, or a name and an index, and this is a number in px"), "{px}");
+    let half = completely(&src("(u, 2.5)"));
+    assert!(half.contains("an index is a whole number, and this is a bare number"), "{half}");
 }
