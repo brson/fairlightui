@@ -1944,29 +1944,99 @@ fn a_carve_names_the_node_it_cuts_out() {
         ("carve = [knob]", "a carve is a record"),
         ("carve = { gap = 2px }", "a carve needs a `by`"),
         ("carve = { by = knob, gap = 2 }", "a carve's `gap` is a length"),
-        ("carve = { by = knob, gap = -2px }", "a carve's `gap` is not negative"),
         ("carve = { by = knob, fillet = 20pct }", "a carve's `fillet` is a length"),
-        ("carve = { by = knob, fillet = -1px }", "a carve's `fillet` is not negative"),
         ("carve = [{ by = knob }, { by = knob }, { by = knob }, { by = knob }, { by = knob }, { by = knob }, { by = knob }, { by = knob }, { by = knob }]", "a box has 9 carves, and the most is 8"),
         ("carve = { by = knob, depth = 2px }", "a carve has no `depth`"),
         ("carve = { by = knob, edge = 2px }", "a carve's `edge` is a record or `none`"),
-        ("carve = { by = nobody }", "a carve's `by` names no node in the scene"),
     ] {
-        let src = format!(
-            "scene {{ size = (100px, 100px)
-               stack {{ size = (60px, 60px); finish = theme.bg_panel; {written} }}
-               stack {{ id = knob; size = (20px, 20px) }} }}"
-        );
-        let e = match Document::parse_strict("t.fui", &src) {
-            Err(e) => e,
-            Ok(doc) => {
-                let mut m = FixedMetrics::default();
-                doc.scene(0.0, &mut m)
-                    .err()
-                    .unwrap_or_else(|| panic!("`{written}` should be refused"))
-            }
-        };
-        assert!(e.contains(wanted), "`{written}`: {e}");
+        let (checked, read) = carved("", written);
+        assert!(checked.is_some_and(|e| e.contains(wanted)), "`{written}` at load");
+        assert!(read.contains(wanted), "`{written}` at a frame: {read}");
+    }
+    // Which ids the scene has is known only when it is built, and the check
+    // pass has no magnitudes, so a `by` naming no node and a negative length
+    // are refused at a frame and not at load.
+    for (written, wanted) in [
+        ("carve = { by = nobody }", "a carve's `by` names no node in the scene"),
+        ("carve = { by = knob, gap = -2px }", "a carve's `gap` is not negative"),
+        ("carve = { by = knob, fillet = -1px }", "a carve's `fillet` is not negative"),
+    ] {
+        let (checked, read) = carved("", written);
+        assert!(checked.is_none(), "`{written}`: {checked:?}");
+        assert!(read.contains(wanted), "`{written}` at a frame: {read}");
+    }
+}
+
+/// What a strict load of a stack carved by `written`, with `lets` bound and
+/// a knob to carve by, refuses, and what a lenient load of it says at a
+/// frame.
+fn carved(lets: &str, written: &str) -> (Option<String>, String) {
+    let src = carving(lets, written);
+    let checked = Document::parse_strict("t.fui", &src).err();
+    let doc = Document::parse("t.fui", &src).unwrap_or_else(|e| panic!("{written}: {e}"));
+    doc.scene(0.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("{written}: {e}"));
+    (checked, doc.take_warnings().concat())
+}
+
+/// A document of a stack carved by `written`, with `lets` bound, a model of
+/// a bool and a `number`, and a knob to carve by.
+fn carving(lets: &str, written: &str) -> String {
+    format!(
+        "model {{ on: bool = false; n: number = 2 }}
+         {lets}
+         scene {{ size = (100px, 100px)
+           stack {{ size = (60px, 60px); finish = theme.bg_panel; {written} }}
+           stack {{ id = knob; size = (20px, 20px) }} }}"
+    )
+}
+
+/// A carve is checked where its type says it is wrong, held in a binding or
+/// as one of the values a binding may hold, as where it is written: its
+/// `by` is an id, and the index of one is a whole number. An index that is
+/// a `number`, which could be whole, a normal load leaves to the frame and a
+/// complete load refuses.
+#[test]
+fn a_carves_mistakes_are_said_at_load() {
+    for (lets, written, wanted) in [
+        ("", "carve = { by = 3px }", "a carve's `by` is a name, or a name and an index"),
+        ("", "carve = { by = true }", "a carve's `by` is a name, or a name and an index"),
+        ("", "carve = { by = (knob, 1px) }", "an index is a whole number, and this is a number in px"),
+        ("let c = { by = 3px }", "carve = c", "a carve's `by` is a name, or a name and an index"),
+        ("let c = [{ by = knob }, 2px]", "carve = c", "a carve is a record, and this is a number in px"),
+        ("let c = if model.on { { by = knob } } else { { by = 3px } }", "carve = c", "a carve's `by` is a name"),
+        ("let c = if model.on { { by = knob } } else { 3px }", "carve = c", "`carve` is a record, or a list of them"),
+        ("let c = if model.on { knob } else { 3px }", "carve = { by = c }", "a carve's `by` is a name"),
+        ("let c = if model.on { { by = knob } } else { { gap = 2px } }", "carve = c", "a carve needs a `by`"),
+    ] {
+        let (checked, read) = carved(lets, written);
+        let checked = checked.unwrap_or_else(|| panic!("`{lets}` `{written}` should be refused at load"));
+        assert!(checked.contains(wanted), "`{lets}` `{written}`: {checked}");
+        assert!(!read.is_empty(), "`{lets}` `{written}` should be said at a frame");
+    }
+    for (lets, written) in [
+        ("", "carve = { by = (knob, 0.5) }"),
+        ("let c = if model.on { knob } else { (knob, 0.5) }", "carve = { by = c }"),
+        ("let c = if model.on { 1 } else { 2.5 }", "carve = { by = (knob, c) }"),
+        ("", "carve = { by = (knob, model.n) }"),
+    ] {
+        let (checked, read) = carved(lets, written);
+        assert!(checked.is_none(), "`{lets}` `{written}`: {checked:?}");
+        assert!(!read.is_empty(), "`{lets}` `{written}` should be said at a frame");
+        let e = Document::parse_complete("t.fui", &carving(lets, written)).err().unwrap_or_else(|| panic!("`{lets}` `{written}` should be refused by a complete load"));
+        assert!(e.contains("an index is a whole number, and this is a bare number"), "`{lets}` `{written}`: {e}");
+    }
+    // Carves that are right are taken at load and cut at a frame, however
+    // they are held.
+    for (lets, written) in [
+        ("let c = { by = knob, gap = 2px }", "carve = c"),
+        ("let c = [{ by = knob }, { by = knob, fillet = 2px }]", "carve = c"),
+        ("let c = if model.on { { by = knob } } else { { by = knob, gap = 2px } }", "carve = c"),
+        ("let c = if model.on { knob } else { (knob, 1) }", "carve = { by = knob }"),
+        ("", "carve = { by = \"knob\" }"),
+    ] {
+        let (checked, read) = carved(lets, written);
+        assert!(checked.is_none(), "`{lets}` `{written}`: {checked:?}");
+        assert!(read.is_empty(), "`{lets}` `{written}`: {read}");
     }
 }
 
@@ -4122,3 +4192,4 @@ fn a_fors_key_is_checked_where_it_is_written() {
         assert!(said.contains("a `for` key is a number, a string or a name"), "{bad}: {said}");
     }
 }
+
