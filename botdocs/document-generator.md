@@ -72,8 +72,18 @@ control: `id`, `bind`, `value` and `travel`, and `columns`, which needs
 data. A `role` and a `label` are written on anything, since they only say
 what it is. `animates` is written only beside a `transition`, which comes
 before it in the schema's order, as some of `layout`, `shape`,
-`elevation`, `dim` and `finish`. Files and `use`, palettes, the lighting
-and the materials blocks, and `in` and `out` slots are not generated yet.
+`elevation`, `dim` and `finish`. Files and `use`, palettes, and `in` and
+`out` slots are not generated yet.
+
+A third of documents define a material or two in a `materials` block,
+before the components, each of some of a material's fields; a finish or a
+material prop may name them as it names the prelude's. None is a metal,
+`metallic` at most 0.5: a metal's colour is what it reflects and is never
+dark, which is said of a finish at a frame, and a material reached through
+a prop may be painted any colour. A third have a `lighting` block of some
+of the rig's fields, an angle now and then following a level, `lerp(-90deg,
+90deg, model.s0)`, and a number a flag, so the rig moves as the controls
+are worked.
 
 ## The rules it knows that the schema does not
 
@@ -370,8 +380,12 @@ record without an edge or with one that is no length, a `field` bound to a
 level, a row naming a flag's slot where its `for` binds levels by it, an
 ordering of two quantities that are not one (`model.s0 < 2px`,
 `space0 >= 3`, `"gain" < 1`), an `animates` of what a spring moves not
-(`[banana]`, `[elevation, 3px]`, `["finish"]`), and an `animates` with no
-`transition` beside it.
+(`[banana]`, `[elevation, 3px]`, `["finish"]`), an `animates` with no
+`transition` beside it, and a material's or the rig's field of another
+kind, or one it has not. The last two are refused at load twice over: the
+check pass's `fields` says them, and taken out, the material table, which
+is resolved once when the document is loaded, and the rig, evaluated
+then, say them still.
 
 Each of those is a kind of mistake, named where `Gen::wild` is called. The
 seed's document is grown once to find the places one may go; a kind is
