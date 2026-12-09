@@ -1480,7 +1480,28 @@ fn a_slot_argument_is_held_to_its_callers_type_by_its_flow() {
     assert_eq!(loads("in r: number = 0", true), "");
     assert_eq!(loads("out r: number = 0", false), "");
     let e = loads("out r: number = 0", true);
-    assert!(e.contains("an `out` slot is only written, so it may hold more than the caller's, never less"), "{e}");
+    assert!(e.contains("an `out` slot is written by the component and read by it as well"), "{e}");
+}
+
+/// An `out` slot is read by the component's own expressions, so a caller's
+/// slot of a wider type is refused: a number in a whole number's `out` slot
+/// would be read inside as whole.
+#[test]
+fn an_out_slot_is_held_to_just_its_callers_type() {
+    let c = "model { out c: int = 0 }
+scene { size = (40px, 20px)
+  \
+             stack { size = (20px, 20px); id = b; bind = model.c; value = model.c + 1; role = button }
+  \
+             for i in 0 .. model.c { stack { size = 4px } } }
+";
+    let main = "use \"c.fui\" as c
+model { lv: number = 0.5 }
+scene { size = (100px, 100px); c { id = c; c = model.lv } }
+";
+    let (_dir, main) = files(&[("main.fui", main), ("c.fui", c)]);
+    let e = Document::open_complete(&main).err().unwrap_or_default();
+    assert!(e.contains("`c`'s `c` holds a whole number, and this slot holds a bare number"), "{e}");
 }
 
 /// Loaded to be edited, a component's write its caller's slot does not take

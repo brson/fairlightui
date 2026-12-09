@@ -3033,15 +3033,17 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &Component<'_>, out: &mut
                     let flow = flow.expect("an index into the slots is a slot");
                     // A slot is a place both sides may use: what the
                     // component reads must be what the caller holds, and what
-                    // it writes must be what the caller takes.
-                    let read = !flow.reads() || fits(&got, declared, scope.complete);
+                    // it writes must be what the caller takes. An `out` slot
+                    // is read inside as well, by the component's own
+                    // expressions, so only an `in` slot may differ.
+                    let read = fits(&got, declared, scope.complete);
                     let written = !flow.writes() || fits(declared, &got, scope.complete);
                     if generic(Param::Slot(i)) {
                         given.push((Param::Slot(i), got, p.value.span));
                     } else if !(read && written) {
                         let why = match flow {
                             ast::Flow::In => "an `in` slot is only read, so it may hold less than the caller's, never more",
-                            ast::Flow::Out => "an `out` slot is only written, so it may hold more than the caller's, never less",
+                            ast::Flow::Out => "an `out` slot is written by the component and read by it as well, so it holds just what the caller's does",
                             ast::Flow::Both => "a slot both read and written holds just what the caller's does",
                         };
                         let (w, g) = Ty::contrasted(declared, &got);

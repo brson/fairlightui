@@ -1183,3 +1183,25 @@ refuses in `animates`, or the list is written in place.
 The regression tests are `animates_is_held_to_what_a_spring_moves_at_load`
 and `a_paths_commands_are_read_at_load_where_their_text_is_known`.
 
+
+## An `out` slot was read inside as a type its caller's need not hold
+
+December 2026, from the document generator, extended to write `in` and
+`out` slots.
+
+### What was wrong
+
+An `out` slot's argument was held only to `declared ≲ caller`, the rule for
+a place only written. But a component's own expressions read its `out`
+slots: the nonogram board's `ink = if model.solved …`, a counter's `value =
+model.c + 1`. A caller's `number` passed to an `out c: int` loaded
+completely, and `for i in 0 .. model.c` inside was refused at a frame once
+the caller's knob had written 0.5.
+
+### What was done
+
+The user chose to make `out` invariant, as a slot both read and written is:
+it still says its controller is not told of a change, and that the caller
+reads it. Forbidding a component to read its `out` slots would have kept
+the old rule, and changed the board. The regression test is
+`an_out_slot_is_held_to_just_its_callers_type`.

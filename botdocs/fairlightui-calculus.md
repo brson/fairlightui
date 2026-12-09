@@ -216,8 +216,15 @@ standard counterexample):
 | flow | the component | rule at the instance |
 | --- | --- | --- |
 | `in` | only reads | `caller ≲ declared` |
-| `out` | only writes | `declared ≲ caller` |
+| `out` | writes, and its expressions read | both |
 | both | reads and writes | both |
+
+`out` was once `declared ≲ caller` alone, as if only written. Its controller
+does not hear of a change to it, but the component's own expressions read
+it, so a caller's `number` passed to an `out c: int` was read inside as
+whole, and a complete load took what a frame then refused. Found by the
+document generator; the regression test is
+`an_out_slot_is_held_to_just_its_callers_type`.
 
 At run time a write is held to the type of the place it lands in (`held`),
 not the slot's, which a component's may be wider than.

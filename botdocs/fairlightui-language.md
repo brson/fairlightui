@@ -1384,9 +1384,10 @@ none. An instance an `if` stops drawing keeps its state.
 so whether the component's type may differ from the caller's depends on who
 writes it. An `in` slot is only read, so the component may take less than the
 caller holds: a caller's `{ a, b, c }` passed to an `in r: { a: number, b:
-number }`. An `out` slot is only written, so the component may write more,
-never less. A slot both read and written holds just what the caller's does,
-since a component taking `{ a, b }` of a caller's `{ a, b, c }` could write
+number }`. An `out` slot holds just what the caller's does, as a slot both
+read and written does: the component writes it, and its own expressions read
+it too, so a caller's `number` in an `out c: int` would be read inside as
+whole. A component taking `{ a, b }` of a caller's `{ a, b, c }` could write
 back a record with no `c`. At run time a controller's write is held to both:
 the component's type, and the type of the place it lands in.
 
