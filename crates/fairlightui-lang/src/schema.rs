@@ -190,6 +190,9 @@ pub enum Want {
     LineWeight,
     /// `none`, `spring(time)` or `spring(time, bounce)`.
     Motion,
+    /// A list of what the `transition` beside it moves: `layout`, `shape`,
+    /// `elevation`, `dim` and `finish`.
+    Animates,
     /// One or two of [`Want::Dim`], for `size`, `at` and `pin_x`.
     Pair,
     /// One, two or four lengths.
@@ -426,7 +429,7 @@ pub const COMMON: &[PropSpec] = &[
     prop(Prop::Seed, Want::Int, Default_::None),
     prop(Prop::Transition, Want::Motion, Default_::None),
     // No default: everything the transition beside it moves.
-    prop(Prop::Animates, Want::List, Default_::None),
+    prop(Prop::Animates, Want::Animates, Default_::None),
     // No default, which is "as its parent does", as `transition`'s is.
     prop(Prop::Appear, Want::OneOf(APPEARS), Default_::None),
     prop(Prop::Role, Want::OneOf(ROLES), Default_::Name("none")),
@@ -832,6 +835,7 @@ mod tests {
             Want::Travel => "vertical(20px)",
             Want::Extent => "own",
             Want::List => "[0.5]",
+            Want::Animates => "[elevation]",
             Want::Slot | Want::Refused(_) => "model.x",
         }
     }

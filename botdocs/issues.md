@@ -34,6 +34,7 @@ rule is what it is.
 - [A bound element with no id loaded completely](#a-bound-element-with-no-id-loaded-completely) -- fixed
 - [Two nodes of one id drew, and the second could not be worked](#two-nodes-of-one-id-drew-and-the-second-could-not-be-worked) -- fixed
 - [A complete load took a form's word, a form held in a type and a list of carves held](#a-complete-load-took-a-forms-word-a-form-held-in-a-type-and-a-list-of-carves-held) -- fixed
+- [`animates` and a path's commands were said only at a frame](#animates-and-a-paths-commands-were-said-only-at-a-frame) -- fixed
 
 ## A component's root positioned its instances
 
@@ -1147,4 +1148,38 @@ The oracle test `complete_checks_agree` holds a complete check to the
 model's `checkAt` and `sureAt` on the expressions the theorems are of; see
 [The Formal Model](formal.md#what-it-found). The regression test is
 `a_complete_load_refuses_what_only_some_values_read`.
+
+## `animates` and a path's commands were said only at a frame
+
+December 2026, from the document generator, extended to write `animates`.
+
+### What was wrong
+
+`animates` was held at load only to being a list, `Want::List`, and the
+reader takes a list of `layout`, `shape`, `elevation`, `dim` and
+`finish`: `animates = [banana]` and `animates = [3px]` loaded completely
+and were said at every frame. An `animates` with no `transition` beside
+it, which qualifies nothing, was said only at a frame too, though whether
+one is written is known at load. And a path's `d` was held only to being a
+string: `d = "release"`, its text known where it is written, loaded
+completely and was refused at every frame. The generator met the last when
+a mistake put a label's text where a path's commands go.
+
+### What was done
+
+`animates` has a want of its own, `Want::Animates`, whose list's every
+element is one of the five names, some word being a could-be a complete
+load refuses. One with no `transition` beside it is said at load in the
+reader's words. A path's `d` of known text, written whole or held in a
+`let`, is read at load by the reader's parser (`build::parse_path`), and
+said in its words; one built by interpolation is read when it runs, as a
+magnitude is, and is not a complete load's to vouch for.
+
+A word declared for a prop is written as itself, `elevation | shape`, but
+`finish` is the finish type's name, so a prop cannot be declared as some
+of `[elevation | finish]` words; it is typed `word`, which a complete load
+refuses in `animates`, or the list is written in place.
+
+The regression tests are `animates_is_held_to_what_a_spring_moves_at_load`
+and `a_paths_commands_are_read_at_load_where_their_text_is_known`.
 

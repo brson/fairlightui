@@ -641,7 +641,7 @@ fn path(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
 }
 
 /// `M`, `L`, `Q`, `C` and `Z`, in a normalized 0-to-1 viewbox.
-fn parse_path(d: &str, span: Span) -> Result<Arc<[PathCmd]>, Diag> {
+pub(crate) fn parse_path(d: &str, span: Span) -> Result<Arc<[PathCmd]>, Diag> {
     let mut nums: Vec<f32> = Vec::new();
     let mut out: Vec<PathCmd> = Vec::new();
     let mut op: Option<char> = None;

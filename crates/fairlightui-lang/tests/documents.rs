@@ -3336,6 +3336,52 @@ fn a_string_in_an_interpolation_says_what_to_write_instead() {
     assert_eq!(strictly(src), "");
 }
 
+/// `animates` is a list of what the `transition` beside it moves, each named,
+/// and is said at load where it names anything else or stands alone. Both
+/// were let through by a complete load, held only to being a list, and
+/// said at a frame.
+#[test]
+fn animates_is_held_to_what_a_spring_moves_at_load() {
+    let doc = |props: &str, body: &str| {
+        format!("component c {{\n  props {{ {props} }}\n  scene {{ size = (20px, 20px); stack {{ size = (10px, 10px); {body} }} }}\n}}\nscene {{ size = (40px, 40px); c {{ id = a }} }}")
+    };
+    for (body, wanted) in [
+        ("transition = spring(100ms); animates = [banana]", "a spring moves layout, shape, elevation, dim, finish, and not `banana`"),
+        ("transition = spring(100ms); animates = [elevation, 3px]", "a spring moves layout, shape, elevation, dim, finish, and not a number"),
+        ("animates = [elevation]", "`animates` says what the `transition` beside it moves, and there is none"),
+    ] {
+        let e = Document::parse_strict("t.fui", doc("x: bool = false", body)).err().unwrap_or_else(|| panic!("`{body}` should be refused at load"));
+        assert!(e.contains(wanted), "`{body}`: {e}");
+    }
+    // Some word could be one, which a complete load refuses.
+    let src = doc("m: word = elevation", "transition = spring(100ms); animates = [m]");
+    assert!(Document::parse_strict("t.fui", &src).is_ok());
+    assert!(completely(&src).contains("a spring moves layout, shape, elevation, dim, finish, and this could be any word"), "{}", completely(&src));
+    for (props, body) in [
+        ("x: bool = false", "transition = spring(100ms); animates = [elevation, finish]"),
+        ("x: bool = false", "transition = spring(100ms); animates = []"),
+        ("m: elevation | shape = elevation", "transition = spring(100ms); animates = [m, layout]"),
+        ("ms: [elevation | shape] = [elevation]", "transition = spring(100ms); animates = ms"),
+    ] {
+        assert_eq!(completely(&doc(props, body)), "", "`{props}` `{body}`");
+    }
+}
+
+/// A path's commands whose text is known at load -- written whole, or held
+/// in a `let` -- are read there by the reader's parser, and said in its
+/// words. Built by interpolation they are known only when it runs.
+#[test]
+fn a_paths_commands_are_read_at_load_where_their_text_is_known() {
+    let doc = |lets: &str, d: &str| format!("{lets}\nscene {{ size = (40px, 40px); path {{ w = 20px; h = 20px; d = {d}; fill = theme.accent }} }}");
+    for (lets, d) in [("", r#""release""#), (r#"let curve = "M 0,0 A 1 1 0 0 1 1 1""#, "curve"), (r#"let curve = if true { "M 0,0 L 1,1" } else { "M 0,1 L 1" }"#, "curve")] {
+        let e = Document::parse_strict("t.fui", doc(lets, d)).err().unwrap_or_else(|| panic!("`{d}` should be refused at load"));
+        assert!(e.contains("path command") || e.contains("takes"), "`{lets}` `{d}`: {e}");
+    }
+    for (lets, d) in [("", r#""M 0,0 L 1,1""#), ("let k = 0.5", r#""M 0,0 L {k},1""#)] {
+        assert_eq!(completely(&doc(lets, d)), "", "`{lets}` `{d}`");
+    }
+}
+
 /// A bound element needs an `id` to be held by, and a `field` a `bind` to
 /// be typed into. Whether each is written is known at load, where they are
 /// said; each was let through by a complete load and refused at every

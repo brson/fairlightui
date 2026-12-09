@@ -70,8 +70,10 @@ Besides elements and literal values it writes:
 out needs more than a value to be valid, or is written only as part of a
 control: `id`, `bind`, `value` and `travel`, and `columns`, which needs
 data. A `role` and a `label` are written on anything, since they only say
-what it is. Files and `use`, palettes, `animates`, the lighting and the
-materials blocks, and `in` and `out` slots are not generated yet.
+what it is. `animates` is written only beside a `transition`, which comes
+before it in the schema's order, as some of `layout`, `shape`,
+`elevation`, `dim` and `finish`. Files and `use`, palettes, the lighting
+and the materials blocks, and `in` and `out` slots are not generated yet.
 
 ## The rules it knows that the schema does not
 
@@ -365,9 +367,11 @@ is a string, a material's or a profile's prop given the other's name for a
 default, which its own type refuses, a `number` where a whole number goes,
 a `for` key that is no key, a carve with a wrong `by` or none, an edges
 record without an edge or with one that is no length, a `field` bound to a
-level, a row naming a flag's slot where its `for` binds levels by it, and
-an ordering of two quantities that are not one (`model.s0 < 2px`,
-`space0 >= 3`, `"gain" < 1`).
+level, a row naming a flag's slot where its `for` binds levels by it, an
+ordering of two quantities that are not one (`model.s0 < 2px`,
+`space0 >= 3`, `"gain" < 1`), an `animates` of what a spring moves not
+(`[banana]`, `[elevation, 3px]`, `["finish"]`), and an `animates` with no
+`transition` beside it.
 
 Each of those is a kind of mistake, named where `Gen::wild` is called. The
 seed's document is grown once to find the places one may go; a kind is
@@ -413,7 +417,9 @@ edges record not checked (5), a field's slot not checked (1), no bound slot
 checked (1), `model[r.slot]` typed as the first slot it may name rather
 than the join of them (842), an ordering of two units let through (46), an
 ordering of a string let through (76), and a `number` taken as whole by a
-complete load (1,065). Each kind of mistake gets about a fourteenth of the
+complete load (1,065); and, as of `animates`, an `animates` of anything
+let through (11), one with no `transition` let through (145), and a path's
+commands of known text left to the frame (412). Each kind of mistake gets about a fourteenth of the
 wild documents, so a plant that only some of a kind's places reach, as the
 last, is past the default 1,000; doubling it doubles the debug run's 17
 seconds, so a longer hunt is `FUI_GEN_SEEDS`'s.

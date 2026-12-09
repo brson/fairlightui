@@ -529,7 +529,7 @@ impl Props {
             },
             // Read by something that needs more than one property, or more
             // than the value, and reached through its own accessor.
-            Want::Colour | Want::Albedo | Want::Grain | Want::Outline | Want::Travel | Want::Carve | Want::Extent => {
+            Want::Colour | Want::Albedo | Want::Grain | Want::Outline | Want::Travel | Want::Carve | Want::Extent | Want::Animates => {
                 panic!("`{name}` is {want:?}, which is read by its own accessor")
             }
             // The document's, not the element's.

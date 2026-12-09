@@ -42,6 +42,7 @@ use crate::diag::{Diag, Span};
 use crate::env::{FUNCTIONS, measured_args, measured_fraction, mixed_args};
 use crate::schema::{self, PropSpec, Want};
 use crate::unit::Unit;
+use fairlightui_core::motion::Animates;
 use fairlightui_core::relief::MAX_CARVES;
 
 /// What an expression is known to be.
@@ -1278,7 +1279,7 @@ fn check_as(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, subject: &str,
 
         // An empty list takes its element type from the position, so there is
         // nothing to disagree with.
-        (ExprKind::List(xs), Want::List) if xs.is_empty() => {}
+        (ExprKind::List(xs), Want::List | Want::Animates) if xs.is_empty() => {}
 
         // Carves written out: how many is known here, and too many is said
         // in the reader's words, which say that before what each carve is.
@@ -1399,6 +1400,16 @@ fn could_be(scope: &Scope<'_>, want: &Want, ty: &Ty, subject: &str, span: Span) 
             return Some(d);
         }
     }
+    // Some word, where a spring moves only five.
+    if *want == Want::Animates
+        && members.iter().any(|m| matches!(m, Ty::List(each) if each.members().contains(&Ty::Word)))
+    {
+        return Some(
+            Diag::new(span, format!("{}, and this could be any word", spring_moves()))
+                .about("a word")
+                .help("say which in its type: `moves: [elevation | shape]`"),
+        );
+    }
     if some_words && members.contains(&Ty::Word) {
         return Some(
             Diag::new(span, format!("{subject} {takes}, and this could be any word"))
@@ -1418,6 +1429,12 @@ fn could_be(scope: &Scope<'_>, want: &Want, ty: &Ty, subject: &str, span: Span) 
         );
     }
     None
+}
+
+/// What a spring moves, in the reader's words.
+fn spring_moves() -> String {
+    let words: Vec<&str> = Animates::NAMED.iter().map(|(n, _)| *n).collect();
+    format!("a spring moves {}", words.join(", "))
 }
 
 /// What a `for`'s count calls either of its ends, here and where it runs.
@@ -1846,6 +1863,17 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
         }
         Want::List => match ty {
             Ty::List(_) => Ok(()),
+            _ => no("a list"),
+        },
+        // Each element a name of what a spring moves, as the reader reads
+        // it; some word could be one.
+        Want::Animates => match ty {
+            Ty::List(each) => each.members().iter().try_for_each(|m| match m {
+                Ty::Ident(n) if Animates::NAMED.iter().any(|(name, _)| name == n) => Ok(()),
+                Ty::Word | Ty::Unknown => Ok(()),
+                Ty::Ident(n) => Err(Diag::new(span, format!("{}, and not `{n}`", spring_moves())).about(m.describe())),
+                m => Err(Diag::new(span, format!("{}, and not {}", spring_moves(), m.kind())).about(m.describe())),
+            }),
             _ => no("a list"),
         },
         // A material is a material: a name bound to none names none, and a
@@ -3258,6 +3286,32 @@ fn element_props(
                     .note("a property is read once, and the first is the one that counts"),
             );
         }
+    }
+
+    // `animates` says what the `transition` beside it moves, and is said
+    // where there is none, in the reader's words.
+    if let Some(a) = props.iter().find(|p| p.name == "animates")
+        && !props.iter().any(|p| p.name == "transition")
+    {
+        out.push(
+            Diag::new(a.value.span, "`animates` says what the `transition` beside it moves, and there is none")
+                .about("no `transition` on this element")
+                .help("`transition = spring(120ms); animates = [elevation, finish]`"),
+        );
+    }
+
+    // A path's commands, where their text is known: written whole, or held
+    // in a binding of strings written whole. Built by interpolation, they
+    // are known only when it runs, as a magnitude is.
+    if element == "path"
+        && let Some(d) = props.iter().find(|p| p.name == "d")
+    {
+        let t = synth(scope, &d.value, &mut Vec::new());
+        let said = t.members().into_iter().find_map(|m| match m {
+            Ty::Lit(text) => crate::build::parse_path(&text, d.value.span).err(),
+            _ => None,
+        });
+        out.extend(said);
     }
 
     for p in props {

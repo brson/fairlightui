@@ -199,6 +199,7 @@ const GENERATED: &[Prop] = &[
     Prop::Profile,
     Prop::Dim,
     Prop::Transition,
+    Prop::Animates,
     Prop::Appear,
     Prop::Direction,
     Prop::Content,
@@ -566,6 +567,9 @@ impl Gen {
         // schema cannot say "one of these", so it is written here.
         let stroked = spec.name == "path" && self.chance(0.5);
         let mut painted = false;
+        // `animates` says what the `transition` beside it moves, which comes
+        // before it in the schema's order.
+        let mut moved = false;
         // A carve names a node, and there may be none it can be sure of yet.
         let carvable = !self.sure.is_empty();
         let generated: Vec<PropSpec> = specs
@@ -580,6 +584,10 @@ impl Gen {
             if refused || nothing_to_carve || !GENERATED.contains(&p.name) || !allowed(p.name) || !(required || self.chance(0.15)) {
                 continue;
             }
+            // Made wrong, an `animates` with nothing beside it to qualify.
+            if p.name == Prop::Animates && !moved && !self.wild("lone animates") {
+                continue;
+            }
             let v = match self.wild("value") {
                 // Another property's value, under this one's name.
                 true => {
@@ -590,6 +598,7 @@ impl Gen {
             };
             writeln!(out, "{pad}  {} = {v}", p.name).unwrap();
             painted |= matches!(p.name, Prop::Fill | Prop::Stroke);
+            moved |= p.name == Prop::Transition;
         }
         if spec.name == "path" && !painted {
             writeln!(out, "{pad}  fill = {}", self.finish()).unwrap();
@@ -668,6 +677,20 @@ impl Gen {
                 }
             },
             Want::Motion => self.pick(MOTIONS).to_string(),
+            // Some of what a spring moves, or made wrong, a name it moves not,
+            // a number, or a string of one's name.
+            Want::Animates => {
+                if self.wild("animates") {
+                    return self.pick(&["[banana]", "[elevation, 3px]", "[\"finish\"]"]).to_string();
+                }
+                let mut moves = Vec::new();
+                for m in ["layout", "shape", "elevation", "dim", "finish"] {
+                    if self.chance(0.4) {
+                        moves.push(m);
+                    }
+                }
+                format!("[{}]", moves.join(", "))
+            }
             Want::Carve => self.carve(),
             Want::Str => match p.name {
                 Prop::Content => self.content(),
