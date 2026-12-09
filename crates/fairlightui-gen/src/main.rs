@@ -20,6 +20,9 @@ struct Cli {
     /// How often a document has a value made wrong on purpose, from 0 to 1.
     #[arg(long, default_value_t = 0.0)]
     wild: f64,
+    /// Whether a mistake may be one only a frame finds.
+    #[arg(long)]
+    frame: bool,
     /// How many documents, seeded one after another.
     #[arg(long, default_value_t = 1)]
     count: u64,
@@ -30,7 +33,7 @@ struct Cli {
 
 fn main() -> AnyResult<()> {
     let cli = Cli::parse();
-    let config = fairlightui_gen::Config { nodes: cli.nodes, depth: cli.depth, wild: cli.wild };
+    let config = fairlightui_gen::Config { nodes: cli.nodes, depth: cli.depth, wild: cli.wild, frame: cli.frame };
     let seeds = cli.seed..cli.seed + cli.count;
     match &cli.out {
         None => {

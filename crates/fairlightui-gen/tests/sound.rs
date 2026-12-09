@@ -7,9 +7,9 @@ mod common;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use fairlightui_gen::{Config, generate};
-use fairlightui_lang::Document;
+use fairlightui_lang::{Document, Reuse};
 
-const WILD: Config = Config { nodes: 30, depth: 4, wild: 0.5 };
+const WILD: Config = Config { nodes: 30, depth: 4, wild: 0.5, frame: false };
 
 /// How many seeds each property tries: 1,000, or `FUI_GEN_SEEDS` for a longer
 /// hunt, with `FUI_GEN_WILD` for another rate of mistakes.
@@ -49,14 +49,16 @@ fn what_a_complete_load_accepts_draws_with_nothing_said() {
 
 /// A lenient load is total: whatever it is given, it opens or says why not,
 /// and what it opens draws, or keeps the last good frame, and is worked,
-/// without a panic.
+/// without a panic. Its mistakes include those only a frame finds, and each
+/// frame is checked to be what building it whole makes.
 #[test]
 fn a_lenient_load_never_panics() {
-    let config = wild();
+    let config = Config { frame: true, ..wild() };
     for seed in 0..seeds() {
         let src = generate(seed, &config);
         let ran = catch_unwind(AssertUnwindSafe(|| {
             let Ok(mut doc) = Document::parse("gen.fui", src.as_str()) else { return };
+            doc.set_reuse(Reuse::Verify);
             let _ = common::draw_shaped(&doc);
             for round in 0..common::ROUNDS {
                 if let Ok(scene) = common::draw(&doc) {

@@ -51,7 +51,7 @@ fn main() {
         Ok(other) => panic!("REUSE is off, count or on, not {other}"),
     };
     for nodes in sizes {
-        let config = Config { nodes, depth, wild: 0.0 };
+        let config = Config { nodes, depth, wild: 0.0, frame: false };
         let (mut loads, mut colds, mut stills, mut drags, mut bytes, mut cmds) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new(), 0, 0);
         let reps = if nodes >= 1000 { 10 } else { 50 };

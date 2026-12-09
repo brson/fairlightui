@@ -97,7 +97,7 @@ fn main() {
         let mut shares = Shares::default();
         match arg.parse::<usize>() {
             Ok(nodes) => {
-                let config = Config { nodes, depth, wild: 0.0 };
+                let config = Config { nodes, depth, wild: 0.0, frame: false };
                 for seed in 0..SEEDS {
                     let src = generate(seed, &config);
                     let doc = Document::parse("gen.fui", src.as_str()).unwrap_or_else(|e| panic!("seed {seed}: {e}"));

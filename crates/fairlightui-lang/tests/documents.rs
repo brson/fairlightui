@@ -3276,6 +3276,11 @@ fn two_nodes_of_one_id_are_said() {
     // a frame that keeps that tree takes it again.
     let s = scene(&lenient, 0.0);
     assert_eq!(s.display.semantics.iter().filter(|e| e.id == Some(Id::new("k"))).count(), 1);
+    // A field that loses its id is not typed into, and was taken to have one.
+    let src = "model { name: str = \"\" }\nscene { size = (100px, 40px); row { field { id = f; w = 30px; h = 12px; bind = model.name }; field { id = f; w = 30px; h = 12px; bind = model.name } } }";
+    let lenient = Document::parse("t.fui", src).unwrap();
+    let _ = scene(&lenient, 0.0);
+    assert!(lenient.take_warnings().concat().contains(said));
 }
 
 /// A bound element needs an `id` to be held by, and a `field` a `bind` to

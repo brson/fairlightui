@@ -42,11 +42,17 @@ pub struct Config {
     /// with nothing said all the same, which is what holds the checker to
     /// its promise.
     pub wild: f64,
+    /// Whether a mistake may be one only a frame finds, as well: a carve
+    /// naming no node or with a negative gap, or an id two controls have.
+    ///
+    /// A complete load takes such a document and its frame says what is
+    /// wrong, so only a property of a lenient load can ask for these.
+    pub frame: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { nodes: 40, depth: 5, wild: 0.0 }
+        Config { nodes: 40, depth: 5, wild: 0.0, frame: false }
     }
 }
 
@@ -91,6 +97,7 @@ fn grow(seed: u64, config: &Config, wrong: Option<usize>) -> (String, Vec<&'stat
         fresh: 0,
         places: Vec::new(),
         wrong,
+        frame: config.frame,
     };
     let mut defs = String::new();
     // A component is worth writing only where there is room to use it.
@@ -292,6 +299,8 @@ struct Gen {
     places: Vec<&'static str>,
     /// The place to make one wrong at; see [`Config::wild`].
     wrong: Option<usize>,
+    /// See [`Config::frame`].
+    frame: bool,
 }
 
 impl Gen {
@@ -306,6 +315,12 @@ impl Gen {
     fn wild(&mut self, kind: &'static str) -> bool {
         self.places.push(kind);
         self.wrong == Some(self.places.len() - 1)
+    }
+
+    /// Whether to make this value wrong with a mistake of `kind` that only a
+    /// frame finds, where [`Config::frame`] allows one.
+    fn wild_frame(&mut self, kind: &'static str) -> bool {
+        self.frame && self.wild(kind)
     }
 
     /// `n`, for a position that wants a whole number, or made wrong, a
@@ -366,7 +381,13 @@ impl Gen {
         if self.wild("carve") {
             return self.pick(&["{ by = 3px }", "{ gap = 2px }", "{ by = (c, 0.5) }"]).to_string();
         }
+        if self.wild_frame("carve by nothing") {
+            return "{ by = nothing }".to_string();
+        }
         let by = self.sure[self.rng.random_range(0..self.sure.len())].clone();
+        if self.wild_frame("negative gap") {
+            return format!("{{ by = {by}, gap = -{} }}", px(self.rng.random_range(1..=4)));
+        }
         match self.rng.random_range(0..3) {
             0 => format!("{{ by = {by} }}"),
             1 => format!("{{ by = {by}, gap = {} }}", px(self.rng.random_range(0..=4))),
@@ -747,7 +768,21 @@ impl Gen {
 
     /// A new control's id, indexed by the `for` it is in, and kept for a
     /// carve to name where a frame is sure to have it.
+    ///
+    /// Made wrong, only a frame can tell: in a `for`, not indexed, and out
+    /// of one, the id of a control written before.
     fn control_id(&mut self) -> String {
+        if self.wild_frame("duplicate id") {
+            match self.loops.is_empty() {
+                false => {
+                    let id = format!("c{}", self.fresh);
+                    self.fresh += 1;
+                    return id;
+                }
+                true if !self.sure.is_empty() => return self.sure[self.rng.random_range(0..self.sure.len())].clone(),
+                true => {}
+            }
+        }
         let id = format!("c{}", self.fresh);
         self.fresh += 1;
         if self.loops.is_empty() && self.unsure == 0 {

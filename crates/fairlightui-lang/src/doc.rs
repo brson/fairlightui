@@ -1425,7 +1425,9 @@ impl Document {
         for n in (0..tree.len() as u32).map(NodeId) {
             let node = tree.node(n);
             let Some(field) = &node.semantics.field else { continue };
-            let id = node.id.expect("a field has an id");
+            // A field whose id an earlier node has is not typed into this
+            // frame; see `Pass::unname_duplicates`.
+            let Some(id) = node.id else { continue };
             let child = tree.children(n).next().expect("a field holds its text");
             let Paint::Text { spec, .. } = &tree.node(child).paint else { unreachable!("a field's child is its text") };
             let edit = focus.as_ref().filter(|(f, _)| *f == id).map(|(_, e)| e);

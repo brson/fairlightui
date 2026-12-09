@@ -379,7 +379,16 @@ a document, as often as a property's value, which has dozens.
   controls, with nothing said. Between a fifth and four fifths of the
   seeds must be accepted, so both sides are reached; at 0.5 about 52% are.
 - **totality**: a lenient load of anything panics nowhere -- not loading
-  it, not drawing it, not working its controls.
+  it, not drawing it, not working its controls. Its documents are made
+  with `Config::frame` (`--frame`) as well, which adds the mistakes only a
+  frame finds and a complete load therefore takes: a carve by a node there
+  is none of, a carve with a negative gap, and a control's id that another
+  has (unindexed in a `for`, or one written before). Every frame is drawn
+  under `Reuse::Verify`, so what a kept element says again -- its
+  bindings, carves and ids -- must be what building it whole says. Seed
+  14 found a `field` that lost its id to an earlier one panicking
+  in `Document::fields`, and a replay that skips the ids is caught at
+  seed 1.
 
 A longer hunt, in release, is a matter of two variables:
 
