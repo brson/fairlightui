@@ -500,9 +500,10 @@ impl Gen {
             writeln!(out, "{pad}}}").unwrap();
         } else if roll == 1 {
             let flags: Vec<String> = self.props.iter().filter(|(_, k)| *k == Kind::Flag).map(|(n, _)| n.clone()).collect();
-            let cond = match flags.is_empty() || self.chance(0.5) {
-                true => format!("model.{}", self.slot(Slot::Flag)),
-                false => self.pick(&flags).clone(),
+            let cond = match self.rng.random_range(0..5) {
+                0 | 1 => self.ordering(true),
+                _ if flags.is_empty() || self.chance(0.5) => format!("model.{}", self.slot(Slot::Flag)),
+                _ => self.pick(&flags).clone(),
             };
             writeln!(out, "{pad}if {cond} {{").unwrap();
             self.unsure += 1;
@@ -648,6 +649,9 @@ impl Gen {
             },
             Want::Bool => {
                 let flags: Vec<String> = self.props.iter().filter(|(_, k)| *k == Kind::Flag).map(|(n, _)| n.clone()).collect();
+                if self.chance(0.2) {
+                    return self.ordering(true);
+                }
                 match flags.is_empty() || self.chance(0.5) {
                     true => self.chance(0.5).to_string(),
                     false => self.pick(&flags).clone(),
@@ -679,6 +683,11 @@ impl Gen {
     /// A length in pixels or a percentage of the parent, and inside a `for`
     /// sometimes one that grows with it.
     fn dim(&mut self) -> String {
+        // One of two, by an ordering.
+        if self.chance(0.05) {
+            let cond = self.ordering(true);
+            return format!("if {cond} {{ {} }} else {{ {} }}", self.dim(), self.dim());
+        }
         if let Some(i) = self.loops.last().cloned()
             && self.chance(0.3)
         {
@@ -693,6 +702,36 @@ impl Gen {
         match self.chance(0.8) {
             true => px(self.rng.random_range(1..=24) * 5),
             false => format!("{}pct", self.rng.random_range(1..=10) * 10),
+        }
+    }
+
+    /// An ordering of two of one quantity: a level a knob drags against a
+    /// fraction, a `for`'s count against a whole number, or a space against
+    /// a length, with spaces round the operator or none. Made wrong, two
+    /// quantities that are not one: a level and a length, a space and a bare
+    /// number, or where `quoted` allows a string, a string and a number.
+    ///
+    /// An interpolation cannot hold a string, so one there is not `quoted`.
+    fn ordering(&mut self, quoted: bool) -> String {
+        let op = *self.pick(&["<", "<=", ">", ">="]);
+        let (a, b) = match self.wild("ordering") {
+            true => match self.rng.random_range(0..3) {
+                0 => (format!("model.{}", self.slot(Slot::Level)), px(self.rng.random_range(1..=4))),
+                1 if quoted => (format!("\"{}\"", self.pick(WORDS)), self.rng.random_range(0..=3).to_string()),
+                _ => (self.space(), self.rng.random_range(1..=8).to_string()),
+            },
+            false => match self.rng.random_range(0..3) {
+                0 => (format!("model.{}", self.slot(Slot::Level)), format!("0.{}", self.rng.random_range(1..=9))),
+                1 if !self.loops.is_empty() => {
+                    let i = self.loops[self.loops.len() - 1].clone();
+                    (i, self.rng.random_range(0..=3).to_string())
+                }
+                _ => (self.space(), px(self.rng.random_range(0..=8))),
+            },
+        };
+        match self.chance(0.3) {
+            true => format!("{a}{op}{b}"),
+            false => format!("{a} {op} {b}"),
         }
     }
 
@@ -734,6 +773,10 @@ impl Gen {
         let typed: Vec<String> = self.model.iter().filter(|(_, k)| *k == Slot::Text).map(|(n, _)| n.clone()).collect();
         if !typed.is_empty() && self.chance(0.2) {
             return format!("\"{{model.{}}}\"", self.pick(&typed));
+        }
+        // Whether an ordering holds, read out.
+        if self.chance(0.05) {
+            return format!("\"{} {{{}}}\"", self.pick(WORDS), self.ordering(false));
         }
         // A reading of a level a knob drags, whose text changes as it moves.
         if self.chance(0.1) {

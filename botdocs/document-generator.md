@@ -28,7 +28,11 @@ Besides elements and literal values it writes:
   sometimes scaled: `padding = space0 * 2`
 - `for i in 0 .. n` around an element, whose dimensions may grow with it,
   `10px + i * 4px`, and whose text may interpolate it
-- `if model.sN { … } else { … }` on boolean model slots
+- `if model.sN { … } else { … }` on boolean model slots, and on orderings,
+  `if model.s2 > 0.5`, `if i0<2`, `if space0 * 2 >= 4px`, sometimes with
+  no spaces round the operator; orderings are also written where a flag is
+  wanted, choose between two lengths, `w = if … { 20px } else { 40px }`,
+  and are read out in a text, `"gain {model.s2 <= 0.3}"`
 - controls: a box with an `id` (in a `for`, a tuple of a name and the
   `for`'s count, `(c3, i0)`), a `bind`
   and a `role`, as a knob or slider dragged over a level, a tab of a row
@@ -361,7 +365,9 @@ is a string, a material's or a profile's prop given the other's name for a
 default, which its own type refuses, a `number` where a whole number goes,
 a `for` key that is no key, a carve with a wrong `by` or none, an edges
 record without an edge or with one that is no length, a `field` bound to a
-level, and a row naming a flag's slot where its `for` binds levels by it.
+level, a row naming a flag's slot where its `for` binds levels by it, and
+an ordering of two quantities that are not one (`model.s0 < 2px`,
+`space0 >= 3`, `"gain" < 1`).
 
 Each of those is a kind of mistake, named where `Gen::wild` is called. The
 seed's document is grown once to find the places one may go; a kind is
@@ -400,13 +406,17 @@ About 0.3 accepts 76% and 0.7 41%; much past those the band assertion
 fails, which is the rate and not a finding. A finding prints the seed, the
 document and what was said.
 
-Planted in the check pass, each of these is caught within the 1,000 seeds
-(the first seed to catch it in brackets): a carve's type not checked (439),
-a `for` key's not checked (12), a count's ends not checked (93), a
-`number` taken as whole by a complete load (289), an edges record not
-checked (5), a field's slot not checked (1), no bound slot checked (1), and
-`model[r.slot]` typed as the first slot it may name rather than the join
-of them (514).
+Planted in the check pass, each of these is caught (the first seed to
+catch it in brackets, as of the orderings): a carve's type not checked
+(349), a `for` key's not checked (12), a count's ends not checked (93), an
+edges record not checked (5), a field's slot not checked (1), no bound slot
+checked (1), `model[r.slot]` typed as the first slot it may name rather
+than the join of them (842), an ordering of two units let through (46), an
+ordering of a string let through (76), and a `number` taken as whole by a
+complete load (1,065). Each kind of mistake gets about a fourteenth of the
+wild documents, so a plant that only some of a kind's places reach, as the
+last, is past the default 1,000; doubling it doubles the debug run's 17
+seconds, so a longer hunt is `FUI_GEN_SEEDS`'s.
 
 What complete mode does not promise, and so the property does not ask:
 an index past a list's end and a duplicate `key`. The generator writes
