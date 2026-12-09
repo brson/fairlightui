@@ -156,11 +156,10 @@ of them is ever added to bcts.
 
 `fairlightui-lang`'s manifest takes `rustc-hash` directly so that "an
 application embedding the language does not take rustmax's whole tree".
-It takes that tree anyway: bcts depends on rustmax, and at 0.0.14 where
-the workspace is at 0.0.13, so `Cargo.lock` holds two rustmax versions. A
+It takes that tree anyway: bcts depends on rustmax. A
 `rustmax-profile`-free bcts, or a bcts that names the few crates it uses
-directly, would make the comment true. Moving the workspace to 0.0.14 at
-least makes it one copy.
+directly, would make the comment true. The workspace and bcts 0.9.0 are
+both on rustmax 0.0.15, so at least there is one copy.
 
 ## Phases
 

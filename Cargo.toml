@@ -30,7 +30,7 @@ wgpu-types = { git = "https://github.com/brson/wgpu", rev = "e8a3416ab231a86430f
 
 [workspace.dependencies]
 rmx.package = "rustmax"
-rmx.version = "0.0.13"
+rmx.version = "0.0.15"
 rmx.features = [
   "rmx-profile-portable",
 ]
