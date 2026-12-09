@@ -3992,8 +3992,10 @@ fn library_file(files: &dyn Fs, library: &str, library_span: Span, module: &str,
             .did_you_mean(library, names())
             .note(format!("the libraries are {}; a file is named by a quoted path, relative to this one", names().collect::<Vec<_>>().join(" "))));
     };
+    // Joined by hand: a library path is `/`-separated on every host, and
+    // `Path::join` would put a `\` before the module on Windows.
+    let file = PathBuf::from(format!("{dir}/{module}.fui"));
     let dir = Path::new(dir);
-    let file = dir.join(format!("{module}.fui"));
     if files.is_file(&file) {
         return Ok(file);
     }
