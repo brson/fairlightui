@@ -1012,8 +1012,14 @@ fn string(raw: &str, span: Span) -> Result<Expr, Diag> {
                     }
                     inner.push(c);
                 }
+                // A hole runs to the string's end without its `}`, or a
+                // string was written in it, whose `"` ended this one: the
+                // tokenizer has ended the string before anything here sees it.
                 if depth != 0 {
-                    return Err(Diag::new(span, "an interpolation is not closed"));
+                    return Err(Diag::new(span, "an interpolation is not closed")
+                        .about("the string ends inside `{…}`")
+                        .note("a `\"` ends a string even inside `{…}`, so no string can be written in an interpolation")
+                        .help("close it with `}`; for text in it, bind the text with `let`, `let shown = if on { \"on\" } else { \"off\" }`, and write `{shown}`, or join strings with `+`"));
                 }
                 let mut hole = parse_expr(&inner)
                     .map_err(|d| Diag::new(Span::new(start, at), d.message))?;

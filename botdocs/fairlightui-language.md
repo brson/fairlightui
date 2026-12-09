@@ -360,7 +360,9 @@ before the scene is built, through `App::pointer`, and no controller hears of th
 ### Functions
 
 The list is closed, and every function is arity-checked. Text is built by
-interpolation, `"{a} of {b}"`, and joined by `+`.
+interpolation, `"{a} of {b}"`, and joined by `+`. A hole holds no string,
+since a `"` ends the string around it: text chosen by a condition is bound
+by a `let` and interpolated, or joined with `+`.
 
 | function | gives |
 | --- | --- |

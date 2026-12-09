@@ -3320,6 +3320,22 @@ fn a_complete_load_refuses_what_only_some_values_read() {
     }
 }
 
+/// A string written in an interpolation ends the string around it, which
+/// is said as a hole not closed; the error says so, and what to write.
+#[test]
+fn a_string_in_an_interpolation_says_what_to_write_instead() {
+    for content in [r#""{if model.on { "on" } else { "off" }}""#, r#""{model["on"]}""#, r#""{1 + 2""#] {
+        let src = format!("model {{ on: bool = false }}\nscene {{ size = (40px, 40px); text {{ content = {content} }} }}");
+        let e = Document::parse_strict("t.fui", &src).err().unwrap_or_else(|| panic!("`{content}` should not parse"));
+        assert!(e.contains("an interpolation is not closed"), "{e}");
+        assert!(e.contains("no string can be written in an interpolation"), "{e}");
+        assert!(e.contains("bind the text with `let`"), "{e}");
+    }
+    // What the help says to write instead.
+    let src = "model { on: bool = false }\nlet shown = if model.on { \"on\" } else { \"off\" }\nscene { size = (40px, 40px); text { content = \"{shown}, \" + (if model.on { \"lit\" } else { \"dark\" }) } }";
+    assert_eq!(strictly(src), "");
+}
+
 /// A bound element needs an `id` to be held by, and a `field` a `bind` to
 /// be typed into. Whether each is written is known at load, where they are
 /// said; each was let through by a complete load and refused at every

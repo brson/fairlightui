@@ -1355,6 +1355,7 @@ from the command line.
 | `lib_panel { finish = … }` | reported: an instance takes placement, `seed` and its props, nothing else |
 | a misspelt `let` name | reported where it lands, as a wrong kind or a missing material, not where it is written |
 | `10px + 5` | refused, and the element is a placeholder: a bare number is not a length; write `5px` |
+| `"{if on { "on" } else { "off" }}"` | "an interpolation is not closed": a `"` ends the string even inside `{…}`; bind the text with `let`, `let shown = if on { "on" } else { "off" }`, and write `"{shown}"`, or join with `+` |
 | content past the scene's `size` | not drawn |
 | `for i in 0 .. 4 { stack { id = cell; … } }` | reported when the scene is built: an id names one node, so index it, `id = (cell, i)`. The first keeps the id and the rest lose it |
 | `id = t` | `t` is the clock: a number, not a name |
