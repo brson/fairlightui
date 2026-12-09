@@ -72,8 +72,8 @@ control: `id`, `bind`, `value` and `travel`, and `columns`, which needs
 data. A `role` and a `label` are written on anything, since they only say
 what it is. `animates` is written only beside a `transition`, which comes
 before it in the schema's order, as some of `layout`, `shape`,
-`elevation`, `dim` and `finish`. Files and `use`, palettes, and `in` and
-`out` slots are not generated yet.
+`elevation`, `dim` and `finish`. Files and `use`, and `in` and `out` slots, are not
+generated yet.
 
 A third of documents define a material or two in a `materials` block,
 before the components, each of some of a material's fields; a finish or a
@@ -83,7 +83,21 @@ dark, which is said of a finish at a frame, and a material reached through
 a prop may be painted any colour. A third have a `lighting` block of some
 of the rig's fields, an angle now and then following a level, `lerp(-90deg,
 90deg, model.s0)`, and a number a flag, so the rig moves as the controls
-are worked.
+are worked; and some a `lighting light` or `lighting dark` written over it.
+
+A third of documents, and a fifth of components, have a `palette` of one
+to three entries, `pal0` and on, each a finish written out, a role or an
+earlier entry scaled, or `if model.sN { … } else { theme.… }`; a finish in
+that scope names an entry a quarter of the time. Some of those palettes are
+given again for one scheme, `palette light { pal0 = … }`, entry by entry. A
+fifth of documents give some of the theme's roles again, for both schemes
+or one. A palette's and the theme's finishes name their material, since
+they are bound before any prop. The tests switch the scheme between rounds,
+so both views are drawn. Made wrong: an entry that is no finish (`3px`, a
+string, a name bound nowhere), a role the theme has not, or an entry given
+for one scheme only, which the next finish in its scope then reads, since
+one read by nothing is no harm and a check letting it through would not be
+found out.
 
 ## The rules it knows that the schema does not
 

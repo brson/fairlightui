@@ -1755,8 +1755,13 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
         };
     }
     let no = |wanted: &str| {
-        Err(Diag::new(span, format!("{subject} is {wanted}, and this is {}", ty.describe()))
-            .about(ty.describe()))
+        let d = Diag::new(span, format!("{subject} is {wanted}, and this is {}", ty.describe())).about(ty.describe());
+        // A name bound nowhere is a word, which is more often a misspelt
+        // or missing binding than a word meant.
+        Err(match ty {
+            Ty::Ident(n) => d.note(format!("no `let`, palette entry or prop in scope is named `{n}`, so it is read as a word")),
+            _ => d,
+        })
     };
     let number = |ok: &[Unit], wanted: &str| match ty.quantity() {
         Some(UnitOf::Unknown) => Ok(()),
@@ -3524,6 +3529,10 @@ mod tests {
 
         let out = one("scene { size = (10px, 10px)\n  stack { finish = theme.bg_pannel } }\n");
         assert!(out.contains("the theme has no `bg_pannel`"), "{out}");
+
+        // A bare name bound nowhere is a word, which a finish is not.
+        let out = one("palette { pal0 = theme.accent }\nscene { size = (10px, 10px)\n  stack { finish = pal9 } }\n");
+        assert!(out.contains("no `let`, palette entry or prop in scope is named `pal9`"), "{out}");
     }
 
     /// A table of records gives its binding a type, so the body is checkable

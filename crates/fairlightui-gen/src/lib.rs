@@ -99,6 +99,8 @@ fn grow(seed: u64, config: &Config, wrong: Option<usize>) -> (String, Vec<&'stat
         wrong,
         frame: config.frame,
         mats: Vec::new(),
+        pal: Vec::new(),
+        owed: None,
     };
     // Materials of the file's own, which what follows may name.
     let mut blocks = String::new();
@@ -111,11 +113,24 @@ fn grow(seed: u64, config: &Config, wrong: Option<usize>) -> (String, Vec<&'stat
     for _ in 0..comps {
         g.component(config.depth.max(1), &mut defs);
     }
+    // The file's own finishes and the theme, which the components above
+    // do not see.
+    if g.chance(0.3) {
+        g.palette("", &mut blocks);
+    }
+    if g.chance(0.2) {
+        g.theme(&mut blocks);
+    }
     let mut body = String::new();
     g.root("column", 1, config.depth.max(1), false, Root::Fill, &mut body);
-    // A rig of some fields, which may read the model's slots.
+    // A rig of some fields, which may read the model's slots, for both
+    // schemes, and for one written over it.
     if g.chance(0.3) {
-        g.lighting(&mut blocks);
+        g.lighting("", &mut blocks);
+    }
+    if g.chance(0.15) {
+        let scheme = g.scheme();
+        g.lighting(scheme, &mut blocks);
     }
 
     let mut out = String::new();
@@ -313,6 +328,11 @@ struct Gen {
     wrong: Option<usize>,
     /// The materials the file defines, which a finish may name.
     mats: Vec<String>,
+    /// The palette's entries in scope, the file's or the component's own.
+    pal: Vec<String>,
+    /// An entry made wrong, which the next finish in its scope reads, so
+    /// that a check letting it through is found out by a frame.
+    owed: Option<String>,
     /// See [`Config::frame`].
     frame: bool,
 }
@@ -785,6 +805,12 @@ impl Gen {
     }
 
     fn finish(&mut self) -> String {
+        if let Some(owed) = self.owed.take() {
+            return owed;
+        }
+        if !self.pal.is_empty() && self.chance(0.25) {
+            return self.pick(&self.pal.clone()).clone();
+        }
         match self.rng.random_range(0..6) {
             0 => self.bind(Kind::Finish),
             1 => format!("theme.{} * 0.{}", self.pick(&self.vocab.roles), self.rng.random_range(3..=9)),
@@ -836,11 +862,11 @@ impl Gen {
         writeln!(out, "}}").unwrap();
     }
 
-    /// A `lighting` block of some of the rig's fields, an angle or a number
-    /// now and then following a slot. Made wrong, a field of another kind,
+    /// A `lighting` block of some of the rig's fields, for both schemes or
+    /// for `scheme`, an angle or a number now and then following a slot. Made wrong, a field of another kind,
     /// or one the rig has not.
-    fn lighting(&mut self, out: &mut String) {
-        writeln!(out, "lighting {{").unwrap();
+    fn lighting(&mut self, scheme: &str, out: &mut String) {
+        writeln!(out, "lighting{scheme} {{").unwrap();
         for p in schema::LIGHTING {
             if !self.chance(0.2) {
                 continue;
@@ -873,10 +899,8 @@ impl Gen {
         writeln!(out, "}}").unwrap();
     }
 
+    /// A finish written out, whose material may be a prop's.
     fn record(&mut self) -> String {
-        // No surface reflects more than 0.9 of what falls on it, which the
-        // language holds an albedo to; 0xd0 is about 0.63 in every channel.
-        let [r, g, b]: [u8; 3] = std::array::from_fn(|_| self.rng.random_range(0x10..=0xd0));
         let material = match self.prop_of(Kind::Look) {
             Some(p) if self.chance(0.5) => p,
             _ => {
@@ -884,7 +908,104 @@ impl Gen {
                 self.pick(&names).clone()
             }
         };
+        self.swatch(&material)
+    }
+
+    /// A finish written out, of `material`.
+    fn swatch(&mut self, material: &str) -> String {
+        // No surface reflects more than 0.9 of what falls on it, which the
+        // language holds an albedo to; 0xd0 is about 0.63 in every channel.
+        let [r, g, b]: [u8; 3] = std::array::from_fn(|_| self.rng.random_range(0x10..=0xd0));
         format!("{{ albedo = #{r:02x}{g:02x}{b:02x}, material = {material} }}")
+    }
+
+    /// A finish written out, of a material named rather than a prop's,
+    /// which a palette and a theme are bound before.
+    fn named_swatch(&mut self) -> String {
+        let names = self.material_names();
+        let material = self.pick(&names).clone();
+        self.swatch(&material)
+    }
+
+    fn scheme(&mut self) -> &'static str {
+        self.pick(&[" light", " dark"])
+    }
+
+    /// A `palette` of one to three finishes, and now and then a block for
+    /// one scheme giving some of them again. Made wrong, an entry that is no
+    /// finish, or one given for one scheme only.
+    fn palette(&mut self, pad: &str, out: &mut String) {
+        writeln!(out, "{pad}palette {{").unwrap();
+        for _ in 0..self.rng.random_range(1..=3) {
+            let name = format!("pal{}", self.pal.len());
+            let v = self.entry(self.pal.len());
+            writeln!(out, "{pad}  {name} = {v}").unwrap();
+            self.pal.push(name);
+        }
+        if self.wild("palette") {
+            let wrong = *self.pick(&["3px", "theme.glow", "0.5", "\"lens\"", "pal9"]);
+            writeln!(out, "{pad}  pal{} = {wrong}", self.pal.len()).unwrap();
+        }
+        writeln!(out, "{pad}}}").unwrap();
+        if self.chance(0.4) {
+            let scheme = self.scheme();
+            writeln!(out, "{pad}palette{scheme} {{").unwrap();
+            let some = self.rng.random_range(0..self.pal.len());
+            for i in 0..self.pal.len() {
+                if i == some || self.chance(0.4) {
+                    let v = self.entry(i);
+                    writeln!(out, "{pad}  pal{i} = {v}").unwrap();
+                }
+            }
+            if self.wild("scheme palette") {
+                let v = self.named_swatch();
+                let name = format!("pal{}", self.pal.len());
+                writeln!(out, "{pad}  {name} = {v}").unwrap();
+                self.owed = Some(name);
+            }
+            writeln!(out, "{pad}}}").unwrap();
+        }
+    }
+
+    /// A palette's entry, which may read the `before` entries above it: a
+    /// finish written out, a role or an entry scaled, or one of two
+    /// following a flag.
+    fn entry(&mut self, before: usize) -> String {
+        let role = self.pick(&self.vocab.roles).clone();
+        let scale = self.rng.random_range(3..=9);
+        match self.rng.random_range(0..5) {
+            0 if before > 0 => format!("pal{} * 0.{scale}", self.rng.random_range(0..before)),
+            1 => {
+                let flag = self.slot(Slot::Flag);
+                let on = self.named_swatch();
+                format!("if model.{flag} {{ {on} }} else {{ theme.{role} }}")
+            }
+            2 => format!("theme.{role} * 0.{scale}"),
+            _ => self.named_swatch(),
+        }
+    }
+
+    /// A `theme` block, for both schemes or one, giving some of the
+    /// prelude's roles again. Made wrong, a role the prelude has not.
+    fn theme(&mut self, out: &mut String) {
+        let scheme = match self.chance(0.5) {
+            true => self.scheme(),
+            false => "",
+        };
+        writeln!(out, "theme{scheme} {{").unwrap();
+        let roles = self.vocab.roles.clone();
+        let some = self.rng.random_range(0..roles.len());
+        for (i, role) in roles.iter().enumerate() {
+            if i == some || self.chance(0.2) {
+                let v = self.named_swatch();
+                writeln!(out, "  {role} = {v}").unwrap();
+            }
+        }
+        if self.wild("theme") {
+            let v = self.named_swatch();
+            writeln!(out, "  glow = {v}").unwrap();
+        }
+        writeln!(out, "}}").unwrap();
     }
 
     fn content(&mut self) -> String {
@@ -1188,7 +1309,12 @@ impl Gen {
             std::mem::replace(&mut self.props, props),
             std::mem::take(&mut self.records),
             std::mem::take(&mut self.sure),
+            std::mem::take(&mut self.pal),
         );
+        let mut palette = String::new();
+        if self.chance(0.2) {
+            self.palette("  ", &mut palette);
+        }
         let budget = self.rng.random_range(3..=10).min(self.left);
         let left = std::mem::replace(&mut self.left, budget);
         let mut body = String::new();
@@ -1206,8 +1332,12 @@ impl Gen {
         );
         self.records = outer.4;
         self.sure = outer.5;
+        self.pal = outer.6;
+        // A component's entry is not the caller's to read.
+        self.owed = None;
 
         writeln!(out, "component {name} {{").unwrap();
+        out.push_str(&palette);
         if !decls.is_empty() {
             writeln!(out, "  props {{").unwrap();
             for d in &decls {
