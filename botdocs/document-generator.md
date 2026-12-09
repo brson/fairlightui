@@ -72,8 +72,15 @@ control: `id`, `bind`, `value` and `travel`, and `columns`, which needs
 data. A `role` and a `label` are written on anything, since they only say
 what it is. `animates` is written only beside a `transition`, which comes
 before it in the schema's order, as some of `layout`, `shape`,
-`elevation`, `dim` and `finish`. Files and `use`, and `in` and `out` slots, are not
-generated yet.
+`elevation`, `dim` and `finish`. Files and `use` are not generated yet.
+
+A model slot, the document's or a component's, says which way it flows. The
+generator keeps the slots something in the scope writes -- a control bound
+to one, by name or by a row's name for it, and an instance passed one for a
+slot that is not an `in` -- and of those nothing writes, some are `in`; of
+those something does, some are `out`. An instance passing a caller's slot
+for an `in` level sometimes passes a whole number's, which an `in` may read
+as a number. Made wrong, a slot something writes is an `in`.
 
 A third of documents define a material or two in a `materials` block,
 before the components, each of some of a material's fields; a finish or a
