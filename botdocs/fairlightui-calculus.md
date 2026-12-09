@@ -179,10 +179,16 @@ December 2026, [Declared types at the boundary](declared-types.md)), in
 every load, so no binding's type is inferred from its default. A type
 variable, `value: T`, makes a parameter generic, and only by declaration.
 
-Generic props and slots, those only passed along, compared and
-interpolated, are grouped by union-find (`check::generics`) and each group
-held to one type at an instance: Standard ML's equality type variables,
-without let-polymorphism.
+A generic prop or slot is opaque: the body may write it into a slot through
+a control, compare it, interpolate it, or pass it whole to a generic
+parameter of a component it uses, and any other use is said where it is
+made. Those that share a variable are grouped by union-find
+(`check::generics`), and those passed on to one of a callee's groups are
+joined into one here, since the callee holds that group to one type
+(`Uses::instance`); a variable's parameter passed to a group that is also
+given a value or a parameter of a type of its own is used at that type.
+Each group is held to one type at an instance: Standard ML's equality type
+variables, without let-polymorphism.
 
 ## Places
 
