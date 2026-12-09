@@ -343,29 +343,47 @@ name, which measured no faster than the walk over its few entries.
 
 ## Wild documents, and soundness
 
-`Config::wild` (`--wild`) is how often a value is made wrong on purpose:
-another property's value under this one's name (`content = 4px`), a prop
-argument of another kind, a slot of another type passed (a flag, a number
-or a list for another of these; never another range or length of the same,
-which no type says), a payload that is a string, and a material's or a
-profile's prop given the other's name for a default, which its own type
-refuses. `tests/sound.rs` holds two properties over 400 seeds at 0.01:
+`Config::wild` (`--wild`) is how often a document has one value made
+wrong on purpose: another property's value under this one's name
+(`content = 4px`), a prop argument of another kind, a slot of another
+type passed (a flag, a number or a list for another of these; never
+another range or length of the same, which no type says), a payload that
+is a string, a material's or a profile's prop given the other's name for a
+default, which its own type refuses, a `number` where a whole number goes,
+a `for` key that is no key, and a carve with a wrong `by` or none.
+
+Each of those is a kind of mistake, named where `Gen::wild` is called. The
+seed's document is grown once to find the places one may go; a kind is
+picked among those it has, each as likely, and then one of its places.
+The document is grown again with the mistake there, and since `wild` draws
+nothing from the document's dice it is the clean document up to the
+mistake. One mistake a document keeps the share accepted steady however
+many places a new property adds, makes a refused seed refused for one
+thing, and picking the kind first tries a carve, which has a place or two
+a document, as often as a property's value, which has dozens.
+
+`tests/sound.rs` holds two properties over 1,000 seeds at 0.5:
 
 - **soundness**: what a complete load accepts draws, and works its
   controls, with nothing said. Between a fifth and four fifths of the
-  seeds must be accepted, so both sides are reached.
+  seeds must be accepted, so both sides are reached; at 0.5 about 52% are.
 - **totality**: a lenient load of anything panics nowhere -- not loading
   it, not drawing it, not working its controls.
 
 A longer hunt, in release, is a matter of two variables:
 
 ```sh
-FUI_GEN_SEEDS=8000 FUI_GEN_WILD=0.02 cargo test --release -p fairlightui-gen --test sound -- --nocapture
+FUI_GEN_SEEDS=10000 FUI_GEN_WILD=0.7 cargo test --release -p fairlightui-gen --test sound -- --nocapture
 ```
 
-Above about 0.025 fewer than a fifth are accepted and the band assertion
-fails; that is the rate being too high, not a finding. A finding prints the
-seed, the document and what was said.
+About 0.3 accepts 76% and 0.7 41%; much past those the band assertion
+fails, which is the rate and not a finding. A finding prints the seed, the
+document and what was said.
+
+Planted in the check pass, each of these is caught within the 1,000 seeds
+(the first seed to catch it in brackets): a carve's type not checked (242),
+a `for` key's not checked (53), a count's ends not checked (322), and a
+`number` taken as whole by a complete load (282).
 
 What complete mode does not promise, and so the property does not ask:
 an index past a list's end and a duplicate `key`. The generator writes

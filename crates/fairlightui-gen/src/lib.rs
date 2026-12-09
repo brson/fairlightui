@@ -26,8 +26,16 @@ pub struct Config {
     pub nodes: usize,
     /// How deep the containers nest, at most.
     pub depth: usize,
-    /// How often a value is made wrong on purpose: for another property's
-    /// want, an argument of another kind, a slot of another kind passed.
+    /// How often a document has one value made wrong on purpose: for
+    /// another property's want, an argument of another kind, a slot of
+    /// another kind passed.
+    ///
+    /// The mistake is of one of the kinds the document has a place for, each
+    /// as likely, so a kind with few places is tried as often as one with
+    /// many, and at one of that kind's places, each as likely. The document
+    /// is the one the seed grows with no mistake up to there. So how many documents are refused does not
+    /// grow with how many places there are, and one that is refused is
+    /// refused for one thing.
     ///
     /// At 0 every document is meant to load completely. Above it, a
     /// document may be refused, and what is not refused is meant to draw
@@ -44,6 +52,30 @@ impl Default for Config {
 
 /// The document grown from `seed`.
 pub fn generate(seed: u64, config: &Config) -> String {
+    // Whether to make a mistake, and where, is drawn apart from the
+    // document, which is grown once to count the places one may go.
+    let mut dice = Pcg64::seed_from_u64(!seed);
+    if config.wild > 0.0 && dice.random_bool(config.wild) {
+        let (clean, places) = grow(seed, config, None);
+        let mut kinds: Vec<&str> = Vec::new();
+        for k in &places {
+            if !kinds.contains(k) {
+                kinds.push(k);
+            }
+        }
+        if kinds.is_empty() {
+            return clean;
+        }
+        let kind = kinds[dice.random_range(0..kinds.len())];
+        let at: Vec<usize> = (0..places.len()).filter(|&i| places[i] == kind).collect();
+        return grow(seed, config, Some(at[dice.random_range(0..at.len())])).0;
+    }
+    grow(seed, config, None).0
+}
+
+/// The document grown from `seed`, with a mistake at the `wrong`th place one
+/// may go, and the kind of mistake each place was for.
+fn grow(seed: u64, config: &Config, wrong: Option<usize>) -> (String, Vec<&'static str>) {
     let mut g = Gen {
         rng: Pcg64::seed_from_u64(seed),
         vocab: vocab(),
@@ -57,7 +89,8 @@ pub fn generate(seed: u64, config: &Config) -> String {
         props: Vec::new(),
         comps: Vec::new(),
         fresh: 0,
-        wild: config.wild,
+        places: Vec::new(),
+        wrong,
     };
     let mut defs = String::new();
     // A component is worth writing only where there is room to use it.
@@ -85,7 +118,7 @@ pub fn generate(seed: u64, config: &Config) -> String {
     writeln!(out, "scene {{\n  size = ({w}px, {h}px)\n  finish = theme.bg_backdrop").unwrap();
     out.push_str(&body);
     out.push_str("}\n");
-    out
+    (out, g.places)
 }
 
 /// The names a value may use, from the prelude and the icon table.
@@ -248,8 +281,11 @@ struct Gen {
     /// The components written so far, which what follows may use.
     comps: Vec<Comp>,
     fresh: usize,
-    /// See [`Config::wild`].
-    wild: f64,
+    /// The places a value might have been made wrong so far, by the kind of
+    /// mistake each is for.
+    places: Vec<&'static str>,
+    /// The place to make one wrong at; see [`Config::wild`].
+    wrong: Option<usize>,
 }
 
 impl Gen {
@@ -257,9 +293,13 @@ impl Gen {
         self.rng.random_bool(p)
     }
 
-    /// Whether to make this value wrong.
-    fn wild(&mut self) -> bool {
-        self.wild > 0.0 && self.chance(self.wild)
+    /// Whether to make this value wrong, with a mistake of `kind`.
+    ///
+    /// Draws nothing from the document's dice, so a document with a mistake
+    /// is the same as the one without up to it.
+    fn wild(&mut self, kind: &'static str) -> bool {
+        self.places.push(kind);
+        self.wrong == Some(self.places.len() - 1)
     }
 
     /// `n`, for a position that wants a whole number, or made wrong, a
@@ -268,7 +308,7 @@ impl Gen {
     /// A `number` there could be whole, so a load that is not complete
     /// takes it and the frame finds it is not; a complete load refuses it.
     fn whole(&mut self, n: String) -> String {
-        match self.wild() {
+        match self.wild("whole") {
             false => n,
             true => match self.chance(0.5) {
                 true => format!("model.{}", self.slot(Slot::Level)),
@@ -280,7 +320,7 @@ impl Gen {
     /// A `for`'s key over the count `i`, one for each repetition, or made
     /// wrong, one that is no key: a list, a tuple or a finish.
     fn key(&mut self, i: &str) -> String {
-        match self.wild() {
+        match self.wild("key") {
             false => match self.rng.random_range(0..3) {
                 0 => i.to_string(),
                 1 => format!("{i} * 2"),
@@ -297,7 +337,7 @@ impl Gen {
     /// A carve by a control a frame is sure to have, or made wrong, one that
     /// names nothing or has no `by`.
     fn carve(&mut self) -> String {
-        if self.wild() {
+        if self.wild("carve") {
             return self.pick(&["{ by = 3px }", "{ gap = 2px }", "{ by = (c, 0.5) }"]).to_string();
         }
         let by = self.sure[self.rng.random_range(0..self.sure.len())].clone();
@@ -389,7 +429,7 @@ impl Gen {
             let (j, r) = (format!("j{}", self.fresh), format!("r{}", self.fresh));
             self.fresh += 1;
             let rows = self.rows();
-            let key = match self.wild() {
+            let key = match self.wild("list key") {
                 false => self.pick(&[format!("{r}.id"), format!("{r}.name"), j.clone()]).clone(),
                 true => self.pick(&[r.clone(), format!("[{r}.id]")]).clone(),
             };
@@ -478,7 +518,7 @@ impl Gen {
             if refused || nothing_to_carve || !GENERATED.contains(&p.name) || !allowed(p.name) || !(required || self.chance(0.15)) {
                 continue;
             }
-            let v = match self.wild() {
+            let v = match self.wild("value") {
                 // Another property's value, under this one's name.
                 true => {
                     let q = *self.pick(&generated);
@@ -708,7 +748,7 @@ impl Gen {
             }
             3 => {
                 let s = self.slot(Slot::Count);
-                let value = match self.wild() {
+                let value = match self.wild("payload") {
                     true => self.of_kind(Kind::Word),
                     false => format!("model.{s} + 1"),
                 };
@@ -840,7 +880,7 @@ impl Gen {
                         Kind::Look => "material".to_string(),
                         _ => words.join(" | "),
                     };
-                    let default = match self.wild() {
+                    let default = match self.wild("default") {
                         true => self.pick(&self.words(if kind == Kind::Look { Kind::Form } else { Kind::Look })).clone(),
                         false => self.pick(&words).clone(),
                     };
@@ -928,7 +968,7 @@ impl Gen {
         writeln!(out, "{pad}  id = {id}").unwrap();
         for (p, kind) in props {
             if self.chance(0.6) {
-                let kind = if self.wild() { self.other_kind(kind) } else { kind };
+                let kind = if self.wild("argument") { self.other_kind(kind) } else { kind };
                 let v = self.of_kind(kind);
                 writeln!(out, "{pad}  {p} = {v}").unwrap();
             }
@@ -939,7 +979,7 @@ impl Gen {
                 // A slot of another type: one of the same type but another
                 // range or length is a mistake no type says, which a complete
                 // load is not held to.
-                let kind = match self.wild() {
+                let kind = match self.wild("slot") {
                     true => {
                         let others: Vec<Slot> = [Slot::Flag, Slot::Level, Slot::Cells(4)]
                             .into_iter()

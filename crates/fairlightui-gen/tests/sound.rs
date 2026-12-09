@@ -9,7 +9,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use fairlightui_gen::{Config, generate};
 use fairlightui_lang::Document;
 
-const WILD: Config = Config { nodes: 30, depth: 4, wild: 0.01 };
+const WILD: Config = Config { nodes: 30, depth: 4, wild: 0.5 };
 
 /// How many seeds each property tries: 1,000, or `FUI_GEN_SEEDS` for a longer
 /// hunt, with `FUI_GEN_WILD` for another rate of mistakes.

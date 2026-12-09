@@ -17,7 +17,7 @@ struct Cli {
     /// How deep the containers nest, at most.
     #[arg(long, default_value_t = 5)]
     depth: usize,
-    /// How often a value is made wrong on purpose, from 0 to 1.
+    /// How often a document has a value made wrong on purpose, from 0 to 1.
     #[arg(long, default_value_t = 0.0)]
     wild: f64,
     /// How many documents, seeded one after another.
