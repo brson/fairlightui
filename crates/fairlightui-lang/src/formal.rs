@@ -72,6 +72,21 @@ pub fn count_end(src: &str, vars: &[(String, Ty)], globals: &Globals) -> bool {
     crate::check::count_end_alone(vars, &slots, &theme, &e)
 }
 
+/// Whether the check pass says anything of `src` as a `for`'s key, which
+/// the model has as `keySays`.
+pub fn key(src: &str, vars: &[(String, Ty)], globals: &Globals) -> bool {
+    let e = crate::parse::parse_expr(src).unwrap_or_else(|d| panic!("`{src}` does not parse: {}", d.message));
+    let slots: Vec<(String, Ty)> = globals.slots.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect();
+    let theme: Vec<String> = globals.theme.iter().map(|(n, _)| n.clone()).collect();
+    crate::check::repetition_key_alone(vars, &slots, &theme, &e)
+}
+
+/// Whether `v` names a repetition of a `for`, which the model has as
+/// `Value.isKey`.
+pub fn is_key(v: &Value) -> bool {
+    v.identity().is_some()
+}
+
 pub fn fits(got: &Ty, declared: &Ty) -> bool {
     crate::check::fits(got, declared, true)
 }

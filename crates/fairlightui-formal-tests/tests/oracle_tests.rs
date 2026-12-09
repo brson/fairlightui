@@ -3,8 +3,9 @@
 //!
 //! Generates types, values and wants from seeds, and asks the Rust and the
 //! oracle the same questions: whether a type satisfies a want, whether the
-//! reader accepts a value, whether a value is of a type, and what two types
-//! join to, a type widens to and a value's type is.
+//! reader accepts a value, whether a value is of a type and whether it names
+//! a `for`'s repetition, and what two types join to, a type widens to and a
+//! value's type is.
 //!
 //! Needs the oracle built (`just formal-build`), so it runs only when asked:
 //!
@@ -73,6 +74,11 @@ fn cases(seed: u64) -> Vec<Case> {
                 query: json!({ "conforms": [vj, ta] }),
                 rust: json!(check::conforms(v, &a)),
                 what: fmt!("seed {seed}: conforms {vj} {ta}"),
+            });
+            out.push(Case {
+                query: json!({ "isKey": vj }),
+                rust: json!(formal::is_key(v)),
+                what: fmt!("seed {seed}: isKey {vj}"),
             });
             out.push(Case {
                 query: json!({ "of": vj }),
@@ -302,7 +308,10 @@ fn checks_agree() {
             // A `for`'s end, which is checked as a whole number is.
             let rust = formal::count_end(&src, &vars, &formal::Globals::default());
             let wj = want_to_json(Want::Int);
-            asked.push((fmt!("seed {seed}: `{src}` as a `for`'s end with {}", Json::Array(env.clone())), json!({ "check": [env, wj, ast] }), rust));
+            asked.push((fmt!("seed {seed}: `{src}` as a `for`'s end with {}", Json::Array(env.clone())), json!({ "check": [env, wj, ast.clone()] }), rust));
+            // A `for`'s key, which is checked as naming a repetition.
+            let rust = formal::key(&src, &vars, &formal::Globals::default());
+            asked.push((fmt!("seed {seed}: `{src}` as a `for`'s key with {}", Json::Array(env.clone())), json!({ "key": [env, ast] }), rust));
         }
     }
     let answers = ask_oracle(&asked.iter().map(|(_, q, _)| q.clone()).collect::<Vec<_>>());

@@ -948,6 +948,19 @@ pub(crate) fn count_end_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], the
     !out.is_empty()
 }
 
+/// `repetition_key` in a normal check with `vars` in scope: whether it says
+/// anything of `e` as a `for`'s key.
+#[cfg(feature = "formal")]
+pub(crate) fn repetition_key_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], e: &Expr) -> bool {
+    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete: false, undecided: Cell::new(0) };
+    for (n, t) in vars {
+        scope.push(n, t.clone());
+    }
+    let mut out = Vec::new();
+    repetition_key(&scope, e, &mut out);
+    !out.is_empty()
+}
+
 /// `binary_ty` in a normal check with nothing in scope: the type of
 /// `x op y`, and whether the pass says anything is wrong with it.
 #[cfg(feature = "formal")]

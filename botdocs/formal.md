@@ -89,6 +89,8 @@ Each Lean definition names the Rust it transcribes.
 | `reads`, `accepts` | `Props::read`, whether it is `Ok`, of the value as it was written | `Fairlight/Want.lean` |
 | `tagWants`, `formOk`, `partReads` | `check::tagged`'s table of a form's arguments, which the profile and motion readers read by; the readers of a form's argument and a finish's field | `Fairlight/Want.lean` |
 | `checkAt` | `check::check`, whether it says anything of an expression where a want is; at `.int`, also `check::count_end`, a `for`'s end | `Fairlight/Check.lean` |
+| `keySays`, `Ty.keyless` | `check::repetition_key`, whether it says anything of a `for`'s key | `Fairlight/Check.lean` |
+| `Value.isKey` | `Value::identity`, whether it is some: what names a repetition | `Fairlight/Check.lean` |
 
 A `Value` keeps only what a modelled rule reads: a number's unit and not its
 magnitude, that a whole number is one, a string's text, a list's, a
@@ -463,6 +465,30 @@ gradient's and a finish's field are read by their place's want, which
 `partReads_eq` says `reads` of; and how many arguments a form has is what
 its reader refuses (`formOk`).
 
+**A `for`'s key** (`Proofs/Key.lean`). The check pass holds a key to its
+type: something wrong in it, or a member that is a colour, a finish, a
+material, a list, a tuple, a record or a form, none of whose values names a
+repetition (`keySays`). At a frame a key is a number, a string, true or
+false, or a name (`Value.isKey`, `Value::identity`). Where the check pass
+says nothing of a plain key, and no member of its type is unknown
+(`Ty.unsure`), every run names a repetition (`key_sound`); where it says
+something of one of a type with no union, some run is refused or names none
+(`key_no_false_alarm`), and of a type with a union, some values of the
+names' types make such a run (`key_no_false_alarm_some`):
+
+```
+Holds tys vals → e.plain → keySays e = false → ¬ (synth e).unsure →
+  ∀ o ∈ evalAll vals e, o = .past ∨ ∃ v, o = .ok v ∧ v.isKey
+Holds tys vals → e.plain → (synth e).simple → keySays e →
+  .refused ∈ evalAll vals e ∨ ∃ v ∈ evalAll vals e, ¬ v.isKey
+```
+
+A union of key types is no mistake, every member's values naming a
+repetition, so the key's rule has no could-be: a complete check says
+nothing more of one than a normal check does. `Ty.keyless` and
+`Ty.unsure` read a union in a union member by member, as the carve's rule
+does, which the check pass never makes.
+
 ## What it found
 
 Modelling `check`'s rules for a form found the check pass and the readers
@@ -733,7 +759,10 @@ behind the `formal` feature, which only the test crate turns on.
   by the property's name: a magnitude, which the model has not.
 - **A `for` loop**, and its count `a .. b`, the one place `..` is written:
   a loop binds names rather than making a value, and the binding tests
-  hold its variables to `Holds` (see [Running it](#running-it)).
+  hold its variables to `Holds` (see [Running it](#running-it)). Its
+  ends are `checkAt .int`'s, and its key `keySays`'s, above.
+- **A component's generic parameters**, held to their four uses and
+  joined where passed on: the model has no components.
 - **Operators on all but numbers**, and expressions with a part not plain,
   are held to the model by the differential tests only; see above.
 - **A string's text where the model has none**: of a string with holes,
@@ -755,6 +784,7 @@ behind the `formal` feature, which only the test crate turns on.
   of the names make a refused run, not all; `prop_no_false_alarm_every` has
   every value where only the expression makes unions.
 - **The element-level checks**: an unsized `stack`, a slot written by its
-  input's controller and the like. They are rules of thumb rather than
+  input's controller, a bound element's `id`, two nodes of one id and the
+  like. They are rules of thumb rather than
   rules of a type system.
 - **Diagnostics' words.** The model says whether, not what.

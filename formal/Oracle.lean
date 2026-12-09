@@ -21,6 +21,8 @@ line, and writes one answer per line to stdout, in order:
                            holding the values: every outcome a run could have,
                            a refusal, for its value or its size, null)
 {"check": [[[N, T], …], W, E]}  →  bool  (checkAt, of the names typed)
+{"key": [[[N, T], …], E]}  →  bool  (keySays, of the names typed)
+{"isKey": V}           →  bool    (Value.isKey)
 ```
 
 Terms are encoded as `Fairlight/Json.lean` says.
@@ -74,6 +76,13 @@ def answer (q : Json) : Except String Json := do
       let (n, t) ← pair x
       return ((← n.getStr?), (← Ty.fromJson t))
     return Json.bool (checkAt types (← Want.fromJson w) (← Expr.fromJson e))
+  | "key" =>
+    let (vars, e) ← pair v
+    let types ← (← vars.getArr?).toList.mapM fun x => do
+      let (n, t) ← pair x
+      return ((← n.getStr?), (← Ty.fromJson t))
+    return Json.bool (keySays types (← Expr.fromJson e))
+  | "isKey" => return Json.bool (← Value.fromJson v).isKey
   | "fits" =>
     let (a, b) ← pair v
     return Json.bool (fits (← Ty.fromJson a) (← Ty.fromJson b))

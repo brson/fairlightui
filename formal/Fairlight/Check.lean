@@ -27,6 +27,9 @@ how they are written:
 | `condSays` | `check::condition` |
 | `Ty.notMaterial` | `check::not_material` |
 | `Ty.unknownMaterial` | `check::unknown_material` |
+| `keySays`, `Ty.keyless` | `check::repetition_key`, whether it says anything of a `for`'s key |
+| `Ty.unsure` | a member `Ty::Unknown`, which a complete check says is undecided |
+| `Value.isKey` | `Value::identity`, whether it is some: what names a repetition |
 
 Left out is the rule for a count written as a number, whose bounds are a
 magnitude and are the property's, which the model has not by name.
@@ -117,5 +120,50 @@ decreasing_by
     | (have h := List.sizeOf_lt_of_mem ‹_ ∈ fs›; generalize ‹String × Expr› = p at *; cases p; simp_all; omega)
     | (subst _hargs; simp; omega)
     | (subst _hxs; simp; omega)
+
+/-! ## A `for`'s key -/
+
+mutual
+
+/-- A type none of whose values names a repetition, which a `for`'s key may
+not be of or have a member of. A union in a union, which the check pass
+never makes, is each of its members too. -/
+def Ty.keyless : Ty → Bool
+  | .colour | .finish | .material | .list _ | .tuple _ | .record _ | .tagged _ _ => true
+  | .either ts => Tys.keyless ts
+  | _ => false
+
+def Tys.keyless : Tys → Bool
+  | .nil => false
+  | .cons t ts => t.keyless || Tys.keyless ts
+
+end
+
+mutual
+
+/-- A type the check pass is unsure of, or one with a member it is unsure
+of: a complete check says such a key is undecided. -/
+def Ty.unsure : Ty → Bool
+  | .unknown => true
+  | .either ts => Tys.unsure ts
+  | _ => false
+
+def Tys.unsure : Tys → Bool
+  | .nil => false
+  | .cons t ts => t.unsure || Tys.unsure ts
+
+end
+
+/-- `repetition_key`: whether the check pass says anything of a `for`'s key,
+something wrong in it or a member of its type that is no key. -/
+def keySays (env : List (String × Ty)) (e : Expr) : Bool :=
+  let (t, r) := synth env e
+  r || t.keyless
+
+/-- `Value::identity`, whether it is some: a number, a string, true or false
+or a name names a repetition, and nothing else does. -/
+def Value.isKey : Value → Bool
+  | .num _ | .int | .str _ | .bool | .name _ => true
+  | _ => false
 
 end Fairlight
