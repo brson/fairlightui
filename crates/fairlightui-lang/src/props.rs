@@ -1221,8 +1221,9 @@ impl Props {
             for (key, value) in fields.iter() {
                 match key.as_str() {
                     "by" => {
-                        by = Some(scoped_id(value, self.prefix(), self.this).ok_or_else(|| {
-                            argument(span, "a carve's `by`", "the id of the node to cut out", value)
+                        by = Some(scoped_id(value, self.prefix(), self.this).ok_or_else(|| match id_parts(value) {
+                            Err(Some(m)) => Diag::new(span, m),
+                            _ => argument(span, "a carve's `by`", AN_ID, value),
                         })?);
                     }
                     "gap" => gap = length(key, value)?,

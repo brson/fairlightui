@@ -1979,10 +1979,10 @@ fn carved(lets: &str, written: &str) -> (Option<String>, String) {
 }
 
 /// A document of a stack carved by `written`, with `lets` bound, a model of
-/// a bool and a `number`, and a knob to carve by.
+/// a bool and a `number` that is not whole, and a knob to carve by.
 fn carving(lets: &str, written: &str) -> String {
     format!(
-        "model {{ on: bool = false; n: number = 2 }}
+        "model {{ on: bool = false; n: number = 2.5 }}
          {lets}
          scene {{ size = (100px, 100px)
            stack {{ size = (60px, 60px); finish = theme.bg_panel; {written} }}
@@ -2011,7 +2011,7 @@ fn a_carves_mistakes_are_said_at_load() {
         let (checked, read) = carved(lets, written);
         let checked = checked.unwrap_or_else(|| panic!("`{lets}` `{written}` should be refused at load"));
         assert!(checked.contains(wanted), "`{lets}` `{written}`: {checked}");
-        assert!(!read.is_empty(), "`{lets}` `{written}` should be said at a frame");
+        assert!(read.contains(wanted), "`{lets}` `{written}` at a frame: {read}");
     }
     for (lets, written) in [
         ("", "carve = { by = (knob, 0.5) }"),
@@ -2021,7 +2021,7 @@ fn a_carves_mistakes_are_said_at_load() {
     ] {
         let (checked, read) = carved(lets, written);
         assert!(checked.is_none(), "`{lets}` `{written}`: {checked:?}");
-        assert!(!read.is_empty(), "`{lets}` `{written}` should be said at a frame");
+        assert!(read.contains("an index is a whole number, and this is"), "`{lets}` `{written}` at a frame: {read}");
         let e = Document::parse_complete("t.fui", &carving(lets, written)).err().unwrap_or_else(|| panic!("`{lets}` `{written}` should be refused by a complete load"));
         assert!(e.contains("an index is a whole number, and this is a bare number"), "`{lets}` `{written}`: {e}");
     }
