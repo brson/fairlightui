@@ -250,9 +250,7 @@ impl TextEdit {
         while i > 0 && !is_word(words[i - 1].1) {
             i -= 1;
         }
-        if i > 0 {
-            i -= 1;
-        }
+        i = i.saturating_sub(1);
         words.get(i).map_or(0, |(start, _)| *start)
     }
 

@@ -29,7 +29,7 @@ pub fn binary_ty(op: &str, x: &Ty, y: &Ty) -> (Ty, bool) {
 /// decide them, which is how the model has them.
 pub fn binary_values(op: &str, a: &Value, b: &Value) -> Option<Value> {
     match op {
-        "and" | "or" => (matches!(a, Value::Bool(_)) && matches!(b, Value::Bool(_))).then(|| Value::Bool(true)),
+        "and" | "or" => (matches!(a, Value::Bool(_)) && matches!(b, Value::Bool(_))).then_some(Value::Bool(true)),
         _ => crate::env::binary_values(op, a.clone(), b.clone(), Span::default()).ok(),
     }
 }

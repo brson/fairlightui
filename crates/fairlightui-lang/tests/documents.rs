@@ -2022,7 +2022,7 @@ fn a_carves_mistakes_are_said_at_load() {
         let (checked, read) = carved(lets, written);
         assert!(checked.is_none(), "`{lets}` `{written}`: {checked:?}");
         assert!(read.contains("an index is a whole number, and this is"), "`{lets}` `{written}` at a frame: {read}");
-        let e = Document::parse_complete("t.fui", &carving(lets, written)).err().unwrap_or_else(|| panic!("`{lets}` `{written}` should be refused by a complete load"));
+        let e = Document::parse_complete("t.fui", carving(lets, written)).err().unwrap_or_else(|| panic!("`{lets}` `{written}` should be refused by a complete load"));
         assert!(e.contains("an index is a whole number, and this is a bare number"), "`{lets}` `{written}`: {e}");
     }
     // Carves that are right are taken at load and cut at a frame, however
@@ -2297,7 +2297,7 @@ fn text_is_a_string_and_only_a_string() {
     for (value, got) in [("5", "a bare number"), ("5px", "a number in px"), ("MAIN", "`MAIN`")] {
         let src = format!("scene {{ size = (40px, 40px); text {{ content = {value} }} }}");
         let e = match Document::parse_strict("t.fui", src.as_str()) {
-            Ok(doc) => doc.scene(0.0, &mut FixedMetrics::default()).err().expect("refused"),
+            Ok(doc) => doc.scene(0.0, &mut FixedMetrics::default()).expect_err("refused"),
             Err(e) => e,
         };
         assert!(e.contains(&format!("`content` is a string, and this is {got}")), "{e}");
@@ -3435,14 +3435,10 @@ fn a_complete_check_follows_tables_and_unions() {
 /// would let it through to be found, or not, by the branch a frame takes.
 #[test]
 fn a_complete_check_refuses_what_it_cannot_type() {
-    for (lets, body, why) in [
-        ("let xs = []", "stack { w = 2px }", "an empty list holds nothing that says what it holds"),
-    ] {
-        let src = in_scene(lets, body);
-        assert_eq!(strictly(&src), "", "strict says nothing of\n{src}");
-        let said = completely(&src);
-        assert!(said.contains(why), "{src}\n{said}");
-    }
+    let src = in_scene("let xs = []", "stack { w = 2px }");
+    assert_eq!(strictly(&src), "", "strict says nothing of\n{src}");
+    let said = completely(&src);
+    assert!(said.contains("an empty list holds nothing that says what it holds"), "{src}\n{said}");
     // A union where only one type will do is refused too, and not as a
     // mistake, since the one it is when it runs may be the one.
     let src = in_scene("let x = if model.on { \"no\" } else { true }", "if x { stack { w = 1px } }");

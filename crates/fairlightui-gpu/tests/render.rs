@@ -2198,7 +2198,7 @@ fn pixel(img: &Image, x: u32, y: u32) -> [u8; 4] {
 /// Count of pixels with any coverage, as distinct from the `ink` fraction
 /// above; strokes cover so little of the frame that a fraction rounds away.
 fn covered_px(img: &Image) -> usize {
-    img.pixels.chunks_exact(4).filter(|p| p[3] > 0).count()
+    img.pixels.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count()
 }
 
 #[test]
@@ -2249,7 +2249,7 @@ fn a_stroke_is_antialiased_rather_than_hard_edged() {
             OutputTransform::Sdr,
         );
         let partial =
-            img.pixels.chunks_exact(4).filter(|p| p[3] > 16 && p[3] < 239).count();
+            img.pixels.as_chunks::<4>().0.iter().filter(|p| p[3] > 16 && p[3] < 239).count();
         assert!(partial > 20, "only {partial} partially covered pixels; the edge is hard");
     });
 }
@@ -2565,7 +2565,7 @@ fn a_glyph_with_its_own_colour_is_drawn_in_it_and_not_the_texts() {
 
 /// Total coverage, as a stand-in for how much of the shape survived.
 fn total_alpha(img: &Image) -> f32 {
-    img.pixels.chunks_exact(4).map(|p| p[3] as f32 / 255.0).sum()
+    img.pixels.as_chunks::<4>().0.iter().map(|p| p[3] as f32 / 255.0).sum()
 }
 
 #[test]
@@ -4267,7 +4267,7 @@ fn a_glow_falls_off_smoothly_and_has_no_edge() {
 
 /// Total ink in the frame, as a rough measure of how much glow there is.
 fn total_light(img: &Image) -> i64 {
-    img.pixels.chunks_exact(4).map(|p| p[0] as i64 + p[1] as i64 + p[2] as i64).sum()
+    img.pixels.as_chunks::<4>().0.iter().map(|p| p[0] as i64 + p[1] as i64 + p[2] as i64).sum()
 }
 
 /// A comb of one-pixel emissive lines, offset by `phase` pixels.

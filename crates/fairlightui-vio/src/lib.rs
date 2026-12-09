@@ -484,10 +484,10 @@ impl MountFs {
     /// it is mounted.
     fn route<'a, 'p>(&'a self, path: &'p Path) -> (&'a dyn Fs, &'p Path, Option<&'a str>) {
         let mut components = path.components();
-        if let Some(Component::Normal(first)) = components.next() {
-            if let Some((name, fs)) = self.mounts.iter().find(|(name, _)| first == name.as_str()) {
-                return (&**fs, components.as_path(), Some(name));
-            }
+        if let Some(Component::Normal(first)) = components.next()
+            && let Some((name, fs)) = self.mounts.iter().find(|(name, _)| first == name.as_str())
+        {
+            return (&**fs, components.as_path(), Some(name));
         }
         (&*self.fallback, path, None)
     }

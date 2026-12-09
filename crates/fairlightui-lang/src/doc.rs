@@ -145,6 +145,14 @@ impl Program {
     }
 }
 
+/// A definitions module's names as a record, and what evaluating it read.
+type Defined = (Value, Option<Closed>);
+
+/// A node an element with a `finish` built, the element's name, where its
+/// `finish` is written and in which module, and the literals it was made
+/// from.
+type Finished = (NodeId, &'static str, Lit, Option<Arc<FinishLits>>);
+
 /// What one evaluation of a document said, besides what it built.
 ///
 /// Everything a [`Pass`] produces goes here, so what a pass did is this and
@@ -171,7 +179,7 @@ struct Said {
     /// pass has evaluated it, and what evaluating it read. They may read the
     /// clock and the window, so a document's scope made again starts them
     /// over.
-    defined: RefCell<Vec<Option<(Value, Option<Closed>)>>>,
+    defined: RefCell<Vec<Option<Defined>>>,
     /// What each element read, while the pass is tracing.
     trace: Trace,
     /// What each element was built from, and built, by its key.
@@ -192,7 +200,7 @@ struct Said {
     /// Each node an element with a `finish` built, the element's name,
     /// where its `finish` is written and in which module, and the literals
     /// it was made from.
-    picked: RefCell<Vec<(NodeId, &'static str, Lit, Option<Arc<FinishLits>>)>>,
+    picked: RefCell<Vec<Finished>>,
     /// Every element as written, while `sources` is on, and the one being
     /// built, which is what the next is inside.
     outline: RefCell<Vec<WrittenDown>>,
@@ -1733,7 +1741,7 @@ impl<'p> Pass<'p> {
     /// parent is meaningless when there is no parent.
     fn viewport_px(d: Dim, span: Span) -> Result<f32, Diag> {
         match d {
-            Dim::Px(v) if !(v > 0.0) => Err(Diag::new(span, "a `scene`'s size is more than nothing")
+            Dim::Px(v) if v.is_nan() || v <= 0.0 => Err(Diag::new(span, "a `scene`'s size is more than nothing")
                 .note("one made from `window` is nothing until the scene has a size: `window` is the viewport")),
             Dim::Px(v) => Ok(v),
             _ => Err(Diag::new(span, "a `scene`'s size is in pixels")),
@@ -3975,6 +3983,33 @@ fn unknown_material_field(p: &ast::Prop) -> Diag {
         .note(format!("available: {}", names.join(" ")))
 }
 
+/// The file of `module` in `library`, or why there is none.
+fn library_file(files: &dyn Fs, library: &str, library_span: Span, module: &str, module_span: Span) -> Result<PathBuf, Diag> {
+    let names = || files::LIBRARIES.iter().map(|(n, _)| *n);
+    let Some((_, dir)) = files::LIBRARIES.iter().find(|(n, _)| *n == library) else {
+        return Err(Diag::new(library_span, format!("there is no library `{library}`"))
+            .about("not a library")
+            .did_you_mean(library, names())
+            .note(format!("the libraries are {}; a file is named by a quoted path, relative to this one", names().collect::<Vec<_>>().join(" "))));
+    };
+    let dir = Path::new(dir);
+    let file = dir.join(format!("{module}.fui"));
+    if files.is_file(&file) {
+        return Ok(file);
+    }
+    let modules = files::library_modules(files, dir)
+        .map_err(|e| Diag::new(library_span, format!("cannot read the library `{library}` at {}: {e}", dir.display())))?;
+    Err(Diag::new(module_span, format!("`{library}` has no module `{module}`"))
+        .about("not in the library")
+        .did_you_mean(module, modules.iter().map(String::as_str))
+        .note(format!("available: {}", modules.join(" "))))
+}
+
+/// The standard files, as a document's error.
+fn standard() -> Result<DynFs, String> {
+    files::standard().map_err(|e| format!("the working directory: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4180,7 +4215,7 @@ mod tests {
 
     fn failed(d: &Document) -> String {
         let mut m = FixedMetrics::default();
-        d.scene(0.0, &mut m).err().expect("it drew")
+        d.scene(0.0, &mut m).expect_err("it drew")
     }
 
     fn widths(d: &Document) -> Vec<f32> {
@@ -4341,31 +4376,4 @@ mod tests {
         );
         assert_eq!(ends, [(80.0, 0.0, 20.0, 10.0)]);
     }
-}
-
-/// The file of `module` in `library`, or why there is none.
-fn library_file(files: &dyn Fs, library: &str, library_span: Span, module: &str, module_span: Span) -> Result<PathBuf, Diag> {
-    let names = || files::LIBRARIES.iter().map(|(n, _)| *n);
-    let Some((_, dir)) = files::LIBRARIES.iter().find(|(n, _)| *n == library) else {
-        return Err(Diag::new(library_span, format!("there is no library `{library}`"))
-            .about("not a library")
-            .did_you_mean(library, names())
-            .note(format!("the libraries are {}; a file is named by a quoted path, relative to this one", names().collect::<Vec<_>>().join(" "))));
-    };
-    let dir = Path::new(dir);
-    let file = dir.join(format!("{module}.fui"));
-    if files.is_file(&file) {
-        return Ok(file);
-    }
-    let modules = files::library_modules(files, dir)
-        .map_err(|e| Diag::new(library_span, format!("cannot read the library `{library}` at {}: {e}", dir.display())))?;
-    Err(Diag::new(module_span, format!("`{library}` has no module `{module}`"))
-        .about("not in the library")
-        .did_you_mean(module, modules.iter().map(String::as_str))
-        .note(format!("available: {}", modules.join(" "))))
-}
-
-/// The standard files, as a document's error.
-fn standard() -> Result<DynFs, String> {
-    files::standard().map_err(|e| format!("the working directory: {e}"))
 }

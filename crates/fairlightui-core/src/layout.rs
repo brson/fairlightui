@@ -617,7 +617,7 @@ mod tests {
             for i in 0..(2 + step % 3) {
                 b.child(Node::new(Style::row().gap(2.0)), |b| {
                     b.leaf(Node::new(Style::stack().size(10.0 + (i * step) as f32, 8.0)));
-                    let text = if (i + step) % 2 == 0 { "ABCD" } else { "AB" };
+                    let text = if (i + step).is_multiple_of(2) { "ABCD" } else { "AB" };
                     b.leaf(Node::text(Style::stack(), TextSpec::new(text, Font::new(10.0)), crate::color::Color::WHITE));
                 });
             }

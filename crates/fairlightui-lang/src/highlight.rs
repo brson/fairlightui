@@ -167,9 +167,7 @@ pub fn highlight(src: &str) -> Vec<Highlight> {
                     // A type, `fresh: int` or `start | center`: the only
                     // places those two are written.
                     None
-                } else if KEYWORDS.contains(&word) {
-                    Some(Class::Keyword)
-                } else if word == "key" && for_before(&toks, i, &text, &same_line) {
+                } else if KEYWORDS.contains(&word) || (word == "key" && for_before(&toks, i, &text, &same_line)) {
                     Some(Class::Keyword)
                 } else if word == "true" || word == "false" {
                     Some(Class::Constant)
@@ -177,11 +175,9 @@ pub fn highlight(src: &str) -> Vec<Highlight> {
                     Some(Class::Property)
                 } else if next == Some(Sigil::ParenOpen) && FUNCTIONS.contains(&word) {
                     Some(Class::Function)
-                } else if (word == "theme" || word == "model")
-                    && matches!(next, Some(Sigil::Dot | Sigil::BracketOpen))
+                } else if ((word == "theme" || word == "model") && matches!(next, Some(Sigil::Dot | Sigil::BracketOpen)))
+                    || AMBIENT.contains(&word)
                 {
-                    Some(Class::Builtin)
-                } else if AMBIENT.contains(&word) {
                     Some(Class::Builtin)
                 } else if is_flag(&toks, i, &sigil, &same_line) {
                     Some(Class::Property)

@@ -1048,6 +1048,9 @@ fn glyph_curves(frame: &Frame<'_>) -> usize {
 /// splitting it into a second instance would mean drawing the shape twice and
 /// blending the seam. That is why the border's three terms ride along here
 /// rather than being another draw.
+// The border's terms and the region ride along, as said above, rather than
+// being another draw, which is what makes this many.
+#[allow(clippy::too_many_arguments)]
 fn rect_instance(
     rect: Rect,
     radius: Corners,
@@ -2110,7 +2113,7 @@ impl Renderer {
             .map(|i| wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x4,
                 offset: (i * 16) as u64,
-                shader_location: i as u32,
+                shader_location: i,
             })
             .collect();
 
@@ -2335,14 +2338,14 @@ impl Renderer {
             .map(|i| wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x4,
                 offset: (i * 16) as u64,
-                shader_location: i as u32,
+                shader_location: i,
             })
             .collect();
         let stroke_attrs: Vec<wgpu::VertexAttribute> = vec4s(std::mem::size_of::<StrokeInst>())
             .map(|i| wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x4,
                 offset: (i * 16) as u64,
-                shader_location: i as u32,
+                shader_location: i,
             })
             .collect();
         let stroke_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -3580,7 +3583,7 @@ impl Image {
     /// Write a PPM, which needs no image crate and every viewer opens.
     pub fn write_ppm(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
         let mut out = format!("P6\n{} {}\n255\n", self.width, self.height).into_bytes();
-        for p in self.pixels.chunks_exact(4) {
+        for p in self.pixels.as_chunks::<4>().0 {
             out.extend_from_slice(&p[..3]);
         }
         std::fs::write(path, out)

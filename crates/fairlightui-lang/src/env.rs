@@ -875,7 +875,7 @@ impl<'a> Env<'a> {
                 hop.and_then(|k| self.caller(k)).is_some_and(|e| e.find_scoped(name) == Some(value))
             }
             Read::Unscoped { name, shared, hop } => {
-                hop.map_or(true, |k| self.caller(k).is_some_and(|e| e.find_scoped(name).is_none()))
+                hop.is_none_or(|k| self.caller(k).is_some_and(|e| e.find_scoped(name).is_none()))
                     && self.find_shared(name) == shared.as_ref()
             }
             Read::Model(at, v) => self.inputs.model.get(at) == v.as_ref(),

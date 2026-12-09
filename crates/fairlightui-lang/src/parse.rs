@@ -61,7 +61,7 @@ pub fn parse(src: &str) -> Result<Document, Diag> {
     }
 
     let members = members_of(&db, source, brace.iter(&db))?;
-    document(&db, source, members)
+    document(members)
 }
 
 /// Parse one expression, which is what a test wants and what a string's
@@ -516,7 +516,7 @@ fn items(members: Vec<Member>) -> Result<Vec<Item>, Diag> {
 // The four top-level blocks, and the scene
 // ---------------------------------------------------------------------------
 
-fn document(db: &dyn Db, source: Source, members: Vec<Member>) -> Result<Document, Diag> {
+fn document(members: Vec<Member>) -> Result<Document, Diag> {
     const BLOCKS: &str = TOP;
     let mut doc = Document {
         shared: Blocks::default(),
@@ -535,7 +535,7 @@ fn document(db: &dyn Db, source: Source, members: Vec<Member>) -> Result<Documen
             Member::Let(name, value) => doc.lets.push((name, value)),
             Member::Use(u) => doc.uses.push(u),
             Member::Local(kind, name, span, body) => {
-                let inner = document(db, source, body)?;
+                let inner = document(body)?;
                 doc.locals.push(crate::ast::Local { kind, name, doc: inner, span });
             }
             Member::Children(span) => {
