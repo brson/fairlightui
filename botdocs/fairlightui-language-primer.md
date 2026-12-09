@@ -1081,7 +1081,9 @@ model {
 ```
 
 A control inside bound to an `in` slot, or an instance inside passed one for
-a slot it writes, is reported at load.
+a slot it writes, is reported at load, by `model[r.slot]` too where the names
+`r.slot` may be are known; one bound by a name only a frame knows is reported
+there, and draws a placeholder.
 
 ### What an instance takes
 

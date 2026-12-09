@@ -3231,10 +3231,23 @@ fn writes_input(scope: &Scope<'_>, place: &ast::Expr, why: &str, out: &mut Vec<D
         ExprKind::Index(base, _) if is_slot(base) => base,
         _ => place,
     };
-    if let ExprKind::Field(base, name) = &place.kind
-        && matches!(&base.kind, ExprKind::Name(r) if r == "model")
-        && scope.inputs.contains(&name.as_str())
-    {
+    let model = |base: &ast::Expr| matches!(&base.kind, ExprKind::Name(r) if r == "model") && scope.get("model").is_none();
+    // The slots it may be: the one written, or those a name of known text
+    // names, `model[r.slot]` over a table, as `synth` finds them. What it
+    // says of the name it said already.
+    let names: Vec<String> = match &place.kind {
+        ExprKind::Field(base, name) if model(base) => vec![name.clone()],
+        ExprKind::Index(base, key) if model(base) => synth(scope, key, &mut Vec::new())
+            .members()
+            .into_iter()
+            .filter_map(|t| match t {
+                Ty::Lit(n) => Some(n),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    for name in names.iter().filter(|n| scope.inputs.contains(&n.as_str())) {
         out.push(
             Diag::new(place.span, format!("`{name}` is an input, and {why}"))
                 .about("an input")

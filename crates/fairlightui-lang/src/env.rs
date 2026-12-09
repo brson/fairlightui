@@ -678,8 +678,8 @@ pub struct Slot {
     /// when the caller passed one, which the component's may be wider than.
     ///
     /// A component reading an `in` slot may take less than its caller holds,
-    /// and so may one writing an `out` slot, which the checker allows. A write
-    /// the place does not take is still a mistake, which this catches.
+    /// which the checker allows. A write the place does not take is still a
+    /// mistake, which this catches.
     pub held: Option<Ty>,
 }
 

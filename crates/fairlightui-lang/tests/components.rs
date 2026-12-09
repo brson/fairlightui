@@ -699,6 +699,27 @@ fn a_control_inside_a_component_may_not_write_its_input() {
     assert!(err.contains("`other` is an input, and `echo`'s `said` writes it"), "{err}");
 }
 
+/// A slot bound by its name is the slot that name is, or one of those a
+/// table's names may be, and an input among them is written as surely.
+#[test]
+fn a_control_may_not_write_an_input_by_its_name() {
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"bad.fui\" as bad\nscene { size = (100px, 100px); bad { id = b } }\n"),
+        (
+            "bad.fui",
+            "model { in ask: number = 0; free: number = 0; in other: number = 0 }\n\
+             let rows = [{ id = 0, slot = \"free\" }, { id = 1, slot = \"other\" }]\n\
+             scene { size = (10px, 10px); column {\n\
+               stack { id = hit; bind = model[\"ask\"]; value = 1; role = button }\n\
+               for r in rows key r.id { stack { id = (row, r.id); bind = model[r.slot]; value = 1; role = button } } } }\n",
+        ),
+    ]);
+    let err = Document::open_strict(&main).err().expect("strict refuses it");
+    assert!(err.contains("`ask` is an input, and a control bound to it writes it"), "{err}");
+    assert!(err.contains("`other` is an input, and a control bound to it writes it"), "{err}");
+    assert!(!err.contains("`free` is an input"), "{err}");
+}
+
 #[test]
 fn in_and_out_belong_to_a_model() {
     let (_dir, main) = files(&[("main.fui", "props { in x: number = 0 }\nscene { size = (1px, 1px) }\n")]);

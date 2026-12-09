@@ -2776,6 +2776,15 @@ impl<'p> Pass<'p> {
         let (name, slot, index) = self.place(&prop.value, env).map_err(|d| {
             d.note("`bind` is written `bind = model.attack`, `bind = model[p.slot]` or `bind = model.cells[i]`")
         })?;
+        // An input is its caller's to write, which the check pass says at
+        // load of a slot it can name; this is the slot a name held in a
+        // value turned out to be.
+        let flow = self.prog.modules[env.instance.module].ast.model.iter().find(|(n, ..)| *n == name).map(|(.., f, _)| *f);
+        if flow == Some(ast::Flow::In) {
+            return Err(Diag::new(prop.value.span, format!("`{name}` is an input, and a control bound to it writes it"))
+                .about("an input")
+                .note("an `in` slot is the caller's to write; mark it neither `in` nor `out` if both write it"));
+        }
         // A slot that is already an element reads as that element; one named
         // with an index here reads as the list, and is indexed.
         let held = match (&prop.value.kind, index) {
@@ -4165,6 +4174,21 @@ mod tests {
         drawn(&d);
         let ws = d.take_warnings().concat();
         assert!(ws.contains("`id` is a name, or a name and an index, and this is a bare number"), "{ws}");
+    }
+
+    /// A control bound to an input, through a name a value holds, is said,
+    /// and the frame draws it as a placeholder that writes nothing, which is
+    /// what holds a load to saying it. The frame's own saying is the load's
+    /// sentence at the same place, said once.
+    #[test]
+    fn a_control_bound_to_an_input_by_name_writes_nothing() {
+        let d = doc("model { in x: number = 0.5 }\nlet rows = [{ id = 0, slot = \"x\" }]\n\
+                     scene { size = (100px,100px)\n  \
+                     for r in rows key r.id { stack { id = (k, r.id); bind = model[r.slot]; role = knob } } }");
+        let ws = d.take_warnings().concat();
+        assert!(ws.contains("`x` is an input, and a control bound to it writes it"), "{ws}");
+        drawn(&d);
+        assert!(d.binding_of(Id::new("k").indexed(0)).is_none());
     }
 
     /// An element that could not be built records no binding.

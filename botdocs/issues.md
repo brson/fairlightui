@@ -1205,3 +1205,26 @@ it still says its controller is not told of a change, and that the caller
 reads it. Forbidding a component to read its `out` slots would have kept
 the old rule, and changed the board. The regression test is
 `an_out_slot_is_held_to_just_its_callers_type`.
+
+## An `in` slot bound by its name loaded, and was written
+
+December 2026, from the document generator, extended to write `in` slots.
+
+### What was wrong
+
+The check pass held a control's `bind` and an instance's slot argument to
+not writing an input only where they were written `model.x`.
+`bind = model["x"]` and `bind = model[r.slot]` over a table naming `x`
+loaded completely, and dragging the control wrote the input. Nothing at a
+frame said so either, so a broken check would not have been found.
+
+### What was done
+
+`check::writes_input` takes the slots a `model[key]` may be from the key's
+type, the names of known text `synth` already finds for it. And a frame
+refuses a control bound to an input, drawing a placeholder that writes
+nothing, so the generator's properties hold the check to it: with the
+check switched off, they fail at seed 178. An instance passing an input for
+a slot it writes is still said only at load. The regression tests are
+`a_control_may_not_write_an_input_by_its_name` and
+`a_control_bound_to_an_input_by_name_writes_nothing`.
