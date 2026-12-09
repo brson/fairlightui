@@ -3235,6 +3235,50 @@ fn strictly(src: &str) -> String {
     }
 }
 
+/// An id names one node. Two nodes of one id, which a `for` makes of an id
+/// it does not index, are said once the scene is built: a strict load
+/// refuses the frame, and a lenient one keeps the first and takes the id
+/// from the rest, so what is done to the id is done to the first. Before,
+/// both drew, and pressing either wrote the first's slot.
+#[test]
+fn two_nodes_of_one_id_are_said() {
+    let doc = |body: &str| format!("model {{ a: int = 0; b: int = 0; cells: [int] = fill(0, 3) }}\nscene {{ size = (100px, 40px); row {{ {body} }} }}");
+    let said = "another node in the scene has this `id`";
+    for body in [
+        "stack { id = k; size = (9px, 9px) }\n stack { id = k; size = (9px, 9px) }",
+        "for i in 0 .. 3 { stack { id = cell; size = (9px, 9px); bind = model.cells[i]; value = 1; role = button } }",
+        // A name and its first repetition are one id.
+        "stack { id = k; size = (9px, 9px) }\n for i in 0 .. 2 { stack { id = (k, i); size = (9px, 9px) } }",
+        "if model.a == 0 { stack { id = k; size = (9px, 9px) } }\n stack { id = k; size = (9px, 9px) }",
+    ] {
+        let e = strictly(&doc(body));
+        assert!(e.contains(said), "`{body}`: {e}");
+    }
+    for body in [
+        "for i in 0 .. 3 { stack { id = (cell, i); size = (9px, 9px); bind = model.cells[i]; value = 1; role = button } }",
+        "if model.a == 0 { stack { id = k; size = (9px, 9px) } } else { stack { id = k; size = (9px, 9px) } }",
+        "stack { id = k; size = (9px, 9px) }\n for i in 1 .. 3 { stack { id = (k, i); size = (9px, 9px) } }",
+    ] {
+        assert_eq!(strictly(&doc(body)), "", "`{body}`");
+    }
+    // Each instance of a component names its nodes under its own id.
+    let src = "component pad {\n  model { on: bool = false }\n  scene { size = (20px, 20px); stack { id = hit; size = (9px, 9px); bind = model.on; value = not model.on; role = button } }\n}\n\
+               scene { size = (100px, 40px); row { pad { id = p }; pad { id = q } } }";
+    assert_eq!(strictly(src), "");
+
+    let mut lenient = Document::parse("t.fui", doc("stack { id = k; size = (9px, 9px); bind = model.a; value = model.a + 1; role = button }\n\
+                                                    stack { id = k; size = (9px, 9px); bind = model.b; value = model.b + 1; role = button }")).unwrap();
+    let s = scene(&lenient, 0.0);
+    assert!(lenient.take_warnings().concat().contains(said));
+    assert_eq!(s.display.semantics.iter().filter(|e| e.id == Some(Id::new("k"))).count(), 1);
+    lenient.apply(Action::Activate { id: Id::new("k") });
+    assert_eq!((lenient.model.get("a"), lenient.model.get("b")), (Some(&Value::Int(1)), Some(&Value::Int(0))));
+    // Taken for the frame and given back to the tree it was built from, so
+    // a frame that keeps that tree takes it again.
+    let s = scene(&lenient, 0.0);
+    assert_eq!(s.display.semantics.iter().filter(|e| e.id == Some(Id::new("k"))).count(), 1);
+}
+
 /// A bound element needs an `id` to be held by, and a `field` a `bind` to
 /// be typed into. Whether each is written is known at load, where they are
 /// said; each was let through by a complete load and refused at every

@@ -32,6 +32,7 @@ rule is what it is.
 - [A `for`'s key was not checked, and its ends were checked by a copy](#a-fors-key-was-not-checked-and-its-ends-were-checked-by-a-copy) -- fixed
 - [A generic parameter could not be passed on to another component's](#a-generic-parameter-could-not-be-passed-on-to-another-components) -- fixed
 - [A bound element with no id loaded completely](#a-bound-element-with-no-id-loaded-completely) -- fixed
+- [Two nodes of one id drew, and the second could not be worked](#two-nodes-of-one-id-drew-and-the-second-could-not-be-worked) -- fixed
 
 ## A component's root positioned its instances
 
@@ -1077,4 +1078,36 @@ The check pass says both where the builder does, in its words
 (`check::unheld`).
 
 The regression test is `a_bound_element_needs_its_id_at_load`.
+
+## Two nodes of one id drew, and the second could not be worked
+
+December 2026, noticed generating `field`s.
+
+### What was wrong
+
+Nothing held an id to one node. `for i in 0 .. 4 { stack { id = cell; …
+} }` built four nodes of the id `cell`, said nothing, and drew them all.
+What a host does is addressed by id, and `Document::apply` acts on the
+first binding of it, so pressing the second wrote the first's slot; the
+pressed and hovered state and a field's focus are the id's, so the two
+showed them together; and a carve by the id cut the last. An id is a hash,
+and an indexed one is the name's mixed with the index, which mixes nothing
+in for 0: `k` and `(k, 0)` are one id.
+
+### What was done
+
+Once the scene is built, a node whose id an earlier node has is said
+(`Pass::unname_duplicates`), and loses its id and its actions for the
+frame, so what is done to the id and a carve by it find the first. A
+strict load refuses the frame. It is decided over the built tree because
+two repetitions of a `for`, or an element in a branch and one after it,
+are the two, which the check pass cannot count. No document in the
+repository had two.
+
+The generator cannot make this mistake for its soundness property, which
+holds what a complete load takes to draw with nothing said, and so is
+silent on what only a frame can know; its clean documents, with keyed
+`for`s, branches and many instances, raise it nowhere.
+
+The regression test is `two_nodes_of_one_id_are_said`.
 

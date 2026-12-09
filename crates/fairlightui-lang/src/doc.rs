@@ -159,6 +159,9 @@ struct Said {
     /// Every node built with a `carve`, where it was written and in which
     /// module, for saying which ids named no node once the scene is built.
     carving: RefCell<Vec<(fairlightui_core::node::NodeId, Span, usize)>>,
+    /// Every node built with an `id`, where the id is written and in which
+    /// module, for saying which ids name two nodes once the scene is built.
+    named: RefCell<Vec<(fairlightui_core::node::NodeId, Span, usize)>>,
     /// The instances that have ids.
     instances: RefCell<Vec<Seen>>,
     /// Every instance's own slots and their defaults, which an intent stores
@@ -255,6 +258,7 @@ struct Memo {
     /// of.
     bindings: Vec<(Id, Binding)>,
     carving: Vec<(NodeId, Span, usize)>,
+    named: Vec<(NodeId, Span, usize)>,
     instances: Vec<Seen>,
     unwritten: Vec<(String, Value)>,
     warnings: Vec<(usize, Diag)>,
@@ -302,6 +306,7 @@ struct Context {
 struct Marks {
     bindings: usize,
     carving: usize,
+    named: usize,
     instances: usize,
     unwritten: usize,
     warnings: usize,
@@ -314,6 +319,7 @@ impl Marks {
         Marks {
             bindings: self.bindings - from.bindings + to.bindings,
             carving: self.carving - from.carving + to.carving,
+            named: self.named - from.named + to.named,
             instances: self.instances - from.instances + to.instances,
             unwritten: self.unwritten - from.unwritten + to.unwritten,
             warnings: self.warnings - from.warnings + to.warnings,
@@ -328,6 +334,7 @@ impl Said {
             warnings: RefCell::default(),
             bindings: RefCell::default(),
             carving: RefCell::default(),
+            named: RefCell::default(),
             instances: RefCell::default(),
             unwritten: RefCell::default(),
             defined: RefCell::new((0..modules).map(|_| None).collect()),
@@ -349,6 +356,7 @@ impl Said {
         Marks {
             bindings: self.bindings.borrow().len(),
             carving: self.carving.borrow().len(),
+            named: self.named.borrow().len(),
             instances: self.instances.borrow().len(),
             unwritten: self.unwritten.borrow().len(),
             warnings: self.warnings.borrow().len(),
@@ -364,6 +372,7 @@ impl Said {
         self.carving
             .borrow_mut()
             .extend(last.carving[from.carving..to.carving].iter().map(|&(n, span, m)| (shift(n), span, m)));
+        self.named.borrow_mut().extend(last.named[from.named..to.named].iter().map(|&(n, span, m)| (shift(n), span, m)));
         self.instances.borrow_mut().extend_from_slice(&last.instances[from.instances..to.instances]);
         self.unwritten.borrow_mut().extend_from_slice(&last.unwritten[from.unwritten..to.unwritten]);
         self.warnings.borrow_mut().extend_from_slice(&last.warnings[from.warnings..to.warnings]);
@@ -1162,6 +1171,7 @@ impl Document {
                 Ok(_) => Memo {
                     bindings: said.bindings.borrow().clone(),
                     carving: said.carving.borrow().clone(),
+                    named: said.named.borrow().clone(),
                     instances: said.instances.borrow().clone(),
                     unwritten: said.unwritten.borrow().clone(),
                     warnings: said.warnings.borrow().clone(),
@@ -1260,6 +1270,7 @@ impl Document {
         let (env, lighting, Size { w, h }) = self.build_scene(pass, inputs, &mut builder)?;
         // Decided over the whole tree, and undone once it is drawn: the next
         // frame copies what this one's elements built, which is not this.
+        let unnamed = pass.unname_duplicates(builder.tree_mut());
         let unbound = pass.strip_unbound(builder.tree_mut());
         let uncut = pass.drop_unnamed_carves(builder.tree_mut());
 
@@ -1275,6 +1286,11 @@ impl Document {
         let tree = builder.tree_mut();
         for (n, actions) in unbound {
             tree.node_mut(n).semantics.actions = actions;
+        }
+        for (n, id, actions) in unnamed {
+            let node = tree.node_mut(n);
+            node.id = Some(id);
+            node.semantics.actions = actions;
         }
         for (n, carve) in uncut {
             tree.node_mut(n).carve = carve;
@@ -1385,6 +1401,7 @@ impl Document {
         let same = |what: &str, a: bool| assert!(a, "a frame built with what the last kept said other {what} than the frame built whole");
         same("bindings", said.bindings.borrow()[..end.bindings] == again.bindings.borrow()[..]);
         same("carves", said.carving.borrow()[..end.carving] == again.carving.borrow()[..]);
+        same("ids", said.named.borrow()[..end.named] == again.named.borrow()[..]);
         same("instances", said.instances.borrow()[..end.instances] == again.instances.borrow()[..]);
         same("unwritten slots", said.unwritten.borrow()[..end.unwritten] == again.unwritten.borrow()[..]);
         same("warnings", said.warnings.borrow()[..end.warnings] == again.warnings.borrow()[..]);
@@ -1878,6 +1895,41 @@ impl<'p> Pass<'p> {
         undo
     }
 
+    /// A node whose `id` an earlier node in the scene has is reported, and
+    /// loses its id and what it can be done to, so that what is routed by
+    /// the id, and a carve by it, find the first.
+    ///
+    /// Decided here, over the finished tree, because two repetitions of a
+    /// `for` or two branches' elements may be the two.
+    ///
+    /// Says what each node it changed had, for undoing.
+    fn unname_duplicates(&self, tree: &mut Tree) -> Vec<(NodeId, Id, fairlightui_core::semantics::Actions)> {
+        let named = self.said.named.borrow();
+        let mut seen: rustc_hash::FxHashSet<Id> = rustc_hash::FxHashSet::default();
+        let mut undo = Vec::new();
+        let running = self.said.current.get();
+        for &(n, span, module) in named.iter() {
+            let node = tree.node_mut(n);
+            // An `icon` takes no id, and `self` outside an instance is none.
+            let Some(id) = node.id else { continue };
+            if seen.insert(id) {
+                continue;
+            }
+            node.id = None;
+            undo.push((n, id, std::mem::replace(&mut node.semantics.actions, fairlightui_core::semantics::Actions::NONE)));
+            self.said.current.set(module);
+            self.damaged(
+                Diag::new(span, "another node in the scene has this `id`")
+                    .about("an earlier node has it too")
+                    .note("an id names one node: what is done to a control, and a carve, find it by its id")
+                    .help("in a `for`, index the id by the repetition, `id = (cell, i)`"),
+                "leaving this one without it",
+            );
+        }
+        self.said.current.set(running);
+        undo
+    }
+
     /// A carve whose `by` names no node in the scene is reported and dropped.
     ///
     /// Decided here, over the finished tree, because the node named may be
@@ -2278,6 +2330,9 @@ impl<'p> Pass<'p> {
                 }
                 if let Some(span) = props.span_of(Prop::Carve) {
                     self.said.carving.borrow_mut().push((n, span, self.said.current.get()));
+                }
+                if let Some(span) = props.span_of(Prop::Id) {
+                    self.said.named.borrow_mut().push((n, span, self.said.current.get()));
                 }
                 // `bind` is claimed on every element, since the document
                 // resolves it rather than the element -- but only an element

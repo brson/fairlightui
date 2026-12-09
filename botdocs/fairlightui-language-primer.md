@@ -307,7 +307,7 @@ and each leaf's own:
 | `wheel` | a bare number | 0; one notch, as a fraction of the range |
 | `strokable` | flag | off; §6 |
 | `cursor` | `arrow`, `pointer`, `text`, `resize_x`, `resize_y` | `arrow`; what the pointer looks like over a control, and while it is held |
-| `id` | a name, or a name and an index, `(tab, i)` | none; identity for gestures |
+| `id` | a name, or a name and an index, `(tab, i)` | none; identity for gestures, one node's in a scene |
 | `bind` | a model place | none; the slot a control reads and writes |
 | `value`, `alt_value` | anything | what a click and a right click write |
 
@@ -1356,6 +1356,7 @@ from the command line.
 | a misspelt `let` name | reported where it lands, as a wrong kind or a missing material, not where it is written |
 | `10px + 5` | refused, and the element is a placeholder: a bare number is not a length; write `5px` |
 | content past the scene's `size` | not drawn |
+| `for i in 0 .. 4 { stack { id = cell; … } }` | reported when the scene is built: an id names one node, so index it, `id = (cell, i)`. The first keeps the id and the rest lose it, and `(cell, 0)` is the same id as `cell` |
 | `id = t` | `t` is the clock: a number, not a name |
 | a document left open for days, reading `t` | the clock is narrowed to 32 bits where it is read, so it steps by about a millisecond after two hours and 8ms after a day; anything that keeps time belongs in Rust, computed into the model |
 
