@@ -3247,8 +3247,6 @@ fn two_nodes_of_one_id_are_said() {
     for body in [
         "stack { id = k; size = (9px, 9px) }\n stack { id = k; size = (9px, 9px) }",
         "for i in 0 .. 3 { stack { id = cell; size = (9px, 9px); bind = model.cells[i]; value = 1; role = button } }",
-        // A name and its first repetition are one id.
-        "stack { id = k; size = (9px, 9px) }\n for i in 0 .. 2 { stack { id = (k, i); size = (9px, 9px) } }",
         "if model.a == 0 { stack { id = k; size = (9px, 9px) } }\n stack { id = k; size = (9px, 9px) }",
     ] {
         let e = strictly(&doc(body));
@@ -3257,7 +3255,8 @@ fn two_nodes_of_one_id_are_said() {
     for body in [
         "for i in 0 .. 3 { stack { id = (cell, i); size = (9px, 9px); bind = model.cells[i]; value = 1; role = button } }",
         "if model.a == 0 { stack { id = k; size = (9px, 9px) } } else { stack { id = k; size = (9px, 9px) } }",
-        "stack { id = k; size = (9px, 9px) }\n for i in 1 .. 3 { stack { id = (k, i); size = (9px, 9px) } }",
+        // A name and its repetitions are each another id.
+        "stack { id = k; size = (9px, 9px) }\n for i in 0 .. 3 { stack { id = (k, i); size = (9px, 9px) } }",
     ] {
         assert_eq!(strictly(&doc(body)), "", "`{body}`");
     }

@@ -34,8 +34,21 @@ impl Id {
     }
 
     /// Derive a distinct id for the `index`th item of a repeated group.
+    ///
+    /// The name's hash is carried on over a byte no name has and the
+    /// index's eight, so an indexed id is the hash of both: the 0th is not
+    /// the name itself, and `(a, i)` is `(b, j)` no more often than any two
+    /// hashes are one.
     pub const fn indexed(self, index: usize) -> Self {
-        Id(self.0 ^ (index as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))
+        let mut hash = (self.0 ^ 0xff).wrapping_mul(0x1000_0000_01b3);
+        let bytes = (index as u64).to_le_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            hash ^= bytes[i] as u64;
+            hash = hash.wrapping_mul(0x1000_0000_01b3);
+            i += 1;
+        }
+        Id(hash)
     }
 }
 
@@ -983,6 +996,20 @@ impl Iterator for ChildIter<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An indexed id is none of its name's other ids, nor the name itself,
+    /// nor another name's.
+    #[test]
+    fn indexed_ids_are_distinct() {
+        let mut seen = std::collections::HashSet::new();
+        for name in ["k", "cell", "c0", "c1", "a", "b"] {
+            let id = Id::new(name);
+            assert!(seen.insert(id), "{name}");
+            for i in 0..1000 {
+                assert!(seen.insert(id.indexed(i)), "({name}, {i})");
+            }
+        }
+    }
 
     #[test]
     fn a_nodes_emission_reaches_every_surface_it_draws() {

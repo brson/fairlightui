@@ -1091,8 +1091,8 @@ What a host does is addressed by id, and `Document::apply` acts on the
 first binding of it, so pressing the second wrote the first's slot; the
 pressed and hovered state and a field's focus are the id's, so the two
 showed them together; and a carve by the id cut the last. An id is a hash,
-and an indexed one is the name's mixed with the index, which mixes nothing
-in for 0: `k` and `(k, 0)` are one id.
+and an indexed one was the name's mixed with the index by an exclusive or,
+which mixes nothing in for 0: `k` and `(k, 0)` were one id.
 
 ### What was done
 
@@ -1102,7 +1102,9 @@ frame, so what is done to the id and a carve by it find the first. A
 strict load refuses the frame. It is decided over the built tree because
 two repetitions of a `for`, or an element in a branch and one after it,
 are the two, which the check pass cannot count. No document in the
-repository had two.
+repository had two. `Id::indexed` now carries the name's hash on over the
+index, so `(k, 0)` is not `k`, and two names' indexed ids meet no more often
+than any two hashes do.
 
 The generator cannot make this mistake for its soundness property, which
 holds what a complete load takes to draw with nothing said, and so is
