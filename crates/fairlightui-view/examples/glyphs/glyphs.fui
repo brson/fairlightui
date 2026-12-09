@@ -132,7 +132,7 @@ scene {
               gap = 2px
               for c in 0 .. 10 {
                 let k = r * 10 + c
-                if k .< model.on_page {
+                if k < model.on_page {
                   let it = model.items[k]
                   column {
                     id = (cell, k); bind = model.pick[model.tab]; value = model.first + k

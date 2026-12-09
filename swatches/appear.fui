@@ -30,12 +30,12 @@ model {
 // The drivers, each on its own period so the cells do not move together.
 // An `if` evaluates one arm, so none reads the clock unless AUTO is on.
 let tab = if model.auto { floor(t / 2.2) - floor(t / 6.6) * 3 } else { model.tab }
-let open = if model.auto { sin(t * 63.0254deg) .> 0 } else { model.open }
+let open = if model.auto { sin(t * 63.0254deg) > 0 } else { model.open }
 let count = if model.auto { floor(t / 1.4) + 3 } else { model.count }
-let swapped = if model.auto { sin(t * 51.5662deg + 57.2958deg) .> 0 } else { model.swapped }
+let swapped = if model.auto { sin(t * 51.5662deg + 57.2958deg) > 0 } else { model.swapped }
 let level = if model.auto { 0.5 + 0.48 * sin(t * 74.4845deg) } else { if model.hot { 0.95 } else { 0.45 } }
-let dialog = if model.auto { sin(t * 45.8366deg + 114.5916deg) .> 0 } else { model.dialog }
-let loaded = if model.auto { sin(t * 40.107deg + 171.8873deg) .> 0 } else { model.loaded }
+let dialog = if model.auto { sin(t * 45.8366deg + 114.5916deg) > 0 } else { model.dialog }
+let loaded = if model.auto { sin(t * 40.107deg + 171.8873deg) > 0 } else { model.loaded }
 
 // The newest three messages, newest first. A message is its number, so the
 // two that stay keep who they are and move down.
@@ -231,7 +231,7 @@ scene {
                 w = 150px; h = 10px; radius = 5px; finish = theme.bg_panel; elevation = -1px
                 stack { w = level * 150px; h = 10px; radius = 5px; finish = theme.accent * 0.12; transition = spring(120ms) }
               }
-              if level .> 0.85 {
+              if level > 0.85 {
                 stack {
                   size = (44px, 22px); radius = 4px; finish = { albedo = #ff8a65 * 0.2, emission = #ff8a65 * 0.9, material = lens }
                   elevation = 2px; profile = bevel(1px)

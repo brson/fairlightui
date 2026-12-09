@@ -40,7 +40,7 @@ scene {
     travel = vertical(max(track * (1 - thumb), 1px)); wheel = wheel
     size = (6px, 200px)
 
-    if shown .< 1 {
+    if shown < 1 {
       stack {
         pin = 0px; radius = 3px
         finish = style.groove; elevation = -0.5px; profile = groove(1px)

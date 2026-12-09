@@ -895,15 +895,6 @@ fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<
     }
 }
 
-/// An operator as a document writes it: the orderings carry a dot.
-fn written(op: &str) -> &str {
-    match op {
-        "<" => ".<",
-        ">" => ".>",
-        _ => op,
-    }
-}
-
 /// An operator, and the unit arithmetic that goes with it.
 fn binary(
     scope: &Scope<'_>,
@@ -1051,7 +1042,7 @@ pub(crate) fn binary_ty(scope: &Scope<'_>, op: &str, x: Ty, y: Ty, span: Span, a
     }
     match op {
         // A comparison is between two of the same thing, as a sum is:
-        // `10px .< 5deg` and `10px == 5` have no answer worth giving.
+        // `10px < 5deg` and `10px == 5` have no answer worth giving.
         _ if ordering => {
             if let (UnitOf::Known(p), UnitOf::Known(q)) = (ux, uy)
                 && p != q
@@ -1060,7 +1051,7 @@ pub(crate) fn binary_ty(scope: &Scope<'_>, op: &str, x: Ty, y: Ty, span: Span, a
                     Diag::new(span, format!("{} and {} are not the same quantity", p.quantity(), q.quantity()))
                         .about(p.quantity())
                         .and(b, q.quantity())
-                        .note(format!("`{}` needs both sides measured the same way", written(op))),
+                        .note(format!("`{op}` needs both sides measured the same way")),
                 );
             }
             Ty::Bool
@@ -3594,12 +3585,12 @@ mod tests {
 
     #[test]
     fn an_ordering_of_two_quantities_is_refused_once() {
-        let out = said_once("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; visible = 10px .< 5deg } }\n");
+        let out = said_once("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; visible = 10px < 5deg } }\n");
         assert!(out.contains("a length and an angle are not the same quantity"), "{out}");
-        assert!(out.contains("`.<` needs both sides"), "{out}");
-        let out = said_once("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; visible = 10px .> 5 } }\n");
+        assert!(out.contains("`<` needs both sides"), "{out}");
+        let out = said_once("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; visible = 10px > 5 } }\n");
         assert!(out.contains("a length and a bare number"), "{out}");
-        assert!(said("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; visible = 57.2958deg .> 30deg } }\n").is_empty());
+        assert!(said("scene { size = (10px, 10px)\n  stack { w = 4px; h = 4px; visible = 57.2958deg > 30deg } }\n").is_empty());
     }
 
     #[test]

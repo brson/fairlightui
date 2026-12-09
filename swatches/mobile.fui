@@ -3,7 +3,7 @@
 // It fills the window, `fill`, so it is laid out in whatever the phone has
 // rather than letterboxed: `size` is a phone's in dp, 412x916, and is what it
 // is where there is no window, as for a PNG. Upright the controls are above
-// the list; on its side, `window.w .> window.h`, they are side by side: the
+// the list; on its side, `window.w > window.h`, they are side by side: the
 // box holding them turns, `direction`, and each half takes an even share of
 // the line, `basis = 0px`, either way. Everything is sized for a finger:
 // targets 48px and up, type 12px and up. uilib's controls are a desktop's,
@@ -165,7 +165,7 @@ model {
 let tabs = ["ONE", "TWO", "THREE"]
 let glows = [1, 2, 4, 8]
 
-let wide = window.w .> window.h
+let wide = window.w > window.h
 let inset = window.inset
 let rows = 20
 

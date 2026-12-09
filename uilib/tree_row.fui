@@ -51,7 +51,7 @@ scene {
     row {
       size = (12px, 12px)
 
-      if open .> 0 {
+      if open > 0 {
         column {
           id = chevron; bind = model.toggle; value = index; role = button
           label = if open == 2 { "CLOSE" } else { "OPEN" }

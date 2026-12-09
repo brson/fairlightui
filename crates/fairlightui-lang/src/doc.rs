@@ -4144,7 +4144,7 @@ mod tests {
 
     #[test]
     fn window_is_the_viewport_wherever_it_is_read() {
-        let src = "let wide = window.w .> window.h\n\
+        let src = "let wide = window.w > window.h\n\
                    scene { size = (100px, 200px); fill\n\
                    stack { size = (if wide { 30px } else { 10px }, window.h / 4); finish = theme.bg_panel } }";
         let mut d = doc(src);
@@ -4256,7 +4256,7 @@ mod tests {
         assert_eq!(boxes(&src("")), [(0.0, 0.0, 10.0, 10.0), (0.0, 10.0, 10.0, 10.0)]);
         assert_eq!(boxes(&src("direction = row")), [(0.0, 0.0, 10.0, 10.0), (10.0, 0.0, 10.0, 10.0)]);
         assert_eq!(
-            boxes(&src("direction = if 1 .> 2 { row } else { column }")),
+            boxes(&src("direction = if 1 > 2 { row } else { column }")),
             [(0.0, 0.0, 10.0, 10.0), (0.0, 10.0, 10.0, 10.0)]
         );
     }

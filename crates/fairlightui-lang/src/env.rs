@@ -2000,7 +2000,7 @@ mod tests {
         assert!(matches!(ev("max(2, 7)"), Value::Int(7)));
         assert!(matches!(ev("max(2, 7.5)"), Value::Num(v, Unit::None) if v == 7.5));
         assert!(matches!(ev("1 == 1.0"), Value::Bool(true)));
-        assert!(matches!(ev("9007199254740993 .> 9007199254740992"), Value::Bool(true)));
+        assert!(matches!(ev("9007199254740993 > 9007199254740992"), Value::Bool(true)));
         assert!(err("9223372036854775807 + 1").message.contains("past the largest"));
         assert!(err("-9223372036854775807 - 2").message.contains("past the largest"));
         assert!(err("floor(1 / 0)").message.contains("is no whole number"));
@@ -2038,9 +2038,9 @@ mod tests {
 
     #[test]
     fn an_ordering_is_between_one_quantity() {
-        assert_eq!(err("10px .< 5deg").message, "a length and an angle are not the same quantity");
+        assert_eq!(err("10px < 5deg").message, "a length and an angle are not the same quantity");
         assert_eq!(err("10px >= 5").message, "a length and a bare number are not the same quantity");
-        assert!(matches!(ev("57.2958deg .> 30deg"), Value::Bool(true)));
+        assert!(matches!(ev("57.2958deg > 30deg"), Value::Bool(true)));
         assert!(matches!(ev("4px <= 5px"), Value::Bool(true)));
     }
 

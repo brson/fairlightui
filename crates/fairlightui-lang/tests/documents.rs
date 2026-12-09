@@ -3356,7 +3356,7 @@ fn the_check_pass_refuses_operations_on_the_wrong_kind() {
         ("", "if model.on { stack { visible = not 5 } }", "cannot apply `not` to a number"),
         ("", "if model.on { stack { visible = model.on and 1 } }", "expected true or false, found a number"),
         ("", "if model.on { stack { w = 1px + true } }", "cannot apply `+` to a number and a boolean"),
-        ("let s = \"a\"", "if model.on { stack { visible = s .< \"b\" } }", "cannot apply `<` to a string and a string"),
+        ("let s = \"a\"", "if model.on { stack { visible = s < \"b\" } }", "cannot apply `<` to a string and a string"),
         ("let n = 5", "if model.on { stack { w = n.w } }", "no field `w` on a number"),
         ("let n = 5", "if model.on { stack { w = n[0] } }", "cannot index a number"),
         ("let xs = [1px]", "if model.on { stack { w = xs[\"a\"] } }", "expected an index, found a string"),

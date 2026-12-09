@@ -28,7 +28,7 @@ fn document(n: usize) -> Document {
          scene {{ size = (2400px, 1600px); finish = theme.bg_panel\n\
            column {{ pin = 0px; gap = 2px\n\
              for r in 0 .. {rows} {{ row {{ gap = 2px\n\
-               for c in 0 .. 8 {{ if r * 8 + c .< {n} {{\n\
+               for c in 0 .. 8 {{ if r * 8 + c < {n} {{\n\
                  lib_slider {{ id = (s, r * 8 + c); slot = model.x[r * 8 + c]; label = \"ATK\"; unit = \"ms\"; range = {{ lo = 0, hi = 100 }}; w = 240px }}\n\
                }} }} }} }} }} }}\n",
         rows = n.div_ceil(8),

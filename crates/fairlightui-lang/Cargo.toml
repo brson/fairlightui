@@ -22,7 +22,7 @@ formal = []
 # string or a comment panicked the lexer. A document under edit is a normal
 # state here, and a panic is the one failure mode that rules out.
 [dependencies]
-bcts = "0.8.0"
+bcts = "0.9.0"
 salsa = "0.28.5"
 fairlightui-core.workspace = true
 fairlightui-icons.workspace = true

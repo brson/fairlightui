@@ -456,7 +456,7 @@ A unit survives arithmetic, so `size * 1.28` stays pixels and
 | `20px / 2px` | `10`, a ratio |
 | `(i + 1) / 4` | a bare number |
 | `10px + 5deg`, `50pct + 10px`, `10px + 5` | refused: not the same quantity |
-| `10px .< 5deg`, `10px == 5` | refused: a comparison is of one quantity too |
+| `10px < 5deg`, `10px == 5` | refused: a comparison is of one quantity too |
 | `min(10px, 5deg)`, `max(4px, 1)`, `lerp(0px, 8px, 2px)` | refused: a function compares and blends one quantity, by a bare fraction |
 | `10px * 2px`, `20px / 4deg`, `2 / 10px` | refused: not a quantity |
 | `#4fc3f7 * 6` | a colour six times as bright: how a light is written from a hue |
@@ -469,14 +469,11 @@ A unit survives arithmetic, so `size * 1.28` stays pixels and
 | --- | --- |
 | `or` | short-circuits |
 | `and` | short-circuits |
-| `==` `!=` `.<` `<=` `.>` `>=` | `==` and `!=` compare any two values, the numbers in them one quantity |
+| `==` `!=` `<` `<=` `>` `>=` | `==` and `!=` compare any two values, the numbers in them one quantity |
 | `+` `-` | |
 | `*` `/` | |
 | `-` `not` | unary |
 | `.field` `[index]` | |
-
-`.<` and `.>` carry a dot because a bare `<` opens a bracket to the brace
-matcher and would swallow the rest of the file.
 
 ### Functions
 
@@ -676,7 +673,7 @@ what it lands on; a drag does not.
 **A scene that says `fill` is laid out in the window** rather than scaled
 to it, and reads its shape as `window.w` and `window.h`; `size` is then what
 it is where there is no window. `swatches/mobile.fui` turns from one column
-to two on its side with `let wide = window.w .> window.h`, and keeps clear
+to two on its side with `let wide = window.w > window.h`, and keeps clear
 of a phone's status and navigation bars and its cutout with
 `pin = window.inset`.
 
@@ -1358,7 +1355,6 @@ from the command line.
 | `lib_panel { finish = … }` | reported: an instance takes placement, `seed` and its props, nothing else |
 | a misspelt `let` name | reported where it lands, as a wrong kind or a missing material, not where it is written |
 | `10px + 5` | refused, and the element is a placeholder: a bare number is not a length; write `5px` |
-| `x < 1` | `<` opens a bracket; write `x .< 1` |
 | content past the scene's `size` | not drawn |
 | `id = t` | `t` is the clock: a number, not a name |
 | a document left open for days, reading `t` | the clock is narrowed to 32 bits where it is read, so it steps by about a millisecond after two hours and 8ms after a day; anything that keeps time belongs in Rust, computed into the model |

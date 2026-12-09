@@ -457,14 +457,9 @@ impl Gen {
             }
             13 | 14 => {
                 let op = self.pick(OPS);
-                let written = match op {
-                    "<" => ".<",
-                    ">" => ".>",
-                    op => op,
-                };
                 let (a, aa) = self.expr(depth - 1, vars);
                 let (b, ba) = self.expr(depth - 1, vars);
-                (fmt!("({a} {written} {b})"), json!({ "binary": [op, aa, ba] }))
+                (fmt!("({a} {op} {b})"), json!({ "binary": [op, aa, ba] }))
             }
             17 => {
                 let (c, ca) = self.expr(depth - 1, vars);

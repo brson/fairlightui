@@ -680,9 +680,6 @@ fn expr(s: &mut Stream<'_>) -> Result<Expr, Diag> {
 }
 
 /// Precedence climbing. Lowest binds loosest.
-///
-/// `<` and `>` are `.<` and `.>`: bcts reads a bare `<` as a bracket, and
-/// datalove writes them with the dot for the same reason.
 fn binary(s: &mut Stream<'_>, level: usize) -> Result<Expr, Diag> {
     const LEVELS: &[&[Op]] = &[
         &[Op::Word("or")],
@@ -690,9 +687,9 @@ fn binary(s: &mut Stream<'_>, level: usize) -> Result<Expr, Diag> {
         &[
             Op::Sigil(Sigil::EqualsEquals, "=="),
             Op::Sigil(Sigil::ExclamationEquals, "!="),
-            Op::Sigil(Sigil::DotLess, "<"),
+            Op::Sigil(Sigil::Less, "<"),
             Op::Sigil(Sigil::LessEquals, "<="),
-            Op::Sigil(Sigil::DotGreater, ">"),
+            Op::Sigil(Sigil::Greater, ">"),
             Op::Sigil(Sigil::GreaterEquals, ">="),
         ],
         &[Op::Sigil(Sigil::Plus, "+"), Op::Sigil(Sigil::Minus, "-")],
@@ -1427,10 +1424,8 @@ mod tests {
         assert_eq!(expr("2 + 3 * 4"), "(2 + (3 * 4))");
         assert_eq!(expr("a or b and c"), "(a or (b and c))");
         assert_eq!(expr("a == b or c"), "((a == b) or c)");
-        // `.<` and `.>` are the comparisons, since a bare `<` is a bracket to
-        // the brace matcher and would swallow the rest of the file.
-        assert_eq!(expr("a .< b"), "(a < b)");
-        assert_eq!(expr("a .> b"), "(a > b)");
+        assert_eq!(expr("a < b"), "(a < b)");
+        assert_eq!(expr("a > b"), "(a > b)");
         assert_eq!(expr("a <= b"), "(a <= b)");
         assert_eq!(expr("not a and b"), "((not a) and b)");
         assert_eq!(expr("(1 + 2) * 3"), "((1 + 2) * 3)");

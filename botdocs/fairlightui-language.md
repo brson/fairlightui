@@ -158,15 +158,13 @@ colour    := '#' HEX HEX HEX HEX HEX HEX
 | --- | --- |
 | or | `or` |
 | and | `and` |
-| comparison | `==` `!=` `.<` `<=` `.>` `>=` |
+| comparison | `==` `!=` `<` `<=` `>` `>=` |
 | additive | `+` `-` |
 | multiplicative | `*` `/` |
 | prefix | `-` `not` |
 | postfix | `.field` `[index]` |
 
-Binary operators associate to the left. `.<` and `.>` are the ordering
-comparisons: a bare `<` opens a bracket to the brace matcher and would swallow
-the rest of the file.
+Binary operators associate to the left.
 
 An index is a whole number from 0: `xs[-1]`, `xs[1.5]` and `xs[0 / 0]` are
 mistakes said as such, not the first or the second element.
@@ -319,7 +317,7 @@ and `max(4px, 1)` are refused as `10px + 5deg` and `10px + 5` are.
 | `90deg / 45deg` | `2`, a ratio |
 | `10px + 5deg` | refused: a length and an angle |
 | `10px + 5` | refused: a length and a bare number |
-| `10px .< 5deg`, `10px == 5` | refused, as the sums are |
+| `10px < 5deg`, `10px == 5` | refused, as the sums are |
 | `50pct + 10px` | refused: a percentage is of a box the expression cannot see |
 | `10px * 2px` | refused: an area is not a quantity this language has |
 | `2 / 20px`, `20px / 4deg` | refused: nor is an inverse length |
@@ -337,7 +335,7 @@ finishes; lists, tuples and tagged values element by element; and records field 
 field by name, so `{ a = 1, b = 2 }` equals `{ b = 2, a = 1 }`. Values of two
 kinds are simply unequal, `"a" == 1` is false, but two numbers compared --
 by `==` and `!=`, anywhere inside a list or record, or by the four orderings
--- must be one quantity, so `10px == 10`, `[1px] == [1deg]` and `10px .< 5deg`
+-- must be one quantity, so `10px == 10`, `[1px] == [1deg]` and `10px < 5deg`
 are refused as the sums are. `and` and `or` take booleans and short-circuit; a value `if` evaluates only the arm it
 takes, and its condition must be a boolean -- there is no truthiness.
 
@@ -1129,7 +1127,7 @@ there is no window, as for a PNG or a test. `window` reads as the viewport
 either way, so a document lays out for the shape it is given:
 
 ```fui
-let wide = window.w .> window.h
+let wide = window.w > window.h
 
 scene {
   size = (412px, 916px)

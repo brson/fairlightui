@@ -140,7 +140,7 @@ scene {
         stack {
           id = (key, i); at = (24px + i * 88px, 16px); size = (68px, 44px); radius = 5px
           finish = theme.knob_surface; profile = edge(lip); transition = spring(120ms)
-          elevation = if sin(phase * 137.5099deg - i * 90deg) .> 0.75 { 1px } else { 7px }
+          elevation = if sin(phase * 137.5099deg - i * 90deg) > 0.75 { 1px } else { 7px }
         }
       }
     }
