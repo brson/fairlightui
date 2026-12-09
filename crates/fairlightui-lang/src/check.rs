@@ -2784,6 +2784,7 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
                             writes_input(scope, &p.value, "a control bound to it writes it", out);
                             bound(scope, e, p, out);
                         }
+                        unheld(e, out);
                     }
                 }
                 // A component's children are the caller's, in the caller's
@@ -2843,6 +2844,27 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
         }
     }
     scope.truncate(mark);
+}
+
+/// A bound element with no `id`, and a `field` with no `bind`, which the
+/// builder refuses at every frame, and whether they are written is known
+/// here.
+fn unheld(e: &ast::Element, out: &mut Vec<Diag>) {
+    let has = |name: &str| e.props.iter().any(|p| p.name == name);
+    let field = e.name == "field";
+    if has("bind") && !has("id") {
+        let (said, why) = match field {
+            true => ("a `field` is bound, and needs an `id`".to_string(), "the id is what holds the keyboard while the display list is rebuilt"),
+            false => (format!("`{}` is bound, and needs an `id`", e.name), "the id is what a gesture holds onto while the display list is rebuilt"),
+        };
+        out.push(Diag::new(e.span, said).about("no `id`").note(why));
+    } else if field && !has("bind") {
+        out.push(
+            Diag::new(e.span, "a `field` is typed into, and needs a `bind`")
+                .about("no `bind`")
+                .note("`bind = model.name`, a slot that holds a string"),
+        );
+    }
 }
 
 /// What a bound control's slot holds, against what the control writes to it.

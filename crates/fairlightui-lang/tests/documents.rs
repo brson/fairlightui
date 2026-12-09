@@ -3235,6 +3235,32 @@ fn strictly(src: &str) -> String {
     }
 }
 
+/// A bound element needs an `id` to be held by, and a `field` a `bind` to
+/// be typed into. Whether each is written is known at load, where they are
+/// said; each was let through by a complete load and refused at every
+/// frame.
+#[test]
+fn a_bound_element_needs_its_id_at_load() {
+    let doc = |element: &str| format!("model {{ x: number = 0.5; name: str = \"\" }}\nscene {{ size = (40px, 40px); {element} }}");
+    for (element, wanted) in [
+        ("stack { size = (10px, 10px); bind = model.x; role = knob }", "`stack` is bound, and needs an `id`"),
+        ("for i in 0 .. 2 { stack { size = (10px, 10px); bind = model.x } }", "`stack` is bound, and needs an `id`"),
+        ("field { w = 30px; h = 12px; bind = model.name }", "a `field` is bound, and needs an `id`"),
+        ("field { w = 30px; h = 12px; id = f }", "a `field` is typed into, and needs a `bind`"),
+    ] {
+        let src = doc(element);
+        let e = Document::parse_complete("t.fui", &src).err().unwrap_or_else(|| panic!("`{element}` should be refused at load"));
+        assert!(e.contains(wanted), "`{element}`: {e}");
+        let lenient = Document::parse("t.fui", &src).unwrap_or_else(|e| panic!("{e}"));
+        let framed = lenient.scene(0.0, &mut FixedMetrics::default()).err().unwrap_or_default();
+        let said = format!("{framed}{}", lenient.take_warnings().concat());
+        assert!(said.contains(wanted), "`{element}` at a frame: {said}");
+    }
+    for element in ["stack { size = (10px, 10px); id = k; bind = model.x; role = knob }", "field { w = 30px; h = 12px; id = f; bind = model.name }"] {
+        assert_eq!(completely(&doc(element)), "", "`{element}`");
+    }
+}
+
 /// A bound control's slot holds what the control writes into it: a bare
 /// number for one that is adjusted, text for a field, and the payload's type
 /// for one that writes a `value`.

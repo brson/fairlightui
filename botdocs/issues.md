@@ -28,6 +28,10 @@ rule is what it is.
 - [`format` was interpolation as a function](#format-was-interpolation-as-a-function) -- fixed
 - [Every property's whole numbers were widened, but five](#every-propertys-whole-numbers-were-widened-but-five) -- fixed
 - [A whole number was made bare to fit its binding](#a-whole-number-was-made-bare-to-fit-its-binding) -- fixed
+- [A `for`'s ends and an instance's `id` were not held to whole numbers](#a-fors-ends-and-an-instances-id-were-not-held-to-whole-numbers) -- fixed
+- [A `for`'s key was not checked, and its ends were checked by a copy](#a-fors-key-was-not-checked-and-its-ends-were-checked-by-a-copy) -- fixed
+- [A generic parameter could not be passed on to another component's](#a-generic-parameter-could-not-be-passed-on-to-another-components) -- fixed
+- [A bound element with no id loaded completely](#a-bound-element-with-no-id-loaded-completely) -- fixed
 
 ## A component's root positioned its instances
 
@@ -1054,3 +1058,23 @@ that order.
 
 The regression test is
 `a_variable_passed_on_to_a_generic_parameter_stays_generic`.
+
+## A bound element with no id loaded completely
+
+December 2026, from the document generator, extended to write `field`s.
+
+### What was wrong
+
+A `stack` or a `field` with a `bind` and no `id`, and a `field` with no
+`bind`, were refused by the builder at every frame and let through by the
+check pass, so a complete load took a document that could not draw. Whether
+the two are written is known at load. The generator never wrote a bound
+element without an id, which is why its soundness property did not find it.
+
+### What was done
+
+The check pass says both where the builder does, in its words
+(`check::unheld`).
+
+The regression test is `a_bound_element_needs_its_id_at_load`.
+
