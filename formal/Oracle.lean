@@ -23,6 +23,12 @@ line, and writes one answer per line to stdout, in order:
 {"check": [[[N, T], …], W, E]}  →  bool  (checkAt, of the names typed)
 {"key": [[[N, T], …], E]}  →  bool  (keySays, of the names typed)
 {"isKey": V}           →  bool    (Value.isKey)
+{"complete": [[[N, T], …], W, E]}  →  [bool, bool]
+                          (whether E is plain, the theorems' expressions, and
+                           whether a complete check should say something:
+                           checkAt, or not sureAt)
+{"completeKey": [[[N, T], …], E]}  →  [bool, bool]
+                          (the same of a `for`'s key: keySays, or unsure)
 ```
 
 Terms are encoded as `Fairlight/Json.lean` says.
@@ -82,6 +88,21 @@ def answer (q : Json) : Except String Json := do
       let (n, t) ← pair x
       return ((← n.getStr?), (← Ty.fromJson t))
     return Json.bool (keySays types (← Expr.fromJson e))
+  | "complete" =>
+    let (vars, w, e) ← triple v
+    let types ← (← vars.getArr?).toList.mapM fun x => do
+      let (n, t) ← pair x
+      return ((← n.getStr?), (← Ty.fromJson t))
+    let w ← Want.fromJson w
+    let e ← Expr.fromJson e
+    return Json.arr #[Json.bool (e.plain types), Json.bool (checkAt types w e || !e.sureAt types w)]
+  | "completeKey" =>
+    let (vars, e) ← pair v
+    let types ← (← vars.getArr?).toList.mapM fun x => do
+      let (n, t) ← pair x
+      return ((← n.getStr?), (← Ty.fromJson t))
+    let e ← Expr.fromJson e
+    return Json.arr #[Json.bool (e.plain types), Json.bool (keySays types e || (synth types e).1.unsure)]
   | "isKey" => return Json.bool (← Value.fromJson v).isKey
   | "fits" =>
     let (a, b) ← pair v

@@ -659,6 +659,24 @@ record's names were distinct; the generator now names a field twice now and
 then, and makes types near a given one, since two types at random seldom
 reach `join`'s rules for two alike.
 
+Holding a complete check to the model (`complete_checks_agree`) found it
+silent where the model is not sure, three ways a complete load took a
+document whose frame refused it: a word as a form's argument,
+`profile = cylinder(axis)` of a prop `axis: word`, where a complete check
+asked `could_be` of a value the position read but not of a form's
+arguments; a form held in a type, a prop `p: cylinder(word)` given
+`cylinder(banana)`; and a list of carves held in a binding, whose length,
+at most eight, is known only where it is written. A complete check now
+says each (`a_complete_load_refuses_what_only_some_values_read`). It
+found, too, `own` of anything taken as a travel's distance, `vertical(own())`
+by every check, and the model the same: `own` is of one length, and
+`satisfies` and the readers agree. And it found the model stricter than it
+need be, which it is no longer: not sure of a word where an id is, which
+every word names, nor of a carve's record, which is sure as a finish's
+and an edge's are, field by field. In 201,624 plain checks over a thousand
+seeds, the complete check said nothing the model is sure of and says
+nothing of.
+
 ## Running it
 
 Lean comes through elan; `formal/lean-toolchain` pins the version, which
@@ -697,7 +715,16 @@ thousand seeds of both take about twenty-five seconds. A third,
 length, sides of an edge, gradients, finish and carve records, lists of
 measures, widths and finishes, `if`s of them, and expressions at random
 -- over names of generated types, some a finish record held, and asks the
-check pass and `checkAt` of each at every want. The law tests run in `just test`; one,
+check pass and `checkAt` of each at every want, at a `for`'s end, and
+`keySays` of each as a `for`'s key. A fourth, `complete_checks_agree`,
+asks a complete check of the same expressions, over names of types a
+complete load gives a name (none with an unknown or a number of unknown
+unit, which a complete check says of a binding where it is bound), and of
+the plain ones, which the theorems are of, holds it to saying something
+just where `checkAt` does or `sureAt` is not sure -- `keySays` or
+`Ty.unsure` of a key. Silence where the model is not sure is a hole in
+what a complete load promises; something said where it is sure and says
+nothing, a false alarm of a complete check. The law tests run in `just test`; one,
 `what_an_expression_makes_is_of_its_type`, is `expr_sound` of the Rust
 alone, of every expression the generator writes, joins as often as not, not
 only the plain ones:

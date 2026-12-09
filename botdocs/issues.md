@@ -33,6 +33,7 @@ rule is what it is.
 - [A generic parameter could not be passed on to another component's](#a-generic-parameter-could-not-be-passed-on-to-another-components) -- fixed
 - [A bound element with no id loaded completely](#a-bound-element-with-no-id-loaded-completely) -- fixed
 - [Two nodes of one id drew, and the second could not be worked](#two-nodes-of-one-id-drew-and-the-second-could-not-be-worked) -- fixed
+- [A complete load took a form's word, a form held in a type and a list of carves held](#a-complete-load-took-a-forms-word-a-form-held-in-a-type-and-a-list-of-carves-held) -- fixed
 
 ## A component's root positioned its instances
 
@@ -1112,4 +1113,38 @@ silent on what only a frame can know; its clean documents, with keyed
 `for`s, branches and many instances, raise it nowhere.
 
 The regression test is `two_nodes_of_one_id_are_said`.
+
+## A complete load took a form's word, a form held in a type and a list of carves held
+
+December 2026, from holding a complete check to the formal model.
+
+### What was wrong
+
+A complete load is to take only what it can vouch for: a document it takes
+draws with nothing said. Three things it took could draw a frame that
+refused them. A word given where a form's argument is, `profile =
+cylinder(axis)` of a prop `axis: word`, which a caller may give `banana`:
+`check::tagged` held each argument to its want with `satisfies`, which lets
+a word through where some words are read, and never asked `could_be`,
+which a complete check asks of a value where the value is wanted. A form
+held in a type, `p: cylinder(word)`, for the same reason one level down.
+And a list of carves held in a binding, which may hold more than the eight
+a box takes: how many a list holds is known only where it is written.
+
+Besides these, `own` of any arguments was taken as a travel's distance,
+`vertical(own())` in every load, where the reader takes `own` less one
+length; the formal model had the same rule, so the oracle agreed with it.
+
+### What was done
+
+A complete check asks `could_be` of a written form's arguments and of a
+form's in its type, and says that a list of carves held in a binding is of
+a length it cannot know. `own` is a distance of one length, in the Rust and
+the model alike, with `satisfies_sound`, `satisfies_strict` and
+`no_false_alarm` proved of it.
+
+The oracle test `complete_checks_agree` holds a complete check to the
+model's `checkAt` and `sureAt` on the expressions the theorems are of; see
+[The Formal Model](formal.md#what-it-found). The regression test is
+`a_complete_load_refuses_what_only_some_values_read`.
 

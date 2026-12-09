@@ -3283,6 +3283,43 @@ fn two_nodes_of_one_id_are_said() {
     assert!(lenient.take_warnings().concat().contains(said));
 }
 
+/// A complete load vouches for each value it takes, so where only some
+/// values of a type are read -- a word as a form's argument, a form held in
+/// a type, a list of carves of a length known only when it runs -- it
+/// refuses what a normal load leaves to the frame. Each drew a frame that
+/// refused it after a complete load took it, found by holding a complete
+/// check to the formal model's. `own` of anything but one length is no
+/// travel's distance in either.
+#[test]
+fn a_complete_load_refuses_what_only_some_values_read() {
+    let component = |props: &str, body: &str, instance: &str| {
+        format!("component c {{\n  props {{ {props} }}\n  scene {{ size = (20px, 20px); {body} }}\n}}\nscene {{ size = (40px, 40px); c {{ id = a; {instance} }} }}")
+    };
+    for (src, wanted) in [
+        (component("axis: word = horizontal", "stack { size = (10px, 10px); elevation = 2px; profile = cylinder(axis) }", "axis = banana"),
+         "a cylinder's axis is one of its settings, and this could be any word"),
+        (component("p: cylinder(word) = cylinder(horizontal)", "stack { size = (10px, 10px); elevation = 2px; profile = p }", "p = cylinder(banana)"),
+         "a cylinder's axis is one of its settings, and this could be any word"),
+        ("model { cuts: [{ by: word }] = [{ by = k }] }\nscene { size = (40px, 40px); stack { size = (20px, 20px); finish = theme.bg_panel; carve = model.cuts }; stack { id = k; size = (4px, 4px) } }".to_string(),
+         "how many this list holds is known only where it is written"),
+    ] {
+        let e = completely(&src);
+        assert!(e.contains(wanted), "{src}\n{e}");
+        assert!(Document::parse_strict("t.fui", &src).is_ok(), "a normal load leaves it to the frame:\n{src}");
+    }
+    let src = "model { x: number = 0.5 }\nscene { size = (40px, 40px); stack { id = k; size = (10px, 10px); bind = model.x; role = slider; travel = vertical(own()) } }";
+    let e = Document::parse_strict("t.fui", src).err().unwrap_or_default();
+    assert!(e.contains("a length, `own`, or `own` less a length"), "{e}");
+    // What every value of reads is still taken.
+    for src in [
+        component("axis: horizontal | vertical = horizontal", "stack { size = (10px, 10px); elevation = 2px; profile = cylinder(axis) }", "axis = vertical"),
+        "model { x: number = 0.5 }\nscene { size = (40px, 40px); stack { id = k; size = (10px, 10px); bind = model.x; role = slider; travel = vertical(own - 4px) } }".to_string(),
+        "scene { size = (40px, 40px); stack { size = (20px, 20px); finish = theme.bg_panel; carve = [{ by = k }] }; stack { id = k; size = (4px, 4px) } }".to_string(),
+    ] {
+        assert_eq!(completely(&src), "", "{src}");
+    }
+}
+
 /// A bound element needs an `id` to be held by, and a `field` a `bind` to
 /// be typed into. Whether each is written is known at load, where they are
 /// said; each was let through by a complete load and refused at every

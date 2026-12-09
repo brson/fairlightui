@@ -54,31 +54,31 @@ pub fn expr(src: &str, vars: &[(String, Ty)], values: &[(String, Value)], global
     (t, refused, crate::env::eval_alone(values, &held, &globals.theme, &e))
 }
 
-/// Whether the check pass says anything of the expression written `src`
-/// where `want` is wanted, with `vars` in scope.
-pub fn check(src: &str, vars: &[(String, Ty)], globals: &Globals, want: Want) -> bool {
+/// Whether the check pass, complete or not, says anything of the
+/// expression written `src` where `want` is wanted, with `vars` in scope.
+pub fn check(src: &str, vars: &[(String, Ty)], globals: &Globals, want: Want, complete: bool) -> bool {
     let e = crate::parse::parse_expr(src).unwrap_or_else(|d| panic!("`{src}` does not parse: {}", d.message));
     let slots: Vec<(String, Ty)> = globals.slots.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect();
     let theme: Vec<String> = globals.theme.iter().map(|(n, _)| n.clone()).collect();
-    crate::check::check_alone(vars, &slots, &theme, &want, &e)
+    crate::check::check_alone(vars, &slots, &theme, &want, &e, complete)
 }
 
-/// Whether the check pass says anything of `src` as one end of a `for`'s
-/// count, which the model has as `checkAt` at `.int`.
-pub fn count_end(src: &str, vars: &[(String, Ty)], globals: &Globals) -> bool {
+/// Whether the check pass, complete or not, says anything of `src` as one
+/// end of a `for`'s count, which the model has as `checkAt` at `.int`.
+pub fn count_end(src: &str, vars: &[(String, Ty)], globals: &Globals, complete: bool) -> bool {
     let e = crate::parse::parse_expr(src).unwrap_or_else(|d| panic!("`{src}` does not parse: {}", d.message));
     let slots: Vec<(String, Ty)> = globals.slots.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect();
     let theme: Vec<String> = globals.theme.iter().map(|(n, _)| n.clone()).collect();
-    crate::check::count_end_alone(vars, &slots, &theme, &e)
+    crate::check::count_end_alone(vars, &slots, &theme, &e, complete)
 }
 
-/// Whether the check pass says anything of `src` as a `for`'s key, which
-/// the model has as `keySays`.
-pub fn key(src: &str, vars: &[(String, Ty)], globals: &Globals) -> bool {
+/// Whether the check pass, complete or not, says anything of `src` as a
+/// `for`'s key, which the model has as `keySays`.
+pub fn key(src: &str, vars: &[(String, Ty)], globals: &Globals, complete: bool) -> bool {
     let e = crate::parse::parse_expr(src).unwrap_or_else(|d| panic!("`{src}` does not parse: {}", d.message));
     let slots: Vec<(String, Ty)> = globals.slots.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect();
     let theme: Vec<String> = globals.theme.iter().map(|(n, _)| n.clone()).collect();
-    crate::check::repetition_key_alone(vars, &slots, &theme, &e)
+    crate::check::repetition_key_alone(vars, &slots, &theme, &e, complete)
 }
 
 /// Whether `v` names a repetition of a `for`, which the model has as

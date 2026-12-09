@@ -922,11 +922,11 @@ pub(crate) fn synth_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: 
     (t, !out.is_empty())
 }
 
-/// `check` in a normal check, as `synth_alone` has the scope: whether it
+/// `check`, complete or not, as `synth_alone` has the scope: whether it
 /// says anything of `e` where `want` is wanted.
 #[cfg(feature = "formal")]
-pub(crate) fn check_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], want: &Want, e: &Expr) -> bool {
-    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete: false, undecided: Cell::new(0) };
+pub(crate) fn check_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], want: &Want, e: &Expr, complete: bool) -> bool {
+    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete, undecided: Cell::new(0) };
     for (n, t) in vars {
         scope.push(n, t.clone());
     }
@@ -935,11 +935,11 @@ pub(crate) fn check_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: 
     !out.is_empty()
 }
 
-/// `count_end` in a normal check over these names: whether it says
+/// `count_end`, complete or not, over these names: whether it says
 /// anything of `e` as a `for`'s end.
 #[cfg(feature = "formal")]
-pub(crate) fn count_end_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], e: &Expr) -> bool {
-    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete: false, undecided: Cell::new(0) };
+pub(crate) fn count_end_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], e: &Expr, complete: bool) -> bool {
+    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete, undecided: Cell::new(0) };
     for (n, t) in vars {
         scope.push(n, t.clone());
     }
@@ -948,11 +948,11 @@ pub(crate) fn count_end_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], the
     !out.is_empty()
 }
 
-/// `repetition_key` in a normal check with `vars` in scope: whether it says
+/// `repetition_key`, complete or not, with `vars` in scope: whether it says
 /// anything of `e` as a `for`'s key.
 #[cfg(feature = "formal")]
-pub(crate) fn repetition_key_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], e: &Expr) -> bool {
-    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete: false, undecided: Cell::new(0) };
+pub(crate) fn repetition_key_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], e: &Expr, complete: bool) -> bool {
+    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete, undecided: Cell::new(0) };
     for (n, t) in vars {
         scope.push(n, t.clone());
     }
@@ -1298,7 +1298,23 @@ fn check_as(scope: &Scope<'_>, e: &Expr, want: &Want, name: &str, subject: &str,
                     Want::Material => not_material(scope, &ty, e.span).unwrap_or(d),
                     _ => d,
                 }),
-                Ok(()) => out.extend(could_be(scope, want, &ty, subject, e.span)),
+                Ok(()) => {
+                    out.extend(could_be(scope, want, &ty, subject, e.span));
+                    // How many carves a list holds is known where it is
+                    // written, and not of one held in a binding.
+                    if scope.complete
+                        && *want == Want::Carve
+                        && !matches!(e.kind, ExprKind::List(_))
+                        && ty.members().iter().any(|m| matches!(m, Ty::List(_)))
+                    {
+                        out.push(
+                            Diag::new(e.span, format!("a box has at most {MAX_CARVES} carves, and how many this list holds is known only where it is written"))
+                                .about(ty.describe())
+                                .note("a complete check holds every expression to a type known at load"),
+                        );
+                        scope.undecided.set(scope.undecided.get() + 1);
+                    }
+                }
             }
         }
     }
@@ -1374,6 +1390,15 @@ fn could_be(scope: &Scope<'_>, want: &Want, ty: &Ty, subject: &str, span: Span) 
         Want::OneOf(_) => "is one of its settings",
         _ => "takes only some",
     };
+    // A form's arguments, held in its type, each where its place is.
+    for m in &members {
+        if let Ty::Tagged(tag, args) = m
+            && let Some(wants) = form_wants(want, tag)
+            && let Some(d) = args.iter().zip(wants).find_map(|(a, (w, s))| could_be(scope, w, a, s, span))
+        {
+            return Some(d);
+        }
+    }
     if some_words && members.contains(&Ty::Word) {
         return Some(
             Diag::new(span, format!("{subject} {takes}, and this could be any word"))
@@ -1619,7 +1644,11 @@ fn tagged(
     // the two count as one complaint; the argument is pointed at beside it.
     for (a, (arg_want, subject)) in args.iter().zip(wants.iter()) {
         let ty = synth(scope, a, out);
-        if let Err(d) = satisfies(arg_want, &ty, subject, a.span) {
+        let held = satisfies(arg_want, &ty, subject, a.span);
+        if held.is_ok() {
+            out.extend(could_be(scope, arg_want, &ty, subject, a.span));
+        }
+        if let Err(d) = held {
             let mut d = Diag::new(span, d.message).and(a.span, ty.describe());
             match arg_want {
                 Want::Length => d = d.help("a length is written `2px`"),
@@ -1882,7 +1911,12 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
         // `own`, and `own` less a length, which only a travel's reader reads.
         Want::Extent => match ty {
             Ty::Ident(n) if n == "own" => Ok(()),
-            Ty::Tagged(t, _) if t == "own" => Ok(()),
+            // `own` less a length, which is how the evaluator makes one: of
+            // one length, and nothing else, the reader reads.
+            Ty::Tagged(t, args) if t == "own" => match &args[..] {
+                [a] if satisfies(&Want::Length, a, subject, span).is_ok() => Ok(()),
+                _ => no("a length, `own`, or `own` less a length"),
+            },
             _ => number(&[Unit::Px], "a length, `own`, or `own` less a length"),
         },
         Want::Edge => match ty {

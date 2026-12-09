@@ -243,7 +243,10 @@ def satisfies (w : Want) (t : Ty) : Bool :=
       | .record fs => satisfiesEdge fs && ["cove", "round", "meet"].all fs.hasKey
       | t => t == .ident "none"
     | .travel => satisfiesForm .travel ([], ["vertical", "horizontal"]) t
-    | .extent => t == .ident "own" || isForm ([], ["own"]) t || numberIn [.px] t
+    -- `own` less a length is `own` of one, which is how it evaluates.
+    | .extent => match t with
+      | .tagged "own" (.cons a .nil) => satisfies .length a
+      | t => t == .ident "own" || numberIn [.px] t
     | .outline => match t with
       | .tuple (.cons w (.cons f .nil)) => satisfies .length w && satisfies .finish f
       | _ => false

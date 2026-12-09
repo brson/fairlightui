@@ -799,7 +799,7 @@ theorem no_false_alarm (w : Want) (t : Ty) (hw : t.wf = true) (h : satisfies w t
       clear ih hlisted
       exact ⟨_, hsample, by
         simp_all [satisfies, numberIn, accepts, reads, edgeSide, finishReads, extentOk,
-          albedoOk, isPx, dimOf, isForm, satisfiesForm, carveOne]⟩
+          albedoOk, isPx, dimOf, satisfiesForm, carveOne]⟩
   | num u =>
     cases u <;> cases w <;> exact ⟨_, conforms_sample _ hw, by
       simp_all [satisfies, listed, numberIn, accepts, reads, albedoOk, edgeSide, finishReads, extentOk, carveOne, Ty.sample, isPx, dimOf, idOk]⟩
@@ -876,14 +876,37 @@ theorem no_false_alarm (w : Want) (t : Ty) (hw : t.wf = true) (h : satisfies w t
         obtain ⟨vs, hvs, hb⟩ := gradient_bad htw (by simpa [satisfies] using h) ih
         exact ⟨_, hcall vs hvs, by simpa [accepts, reads, albedoOk] using hb⟩
       · exact ⟨_, conforms_sample _ hw, by simp [accepts, reads, albedoOk, Ty.sample, hl]⟩
+    case extent =>
+      -- `own` of one argument that is no length is `own` of a value that
+      -- is none; of any other number of arguments, or another name, the
+      -- plainest value is refused.
+      by_cases hn : n = "own"
+      · subst hn
+        cases ts with
+        | nil => exact ⟨_, conforms_sample _ hw, by simp [accepts, reads, extentOk, Ty.sample, Tys.sample]⟩
+        | cons a rest =>
+          cases rest with
+          | cons b bs => exact ⟨_, conforms_sample _ hw, by simp [accepts, reads, extentOk, Ty.sample, Tys.sample]⟩
+          | nil =>
+            have ha : satisfies .length a = false := by simpa [satisfies] using h
+            have haw : a.wf = true := by simpa [Tys.wf] using htw
+            obtain ⟨v, hv, hb⟩ := ih .length a (by simp) haw ha
+            refine ⟨.call "own" [v], hcall [v] (by simp [argsConform, hv]), ?_⟩
+            have hp : isPx v = false := by simpa [accepts, reads] using hb
+            have : extentOk (.call "own" [v]) = false := by
+              cases v with
+              | num u => cases u <;> simp_all [extentOk, isPx]
+              | _ => simp [extentOk]
+            simpa [accepts, reads] using this
+      · exact ⟨_, conforms_sample _ hw, by simp [accepts, reads, extentOk, Ty.sample, hn]⟩
     all_goals
       clear ih hcall
       exact ⟨_, conforms_sample _ hw, by
-        simp_all [satisfies, listed, numberIn, accepts, reads, edgeSide, finishReads, extentOk, carveOne,
-          Ty.sample, isPx, dimOf, isForm, idOk]⟩
+        simp_all [satisfies, listed, numberIn, accepts, reads, edgeSide, finishReads, carveOne,
+          Ty.sample, isPx, dimOf, idOk]⟩
   | _ =>
     cases w <;> exact ⟨_, conforms_sample _ hw, by
-      simp_all [satisfies, satisfiesStr, listed, numberIn, accepts, reads, albedoOk, edgeSide, finishReads, extentOk, carveOne, Ty.sample, isPx, dimOf, Want.takesWord, idOk, isForm, motionForms, profileForms, satisfiesForm]⟩
+      simp_all [satisfies, satisfiesStr, listed, numberIn, accepts, reads, albedoOk, edgeSide, finishReads, extentOk, carveOne, Ty.sample, isPx, dimOf, Want.takesWord, idOk, motionForms, profileForms, satisfiesForm]⟩
 termination_by sizeOf t
 decreasing_by all_goals (subst_vars; simp <;> omega)
 

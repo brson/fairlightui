@@ -40,17 +40,23 @@ def finishWantOr (k : String) : Want := (finishWant k).getD .colour
 `angle` an angle's and a `plateau_radius` a length's. -/
 def edgeWant (k : String) : Want := if edgeMeasure k then .dim else if k == "angle" then .angle else .length
 
+/-- A carve's field's want, as sure goes; a field a carve has not is refused
+by `satisfies`, so which want it is given is nothing. -/
+def carveWantOr (k : String) : Want := (carveWant k).getD .length
+
 /-- Whether `satisfies w` is sure of a type: whether the type says all
-the reader asks. It is not of an unknown, a number of unknown unit or some
-word, which it lets through where any of their values would do; nor of a
-string where its text is matched against a setting's words; nor of a list
-where a carve is, whose length no type says. A form, a gradient, and a
-finish's or an edge's record are sure where each argument's or field's type
-is of its place's want, the record naming each field once; an edges record
-where each edge's type is; a list of known length where each element's type
-is of its place's want. -/
+the reader asks. It is not of an unknown or a number of unknown unit, which
+it lets through where any of their values would do; nor of some word, but
+where an id is, which every word names; nor of a string where its text is
+matched against a setting's words; nor of a list where a carve is, whose
+length no type says. A form, a gradient, and a finish's, an edge's or a
+carve's record are sure where each argument's or field's type is of its
+place's want, the record naming each field once; an edges record where each
+edge's type is; a list of known length where each element's type is of its
+place's want. -/
 def Ty.sure (w : Want) : Ty → Bool
-  | .unknown | .num .unknown | .word => false
+  | .unknown | .num .unknown => false
+  | .word => w == .ident
   -- A number with no unit could be whole, or not.
   | .num (.known .none) => w != .int
   | .str => !w.isOneOf
@@ -63,11 +69,13 @@ def Ty.sure (w : Want) : Ty → Bool
   | .record fs =>
     if w == .finish then decide (fs.toList.map Prod.fst).Nodup && fs.sureBy finishWantOr
     else if w == .edge then decide (fs.toList.map Prod.fst).Nodup && fs.sureBy edgeWant
-    else w != .carve && fs.sure
+    else if w == .carve then decide (fs.toList.map Prod.fst).Nodup && fs.sureBy carveWantOr
+    else fs.sure
   | .tagged g ts =>
     if w == .motion || w == .profile || w == .travel then ts.sureWith ((tagWants w g).getD [])
     else if w == .albedo then ts.sureWith [.angle, .colour, .colour]
-    else w != .extent
+    else if w == .extent then ts.sureWith [.length]
+    else true
   | .either ts => ts.sure w
   | _ => true
 
@@ -352,8 +360,9 @@ theorem names_sound : (n : Ty) → n.namesOne = true → n.sure .ident = true �
     have := Tys.sizeOf_lt_of_mem ts hm
     exact names_sound m (Tys.allNameOne_mem ts (by simpa [Ty.namesOne] using hn) hm)
       (Tys.sure_of_mem ts (by simpa [Ty.sure] using hu) hm) a hc
-  | .ident _, _, _, a, hc | .str, _, _, a, hc | .lit _, _, _, a, hc => by cases a <;> simp_all [conforms]
-  | .word, _, hu, _, _ | .unknown, _, hu, _, _ => by simp [Ty.sure] at hu
+  | .ident _, _, _, a, hc | .str, _, _, a, hc | .lit _, _, _, a, hc | .word, _, _, a, hc => by
+    cases a <;> simp_all [conforms]
+  | .unknown, _, hu, _, _ => by simp [Ty.sure] at hu
   | .num _, hn, _, _, _ | .int, hn, _, _, _ | .bool, hn, _, _, _ | .colour, hn, _, _, _ | .finish, hn, _, _, _
   | .list _, hn, _, _, _ | .tuple _, hn, _, _, _ | .record _, hn, _, _, _
   | .tagged _ _, hn, _, _, _ | .material, hn, _, _, _ => by simp [Ty.namesOne] at hn
@@ -378,7 +387,28 @@ theorem satisfies_sound (w : Want) (t : Ty) (hu : t.sure w = true) (hs : satisfi
       have := Fields.sizeOf_lt_of_mem fs hm
       exact satisfies_sound w t hu hs x hx
     cases w
-    case carve => simp [Ty.sure] at hu
+    -- A carve's record: each field read as its want reads it, and a `by`.
+    case carve =>
+      simp only [Ty.sure, show (Want.carve == Want.finish) = false from rfl,
+        show (Want.carve == Want.edge) = false from rfl, show (Want.carve == Want.carve) = true from rfl,
+        Bool.false_eq_true, ite_false, ite_true, Bool.and_eq_true, decide_eq_true_eq] at hu
+      simp only [satisfies, Bool.and_eq_true, satisfiesCarve_eq, List.all_eq_true] at hs
+      simp only [accepts, reads, carveOne, Bool.and_eq_true, List.all_eq_true]
+      refine ⟨fun p hp => ?_, key_of_exact hc.2 hs.1⟩
+      obtain ⟨t, hm, hct⟩ := exact_entries hu.1 hc.1 hc.2 p hp
+      have hsk := hs.2 _ hm
+      have hut := Fields.sureBy_of_mem fs hu.2 hm
+      cases hk : carveWant p.1 with
+      | none => simp [hk] at hsk
+      | some cw =>
+        simp only [hk] at hsk
+        simp only [carveWantOr, hk, Option.getD_some] at hut
+        have := ih cw t ⟨_, hm⟩ hut hsk p.2 hct
+        have hpr : accepts cw p.2 = partReads cw p.2 := by
+          unfold carveWant at hk
+          repeat' split at hk
+          all_goals first | (cases hk; rfl) | simp at hk
+        simpa [carveField, hk, ← hpr] using this
     case finish =>
       simp only [Ty.sure, show (Want.finish == Want.finish) = true from rfl, ite_true, Bool.and_eq_true,
         decide_eq_true_eq] at hu
@@ -423,7 +453,7 @@ theorem satisfies_sound (w : Want) (t : Ty) (hu : t.sure w = true) (hs : satisfi
             have := ih .length t ⟨_, hm⟩ hut hsk p.2 hct
             simpa [edgeField, edgeMeasure, hme, hr, accepts, reads] using this
           · simp [ha, hr] at hsk
-    all_goals simp only [satisfies, numberIn, listed, isForm, satisfiesForm, Bool.false_eq_true, reduceCtorEq,
+    all_goals simp only [satisfies, numberIn, listed, satisfiesForm, Bool.false_eq_true, reduceCtorEq,
       Bool.or_false, beq_iff_eq] at hs
     simp only [Bool.and_eq_true, satisfiesFields_eq, List.all_eq_true] at hs
     refine accepts_edges_record hs.1 hc.1 hc.2 fun k t x hm hx => ?_
@@ -432,7 +462,7 @@ theorem satisfies_sound (w : Want) (t : Ty) (hu : t.sure w = true) (hs : satisfi
     simpa [accepts, reads] using this
   | list e =>
     cases v <;> simp only [conforms, Bool.false_eq_true] at hc
-    cases w <;> simp_all [Ty.sure, isForm, satisfiesForm, satisfies, numberIn, listed, accepts, reads]
+    cases w <;> simp_all [Ty.sure, satisfiesForm, satisfies, numberIn, listed, accepts, reads]
   | tuple ts =>
     cases v <;> simp only [conforms, Bool.false_eq_true] at hc
     rename_i xs
@@ -471,7 +501,7 @@ theorem satisfies_sound (w : Want) (t : Ty) (hu : t.sure w = true) (hs : satisfi
       cases x <;> simp at hx <;> cases y <;> simp_all [idOk]
     all_goals
       clear ih hlisted
-      simp_all [satisfies, isForm, satisfiesForm, numberIn]
+      simp_all [satisfies, satisfiesForm, numberIn]
   | num u =>
     cases u with
     | unknown => simp [Ty.sure] at hu
@@ -479,10 +509,10 @@ theorem satisfies_sound (w : Want) (t : Ty) (hu : t.sure w = true) (hs : satisfi
       cases v <;> simp only [conforms, Bool.false_eq_true] at hc
       · rename_i u'
         cases u <;> cases u' <;> simp at hc <;>
-          cases w <;> simp_all [satisfies, isForm, satisfiesForm, numberIn, listed, accepts, reads, extentOk, isPx, dimOf,
+          cases w <;> simp_all [satisfies, satisfiesForm, numberIn, listed, accepts, reads, extentOk, isPx, dimOf,
             Ty.sure]
       · simp only [beq_iff_eq] at hc; subst hc
-        cases w <;> simp_all [satisfies, isForm, satisfiesForm, numberIn, listed, accepts, reads]
+        cases w <;> simp_all [satisfies, satisfiesForm, numberIn, listed, accepts, reads]
   | tagged n ts =>
     cases v <;> simp only [conforms, Bool.false_eq_true] at hc
     rename_i g vs
@@ -517,13 +547,25 @@ theorem satisfies_sound (w : Want) (t : Ty) (hu : t.sure w = true) (hs : satisfi
       obtain ⟨rfl, hs⟩ := hs
       have := gradient_good hs (by simpa [Ty.sure] using hu) hc ih
       simpa [accepts, reads, albedoOk] using this
+    -- `own` of one length, which is `own` less one.
+    case extent =>
+      by_cases hg : g = "own"
+      case neg => simp [satisfies, hg, numberIn] at hs
+      subst hg
+      rcases ts with _ | ⟨a, _ | ⟨b, bs⟩⟩ <;> simp [satisfies, numberIn] at hs
+      rcases vs with _ | ⟨x, _ | ⟨y, ys⟩⟩ <;> simp [argsConform] at hc
+      have hx := ih .length a (by simp) (by simpa [Ty.sure, Tys.sureWith] using hu) hs x hc
+      simp only [accepts, reads] at hx ⊢
+      cases x with
+      | num u => cases u <;> simp_all [extentOk, isPx]
+      | _ => simp [isPx] at hx
     all_goals
       clear ih
       simp_all [Ty.sure, satisfies, numberIn, listed
         ]
   | _ =>
     cases v <;> simp only [conforms, Bool.false_eq_true] at hc <;>
-      cases w <;> simp_all [Ty.sure, Want.isOneOf, isForm, satisfiesForm, motionForms, profileForms, satisfies, satisfiesStr,
+      cases w <;> simp_all [Ty.sure, Want.isOneOf, satisfiesForm, motionForms, profileForms, satisfies, satisfiesStr,
         numberIn, listed, accepts, reads, albedoOk, edgeSide, finishReads, extentOk,
         dimOf, idOk]
 termination_by sizeOf t
@@ -1008,16 +1050,16 @@ theorem satisfies_strict (w : Want) (t : Ty) (hn : t.simple = true)
     cases u with
     | unknown =>
       cases v <;> simp only [conforms, Bool.false_eq_true] at hh <;>
-        cases w <;> simp_all [satisfies, isForm, satisfiesForm, numberIn, listed, accepts, reads, albedoOk, edgeSide,
+        cases w <;> simp_all [satisfies, satisfiesForm, numberIn, listed, accepts, reads, albedoOk, edgeSide,
           finishReads, carveOne, idOk]
     | known u =>
       cases v <;> simp only [conforms, Bool.false_eq_true] at hh
       · rename_i u'
         cases u <;> cases u' <;> simp at hh <;>
-          cases w <;> simp_all [satisfies, isForm, satisfiesForm, numberIn, listed, accepts, reads, albedoOk, edgeSide,
+          cases w <;> simp_all [satisfies, satisfiesForm, numberIn, listed, accepts, reads, albedoOk, edgeSide,
             finishReads, extentOk, carveOne, isPx, dimOf, idOk]
       · cases u <;> simp at hh <;>
-          cases w <;> simp_all [satisfies, isForm, satisfiesForm, numberIn, listed, accepts, reads, albedoOk, edgeSide,
+          cases w <;> simp_all [satisfies, satisfiesForm, numberIn, listed, accepts, reads, albedoOk, edgeSide,
             finishReads, extentOk, carveOne, isPx, dimOf, idOk]
   | tagged n ts =>
     cases v <;> simp only [conforms, Bool.false_eq_true] at hh
@@ -1049,13 +1091,27 @@ theorem satisfies_strict (w : Want) (t : Ty) (hn : t.simple = true)
         have := gradient_strict (by simpa using hs) hts hc ih
         simpa [accepts, reads, albedoOk] using this
       · simp [accepts, reads, albedoOk, hl]
+    -- `own` of anything but one length is no `own` less a length.
+    case extent =>
+      by_cases hg : g = "own"
+      case neg => simp [accepts, reads, extentOk, hg]
+      subst hg
+      rcases vs with _ | ⟨x, _ | ⟨y, ys⟩⟩
+      all_goals try (simp [accepts, reads, extentOk]; done)
+      rcases ts with _ | ⟨a, _ | ⟨b, bs⟩⟩ <;> simp [argsConform] at hc
+      have ha : satisfies .length a = false := by simpa [satisfies] using hs
+      have := ih .length a (by simp) (Tys.simple_of_mem _ hts (by simp)) (by simp [Want.part]) ha x hc
+      simp only [accepts, reads] at this ⊢
+      cases x with
+      | num u => cases u <;> simp_all [extentOk, isPx]
+      | _ => simp [extentOk]
     all_goals
       clear ih
-      simp_all [satisfies, isForm, numberIn, listed, accepts, reads,
-        edgeSide, finishReads, extentOk, carveOne, isPx, dimOf, idOk]
+      simp_all [satisfies, numberIn, listed, accepts, reads,
+        edgeSide, finishReads, carveOne, isPx, dimOf, idOk]
   | _ =>
     cases v <;> simp only [conforms, Bool.false_eq_true] at hh <;>
-      cases w <;> simp_all [Ty.simple, isForm, satisfiesForm, motionForms, profileForms, satisfies, satisfiesStr,
+      cases w <;> simp_all [Ty.simple, satisfiesForm, motionForms, profileForms, satisfies, satisfiesStr,
         numberIn, listed, accepts, reads, albedoOk, edgeSide, finishReads, extentOk, carveOne,
         Want.takesWord, isPx, dimOf, idOk]
 termination_by sizeOf t
