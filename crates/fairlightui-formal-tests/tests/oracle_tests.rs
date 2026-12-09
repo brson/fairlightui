@@ -283,8 +283,11 @@ struct Written {
 
 fn written(g: &mut Gen) -> Written {
     let names: Vec<String> = (0..3).map(|i| fmt!("v{i}")).collect();
-    let types: Vec<Ty> = names.iter().map(|_| match g.rng.random_range(0..4) {
+    let types: Vec<Ty> = names.iter().map(|_| match g.rng.random_range(0..5) {
         0 => Ty::Bool,
+        // Some word, which a form's argument and a setting take only some
+        // of: a prop typed by a default that is one.
+        4 => Ty::Word,
         1 => g.ty(2),
         // A finish written out and held, which names its material in one of
         // the ways the check pass tells apart.

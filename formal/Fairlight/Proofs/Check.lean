@@ -166,6 +166,11 @@ def Expr.sureAt (env : List (String × Ty)) (w : Want) : Expr → Bool
     else (synth env (.tuple xs)).1.sure w
   | .list xs =>
     if w == .list && xs.isEmpty then true
+    -- A list of carves written is of as many as it is written with, which
+    -- `checkAt` holds to a box's most; its elements are of its element type.
+    else if w == .carve then match (synth env (.list xs)).1 with
+      | .list e => e.sure .carve
+      | _ => false
     else (synth env (.list xs)).1.sure w
   | e => (synth env e).1.sure w
 termination_by e => sizeOf e
@@ -241,7 +246,11 @@ theorem sureAt_record_other (env : List (String × Ty)) (w : Want) (fs : List (S
   simp [hw]
 
 theorem sureAt_list (env : List (String × Ty)) (w : Want) (xs : List Expr) :
-    (Expr.list xs).sureAt env w = if w == .list && xs.isEmpty then true else (synth env (.list xs)).1.sure w := by
+    (Expr.list xs).sureAt env w = if w == .list && xs.isEmpty then true
+      else if w == .carve then (match (synth env (.list xs)).1 with
+        | .list e => e.sure .carve
+        | _ => false)
+      else (synth env (.list xs)).1.sure w := by
   rw [Expr.sureAt.eq_def]
 
 theorem sureAt_tuple (env : List (String × Ty)) (w : Want) (xs : List Expr) :
@@ -337,6 +346,93 @@ theorem form_reads {tys : List (String × Ty)} {ws : List Want} {args : List Exp
   have := satisfies_sound aw _ hu hs x hc
   rw [accepts_part (hws aw (List.of_mem_zip ha).2)] at this
   exact this
+
+/-- A whole with values has each part's value among the part's outcomes. -/
+theorem outcomesOfList_ok (g : β → List (Outcome α)) : (xs : List β) → (as : List α) →
+    .ok as ∈ outcomesOfList (xs.map g) → Both (fun x a => .ok a ∈ g x) xs as
+  | [], as, h => by
+    simp only [List.map_nil, outcomesOfList, List.mem_singleton, Outcome.ok.injEq] at h
+    subst h; exact .nil
+  | x :: xs, as, h => by
+    simp only [List.map_cons, outcomesOfList, List.mem_flatMap] at h
+    obtain ⟨o, ho, h⟩ := h
+    cases o with
+    | ok a =>
+      simp only [Outcome.bind_ok, List.mem_map] at h
+      obtain ⟨o', ho', he⟩ := h
+      cases o' with
+      | ok as' =>
+        simp only [Outcome.map_ok, Outcome.ok.injEq] at he
+        subst he
+        exact .cons ho (outcomesOfList_ok g xs as' ho')
+      | refused | past => simp at he
+    | refused | past => simp at h
+
+theorem carveMemberAll_mem : (ts : Tys) → carveMemberAll ts = true → ∀ m ∈ ts.toList, carveMembers m = true
+  | .nil, _, m, hm => by simp at hm
+  | .cons t ts, h, m, hm => by
+    rw [carveMemberAll] at h
+    simp only [Bool.and_eq_true] at h
+    simp only [Tys.toList_cons, List.mem_cons] at hm
+    rcases hm with rfl | hm
+    · exact h.1
+    · exact carveMemberAll_mem ts h.2 m hm
+
+/-- Of a type of carves a list's element may be, sure of a carve, every
+value is one carve. -/
+theorem carve_member_one : (e : Ty) → carveMembers e = true → e.sure .carve = true → (v : Value) →
+    conforms v e = true → carveOne v = true
+  | .either ts, hm, hu, v, hc => by
+    rw [conforms, anyConforms_eq, List.any_eq_true] at hc
+    obtain ⟨m, hmem, hc⟩ := hc
+    have := Tys.sizeOf_lt_of_mem ts hmem
+    have hall := carveMemberAll_mem ts (by rw [carveMembers] at hm; exact hm)
+    exact carve_member_one m (hall m hmem) (Tys.sure_of_mem ts (by simpa [Ty.sure] using hu) hmem) v hc
+  | .record fs, hm, hu, v, hc => by
+    have hs : satisfies .carve (.record fs) = true := by
+      rw [carveMembers] at hm; simpa [satisfies] using hm
+    have := satisfies_sound .carve (.record fs) hu hs v hc
+    cases v with
+    | record xs => simpa [accepts, reads] using this
+    | _ => simp [conforms] at hc
+  | .unknown, _, hu, _, _ => by simp [Ty.sure] at hu
+  | .num _, hm, _, _, _ | .int, hm, _, _, _ | .str, hm, _, _, _ | .bool, hm, _, _, _ | .colour, hm, _, _, _
+  | .finish, hm, _, _, _ | .list _, hm, _, _, _ | .tuple _, hm, _, _, _ | .ident _, hm, _, _, _
+  | .word, hm, _, _, _ | .tagged _ _, hm, _, _, _ | .material, hm, _, _, _ | .lit _, hm, _, _, _ => by
+    simp [carveMembers] at hm
+termination_by e => sizeOf e
+decreasing_by all_goals (subst_vars; simp <;> omega)
+
+/-- A list of carves written, of no more than a box takes, its element type
+sure of a carve and taken: every run is read. -/
+theorem carves_written_sound {tys : List (String × Ty)} {vals : List (String × Value)} (henv : Holds tys vals)
+    (htys : ∀ n t, tys.lookup n = some t → t.wf = true) {xs : List Expr} (hp : (Expr.list xs).plain tys = true)
+    (hc : typeSays tys .carve (.list xs) = false) (hmany : xs.length ≤ maxCarves)
+    (hu : (match (synth tys (.list xs)).1 with
+      | .list e => e.sure .carve
+      | _ => false) = true) :
+    ∀ o ∈ evalAll vals (.list xs), o = .past ∨ ∃ v, o = .ok v ∧ accepts .carve v = true := by
+  obtain ⟨h2, hs⟩ := typeSays_false hc
+  intro o ho
+  have hgood := expr_sound tys vals henv htys (.list xs) hp h2 o ho
+  simp only [evalAll, List.mem_map] at ho
+  obtain ⟨o', ho', rfl⟩ := ho
+  cases o' with
+  | past => exact .inl rfl
+  | refused => simp [Outcome.map, Good] at hgood
+  | ok as =>
+    have hlen : as.length = xs.length := by
+      simpa using (outcomesOfList_ok (fun x => evalAll vals x.1) xs.attach as ho').length_eq
+    refine .inr ⟨_, rfl, ?_⟩
+    generalize hst : (synth tys (.list xs)).1 = st at hu hs hgood
+    cases st with
+    | list e =>
+      simp only [Good, Outcome.map, reduceCtorEq, false_or, Outcome.ok.injEq, exists_eq_left'] at hgood
+      simp only [conforms, List.all_eq_true] at hgood
+      simp only [satisfies] at hs
+      simp only [accepts, reads, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true]
+      exact ⟨by omega, fun a ha => carve_member_one e hs hu a (hgood a ha)⟩
+    | _ => simp at hu
 
 /-- **T1 where a want is.** Where the check pass says nothing of a plain
 expression written where `w` is wanted, and is sure of each type it holds
@@ -541,7 +637,15 @@ theorem check_sound (tys : List (String × Ty)) (vals : List (String × Value)) 
     simp only [hle, Bool.false_eq_true, ite_false] at hc hu
     split at hc
     · cases hc
-    · exact type_sound henv htys hp hc hu
+    · rename_i hmany
+      by_cases hw : w = .carve
+      · subst hw
+        simp only [show (Want.carve == Want.carve) = true from rfl, ite_true] at hu
+        simp only [show (Want.carve == Want.carve) = true from rfl, Bool.true_and, decide_eq_true_eq,
+          Nat.not_lt] at hmany
+        exact carves_written_sound henv htys hp hc hmany hu
+      · simp only [show (w == Want.carve) = false from by simp [hw], Bool.false_eq_true, ite_false] at hu
+        exact type_sound henv htys hp hc hu
   | w, .tuple xs, hp, hc, hu => by
     rw [checkAt_tuple] at hc
     rw [sureAt_tuple] at hu
@@ -870,27 +974,6 @@ theorem bound_refused {w : Want} {n : String} (hw : w.isOneOf = true ∨ w = .mo
         · simp [accepts, reads]
         · simp [accepts, reads]
       · exact h
-
-/-- A whole with values has each part's value among the part's outcomes. -/
-theorem outcomesOfList_ok (g : β → List (Outcome α)) : (xs : List β) → (as : List α) →
-    .ok as ∈ outcomesOfList (xs.map g) → Both (fun x a => .ok a ∈ g x) xs as
-  | [], as, h => by
-    simp only [List.map_nil, outcomesOfList, List.mem_singleton, Outcome.ok.injEq] at h
-    subst h; exact .nil
-  | x :: xs, as, h => by
-    simp only [List.map_cons, outcomesOfList, List.mem_flatMap] at h
-    obtain ⟨o, ho, h⟩ := h
-    cases o with
-    | ok a =>
-      simp only [Outcome.bind_ok, List.mem_map] at h
-      obtain ⟨o', ho', he⟩ := h
-      cases o' with
-      | ok as' =>
-        simp only [Outcome.map_ok, Outcome.ok.injEq] at he
-        subst he
-        exact .cons ho (outcomesOfList_ok g xs as' ho')
-      | refused | past => simp at he
-    | refused | past => simp at h
 
 theorem synth_record_ty (tys : List (String × Ty)) (fs : List (String × Expr)) :
     (synth tys (.record fs)).1 = .record (Fields.ofList (fs.map fun p => (p.1, (synth tys p.2).1))) := by

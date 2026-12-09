@@ -593,14 +593,20 @@ impl Gen {
         }
     }
 
-    /// An argument of a form: a measure, a word, `own` less a measure, a
-    /// side of an edge, or any written expression.
+    /// An argument of a form: a measure, a word or a name in scope, `own`
+    /// less a measure, a side of an edge, or any written expression.
+    ///
+    /// A name in scope is as often an argument as a word, so that a form of
+    /// a prop, `cylinder(axis)`, is held where a form of a word is.
     fn argument(&mut self, depth: u32, vars: &[String]) -> (String, Json) {
         match self.rng.random_range(0..6) {
             0 | 1 => self.measure(),
             2 => {
-                let n = self.pick(&["horizontal", "vertical", "none", "own", "a"]);
-                (n.to_string(), json!({ "var": n }))
+                let n = match vars.is_empty() || self.rng.random_range(0..2) == 0 {
+                    true => self.pick(&["horizontal", "vertical", "none", "own", "a"]).to_string(),
+                    false => self.pick(vars),
+                };
+                (n.clone(), json!({ "var": n }))
             }
             3 => {
                 let (b, ba) = self.measure();

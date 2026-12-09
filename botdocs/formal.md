@@ -677,6 +677,14 @@ and an edge's are, field by field. In 201,624 plain checks over a thousand
 seeds, the complete check said nothing the model is sure of and says
 nothing of.
 
+The first of the three, put back, went unseen: the generator wrote a form's
+arguments as words and measures, and a name in scope only one time in a
+hundred or so. A name is now as often an argument as a word, and a name
+`word` one time in five, and the oracle sees it put back. Writing more of
+them found the model unsure of a list of carves written, whose length
+`checkAt` holds to a box's most where it is written; it is sure of one now
+where its element type is (`carves_written_sound`).
+
 ## Running it
 
 Lean comes through elan; `formal/lean-toolchain` pins the version, which
