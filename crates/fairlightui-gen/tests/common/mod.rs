@@ -26,7 +26,8 @@ pub fn draw_shaped(doc: &Document) -> Result<Scene, String> {
 
 /// Work every control in `scene` once, as round `round` of [`ROUNDS`] does:
 /// press and right-click what is clicked, drag what is dragged to 0.3, 1 or
-/// 0. Says how many controls it worked.
+/// 0, and type into a field nothing, a word or a line. Says how many
+/// controls it worked.
 pub fn work(doc: &mut Document, scene: &Scene, round: usize) -> usize {
     let mut worked = 0;
     for e in &scene.display.semantics {
@@ -34,6 +35,11 @@ pub fn work(doc: &mut Document, scene: &Scene, round: usize) -> usize {
         if actions.contains(Actions::ACTIVATE) {
             doc.apply(Action::Activate { id });
             doc.apply(Action::AltActivate { id });
+            worked += 1;
+        }
+        if actions.contains(Actions::EDIT_TEXT) {
+            let text = ["", "typed", "a longer line of typed words"][round];
+            doc.apply(Action::SetText { id, text: text.into() });
             worked += 1;
         }
         if actions.contains(Actions::SET_VALUE) {

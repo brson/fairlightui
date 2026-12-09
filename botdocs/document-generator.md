@@ -34,7 +34,15 @@ Besides elements and literal values it writes:
   and a `role`, as a knob or slider dragged over a level, a tab of a row
   writing its choice, a toggle, a counter with an `alt_value`, or a cell of
   a list slot stepped round three states, `bind = model.sN[j]`; with
-  `pressed` and `hovered` in its elevation and border
+  `pressed` and `hovered` in its elevation and border. A level is sometimes
+  bound by its name, `model["sN"]`, and in a `for` over rows as often as
+  not by its row's, `model[r0.slot]`
+- `for (j0, r0) in rows0 key r0.id` over a `let` of records, `{ id, name,
+  slot }`, each `slot` naming a level slot of its own
+- a `field` bound to a slot of text, with an `id` as a control's, whose
+  text a `text` may show, `"{model.sN}"`; the tests type into it
+- edges as a record of the four, `pin = { top = 2px, left = 0px, … }`
+- carves of a control a frame is sure to have, by its id
 - one to four components in the file, above the scene, once a document has
   20 elements to spend. Each is grown in a scope of its own -- its `let`s,
   its model, and props of a space, a finish, a word or a flag, which its
@@ -56,9 +64,10 @@ Besides elements and literal values it writes:
 
 `GENERATED` in `src/lib.rs` is the allow-list of properties. What is left
 out needs more than a value to be valid, or is written only as part of a
-control: `at`, `pin` and the other placement properties a
-parent that places, and `field` and `columns` a slot and data. Files and
-`use`, palettes, and `in` and `out` slots are not generated yet.
+control: `id`, `bind`, `value` and `travel`, and `columns`, which needs
+data. A `role` and a `label` are written on anything, since they only say
+what it is. Files and `use`, palettes, `animates`, the lighting and the
+materials blocks, and `in` and `out` slots are not generated yet.
 
 ## The rules it knows that the schema does not
 
@@ -350,7 +359,9 @@ type passed (a flag, a number or a list for another of these; never
 another range or length of the same, which no type says), a payload that
 is a string, a material's or a profile's prop given the other's name for a
 default, which its own type refuses, a `number` where a whole number goes,
-a `for` key that is no key, and a carve with a wrong `by` or none.
+a `for` key that is no key, a carve with a wrong `by` or none, an edges
+record without an edge or with one that is no length, a `field` bound to a
+level, and a row naming a flag's slot where its `for` binds levels by it.
 
 Each of those is a kind of mistake, named where `Gen::wild` is called. The
 seed's document is grown once to find the places one may go; a kind is
@@ -381,9 +392,12 @@ fails, which is the rate and not a finding. A finding prints the seed, the
 document and what was said.
 
 Planted in the check pass, each of these is caught within the 1,000 seeds
-(the first seed to catch it in brackets): a carve's type not checked (242),
-a `for` key's not checked (53), a count's ends not checked (322), and a
-`number` taken as whole by a complete load (282).
+(the first seed to catch it in brackets): a carve's type not checked (439),
+a `for` key's not checked (12), a count's ends not checked (93), a
+`number` taken as whole by a complete load (289), an edges record not
+checked (5), a field's slot not checked (1), no bound slot checked (1), and
+`model[r.slot]` typed as the first slot it may name rather than the join
+of them (514).
 
 What complete mode does not promise, and so the property does not ask:
 an index past a list's end and a duplicate `key`. The generator writes

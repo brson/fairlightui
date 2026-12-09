@@ -148,8 +148,9 @@ fn vocab() -> &'static Vocab {
 /// The properties generated, of those an element reads.
 ///
 /// The rest are left out until the generator knows how to write them
-/// validly: a control's `id`, `bind` and `role` need one another, and are
-/// written together by `Gen::control`.
+/// validly: a control's `id`, `bind` and `travel` need one another, and are
+/// written together by `Gen::control` and `Gen::field`. A `role` and a
+/// `label` are written on anything, since they only say what it is.
 const GENERATED: &[Prop] = &[
     Prop::W,
     Prop::H,
@@ -170,6 +171,11 @@ const GENERATED: &[Prop] = &[
     Prop::PlaceY,
     Prop::Cursor,
     Prop::Seed,
+    Prop::Scroll,
+    Prop::Role,
+    Prop::Label,
+    Prop::Placeholder,
+    Prop::Live,
     Prop::Gap,
     Prop::Align,
     Prop::Justify,
@@ -334,6 +340,26 @@ impl Gen {
         }
     }
 
+    /// Edges as a record of the four, in any order, or made wrong, one
+    /// without an edge or with an edge that is no length.
+    fn edges(&mut self) -> String {
+        let mut sides: Vec<String> = Vec::new();
+        for side in ["left", "top", "right", "bottom"] {
+            sides.push(format!("{side} = {}", self.space()));
+        }
+        if self.wild("edges") {
+            let k = self.rng.random_range(0..4);
+            match self.chance(0.5) {
+                true => drop(sides.remove(k)),
+                false => sides[k] = format!("{} = 2", ["left", "top", "right", "bottom"][k]),
+            }
+        }
+        for k in (1..sides.len()).rev() {
+            sides.swap(k, self.rng.random_range(0..=k));
+        }
+        format!("{{ {} }}", sides.join(", "))
+    }
+
     /// A carve by a control a frame is sure to have, or made wrong, one that
     /// names nothing or has no `by`.
     fn carve(&mut self) -> String {
@@ -349,7 +375,11 @@ impl Gen {
     }
 
     /// A list of records with an `id` and a `name` each, both different in
-    /// each, bound by a `let`: an old one or a new one.
+    /// each, and the name of a level slot a control in a `for` over it may
+    /// bind, `model[r.slot]`, bound by a `let`: an old one or a new one.
+    ///
+    /// Made wrong, one row names a flag's slot, so that a control bound by
+    /// it is bound to a slot that may hold a flag.
     fn rows(&mut self) -> String {
         let old: Vec<String> = self.lets.iter().filter(|(n, _)| n.starts_with("rows")).map(|(n, _)| n.clone()).collect();
         if !old.is_empty() && self.chance(0.6) {
@@ -358,8 +388,15 @@ impl Gen {
         let name = format!("rows{}", old.len());
         let n = self.rng.random_range(1..=4);
         let start = self.rng.random_range(0..WORDS.len());
-        let rows: Vec<String> =
-            (0..n).map(|k| format!("{{ id = {k}, name = \"{}\" }}", WORDS[(start + k) % WORDS.len()])).collect();
+        let wrong = self.wild("row slot").then(|| self.rng.random_range(0..n));
+        let mut rows = Vec::new();
+        for k in 0..n {
+            let slot = match wrong == Some(k) {
+                true => self.slot(Slot::Flag),
+                false => self.slot(Slot::Level),
+            };
+            rows.push(format!("{{ id = {k}, name = \"{}\", slot = \"{slot}\" }}", WORDS[(start + k) % WORDS.len()]));
+        }
         self.lets.push((name.clone(), format!("[{}]", rows.join(", "))));
         name
     }
@@ -483,6 +520,9 @@ impl Gen {
         if self.loops.len() < 2 && self.chance(0.2) {
             return self.control(indent, out);
         }
+        if self.loops.len() < 2 && self.chance(0.05) {
+            return self.field(indent, out);
+        }
         let name = *self.pick(&["text", "text", "icon", "path"]);
         let pad = "  ".repeat(indent);
         writeln!(out, "{pad}{name} {{").unwrap();
@@ -549,10 +589,11 @@ impl Gen {
                 true => self.dim(),
                 false => format!("({}, {})", self.dim(), self.dim()),
             },
-            Want::Edges => match self.rng.random_range(0..3) {
+            Want::Edges => match self.rng.random_range(0..4) {
                 0 => self.space(),
                 1 => format!("({}, {})", self.space(), self.space()),
-                _ => format!("({}, {}, {}, {})", self.space(), self.space(), self.space(), self.space()),
+                2 => format!("({}, {}, {}, {})", self.space(), self.space(), self.space(), self.space()),
+                _ => self.edges(),
             },
             Want::Corners => match self.chance(0.7) {
                 true => px(self.rng.random_range(0..=12)),
@@ -607,6 +648,7 @@ impl Gen {
                 Prop::Content => self.content(),
                 Prop::D => format!("\"{}\"", self.pick(CURVES)),
                 Prop::Name => format!("\"{}\"", self.pick(&self.vocab.icons)),
+                Prop::Label | Prop::Placeholder => format!("\"{}\"", self.pick(WORDS)),
                 other => todo!("a string for `{other}`"),
             },
             other => todo!("a value for {other:?}"),
@@ -667,6 +709,11 @@ impl Gen {
     }
 
     fn content(&mut self) -> String {
+        // What a field has had typed into it.
+        let typed: Vec<String> = self.model.iter().filter(|(_, k)| *k == Slot::Text).map(|(n, _)| n.clone()).collect();
+        if !typed.is_empty() && self.chance(0.2) {
+            return format!("\"{{model.{}}}\"", self.pick(&typed));
+        }
         // A reading of a level a knob drags, whose text changes as it moves.
         if self.chance(0.1) {
             let s = self.slot(Slot::Level);
@@ -698,31 +745,77 @@ impl Gen {
         name
     }
 
-    /// A box bound to a model slot: dragged, or clicked.
-    fn control(&mut self, indent: usize, out: &mut String) {
-        let pad = "  ".repeat(indent);
+    /// A new control's id, indexed by the `for` it is in, and kept for a
+    /// carve to name where a frame is sure to have it.
+    fn control_id(&mut self) -> String {
         let id = format!("c{}", self.fresh);
         self.fresh += 1;
         if self.loops.is_empty() && self.unsure == 0 {
             self.sure.push(id.clone());
         }
-        let id = match self.loops.last().cloned() {
+        match self.loops.last().cloned() {
             Some(i) => format!("({id}, {})", self.whole(i)),
             None => id,
+        }
+    }
+
+    /// A `field` bound to a slot of text, or made wrong, to a level's.
+    fn field(&mut self, indent: usize, out: &mut String) {
+        let pad = "  ".repeat(indent);
+        let id = self.control_id();
+        let s = match self.wild("field slot") {
+            true => self.slot(Slot::Level),
+            false => self.slot(Slot::Text),
         };
+        let (w, h) = (self.rng.random_range(6..=20) * 5, self.rng.random_range(3..=6) * 5);
+        writeln!(out, "{pad}field {{").unwrap();
+        writeln!(out, "{pad}  id = {id}; bind = model.{s}; w = {w}px; h = {h}px").unwrap();
+        let spec = schema::element_spec("field").expect("a field is an element");
+        self.props(spec, &pad, |p| !matches!(p, Prop::W | Prop::H | Prop::Size), out);
+        writeln!(out, "{pad}}}").unwrap();
+    }
+
+    /// Where a level is bound: its slot by name, or by a name held in the
+    /// record of the `for` it is in; and the same read in an interpolation,
+    /// where a string cannot be written.
+    fn level(&mut self) -> (String, String) {
+        if let Some(r) = self.records.last().cloned()
+            && self.chance(0.5)
+        {
+            let at = format!("model[{r}.slot]");
+            return (at.clone(), at);
+        }
+        let s = self.slot(Slot::Level);
+        let read = format!("model.{s}");
+        match self.chance(0.1) {
+            true => (format!("model[\"{s}\"]"), read),
+            false => (read.clone(), read),
+        }
+    }
+
+    /// A box bound to a model slot: dragged, or clicked.
+    fn control(&mut self, indent: usize, out: &mut String) {
+        let pad = "  ".repeat(indent);
+        let id = self.control_id();
         let (w, h) = (self.rng.random_range(2..=8) * 5, self.rng.random_range(2..=8) * 5);
         writeln!(out, "{pad}stack {{").unwrap();
         writeln!(out, "{pad}  size = ({w}px, {h}px)").unwrap();
         writeln!(out, "{pad}  id = {id}").unwrap();
         let label = self.pick(WORDS).to_string();
         let mut lines = Vec::new();
-        match self.rng.random_range(0..5) {
+        // In a `for` over rows, a level is as often bound by its row's name
+        // for it as not.
+        let shape = match !self.records.is_empty() && self.chance(0.5) {
+            true => 0,
+            false => self.rng.random_range(0..5),
+        };
+        match shape {
             0 => {
-                let s = self.slot(Slot::Level);
+                let (at, read) = self.level();
                 let travel = self.pick(&["vertical(120px)", "horizontal(own)", "vertical(own)", "horizontal(80px)"]).to_string();
                 let role = self.pick(&["knob", "slider"]).to_string();
-                lines.push(format!("bind = model.{s}; role = {role}; travel = {travel}"));
-                lines.push(format!("label = \"{label}\"; readout = \"{{round(model.{s} * 100)}}\""));
+                lines.push(format!("bind = {at}; role = {role}; travel = {travel}"));
+                lines.push(format!("label = \"{label}\"; readout = \"{{round({read} * 100)}}\""));
                 if self.chance(0.5) {
                     lines.push(format!("wheel = 0.0{}", self.rng.random_range(1..=5)));
                 }
@@ -734,7 +827,7 @@ impl Gen {
                 let n = self.rng.random_range(2..=5);
                 let s = self.slot(Slot::Choice(n));
                 let value = match self.loops.last().cloned() {
-                    Some(i) if self.chance(0.5) => format!("{i}"),
+                    Some(i) if self.chance(0.5) => i.to_string(),
                     _ => self.rng.random_range(0..n).to_string(),
                 };
                 lines.push(format!("bind = model.{s}; value = {value}; role = button; label = \"{label}\""));
@@ -1055,6 +1148,8 @@ enum Slot {
     Count,
     /// A list of cells, each stepped round three states.
     Cells(usize),
+    /// Text, which a `field` writes.
+    Text,
 }
 
 impl Slot {
@@ -1065,6 +1160,7 @@ impl Slot {
             Slot::Flag => 0,
             Slot::Level | Slot::Choice(_) | Slot::Count => 1,
             Slot::Cells(_) => 2,
+            Slot::Text => 3,
         }
     }
 
@@ -1075,6 +1171,7 @@ impl Slot {
             Slot::Level => "number",
             Slot::Choice(_) | Slot::Count => "int",
             Slot::Cells(_) => "[int]",
+            Slot::Text => "str",
         }
     }
 
@@ -1084,6 +1181,7 @@ impl Slot {
             Slot::Level => "0.5".into(),
             Slot::Choice(_) | Slot::Count => "0".into(),
             Slot::Cells(n) => format!("fill(0, {n})"),
+            Slot::Text => "\"\"".into(),
         }
     }
 }
