@@ -106,11 +106,19 @@ Each stands alone and removes one special case.
    mark is known only to `Panels`, which is now the viewer's configuration:
    it makes the three apps, grants their capabilities, and tells them what
    is the window's.
-8. **Taking input over another layer as a capability.** Picking is still
-   the window's decision, from the inspector's mode and what the browser
-   says: a right to take clicks over another layer's region, delivered as
-   messages, would replace `Panels::picking` and its case in the window's
-   routing.
+8. **Taking input over another layer as a capability.** Done.
+   `Front::capture(link)` grants a link's holder the right to take the
+   clicks on that app's scene, as a `Capture` it turns on and off itself.
+   While any holder is taking them, the window gives a left press on that
+   scene to `Front::click`, which sends each taker a `Clicked` with where
+   it fell in the scene's own units, by `Link::ask`, so the frame holds for
+   the answer; the scene's router never sees it, and the cursor is a
+   crosshair. It applies to any layer, not only the viewed one. The viewer
+   grants a capture over the viewed app to the sidebar, which takes clicks
+   while the finish page is open, and to the browser, which takes them
+   while picking; `Panels::pick`, `Panels::picking`, the `Pick` messages
+   and the window's `scene_fit` are gone. A capture is granted by message
+   once its holder runs, since it is granted for the holder's link.
 9. **Window commands as a capability.** The window reads the sidebar's
    outbox because it knows the sidebar is the one with commands: a granted
    handle for asking the window would make that explicit and open to any

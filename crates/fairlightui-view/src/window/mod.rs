@@ -119,7 +119,6 @@ pub fn run<A: App + 'static>(
         panning: false,
         system: None,
         sources: false,
-        scene_fit: Fit::IDENTITY,
         cursor_icon: CursorIcon::Default,
         min_window: None,
         startup: Some(Startup::new()),
@@ -171,9 +170,6 @@ struct Host {
     /// Whether the app has been asked to say where its elements and
     /// finishes were written.
     sources: bool,
-    /// Where the scene was last drawn: its display list's units to the
-    /// window's physical pixels, for picking.
-    scene_fit: Fit,
     /// The cursor last shown, so it is set only when it changes.
     cursor_icon: CursorIcon,
     /// The smallest the window was last allowed to be.
@@ -324,17 +320,23 @@ impl Host {
         }
         let Some(to) = to else { return changed };
 
-        let picking = self.panels.as_ref().is_some_and(Panels::picking);
-        match to {
-            Target::Scene if picking && kind == EventKind::PointerDown(Button::Left) => {
-                if let Some(p) = self.panels.as_mut() {
-                    p.pick(self.scene_fit.unpoint(ev.pos));
-                    changed = true;
-                }
-            }
-            to => changed |= self.target(to).input(ev).redraw,
+        // A click on a scene another app is taking the clicks of is that
+        // app's, and the scene's router never sees it.
+        let front = self.target(to);
+        if kind == EventKind::PointerDown(Button::Left) && front.captured() {
+            front.click(ev.pos);
+            return true;
         }
+        changed |= front.input(ev).redraw;
         changed
+    }
+
+    /// The front of the scene `to` is.
+    fn target_ref(&self, to: Target) -> &Front {
+        match to {
+            Target::Scene => &self.front,
+            Target::Layer(i) => self.panels.as_ref().expect("routed to a layer").layers.front(i),
+        }
     }
 
     /// The front of the scene `to` is.
@@ -349,14 +351,14 @@ impl Host {
     /// control's own, or a crosshair over the scene where a click picks.
     fn show_cursor(&mut self) {
         let Some(state) = self.state.as_ref() else { return };
-        let icon = match (self.over, &self.panels) {
-            (None, _) => CursorIcon::Default,
-            (Some(Target::Scene), Some(p)) if p.picking() => CursorIcon::Crosshair,
-            (Some(Target::Scene), _) => {
-                let cursor = self.front.scene().map_or(Cursor::Arrow, |s| self.front.pane.ui.cursor(&s.display));
+        let icon = match self.over {
+            None => CursorIcon::Default,
+            Some(to) if self.target_ref(to).captured() => CursorIcon::Crosshair,
+            Some(to) => {
+                let front = self.target_ref(to);
+                let cursor = front.scene().map_or(Cursor::Arrow, |s| front.pane.ui.cursor(&s.display));
                 keys::cursor_icon(cursor)
             }
-            (Some(Target::Layer(i)), p) => keys::cursor_icon(p.as_ref().expect("routed to a layer").layers.cursor(i)),
         };
         if self.cursor_icon != icon {
             self.cursor_icon = icon;
@@ -613,7 +615,6 @@ impl Host {
             ),
         };
         let place = Placement::new(natural, fit, area, pixels);
-        self.scene_fit = place.fit;
 
         if let Some(p) = self.panels.as_mut() {
             p.tell(unit, place.fit);

@@ -9,7 +9,6 @@
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
 use fairlightui_core::hit::hit_test;
-use fairlightui_core::semantics::Cursor;
 use fairlightui_core::window::{DevicePoint, LogicalPoint, LogicalRect, LogicalSize, ScaleFactor};
 use fairlightui_host::layout::{self, Anchor, Dock, Edge};
 use fairlightui_host::{Fence, Front};
@@ -55,6 +54,10 @@ impl Layers {
     pub fn push(&mut self, layer: Layer) -> usize {
         self.list.push(layer);
         self.list.len() - 1
+    }
+
+    pub fn front(&self, i: usize) -> &Front {
+        &self.list[i].front
     }
 
     pub fn front_mut(&mut self, i: usize) -> &mut Front {
@@ -157,12 +160,6 @@ impl Layers {
     /// The layer holding a control the pointer grabbed.
     pub fn grab(&self) -> Option<usize> {
         (0..self.list.len()).rev().find(|&i| self.list[i].front.pane.ui.active().is_some())
-    }
-
-    /// The cursor of the control under the pointer in layer `i`.
-    pub fn cursor(&self, i: usize) -> Cursor {
-        let front = &self.list[i].front;
-        front.scene().map_or(Cursor::Arrow, |scene| front.pane.ui.cursor(&scene.display))
     }
 
     /// Hold the frame until layer `i` has answered everything it was sent.

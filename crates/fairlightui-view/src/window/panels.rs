@@ -18,10 +18,13 @@
 //! selection. Neither an edit nor the selection passes through the window's
 //! thread, and each asks for the frame to be held until it is answered.
 //!
+//! The finish page and the browser pick by taking the viewed scene's clicks,
+//! by a [`Capture`] the window grants each, which each turns on while it is
+//! picking.
+//!
 //! The window's thread keeps the [`Inspector`], which places the scene every
-//! frame and which the pan, the zoom and the keys change directly; tells the
-//! sidebar of it, the browser of the UI scale and the mark of the zoom; and
-//! routes a pick on the canvas to whichever panel is picking. No frame waits
+//! frame and which the pan, the zoom and the keys change directly, and tells
+//! the sidebar of it, the browser of the UI scale and the mark of the zoom. No frame waits
 //! for the panels but the first, which settles on scenes built from
 //! everything they were told before it, and those a panel or the window
 //! asked to be answered.
@@ -32,14 +35,14 @@ use std::sync::Arc;
 use web_time::Instant;
 
 use fairlightui_core::fit::Fit;
-use fairlightui_core::geom::{Point, Rect, Size};
+use fairlightui_core::geom::{Rect, Size};
 use fairlightui_core::node::Id;
 use fairlightui_core::scene::Scene;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_core::window::{LogicalRect, LogicalSize, ScaleFactor};
 use fairlightui_host::layout::{self, Anchor};
-use fairlightui_host::{App, Front, Link, Message, NextFrame, Notice, RELOAD_POLL, Rewriter, Watched};
+use fairlightui_host::{App, Capture, Clicked, Front, Link, Message, NextFrame, Notice, RELOAD_POLL, Rewriter, Watched};
 use fairlightui_lang::Scheme;
 
 use crate::browser::Browser;
@@ -54,18 +57,18 @@ use super::layers::{Layer, Layers};
 enum ToSidebar {
     /// The inspector the sidebar is a view of, whenever it changes.
     Inspector(Box<Inspector>),
-    /// A click on the viewed scene, at a point in its units, while the
-    /// finish page is picking.
-    Pick(Point),
+    /// The right to take the clicks on the viewed scene, which the finish
+    /// page picks with while it is open.
+    Capture(Capture),
 }
 
 /// What the window tells the browser.
 enum ToBrowser {
     /// The UI scale, whenever it changes.
     Ui(f32),
-    /// A click on the viewed scene, at a point in its units, while the
-    /// browser is picking.
-    Pick(Point),
+    /// The right to take the clicks on the viewed scene, which the browser
+    /// picks with while it is open and picking.
+    Capture(Capture),
     Toggle,
 }
 
@@ -73,8 +76,6 @@ enum ToBrowser {
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Browsed {
     open: bool,
-    /// Whether a click on the scene picks for it.
-    picking: bool,
 }
 
 /// What the window tells the mark.
@@ -126,6 +127,8 @@ struct SidebarApp {
     scene: Option<Arc<Scene>>,
     /// The right to edit the viewed app's source.
     rewriter: Rewriter,
+    /// The right to take the clicks on the viewed scene, once granted.
+    capture: Option<Capture>,
     outbox: Vec<Message>,
     reloads: Reloads,
 }
@@ -133,6 +136,13 @@ struct SidebarApp {
 impl SidebarApp {
     fn stale(&self) -> bool {
         self.sidebar.borrow().stale(&self.inspector, &self.picker.view(), self.window, ScaleFactor::ONE)
+    }
+
+    /// Take the viewed scene's clicks while the finish page is open.
+    fn capture(&self) {
+        if let Some(capture) = &self.capture {
+            capture.take(self.inspector.is_picking());
+        }
     }
 }
 
@@ -198,13 +208,19 @@ impl App for SidebarApp {
             }
             Err(message) => message,
         };
+        let message = match message.downcast::<Clicked>() {
+            Ok(clicked) => {
+                let scene = self.scene.as_ref().expect("a click on a scene it watched");
+                self.picker.pick(scene, clicked.0);
+                return self.stale();
+            }
+            Err(message) => message,
+        };
         match *message.downcast::<ToSidebar>().expect("a message for the sidebar") {
             ToSidebar::Inspector(inspector) => self.inspector = *inspector,
-            ToSidebar::Pick(at) => {
-                let scene = self.scene.as_ref().expect("a pick on a scene the window drew");
-                self.picker.pick(scene, at);
-            }
+            ToSidebar::Capture(capture) => self.capture = Some(capture),
         }
+        self.capture();
         self.stale()
     }
 
@@ -229,14 +245,21 @@ struct BrowserApp {
     /// The right to tell the mark the selection, and what it was last told.
     mark: Link,
     marked: Option<Option<Rect>>,
+    /// The right to take the clicks on the viewed scene, once granted.
+    capture: Option<Capture>,
     reloads: Reloads,
 }
 
 impl BrowserApp {
-    /// Tell the mark the selection if it has changed, asking for the frame
-    /// to be held until the mark shows it.
-    fn tell_mark(&mut self) {
+    /// Pass on what changed of the browser to those who see it: tell the
+    /// mark the selection if it has changed, asking for the frame to be held
+    /// until the mark shows it, and take the viewed scene's clicks while
+    /// picking.
+    fn changed(&mut self) {
         let browser = self.browser.get_mut();
+        if let Some(capture) = &self.capture {
+            capture.take(browser.is_picking());
+        }
         let rect = browser.mark().filter(|_| browser.is_open());
         if self.marked != Some(rect) {
             self.marked = Some(rect);
@@ -254,7 +277,7 @@ impl App for BrowserApp {
 
     fn apply(&mut self, action: Action) {
         self.browser.get_mut().apply(action);
-        self.tell_mark();
+        self.changed();
     }
 
     fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
@@ -293,28 +316,37 @@ impl App for BrowserApp {
 
     fn message(&mut self, message: Message) -> bool {
         let browser = self.browser.get_mut();
-        match message.downcast::<Watched>() {
+        let message = match message.downcast::<Watched>() {
             Ok(watched) => {
                 browser.observe(&watched.0);
                 self.scene = Some(watched.0);
+                None
             }
-            Err(message) => match *message.downcast::<ToBrowser>().expect("a message for the browser") {
+            Err(message) => Some(message),
+        };
+        let message = message.and_then(|message| match message.downcast::<Clicked>() {
+            Ok(clicked) => {
+                let scene = self.scene.as_ref().expect("a click on a scene it watched");
+                browser.pick(scene, clicked.0);
+                None
+            }
+            Err(message) => Some(message),
+        });
+        if let Some(message) = message {
+            match *message.downcast::<ToBrowser>().expect("a message for the browser") {
                 ToBrowser::Ui(ui) => self.ui = ui,
-                ToBrowser::Pick(at) => {
-                    let scene = self.scene.as_ref().expect("a pick on a scene the window drew");
-                    browser.pick(scene, at);
-                }
+                ToBrowser::Capture(capture) => self.capture = Some(capture),
                 ToBrowser::Toggle => browser.collapsed = !browser.collapsed,
-            },
+            }
         }
-        self.tell_mark();
+        self.changed();
         let browser = self.browser.get_mut();
         browser.stale(self.window, ScaleFactor::ONE, self.ui)
     }
 
     fn outbox(&mut self) -> Vec<Message> {
         let browser = self.browser.get_mut();
-        let now = Browsed { open: browser.is_open(), picking: browser.is_picking() };
+        let now = Browsed { open: browser.is_open() };
         if self.told == Some(now) {
             return Vec::new();
         }
@@ -420,7 +452,7 @@ impl Panels {
             say,
         )?;
         let rewriter = viewed.rewriter();
-        let sidebar = Front::try_spawn(
+        let mut sidebar = Front::try_spawn(
             {
                 let inspector = inspector.clone();
                 move || {
@@ -431,6 +463,7 @@ impl Panels {
                         window: LogicalSize::new(0.0, 0.0),
                         scene: None,
                         rewriter,
+                        capture: None,
                         outbox: Vec::new(),
                         reloads: Reloads::default(),
                     })
@@ -443,7 +476,7 @@ impl Panels {
         )?;
         let ui = inspector.ui;
         let to_mark = mark.link();
-        let browser = Front::try_spawn(
+        let mut browser = Front::try_spawn(
             move || {
                 Ok(BrowserApp {
                     browser: RefCell::new(Browser::open()?),
@@ -453,6 +486,7 @@ impl Panels {
                     told: None,
                     mark: to_mark,
                     marked: None,
+                    capture: None,
                     reloads: Reloads::default(),
                 })
             },
@@ -463,6 +497,12 @@ impl Panels {
         )?;
         viewed.watch(sidebar.link());
         viewed.watch(browser.link());
+        // Granted once the holders are running, since a capture is granted
+        // for the link it sends the clicks by.
+        let capture = viewed.capture(sidebar.link());
+        sidebar.message(Box::new(ToSidebar::Capture(capture)));
+        let capture = viewed.capture(browser.link());
+        browser.message(Box::new(ToBrowser::Capture(capture)));
         // Drawn bottom first: the mark under the panels, so they cover it
         // where they overlap the canvas.
         let mut layers = Layers::new();
@@ -501,8 +541,8 @@ impl Panels {
 
     /// What the sidebar and the browser have said since last time: the
     /// sidebar's commands, which are returned, and whether the browser is
-    /// open and picking; and the browser's width given to the inspector,
-    /// which sizes the window with it.
+    /// open; and the browser's width given to the inspector, which sizes the
+    /// window with it.
     fn heard(&mut self) -> Vec<Command> {
         let commands = self.layers.front_mut(self.sidebar).outbox();
         let commands = commands.into_iter().map(|m| *m.downcast::<Command>().expect("a command")).collect();
@@ -548,17 +588,6 @@ impl Panels {
         }
     }
 
-    /// Pick what was drawn at `at`, in the scene's units, for whichever of
-    /// the finish page and the browser is picking.
-    pub fn pick(&mut self, at: Point) {
-        if self.inspector.is_picking() {
-            self.layers.front_mut(self.sidebar).message(Box::new(ToSidebar::Pick(at)));
-        }
-        if self.browsed.picking {
-            self.layers.front_mut(self.browser).message(Box::new(ToBrowser::Pick(at)));
-        }
-    }
-
     pub fn toggle_browser(&mut self) {
         self.layers.front_mut(self.browser).message(Box::new(ToBrowser::Toggle));
     }
@@ -568,12 +597,6 @@ impl Panels {
         if let Some(line) = self.inspector.apply(command, natural, canvas) {
             print!("{line}");
         }
-    }
-
-    /// Whether a click on the scene picks what is under it, for the finish
-    /// page or the browser, rather than reaching the scene's controls.
-    pub fn picking(&self) -> bool {
-        self.inspector.is_picking() || self.browsed.picking
     }
 
     /// Whether the app has to say where its elements and finishes were

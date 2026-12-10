@@ -598,11 +598,14 @@ Apps reach each other only by **capabilities** the host grants when it makes
 them, and then directly, build thread to build thread, without passing
 through the window's: a `Link` (`Front::link`) is the right to send an app
 messages, a `Rewriter` (`Front::rewriter`) only the right to edit its source,
-and `Front::watch` grants a link's holder every scene an app builds, as
-`Watched`. The viewer grants the sidebar and the browser the viewed app's
-scenes, the sidebar a `Rewriter` for the viewed app, which the finish page's
-sliders edit, and the browser a `Link` to the mark, which it tells the
-selection. An app holds no other way to reach another. A message sent with
+`Front::watch` grants a link's holder every scene an app builds, as
+`Watched`, and `Front::capture` the clicks on an app's scene, which the
+holder takes while it says so and is sent as `Clicked`, in that scene's
+units, in place of the app's router. The viewer grants the sidebar and the
+browser the viewed app's scenes and a capture of its clicks, which the
+finish page and the browser pick with; the sidebar a `Rewriter` for the
+viewed app, which the finish page's sliders edit; and the browser a `Link`
+to the mark, which it tells the selection. An app holds no other way to reach another. A message sent with
 `Link::ask`, and every edit, asks the receiver's host to hold the frame
 until it is answered (`Front::asked`), so what the sender drew of it and the
 answer are drawn together. Messages sent by link count towards the

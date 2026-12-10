@@ -27,7 +27,7 @@
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -36,11 +36,12 @@ use web_time::Instant;
 
 use fairlightui_core::edit::TextEdit;
 use fairlightui_core::fit::Fit;
-use fairlightui_core::geom::Size;
+use fairlightui_core::geom::{Point, Size};
 use fairlightui_core::interact::{Event, KeyPress};
 use fairlightui_core::node::{Edges, Id};
 use fairlightui_core::source::SourceEdit;
 use fairlightui_core::ui::{Action, Clipboard, LocalClipboard};
+use fairlightui_core::window::DevicePoint;
 use fairlightui_gpu::{Renderer, Target};
 
 use crate::layout::Anchor;
@@ -65,6 +66,9 @@ pub struct Front {
     /// How many messages have been sent to the build thread, from here and
     /// through every [`Link`] to it.
     sent: Arc<AtomicU64>,
+    /// Who may take the clicks on this app's scene, and whether each is
+    /// taking them now; see [`capture`](Self::capture).
+    captures: Vec<(Arc<AtomicBool>, Link)>,
     shared: Arc<Shared>,
     told: Told,
     /// How many messages the build thread had heard when it built the
@@ -243,6 +247,23 @@ impl Rewriter {
 /// [`Front::watch`].
 pub struct Watched(pub Arc<Scene>);
 
+/// The right to take the clicks on another app's scene, which a host grants
+/// an app by handing it one: from [`Front::capture`]. Its holder says when
+/// it is taking them, and is sent each as [`Clicked`] by the link it was
+/// granted for.
+pub struct Capture(Arc<AtomicBool>);
+
+impl Capture {
+    /// Take the clicks from now on, or stop.
+    pub fn take(&self, on: bool) {
+        self.0.store(on, Ordering::SeqCst);
+    }
+}
+
+/// A click on another app's scene, where it fell in that scene's units,
+/// sent to an app taking its clicks; see [`Capture`].
+pub struct Clicked(pub Point);
+
 /// A point in what has been sent to an app; see [`Front::fence`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Fence(u64);
@@ -327,6 +348,7 @@ impl Front {
             title,
             to: Some(to),
             sent: Arc::default(),
+            captures: Vec::new(),
             shared,
             told: Told { scheme: Some(scheme), ..Told::default() },
             drawn_heard: 0,
@@ -464,6 +486,33 @@ impl Front {
     /// starting with the last built, as a [`Watched`] message.
     pub fn watch(&mut self, link: Link) {
         self.send(Msg::Watch(link));
+    }
+
+    /// Grant whoever holds `link` the right to take the clicks on this app's
+    /// scene in place of the app, whenever it says it is taking them; see
+    /// [`Capture`].
+    pub fn capture(&mut self, link: Link) -> Capture {
+        let on = Arc::new(AtomicBool::new(false));
+        self.captures.push((on.clone(), link));
+        Capture(on)
+    }
+
+    /// Whether another app is taking the clicks on this one's scene, so a
+    /// host gives them to [`click`](Self::click) rather than the router.
+    pub fn captured(&self) -> bool {
+        self.captures.iter().any(|(on, _)| on.load(Ordering::SeqCst))
+    }
+
+    /// A click at `at`, in the window's pixels, for whoever is taking this
+    /// app's clicks: each is sent where it fell in the scene's units, as
+    /// [`Clicked`], and the host asked to hold the frame until it answers.
+    pub fn click(&mut self, at: DevicePoint) {
+        let at = self.pane.ui.fit().unpoint(at);
+        for (on, link) in &self.captures {
+            if on.load(Ordering::SeqCst) {
+                link.ask(Box::new(Clicked(at)));
+            }
+        }
     }
 
     /// Where the scene taken last asked to go.
@@ -909,11 +958,18 @@ mod tests {
                     self.answers.push(2 * *n);
                     true
                 }
-                Err(message) => {
-                    message.downcast::<Watched>().expect("a number or a scene");
-                    self.answers.push(1000);
-                    false
-                }
+                Err(message) => match message.downcast::<Clicked>() {
+                    // Answered with where it fell, packed into one number.
+                    Ok(clicked) => {
+                        self.answers.push(2000 + 100 * clicked.0.x as u32 + clicked.0.y as u32);
+                        false
+                    }
+                    Err(message) => {
+                        message.downcast::<Watched>().expect("a number, a click or a scene");
+                        self.answers.push(1000);
+                        false
+                    }
+                },
             }
         }
 
@@ -1089,6 +1145,24 @@ mod tests {
         watched.message(Box::new(1u32));
         watched_wakes.recv_timeout(SOON).expect("woken");
         assert_eq!(answers(&mut watcher, &wakes, 1), [1000], "not sent the next");
+    }
+
+    #[test]
+    fn a_click_goes_to_whoever_is_taking_it_in_the_scenes_units() {
+        let (mut taken, _, _) = front(NextFrame::Idle);
+        let (mut taker, _, wakes) = front(NextFrame::Idle);
+        taken.wait();
+        taker.wait();
+        let capture = taken.capture(taker.link());
+        assert!(!taken.captured(), "taking nothing until it says so");
+        capture.take(true);
+        assert!(taken.captured());
+        taken.pane.ui.set_fit(Fit { scale: 2.0, dx: 10.0, dy: 20.0 });
+        taken.click(DevicePoint::new(30.0, 34.0));
+        assert_eq!(answers(&mut taker, &wakes, 1), [2000 + 100 * 10 + 7]);
+        assert!(taker.asked().is_some(), "a click asks to be answered in the frame");
+        capture.take(false);
+        assert!(!taken.captured());
     }
 
     #[test]

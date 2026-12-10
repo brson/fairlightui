@@ -403,6 +403,11 @@ impl Ui {
         self.fit = fit;
     }
 
+    /// How the scene is presented, as last told: its units to the window's.
+    pub fn fit(&self) -> Fit {
+        self.fit
+    }
+
     pub fn hover(&self) -> Option<Id> {
         self.hover
     }
