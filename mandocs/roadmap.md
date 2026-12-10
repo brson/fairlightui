@@ -8,7 +8,6 @@
 ## On deck
 
 - vio, modules and uilib packaging
-- move editing etc off window thread
 - fix out-of-window drags
 - prelude
 - uilib
