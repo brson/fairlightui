@@ -42,7 +42,7 @@ use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_core::window::{LogicalRect, LogicalSize, ScaleFactor};
 use fairlightui_host::layout::{self, Anchor};
-use fairlightui_host::{App, Capture, Clicked, Front, Link, Message, NextFrame, Notice, RELOAD_POLL, Rewriter, Watched};
+use fairlightui_host::{App, Capture, Fence, Clicked, Front, Link, Message, NextFrame, Notice, RELOAD_POLL, Rewriter, Watched};
 use fairlightui_lang::Scheme;
 
 use crate::browser::Browser;
@@ -51,7 +51,7 @@ use crate::mark::Mark;
 use crate::picker::Picker;
 use crate::sidebar::{Intent, Sidebar};
 
-use super::layers::{Layer, Layers};
+use fairlightui_host::layers::{Layer, Layers, Target};
 
 /// What the window tells the sidebar.
 enum ToSidebar {
@@ -553,10 +553,10 @@ impl Panels {
         commands
     }
 
-    /// Hold the frame until the sidebar has answered everything it was
-    /// sent: what the window did with its commands.
-    pub fn answered(&mut self) {
-        self.layers.fence(self.sidebar);
+    /// A fence the frame should be held for until the sidebar has answered
+    /// everything it was sent: what the window did with its commands.
+    pub fn answered(&mut self) -> (Target, Fence) {
+        (Target::Layer(self.sidebar), self.layers.front_mut(self.sidebar).fence())
     }
 
     /// Tell the panels what they show of the window's thread, where it has

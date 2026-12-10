@@ -23,6 +23,9 @@
 //!   leaving the window.
 //! - [`layout`], where a scene goes in a window that shows several: docked
 //!   against an edge, or over the canvas in the units of the scene there.
+//! - [`layers`], apps over the one a window shows: placed, hit-tested,
+//!   drawn and routed to without knowing which is which.
+//! - [`hold`], holding a frame until a scene answers what another asked.
 //! - [`text`], the glyph atlas.
 //! - [`document`], with the `document` feature: a `.fui` file as an app.
 //!
@@ -33,6 +36,8 @@
 #[cfg(feature = "document")]
 pub mod document;
 pub mod held;
+pub mod hold;
+pub mod layers;
 pub mod layout;
 pub mod text;
 pub mod worker;

@@ -1,7 +1,6 @@
 //! The window's half of a frame: the swapchain and the renderer, what the
 //! display can show, and drawing scenes already built into it.
 
-use std::borrow::Cow;
 use std::sync::Arc;
 
 use fairlightui_core::display::DisplayList;
@@ -12,6 +11,8 @@ use fairlightui_core::output::{DisplayInfo, OutputTransform};
 use fairlightui_gpu::{Frame, Renderer, Swapchain, View, connect_surface, surface_choice};
 use web_time::Instant;
 use winit::window::Window;
+
+use fairlightui_host::layers::Drawing;
 
 use super::stats::{Stages, Startup};
 use crate::{Placement, text};
@@ -58,18 +59,6 @@ struct Present {
     color_space: wgpu::SurfaceColorSpace,
     transform: OutputTransform,
     white_scale: f32,
-}
-
-/// One scene as it is drawn this frame.
-pub struct Drawing<'a> {
-    /// The list as drawn at this moment of its transitions, in its own units.
-    pub list: Cow<'a, DisplayList>,
-    pub materials: &'a MaterialTable,
-    /// The rig it is lit by, in its own units.
-    pub lighting: Lighting,
-    /// Where it is drawn: its units to the target's pixels.
-    pub fit: Fit,
-    pub glyphs: &'a mut text::Glyphs,
 }
 
 impl State {

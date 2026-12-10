@@ -4,17 +4,15 @@
 //! The app builds its scenes on a thread of its own, behind a [`Front`]; the
 //! window's thread routes input to it and draws what it last built. With an
 //! inspector there are more apps in the window, each on a front of its own:
-//! [`Layers`](layers::Layers) over the app's scene, which the window places
+//! [`Layers`](fairlightui_host::layers::Layers) over the app's scene, which the window places
 //! as their scenes anchor, draws bottom first, and routes the pointer to
 //! from the top down, without knowing which is which. Which layer is the
 //! sidebar, the browser or the mark is [`Panels`]' business.
 
 mod keys;
-mod layers;
 mod monitor;
 mod panels;
 mod present;
-mod route;
 mod stats;
 
 use std::sync::Arc;
@@ -25,7 +23,9 @@ use fairlightui_core::interact::{Button, Event, EventKind, KeyPress, Modifiers, 
 use fairlightui_core::semantics::Cursor;
 use fairlightui_core::window::{DevicePoint, DeviceRect, DeviceSize, LogicalSize, ScaleFactor};
 use fairlightui_gpu::View;
-use fairlightui_host::{Fence, Front, Held};
+use fairlightui_host::hold::Hold;
+use fairlightui_host::layers::{Target, route};
+use fairlightui_host::{Front, Held};
 use web_time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::{KeyEvent, MouseScrollDelta, StartCause, WindowEvent};
@@ -39,24 +39,14 @@ use crate::{App, Args, Placement, Scheme};
 use keys::Shortcut;
 use monitor::Opening;
 use panels::Panels;
-use present::{Drawing, State};
-use route::{Target, route};
+use fairlightui_host::layers::Drawing;
+use present::State;
 use stats::{Stages, Startup};
 
 /// What the app's thread and the panels' wake the event loop with: a scene
 /// is ready.
 pub struct Built;
 
-/// How long a frame is held for a scene answering another: the app's after
-/// a finish slider moved, so the scene changes in the frame the slider does
-/// rather than one behind it, or the sidebar's after one of its controls
-/// changed the inspector, so the control moves with what it changed.
-///
-/// A frame at 60 Hz: an edit is a write and a reparse, which is a few
-/// milliseconds unoptimised, and a scene slower than this is drawn as it
-/// was until it comes. The frame is held, not waited for: the event loop
-/// goes on taking input, and the thread that built the scene wakes it.
-const PATIENCE: std::time::Duration = std::time::Duration::from_millis(16);
 
 /// Run the app `make` makes in a window, building its scenes on a thread of
 /// its own, with the panels around it if there is an `inspector`.
@@ -124,8 +114,7 @@ pub fn run<A: App + 'static>(
         startup: Some(Startup::new()),
         stages: Stages::new(),
         drawn: 0,
-        holding: None,
-        fences: Vec::new(),
+        hold: Hold::default(),
         answering: false,
     };
     event_loop.run_app(&mut host).expect("run");
@@ -181,12 +170,9 @@ struct Host {
     stages: Stages,
     /// Frames presented, for `--frames`.
     drawn: u32,
-    /// Until when a frame is held for the app's scene with an edit in it;
-    /// see [`Host::hold`].
-    holding: Option<Instant>,
-    /// What a frame is held for of the app: a fence in what was sent to it
-    /// that the frame should show the answer to. The panels keep their own.
-    fences: Vec<Fence>,
+    /// What a frame is held for, the app's scene or a layer's; see
+    /// [`Host::hold`].
+    hold: Hold<Target>,
     /// The sidebar asked the inspector for something since the last frame,
     /// so the frame shows the sidebar's answer to what it is told of it.
     answering: bool,
@@ -519,8 +505,8 @@ impl Host {
     /// Whether to hold this frame for a scene that answers something one
     /// scene asked of another -- the app's with a finish slider's edit in
     /// it, the sidebar's with the inspector it changed -- which is drawn
-    /// when every [`fence`](Self::fences) is reached or at [`PATIENCE`],
-    /// whichever is first.
+    /// when every fence is reached or at
+    /// [`PATIENCE`](fairlightui_host::hold::PATIENCE), whichever is first.
     ///
     /// The first frame is not held but waits for the panels, since it shows
     /// the window, and a wake would not come until the window was shown.
@@ -534,22 +520,27 @@ impl Host {
             }
             return false;
         }
-        self.fences.extend(self.front.asked());
-        let front = &self.front;
-        self.fences.retain(|&f| !front.reached(f));
-        let panels = self.panels.as_mut().is_some_and(|p| p.layers.unanswered());
-        let until = *self.holding.get_or_insert_with(|| Instant::now() + PATIENCE);
-        if (!self.fences.is_empty() || panels) && Instant::now() < until {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(until));
-            return true;
-        }
-        self.holding = None;
-        self.fences.clear();
+        self.hold.asked(Target::Scene, &mut self.front);
         if let Some(p) = self.panels.as_mut() {
-            p.layers.release();
+            for (i, front) in p.layers.fronts_mut() {
+                self.hold.asked(Target::Layer(i), front);
+            }
         }
-        event_loop.set_control_flow(ControlFlow::Wait);
-        false
+        let (front, panels) = (&self.front, &self.panels);
+        let reached = |to, fence| match to {
+            Target::Scene => front.reached(fence),
+            Target::Layer(i) => panels.as_ref().expect("held for a layer").layers.front(i).reached(fence),
+        };
+        match self.hold.until(Instant::now(), reached) {
+            Some(until) => {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(until));
+                true
+            }
+            None => {
+                event_loop.set_control_flow(ControlFlow::Wait);
+                false
+            }
+        }
     }
 
     /// Draw a frame: the app's newest scene, placed, and the panels over it.
@@ -619,7 +610,8 @@ impl Host {
         if let Some(p) = self.panels.as_mut() {
             p.tell(unit, place.fit);
             if std::mem::take(&mut self.answering) {
-                p.answered();
+                let (to, fence) = p.answered();
+                self.hold.fence(to, fence);
             }
         }
         if self.hold(event_loop, first) {

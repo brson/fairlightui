@@ -95,7 +95,7 @@ Each stands alone and removes one special case.
 ## After the plan
 
 7. **A list of layers, not three named panels.** Done. The window keeps the
-   apps over the viewed one in `window/layers.rs`, bottom first, each a
+   apps over the viewed one in `Layers`, bottom first, each a
    `Front` and whether it takes the pointer. It places, draws, fences and
    routes them without knowing which is which: a pointer event goes to the
    layer holding a grab, else the topmost layer with a control under it,
@@ -135,3 +135,12 @@ Each stands alone and removes one special case.
 Step 6 is open, and modest: the finish page reads where each literal was
 written from `Scene::sources` to show it anyway, so the gain is the target
 checking its own byte ranges rather than trusting the editor's.
+
+Since: the layer list, the routing rule and `Drawing` moved from the viewer
+to `fairlightui_host::layers`, and the frame hold to
+`fairlightui_host::hold` (`Hold<K>`, fences keyed by which scene each is in
+what was sent to, and `PATIENCE`), with the viewer as their one user. The
+plugin and Android hosts host one app each with a private `Front`, so
+nothing there can be granted a capability and no fence can arise; they
+should take up `Layers` and `Hold` together, when one of them hosts a
+second app.

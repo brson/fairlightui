@@ -225,7 +225,9 @@ goes by `App::outbox`, and the host decides whose it reads.
 says whether the scene taken shows it; `Front::asked()` is the fence a
 `Link::ask` or an edit left. A host holds the frame until its fences are
 reached or a frame's worth of time passes, and the build thread wakes it
-when they are. `Front::settle()` waits outright, for a first frame.
+when they are; `fairlightui_host::hold::Hold` keeps those fences and the
+deadline, and `fairlightui_host::layers::Layers` the apps over the one a
+window shows, for a host to place, draw and route the pointer to. `Front::settle()` waits outright, for a first frame.
 `Front::try_spawn` makes an app that can fail to open.
 
 ## 4. Hosting a document
@@ -609,6 +611,8 @@ for `--release`:
 | `fairlightui_host::App` | the trait (§2), re-exported by every host |
 | `fairlightui_host::{Front, Editor, Pane}` | what a host runs an app through: input, building, scheduling, the animator and glyphs; `Front` builds on a thread of its own |
 | `fairlightui_host::layout::{Anchor, Dock, Edge, canvas}` | where each scene goes in a window that shows several (§3.1) |
+| `fairlightui_host::layers::{Layers, Layer, Target, route, Drawing}` | apps over the one a window shows: placed, hit-tested, drawn and routed to (§3.1) |
+| `fairlightui_host::hold::{Hold, PATIENCE}` | the fences a frame is held for, and how long (§3.1) |
 | `fairlightui_host::{Message, Link, Rewriter, Capture, Watched, Clicked, Fence}` | apps reaching each other by capabilities, and frames held for their answers (§3.1) |
 | `fairlightui_view::run(make)` | parse this process's arguments and host the app `make` makes |
 | `fairlightui_view::run_with(args, make)` | the same, arguments already parsed |

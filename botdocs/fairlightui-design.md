@@ -581,7 +581,7 @@ The viewer's own panels -- the sidebar with the finish page's picker, the
 browser, and the browser's selection mark -- are three apps like any other,
 each on a `Front` of its own (`fairlightui-view/src/window/panels.rs`). The
 window holds them as a list of layers over the viewed app
-(`window/layers.rs`), which it places, draws bottom first and routes the
+(`fairlightui_host::layers`), which it places, draws bottom first and routes the
 pointer to from the top down -- a grab first, then a control under the
 pointer, then the canvas, then the strip of the window a docked layer takes
 -- without knowing which is which. They

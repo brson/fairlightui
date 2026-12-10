@@ -268,6 +268,12 @@ pub struct Clicked(pub Point);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Fence(u64);
 
+/// A fence at `at`, for tests of what holds frames for fences.
+#[cfg(test)]
+pub(crate) fn fence_for_test(at: u64) -> Fence {
+    Fence(at)
+}
+
 /// What a front was told by an input event.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Routed {

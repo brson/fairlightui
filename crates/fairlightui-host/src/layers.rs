@@ -1,19 +1,38 @@
-//! The apps drawn over the viewed one, each on a [`Front`] of its own, in
-//! the order they are drawn.
+//! Apps drawn over the one a window shows, each on a [`Front`] of its own,
+//! in the order they are drawn, and which of the window's scenes a pointer
+//! event is for.
 //!
 //! Nothing here knows what any of them is. Each is placed by the anchor its
-//! scene asks for (see [`fairlightui_host::layout`]), hit-tested from the
-//! top down, and held for by the fences in what it was sent. A host adds
-//! them; what they show and what they say to each other is theirs.
+//! scene asks for (see [`layout`]) and hit-tested from the top down. A host
+//! adds them; what they show and what they say to each other is theirs. The
+//! app the window shows is the canvas's, and its host's: a host that has one
+//! keeps it apart, as the target [`Target::Scene`].
 
+use std::borrow::Cow;
+
+use fairlightui_core::display::DisplayList;
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
 use fairlightui_core::hit::hit_test;
+use fairlightui_core::lighting::Lighting;
+use fairlightui_core::material::MaterialTable;
 use fairlightui_core::window::{DevicePoint, LogicalPoint, LogicalRect, LogicalSize, ScaleFactor};
-use fairlightui_host::layout::{self, Anchor, Dock, Edge};
-use fairlightui_host::{Fence, Front};
 
-use super::present::Drawing;
+use crate::Front;
+use crate::layout::{self, Anchor, Dock, Edge};
+use crate::text::Glyphs;
+
+/// One scene as it is drawn this frame.
+pub struct Drawing<'a> {
+    /// The list as drawn at this moment of its transitions, in its own units.
+    pub list: Cow<'a, DisplayList>,
+    pub materials: &'a MaterialTable,
+    /// The rig it is lit by, in its own units.
+    pub lighting: Lighting,
+    /// Where it is drawn: its units to the target's pixels.
+    pub fit: Fit,
+    pub glyphs: &'a mut Glyphs,
+}
 
 /// One app over the viewed one.
 pub struct Layer {
@@ -35,9 +54,6 @@ pub struct Layers {
     /// Where the canvas draws the viewed app's scene, which a layer anchored
     /// to the canvas is drawn with.
     canvas: Fit,
-    /// What a frame is held for: a fence in what was sent to a layer, by
-    /// the host or another app, that the frame should show the answer to.
-    fences: Vec<(usize, Fence)>,
 }
 
 impl Layers {
@@ -46,7 +62,6 @@ impl Layers {
             list: Vec::new(),
             window: (LogicalSize::new(0.0, 0.0), ScaleFactor::ONE),
             canvas: Fit::IDENTITY,
-            fences: Vec::new(),
         }
     }
 
@@ -162,27 +177,9 @@ impl Layers {
         (0..self.list.len()).rev().find(|&i| self.list[i].front.pane.ui.active().is_some())
     }
 
-    /// Hold the frame until layer `i` has answered everything it was sent.
-    pub fn fence(&mut self, i: usize) {
-        let fence = self.list[i].front.fence();
-        self.fences.push((i, fence));
-    }
-
-    /// Whether a frame drawn now would show a layer before it answered
-    /// something it was asked to: by the host, or by another app with
-    /// [`Link::ask`](fairlightui_host::Link::ask).
-    pub fn unanswered(&mut self) -> bool {
-        for (i, layer) in self.list.iter_mut().enumerate() {
-            self.fences.extend(layer.front.asked().map(|fence| (i, fence)));
-        }
-        let list = &self.list;
-        self.fences.retain(|&(i, fence)| !list[i].front.reached(fence));
-        !self.fences.is_empty()
-    }
-
-    /// Give up on what [`unanswered`](Self::unanswered) was waiting for.
-    pub fn release(&mut self) {
-        self.fences.clear();
+    /// Each layer's front, with which it is.
+    pub fn fronts_mut(&mut self) -> impl Iterator<Item = (usize, &mut Front)> {
+        self.list.iter_mut().map(|l| &mut l.front).enumerate()
     }
 
     pub fn moving(&self) -> bool {
@@ -208,5 +205,86 @@ impl Layers {
                 })
             })
             .collect()
+    }
+}
+
+/// One of the scenes in the window: the viewed one, or a layer over it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Target {
+    #[default]
+    Scene,
+    Layer(usize),
+}
+
+/// Which scene an event at `at` is for, if any: `grab` is the scene, if
+/// any, holding a control; `on` the topmost layer with one of its controls
+/// under the pointer; and `strip` the layer, if any, whose strip of the
+/// window against its edge holds the pointer.
+///
+/// **A grab outranks position.** A drag that starts on a slider and leaves
+/// the sidebar has to keep the slider, which is the property [`Ui`] already
+/// has within one scene and which several routers would otherwise lose
+/// between them. Position only decides when none holds one, and a layer's
+/// control outranks the canvas, since a collapsed panel's switch is drawn
+/// over it. Off the canvas, a point is the layer's whose strip it is in; off
+/// both, nobody's.
+///
+/// [`Ui`]: fairlightui_core::ui::Ui
+pub fn route(
+    canvas: LogicalRect,
+    at: LogicalPoint,
+    on: Option<usize>,
+    grab: Option<Target>,
+    strip: Option<usize>,
+) -> Option<Target> {
+    if let Some(g) = grab.or(on.map(Target::Layer)) {
+        Some(g)
+    } else if canvas.contains(at) {
+        Some(Target::Scene)
+    } else {
+        strip.map(Target::Layer)
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+
+    const SIDEBAR: usize = 1;
+    const BROWSER: usize = 2;
+
+    #[test]
+    fn a_pointer_in_a_layer_strip_does_not_reach_the_scene() {
+        let canvas = LogicalRect::new(200.0, 0.0, 640.0, 420.0);
+        let at = |x| LogicalPoint::new(x, 200.0);
+        assert_eq!(route(canvas, at(400.0), None, None, None), Some(Target::Scene));
+        assert_eq!(route(canvas, at(900.0), None, None, Some(SIDEBAR)), Some(Target::Layer(SIDEBAR)));
+        assert_eq!(route(canvas, at(100.0), None, None, Some(BROWSER)), Some(Target::Layer(BROWSER)));
+        // Off the canvas and every strip, as a drag's end outside the window
+        // can be, is nobody's.
+        assert_eq!(route(canvas, at(2000.0), None, None, None), None);
+    }
+
+    #[test]
+    fn a_layer_control_over_the_canvas_takes_the_pointer() {
+        // Collapsed, the canvas is the window and the switch that opens the
+        // panel is drawn over it.
+        let canvas = LogicalRect::new(0.0, 0.0, 1088.0, 420.0);
+        let at = LogicalPoint::new(1060.0, 20.0);
+        assert_eq!(route(canvas, at, Some(SIDEBAR), None, None), Some(Target::Layer(SIDEBAR)));
+        assert_eq!(route(canvas, at, None, None, None), Some(Target::Scene));
+        // A drag on the scene that passes over it keeps the scene.
+        assert_eq!(route(canvas, at, Some(SIDEBAR), Some(Target::Scene), None), Some(Target::Scene));
+    }
+
+    #[test]
+    fn a_drag_that_leaves_a_layer_keeps_the_control_it_started_on() {
+        let canvas = LogicalRect::new(0.0, 0.0, 840.0, 420.0);
+        // Deep in the canvas, but the sidebar holds the grab.
+        let grab = Some(Target::Layer(SIDEBAR));
+        assert_eq!(route(canvas, LogicalPoint::new(40.0, 40.0), None, grab, None), Some(Target::Layer(SIDEBAR)));
+        // And the other way: a knob dragged out over the controls.
+        let over = LogicalPoint::new(900.0, 40.0);
+        assert_eq!(route(canvas, over, Some(SIDEBAR), Some(Target::Scene), Some(SIDEBAR)), Some(Target::Scene));
     }
 }
