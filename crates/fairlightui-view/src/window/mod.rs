@@ -88,12 +88,14 @@ pub fn run<A: App + 'static>(
         },
         |notice| eprint!("{notice}"),
     );
+    // Opened while the app builds its first scene rather than after it.
+    let panels = inspector.map(Panels::open);
     // The first scene decides how big the window opens.
     front.wait();
     let mut host = Host {
         args,
         front,
-        panels: inspector.map(Panels::open),
+        panels,
         rig_flags,
         state: None,
         start,
