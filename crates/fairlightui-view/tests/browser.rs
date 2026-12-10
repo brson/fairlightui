@@ -236,7 +236,10 @@ fn the_browser_draws_over_the_scene_and_marks_the_selection() {
     let r = fit.rect(b.mark().expect("a box"));
     assert!(r.x >= b.panel_w(1.0), "the mark is under the browser: {r:?}");
     // The mark is in the scene's units, drawn with the scene's fit.
-    let mark = b.mark_scene(1.0 / fit.scale, &mut bundled::shaper()).expect("a mark").clone();
+    let mut marker = fairlightui_view::mark::Mark::open().unwrap_or_else(|e| panic!("{e}"));
+    marker.rect = b.mark();
+    marker.px = 1.0 / fit.scale;
+    let mark = marker.scene(&mut bundled::shaper());
 
     let Some(mut renderer) = pollster::block_on(async {
         let instance = wgpu::Instance::default();

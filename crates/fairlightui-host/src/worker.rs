@@ -42,7 +42,8 @@ use fairlightui_core::source::SourceEdit;
 use fairlightui_core::ui::{Action, Clipboard, LocalClipboard};
 use fairlightui_gpu::{Renderer, Target};
 
-use crate::{App, Built, Notice, Pane, Scene, Scheme, seen};
+use crate::layout::Anchor;
+use crate::{App, Built, Message, Notice, Pane, Scene, Scheme, seen};
 
 /// The frame thread's half of an app built on a thread of its own.
 ///
@@ -56,8 +57,12 @@ pub struct Front {
     /// front's own until a host gives it the system's.
     pub clipboard: Box<dyn Clipboard>,
     scene: Option<Arc<Scene>>,
+    /// Where the scene taken last asked to go.
+    anchor: Anchor,
     title: String,
     to: Option<Sender<Msg>>,
+    /// How many messages have been sent to the build thread.
+    sent: u64,
     shared: Arc<Shared>,
     told: Told,
     /// How many edits have been sent with [`rewrite`](Self::rewrite).
@@ -93,6 +98,7 @@ enum Msg {
     Taken,
     Sources(bool),
     Rewrite(SourceEdit),
+    Message(Message),
 }
 
 /// A scene built and not yet taken.
@@ -104,12 +110,21 @@ struct Fresh {
     took: Duration,
     /// How many edits the app had been asked to make before it was built.
     rewrites: u64,
+    /// How many messages the build thread had heard before it was built.
+    heard: u64,
+    anchor: Anchor,
 }
 
 /// The slot a scene is published to.
 #[derive(Default)]
 struct Slot {
     fresh: Option<Fresh>,
+    /// How many messages the build thread had heard when it last found
+    /// nothing more to build: everything they changed is in the newest
+    /// scene published or taken.
+    settled: u64,
+    /// What the app asked of the host, until the front takes it.
+    outbox: Vec<Message>,
     /// The build thread has stopped, which with the front still holding it
     /// is a panic.
     gone: bool,
@@ -171,6 +186,18 @@ impl Front {
         wake: impl Fn() + Send + 'static,
         say: impl Fn(&Notice) + Send + 'static,
     ) -> Front {
+        Front::try_spawn(move || Ok(make()), start, scheme, wake, say).expect("made without fail")
+    }
+
+    /// [`spawn`](Self::spawn), for an app that can fail to be made: an
+    /// error from `make` stops the thread and is returned.
+    pub fn try_spawn<A: App + 'static>(
+        make: impl FnOnce() -> Result<A, String> + Send + 'static,
+        start: Instant,
+        scheme: Scheme,
+        wake: impl Fn() + Send + 'static,
+        say: impl Fn(&Notice) + Send + 'static,
+    ) -> Result<Front, String> {
         let shared = Arc::new(Shared::default());
         let (to, from) = mpsc::channel();
         let (made, title) = mpsc::sync_channel(0);
@@ -180,27 +207,41 @@ impl Front {
                 let shared = shared.clone();
                 move || {
                     let _leaving = Leaving { shared: shared.clone(), wake: Rc::new(wake) };
-                    let app = make();
-                    made.send(app.title().to_string()).expect("the front waits for the title");
+                    let app = match make() {
+                        Ok(app) => app,
+                        Err(e) => {
+                            made.send(Err(e)).expect("the front waits for the title");
+                            return;
+                        }
+                    };
+                    made.send(Ok(app.title().to_string())).expect("the front waits for the title");
                     let mut back = Back::new(app, start, shared, _leaving.wake.clone(), Box::new(say));
                     back.hear(Msg::Scheme(scheme));
                     back.serve(from);
                 }
             })
             .expect("spawn the build thread");
-        let title = title.recv().expect("the app was not made");
-        Front {
+        let title = match title.recv().expect("the app was not made") {
+            Ok(title) => title,
+            Err(e) => {
+                thread.join().expect("the build thread stopped");
+                return Err(e);
+            }
+        };
+        Ok(Front {
             pane: Pane::new(),
             clipboard: Box::new(LocalClipboard::default()),
             scene: None,
+            anchor: Anchor::Canvas,
             title,
             to: Some(to),
+            sent: 0,
             shared,
             told: Told { scheme: Some(scheme), ..Told::default() },
             rewrites: 0,
             drawn_rewrites: 0,
             thread: Some(thread),
-        }
+        })
     }
 
     /// The app's title, as it was when it was made.
@@ -259,6 +300,51 @@ impl Front {
         Some(self.adopt(fresh))
     }
 
+    /// Wait for a scene built after everything sent to the app so far was
+    /// heard, and take it, unless the scene taken already is one.
+    ///
+    /// For a frame that must not show the app as it was before what it was
+    /// told: the first, which shows the window.
+    pub fn settle(&mut self) {
+        let target = self.sent;
+        loop {
+            let fresh = {
+                let slot = self.shared.lock();
+                let mut slot = self
+                    .shared
+                    .ready
+                    .wait_while(slot, |s| s.fresh.is_none() && s.settled < target && !s.gone)
+                    .expect("the scene slot");
+                match slot.fresh.take() {
+                    Some(fresh) => fresh,
+                    None if slot.settled >= target => return,
+                    None => panic!("the build thread stopped"),
+                }
+            };
+            let heard = fresh.heard;
+            self.adopt(fresh);
+            if heard >= target {
+                return;
+            }
+        }
+    }
+
+    /// Where the scene taken last asked to go.
+    pub fn anchor(&self) -> Anchor {
+        self.anchor
+    }
+
+    /// Send the app a message; see [`App::message`].
+    pub fn message(&mut self, message: Message) {
+        self.send(Msg::Message(message));
+    }
+
+    /// Take what the app has asked of the host since last time; see
+    /// [`App::outbox`].
+    pub fn outbox(&mut self) -> Vec<Message> {
+        std::mem::take(&mut self.shared.lock().outbox)
+    }
+
     /// Whether an edit sent with [`rewrite`](Self::rewrite) is in no scene
     /// taken yet.
     ///
@@ -275,6 +361,7 @@ impl Front {
             self.pane.animator.snap_next();
         }
         self.drawn_rewrites = fresh.rewrites;
+        self.anchor = fresh.anchor;
         self.scene = Some(fresh.scene);
         self.send(Msg::Taken);
         fresh.took
@@ -401,7 +488,8 @@ impl Front {
         self.pane.draw_sdr(scene, renderer, target, size, t, fit)
     }
 
-    fn send(&self, msg: Msg) {
+    fn send(&mut self, msg: Msg) {
+        self.sent += 1;
         let to = self.to.as_ref().expect("sent to until dropped");
         // Gone is a panic on the build thread, which the next take reports.
         let _ = to.send(msg);
@@ -430,6 +518,8 @@ struct Back<A: App> {
     built: Built,
     /// How many edits the app has been asked to make.
     rewrites: u64,
+    /// How many messages have been heard.
+    heard: u64,
     start: Instant,
     pointer: (Option<Id>, Vec<Id>),
     focus: (u64, Option<(Id, TextEdit)>),
@@ -451,6 +541,7 @@ impl<A: App> Back<A> {
             metrics: fairlightui_text::bundled::shaper(),
             built: Built::default(),
             rewrites: 0,
+            heard: 0,
             start,
             pointer: (None, Vec::new()),
             focus: (0, None),
@@ -473,7 +564,10 @@ impl<A: App> Back<A> {
             let pending = self.shared.lock().fresh.is_some();
             if !pending {
                 self.build();
+                self.shared.lock().settled = self.heard;
+                self.shared.ready.notify_all();
             }
+            self.post();
             let msg = match self.built.asked {
                 // Nothing can be built until the frame thread takes the scene
                 // waiting, which it says.
@@ -505,6 +599,7 @@ impl<A: App> Back<A> {
     }
 
     fn hear(&mut self, msg: Msg) {
+        self.heard += 1;
         match msg {
             Msg::Apply(actions) => {
                 self.built.applied(&mut self.app, actions);
@@ -531,10 +626,26 @@ impl<A: App> Back<A> {
                 self.app.rewrite(edit);
                 self.built.ask(Instant::now());
             }
+            Msg::Message(message) => {
+                if self.app.message(message) {
+                    self.built.ask(Instant::now());
+                }
+            }
             Msg::Poll | Msg::Taken => {
                 self.built.schedule(&self.app, self.t(), Instant::now());
             }
         }
+    }
+
+    /// Hand over what the app has asked of the host, and wake the host if it
+    /// asked anything.
+    fn post(&mut self) {
+        let out = self.app.outbox();
+        if out.is_empty() {
+            return;
+        }
+        self.shared.lock().outbox.extend(out);
+        (self.wake)();
     }
 
     /// Build if anything the scene is built from changed, publish it, and
@@ -552,7 +663,8 @@ impl<A: App> Back<A> {
         let took = began.elapsed();
         // Said before it is drawn, so a frame is never ahead of its notices.
         self.say();
-        self.shared.lock().fresh = Some(Fresh { scene, snap, took, rewrites: self.rewrites });
+        let anchor = self.app.anchor();
+        self.shared.lock().fresh = Some(Fresh { scene, snap, took, rewrites: self.rewrites, heard: self.heard, anchor });
         self.shared.ready.notify_all();
         (self.wake)();
         self.built.schedule(&self.app, t, Instant::now());
@@ -587,6 +699,8 @@ mod tests {
     /// built. Holds an `Rc`, so it can only be made where it is used.
     struct Counter {
         presses: u32,
+        /// What it was told by message, answered doubled.
+        answers: Vec<u32>,
         hovered: bool,
         built: Arc<AtomicUsize>,
         next: NextFrame,
@@ -628,6 +742,28 @@ mod tests {
         fn next_frame(&self, _t: f64) -> NextFrame {
             self.next
         }
+
+        /// A number sets the presses, and is answered doubled.
+        fn message(&mut self, message: Message) -> bool {
+            let n = *message.downcast::<u32>().expect("a number");
+            self.presses = n;
+            self.answers.push(2 * n);
+            true
+        }
+
+        fn outbox(&mut self) -> Vec<Message> {
+            self.answers.drain(..).map(|n| Box::new(n) as Message).collect()
+        }
+
+        /// Docked right, as wide as it has been pressed.
+        fn anchor(&self) -> Anchor {
+            Anchor::Dock(crate::layout::Dock {
+                edge: crate::layout::Edge::Right,
+                scale: 1.0,
+                across: self.presses as f32,
+                takes: 0.0,
+            })
+        }
     }
 
     /// A front on a counter, woken through a channel the test reads.
@@ -637,7 +773,7 @@ mod tests {
         let front = Front::spawn(
             {
                 let built = built.clone();
-                move || Counter { presses: 0, hovered: false, built, next, _local: Rc::new(()) }
+                move || Counter { presses: 0, answers: Vec::new(), hovered: false, built, next, _local: Rc::new(()) }
             },
             Instant::now(),
             Scheme::Dark,
@@ -699,6 +835,46 @@ mod tests {
         }
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(built.load(Ordering::SeqCst), 5);
+    }
+
+    #[test]
+    fn a_message_is_heard_answered_and_settled_on() {
+        let (mut front, built, wakes) = front(NextFrame::Idle);
+        front.wait();
+        let across = |front: &Front| match front.anchor() {
+            Anchor::Dock(dock) => dock.across,
+            Anchor::Canvas => panic!("docked"),
+        };
+        assert_eq!(across(&front), 0.0);
+        for n in 1..=3u32 {
+            front.message(Box::new(n));
+        }
+        // Settled on a scene built after all three, whatever was built
+        // between.
+        front.settle();
+        assert_eq!(across(&front), 3.0, "the scene settled on is from before the messages");
+        let mut answers = Vec::new();
+        while answers.len() < 3 {
+            wakes.recv_timeout(SOON).expect("woken for the answers");
+            answers.extend(front.outbox().into_iter().map(|m| *m.downcast::<u32>().unwrap()));
+        }
+        assert_eq!(answers, [2, 4, 6]);
+        // Settled already: nothing more is waited for or built.
+        let before = built.load(Ordering::SeqCst);
+        front.settle();
+        assert_eq!(built.load(Ordering::SeqCst), before);
+    }
+
+    #[test]
+    fn an_app_that_will_not_be_made_says_why() {
+        let made = Front::try_spawn(
+            || Err::<Counter, _>("no document".to_string()),
+            Instant::now(),
+            Scheme::Dark,
+            || {},
+            |_| {},
+        );
+        assert_eq!(made.err(), Some("no document".to_string()));
     }
 
     fn edit() -> SourceEdit {

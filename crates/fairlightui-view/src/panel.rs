@@ -99,6 +99,13 @@ impl PanelDoc {
     pub fn scheme(&mut self, scheme: Scheme) -> Result<(), String> {
         self.doc.set_scheme(scheme)
     }
+
+    /// Whether a file the document was read from has been saved since it
+    /// was last looked at, which is all [`refresh`](Self::refresh) does
+    /// when it has not.
+    pub fn saved(&self) -> bool {
+        self.doc.stamp() != self.stamp
+    }
 }
 
 /// A record value of `fields`, for a model slot.

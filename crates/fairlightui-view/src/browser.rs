@@ -127,15 +127,6 @@ struct Shown {
     room: Room,
 }
 
-/// Everything the mark's scene is built from.
-#[derive(Clone, PartialEq, Debug)]
-struct Marked {
-    /// The selected element's box, in the viewed scene's units.
-    rect: Rect,
-    px: f32,
-    scheme: Scheme,
-}
-
 pub struct Browser {
     /// Folded away to the switch that opens it, which is how it starts.
     pub collapsed: bool,
@@ -177,10 +168,6 @@ pub struct Browser {
     pointer: (Option<Id>, Vec<Id>),
     /// The last scene built, what it was built from, and how it docks.
     built: Option<(Shown, Arc<Scene>, Dock)>,
-    /// The selection mark's document, drawn over the scene in its units.
-    marker: PanelDoc,
-    /// The last mark built, and what it was built from.
-    marked: Option<(Marked, Arc<Scene>)>,
 }
 
 impl Browser {
@@ -206,41 +193,32 @@ impl Browser {
             panel: PanelDoc::open("browser", path())?,
             pointer: (None, Vec::new()),
             built: None,
-            marker: PanelDoc::open("mark", panel::path("mark.fui"))?,
-            marked: None,
         })
     }
 
-    /// Reload the browser's document and the mark's if either has been
-    /// saved since, keeping the one it had if the new one will not load.
-    /// Returns what to say about it, if anything.
+    /// Reload the document if it has been saved since, keeping the one it
+    /// had if the new one will not load. Returns what to say about it, if
+    /// anything.
     pub fn refresh(&mut self) -> Option<String> {
-        let browser = match self.panel.refresh() {
+        match self.panel.refresh() {
             Refresh::Unchanged => None,
             Refresh::Refused(said) => Some(said),
             Refresh::Reloaded(said) => {
                 self.built = None;
                 Some(said)
             }
-        };
-        let mark = match self.marker.refresh() {
-            Refresh::Unchanged => None,
-            Refresh::Refused(said) => Some(said),
-            Refresh::Reloaded(said) => {
-                self.marked = None;
-                Some(said)
-            }
-        };
-        match (browser, mark) {
-            (Some(a), Some(b)) => Some(a + &b),
-            (a, b) => a.or(b),
         }
+    }
+
+    /// Whether a file the document was read from has been saved since it
+    /// was last looked at.
+    pub fn saved(&self) -> bool {
+        self.panel.saved()
     }
 
     /// Draw in `scheme`, as the scene beside it is.
     pub fn scheme(&mut self, scheme: Scheme) -> Result<(), String> {
-        self.panel.scheme(scheme)?;
-        self.marker.scheme(scheme)
+        self.panel.scheme(scheme)
     }
 
     /// Whether the whole browser is drawn, rather than the switch that opens
@@ -530,28 +508,11 @@ impl Browser {
         self.built.as_ref().map(|(_, scene, dock)| (scene, *dock))
     }
 
-    /// The selected element outlined, in the viewed scene's units, to draw
-    /// over it wherever it is drawn; `None` while the browser is closed or
-    /// nothing is selected. `px` is how many of the scene's units make a
-    /// logical pixel where it is drawn, which only the outline's width
-    /// depends on.
-    ///
-    /// Built again only when something it shows has changed.
-    pub fn mark_scene(&mut self, px: f32, metrics: &mut dyn TextMeasure) -> Option<&Arc<Scene>> {
-        let rect = self.mark().filter(|_| self.is_open())?;
-        let marked = Marked { rect, px, scheme: self.marker.doc.scheme() };
-        if self.marked.as_ref().is_none_or(|(was, _)| *was != marked) {
-            let m = &mut self.marker.doc.model;
-            m.set("on", Value::Bool(true));
-            m.set("x", Value::num(rect.x));
-            m.set("y", Value::num(rect.y));
-            m.set("w", Value::num(rect.w));
-            m.set("h", Value::num(rect.h));
-            m.set("px", Value::num(px));
-            let scene = self.marker.doc.scene(0.0, metrics).unwrap_or_else(|e| panic!("{e}"));
-            self.marked = Some((marked, Arc::new(scene)));
-        }
-        self.marked.as_ref().map(|(_, scene)| scene)
+    /// Whether [`scene`](Self::scene) would build a scene other than the
+    /// last, for a host that builds only when something changed.
+    pub fn stale(&mut self, window: LogicalSize, unit: ScaleFactor, ui: f32) -> bool {
+        let shown = self.shown(window, unit, ui);
+        self.built.as_ref().is_none_or(|(was, ..)| *was != shown)
     }
 
     fn shown(&mut self, window: LogicalSize, unit: ScaleFactor, ui: f32) -> Shown {

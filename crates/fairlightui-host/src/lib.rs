@@ -18,9 +18,11 @@
 //!   Android run apps through it; the web page, with no threads, through
 //!   [`Editor`].
 //! - [`Pane`], the router, the animator and the glyphs for one scene drawn
-//!   frame after frame. An editor has one; the viewer's sidebar is another.
+//!   frame after frame. An editor has one, and so does a front.
 //! - [`Held`], the mouse buttons down, so a drag outlives the pointer
 //!   leaving the window.
+//! - [`layout`], where a scene goes in a window that shows several: docked
+//!   against an edge, or over the canvas in the units of the scene there.
 //! - [`text`], the glyph atlas.
 //! - [`document`], with the `document` feature: a `.fui` file as an app.
 //!
@@ -31,6 +33,7 @@
 #[cfg(feature = "document")]
 pub mod document;
 pub mod held;
+pub mod layout;
 pub mod text;
 pub mod worker;
 
@@ -58,6 +61,14 @@ pub use fairlightui_core::ui::{NextFrame, Notice, Scheme};
 pub use fairlightui_core::scene::Scene;
 pub use held::Held;
 pub use worker::{Front, Routed};
+
+/// Something sent to an app, or by one, that the toolkit carries without
+/// reading: whatever the two ends agree it is.
+///
+/// For apps that work together in one window -- a panel told what the app
+/// beside it drew, and asking the window for something in return -- where
+/// what they have to say is theirs, not the toolkit's.
+pub type Message = Box<dyn std::any::Any + Send>;
 
 /// An application a host can run.
 ///
@@ -221,6 +232,30 @@ pub trait App {
     fn rewrite(&mut self, edit: SourceEdit) {
         let _ = edit;
     }
+
+    /// Hear a message from the host, or from another app by way of it, and
+    /// say whether the scene has to be built again for it.
+    ///
+    /// The default takes none: a message sent to an app that does not
+    /// expect them is a mistake in whoever sent it.
+    fn message(&mut self, message: Message) -> bool {
+        let _ = message;
+        panic!("this app takes no messages");
+    }
+
+    /// What the app has to ask of the host since it was last asked, taken
+    /// after each message and intent it hears and each scene it builds. The
+    /// default asks nothing.
+    fn outbox(&mut self) -> Vec<Message> {
+        Vec::new()
+    }
+
+    /// Where the scene goes in a window that shows several, asked with each
+    /// scene built. The default is the canvas, which is where an app on its
+    /// own is drawn.
+    fn anchor(&self) -> layout::Anchor {
+        layout::Anchor::Canvas
+    }
 }
 
 /// So a host can hold whichever app it was given as `Box<dyn App>`.
@@ -267,6 +302,18 @@ impl<A: App + ?Sized> App for Box<A> {
 
     fn wake(&self) -> bool {
         (**self).wake()
+    }
+
+    fn message(&mut self, message: Message) -> bool {
+        (**self).message(message)
+    }
+
+    fn outbox(&mut self) -> Vec<Message> {
+        (**self).outbox()
+    }
+
+    fn anchor(&self) -> layout::Anchor {
+        (**self).anchor()
     }
 
     fn notices(&self) -> Vec<Notice> {

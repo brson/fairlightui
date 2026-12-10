@@ -51,10 +51,21 @@ Each stands alone and removes one special case.
    is pending the window holds the frame, up to `PATIENCE`. The first frame
    is a fence on each layer's first scene, and the finish edit a fence on
    the app's rebuild, replacing `Front::editing` and its counters.
-4. **The panels hosted by `Front`.** The sidebar and the browser become
-   `App`s, with the window's state -- zoom, scheme, size -- delivered as
-   input, and the window holds a list of layers. `panels.rs` goes. The
-   documents' reload-on-save becomes whatever apps get.
+4. **The panels hosted by `Front`.** Done. The sidebar (with the picker),
+   the browser and the mark are three `App`s, each on its own `Front`.
+   What they needed became capabilities any app has: `App::message` and
+   `App::outbox` carry a `Message` (`Box<dyn Any + Send>`) in and out,
+   `App::anchor` says where each scene goes (the layout types moved to
+   `fairlightui-host`), `Front::try_spawn` makes an app that can fail to
+   open, and `Front::settle` waits for a scene built after everything sent,
+   which the first frame uses. Reload on save is `next_frame` and `wake`,
+   as for a document app. `window/panels.rs` is now the three apps and the
+   window's side, which still carries what one app has for another: the
+   viewed scene and picks in, commands and edits out, the browser's
+   selection on to the mark. A command now shows a frame later than it
+   did, since nothing holds a frame for the sidebar's answer, and an
+   intent that only asks the window for something still rebuilds the
+   sidebar's unchanged scene once.
 5. **Capabilities between layers.** Watch another layer's scenes; send it
    edits or messages, straight to its build thread rather than through the
    window's; issue window commands; capture input over another layer's

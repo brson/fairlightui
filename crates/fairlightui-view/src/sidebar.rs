@@ -123,6 +123,12 @@ impl Sidebar {
         self.panel.scheme(scheme)
     }
 
+    /// Whether a file the document was read from has been saved since it
+    /// was last looked at.
+    pub fn saved(&self) -> bool {
+        self.panel.saved()
+    }
+
     /// What does not change: the names of the tabs and the layers, and the
     /// table of rig sliders, [`PARAMS`] then [`TINT`], so a slider's index
     /// past the first is the second's.
@@ -225,7 +231,24 @@ impl Sidebar {
         unit: ScaleFactor,
         metrics: &mut dyn TextMeasure,
     ) -> (&Scene, Fit) {
-        let shown = Shown {
+        let shown = self.shown(insp, finish, window, unit);
+        if self.built.as_ref().is_none_or(|(was, ..)| *was != shown) {
+            let (scene, dock) = self.build(&shown, insp, metrics);
+            self.built = Some((shown, Arc::new(scene), dock));
+        }
+        let (_, scene, dock) = self.built.as_ref().expect("just built");
+        (&**scene, dock.fit(window, unit))
+    }
+
+    /// Whether [`scene`](Self::scene) would build a scene other than the
+    /// last, for a host that builds only when something changed.
+    pub fn stale(&self, insp: &Inspector, finish: &picker::View, window: LogicalSize, unit: ScaleFactor) -> bool {
+        let shown = self.shown(insp, finish, window, unit);
+        self.built.as_ref().is_none_or(|(was, ..)| *was != shown)
+    }
+
+    fn shown(&self, insp: &Inspector, finish: &picker::View, window: LogicalSize, unit: ScaleFactor) -> Shown {
+        Shown {
             window,
             unit,
             pointer: self.pointer.clone(),
@@ -244,13 +267,7 @@ impl Sidebar {
             zoom: insp.zoom,
             pixels: insp.pixels,
             choice: insp.scheme,
-        };
-        if self.built.as_ref().is_none_or(|(was, ..)| *was != shown) {
-            let (scene, dock) = self.build(&shown, insp, metrics);
-            self.built = Some((shown, Arc::new(scene), dock));
         }
-        let (_, scene, dock) = self.built.as_ref().expect("just built");
-        (&**scene, dock.fit(window, unit))
     }
 
     /// The scene last built, for routing a gesture to the controls that were

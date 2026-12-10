@@ -577,35 +577,39 @@ document animated by its clock rather than by `transition`. The viewer, the
 plugin window and Android are built this way; the web page, which has no
 threads, keeps both halves on one in `Editor`.
 
-The viewer's own panels -- the sidebar, the browser and the finish page's
-picker -- are an app of the same kind and are cut the same way, on a thread
-of their own (`fairlightui-view/src/window/panels.rs`). The window's thread
-keeps their routers and the inspector's zoom, pan and rig, which place the
-scene every frame and which a drag or a key changes at once; the panels'
-thread evaluates their documents and sends back what their gestures asked
-for, a command for the inspector or an edit for the app. Nothing on the
-window's thread waits on either thread after the first frame: a frame that
-should show an edit is held -- skipped, with the event loop still taking
-input -- until the scene comes or 16 ms pass.
+The viewer's own panels -- the sidebar with the finish page's picker, the
+browser, and the browser's selection mark -- are three apps like any other,
+each on a `Front` of its own (`fairlightui-view/src/window/panels.rs`). They
+use only what any app can: they are told what they show by `App::message`
+(the inspector, the viewed scene, a pick), ask the window for things by
+`App::outbox` (a command for the inspector, an edit for the viewed app, the
+browser's selection), and reload their documents when saved by
+`App::next_frame` and `App::wake`, as a document app does. A `Message` is a
+`Box<dyn Any + Send>`: what two apps say to each other is theirs, not the
+toolkit's. The window's thread keeps the inspector's zoom, pan and rig,
+which place the scene every frame and which a drag or a key changes at once,
+and for now carries between the apps what one has for another.
 
-A layer is drawn by an **anchor** (`fairlightui-view/src/layout.rs`):
-docked against an edge of the window, as the panels are, or over the canvas in the units of the scene the canvas shows
-(`Anchor::Canvas` in `window/present.rs`), drawn with whatever fit the canvas
-has that frame. The browser's selection mark is such a layer, its own small
-document (`fairlightui-view/src/mark.fui`) built on the panels' thread in the
-viewed scene's units, so it pans and zooms in the frame the scene does
-without the window knowing what it is, and its builder is told only how many
-scene units make a logical pixel, for the outline's width. The direction this
-is heading -- the panels as an app with nothing an app could not have -- is
-in [the unprivileged panels plan](plan-panels.md).
+Each scene says where it goes by `App::anchor` (`fairlightui-host/src/
+layout.rs`): **docked** against an edge of the window, with the width it was
+laid out across and how much of the canvas it takes, or over the **canvas**
+in the units of the scene the canvas shows, drawn with whatever fit the
+canvas has that frame. The window places every scene, and leaves the canvas
+what the docks leave, from those at its size that frame. So a resize moves
+the sidebar in the frame the window changes, while a change in what a panel
+shows -- a hover, a sash dragged wider, a tab -- arrives a frame late with
+the panel and the canvas moving together, as an app's content does. The
+mark (`fairlightui-view/src/mark.fui`) is anchored to the canvas, so it pans
+and zooms in the frame the scene does without the window knowing what it
+is; it is told only how many scene units make a logical pixel, for the
+outline's width.
 
-A docked layer publishes with its scene the width it was laid out across
-and how much of the canvas it takes, and the window places it, and leaves
-the canvas what the docks leave, from those at the window's size that
-frame. So a resize moves the sidebar in the frame the window changes, while
-a change in what a panel shows -- a hover, a sash dragged wider -- arrives a
-frame late with the panel and the canvas moving together, as an app's
-content does. Nothing holds a frame for the panels.
+No frame waits for the panels but the first, which settles
+(`Front::settle`) on a scene from each built after everything it was told,
+since it shows the window. A frame that should show a finish edit is held --
+skipped, with the event loop still taking input -- until the viewed app's
+scene with it comes or 16 ms pass. Where this is heading is in [the
+unprivileged panels plan](plan-panels.md).
 
 Consequences worth naming:
 

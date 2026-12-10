@@ -1,6 +1,7 @@
-//! Where the layers over the app's scene go in the window.
+//! Where each scene goes in a window that shows several.
 //!
-//! A layer is built on a thread of its own and says, with each scene, how it
+//! Each is an [`App`](crate::App) on a [`Front`](crate::Front) of its own,
+//! and says with each scene, by [`App::anchor`](crate::App::anchor), how it
 //! asks to be placed: against an edge of the window, at the width its scene
 //! was laid out across, or over the canvas in the units of the scene the
 //! canvas shows. The window places every layer from that each frame, at its

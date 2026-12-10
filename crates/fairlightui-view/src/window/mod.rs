@@ -94,15 +94,16 @@ pub fn run<A: App + 'static>(
         |notice| eprint!("{notice}"),
     );
     // Opened while the app builds its first scene rather than after it.
-    let mut panels = inspector.map(|i| Panels::spawn(i, wake_panels));
-    // The first scene decides how big the window opens.
-    front.wait();
     // The viewer is not itself without its panels.
-    if let Some(p) = panels.as_mut() {
-        if let Err(e) = p.open() {
+    let mut panels = inspector.map(|i| {
+        Panels::spawn(i, start, args.scheme.unwrap_or_default(), wake_panels).unwrap_or_else(|e| {
             eprintln!("{e}");
             std::process::exit(1);
-        }
+        })
+    });
+    // The first scene decides how big the window opens.
+    front.wait();
+    if let Some(p) = panels.as_mut() {
         p.observe(front.shared_scene().expect("waited for"));
     }
     let mut host = Host {
@@ -274,10 +275,9 @@ impl Host {
     /// applied, or what is hovered or held. A pointer that moves over a
     /// control it was already over changes neither.
     fn input(&mut self, kind: EventKind) -> bool {
-        let before = self.panels.as_ref().map(Panels::pointers);
         let changed = self.route(kind);
         self.show_cursor();
-        changed || self.panels.as_ref().map(Panels::pointers) != before
+        changed
     }
 
     /// Route one pointer event to the scene it is for, returning whether an
@@ -309,12 +309,7 @@ impl Host {
             let leave = Event { kind: EventKind::PointerLeave, ..ev };
             match self.over {
                 Target::Scene => changed |= self.front.input(leave).redraw,
-                panel => {
-                    let (pane, last) = self.panels.as_mut().expect("routed to a panel").part_mut(panel);
-                    if let Some((scene, _)) = last {
-                        pane.ui.event(leave, &scene.display);
-                    }
-                }
+                panel => changed |= self.panels.as_mut().expect("routed to a panel").front_mut(panel).input(leave).redraw,
             }
             self.over = to;
         }
@@ -328,14 +323,7 @@ impl Host {
                 }
             }
             Target::Scene => changed |= self.front.input(ev).redraw,
-            panel => {
-                let p = self.panels.as_mut().expect("routed to a panel");
-                let (pane, last) = p.part_mut(panel);
-                let Some((scene, _)) = last else { return changed };
-                let actions = pane.ui.event(ev, &scene.display);
-                changed |= !actions.is_empty();
-                p.acted(panel, actions);
-            }
+            panel => changed |= self.panels.as_mut().expect("routed to a panel").front_mut(panel).input(ev).redraw,
         }
         changed
     }
@@ -520,7 +508,7 @@ impl Host {
     fn hold(&mut self, event_loop: &ActiveEventLoop, first: bool) -> bool {
         if first {
             if let Some(p) = self.panels.as_mut() {
-                let asked = p.wait();
+                let asked = p.settle();
                 assert!(asked.is_empty(), "a gesture on the panels before they were drawn");
             }
             return false;
@@ -604,7 +592,7 @@ impl Host {
         self.scene_fit = place.fit;
 
         if let Some(p) = self.panels.as_mut() {
-            p.tell(logical, unit, place.fit);
+            p.tell(unit, place.fit);
         }
         if self.hold(event_loop, first) {
             return;
