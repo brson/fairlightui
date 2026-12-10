@@ -24,7 +24,7 @@ use fairlightui_core::interact::{Button, Event, EventKind, KeyPress, Modifiers, 
 use fairlightui_core::semantics::Cursor;
 use fairlightui_core::window::{DevicePoint, DeviceRect, DeviceSize, LogicalSize, ScaleFactor};
 use fairlightui_gpu::View;
-use fairlightui_host::{Front, Held};
+use fairlightui_host::{Fence, Front, Held};
 use web_time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::{KeyEvent, MouseScrollDelta, StartCause, WindowEvent};
@@ -46,9 +46,10 @@ use stats::{Stages, Startup};
 /// is ready.
 pub struct Built;
 
-/// How long a frame is held for the app's scene after a finish slider
-/// moved, so the scene changes in the frame the slider does rather than one
-/// behind it.
+/// How long a frame is held for a scene answering another: the app's after
+/// a finish slider moved, so the scene changes in the frame the slider does
+/// rather than one behind it, or the sidebar's after one of its controls
+/// changed the inspector, so the control moves with what it changed.
 ///
 /// A frame at 60 Hz: an edit is a write and a reparse, which is a few
 /// milliseconds unoptimised, and a scene slower than this is drawn as it
@@ -127,6 +128,8 @@ pub fn run<A: App + 'static>(
         stages: Stages::new(),
         drawn: 0,
         holding: None,
+        fences: Vec::new(),
+        answering: false,
     };
     event_loop.run_app(&mut host).expect("run");
 }
@@ -187,6 +190,13 @@ struct Host {
     /// Until when a frame is held for the app's scene with an edit in it;
     /// see [`Host::hold`].
     holding: Option<Instant>,
+    /// What a frame is held for: a fence in what was sent to each of the
+    /// scenes, the app's or a panel's, that the frame should show the
+    /// answer to.
+    fences: Vec<(Target, Fence)>,
+    /// The sidebar asked the inspector for something since the last frame,
+    /// so the frame shows the sidebar's answer to what it is told of it.
+    answering: bool,
 }
 
 /// The window in logical pixels, and how many device pixels each is.
@@ -488,23 +498,28 @@ impl Host {
         }
         let (logical, _) = logical(state);
         let natural = natural(&self.front);
+        self.answering |= !asked.commands.is_empty();
         for command in asked.commands {
             let canvas = p.canvas(logical);
             p.command(command, natural, canvas);
         }
         for edit in asked.edits {
             self.front.rewrite(edit);
+            self.fences.push((Target::Scene, self.front.fence()));
         }
         self.choose_scheme();
     }
 
-    /// Whether to hold this frame for the app's scene with an edit in it,
-    /// which is drawn when the scene comes or at [`PATIENCE`], whichever is
-    /// first.
+    /// Whether to hold this frame for a scene that answers something one
+    /// scene asked of another -- the app's with a finish slider's edit in
+    /// it, the sidebar's with the inspector it changed -- which is drawn
+    /// when every [`fence`](Self::fences) is reached or at [`PATIENCE`],
+    /// whichever is first.
     ///
     /// The first frame is not held but waits for the panels, since it shows
     /// the window, and a wake would not come until the window was shown.
-    /// After it nothing waits for them: they are drawn as last published.
+    /// Nothing else holds a frame: a pan, a key or a resize draws the panels
+    /// as last published.
     fn hold(&mut self, event_loop: &ActiveEventLoop, first: bool) -> bool {
         if first {
             if let Some(p) = self.panels.as_mut() {
@@ -513,12 +528,19 @@ impl Host {
             }
             return false;
         }
+        let reached = |host: &Host, (who, fence): (Target, Fence)| match who {
+            Target::Scene => host.front.reached(fence),
+            panel => host.panels.as_ref().expect("fenced a panel").front(panel).reached(fence),
+        };
+        let fences = std::mem::take(&mut self.fences);
+        self.fences = fences.into_iter().filter(|&f| !reached(self, f)).collect();
         let until = *self.holding.get_or_insert_with(|| Instant::now() + PATIENCE);
-        if self.front.editing() && Instant::now() < until {
+        if !self.fences.is_empty() && Instant::now() < until {
             event_loop.set_control_flow(ControlFlow::WaitUntil(until));
             return true;
         }
         self.holding = None;
+        self.fences.clear();
         event_loop.set_control_flow(ControlFlow::Wait);
         false
     }
@@ -593,6 +615,9 @@ impl Host {
 
         if let Some(p) = self.panels.as_mut() {
             p.tell(unit, place.fit);
+            if std::mem::take(&mut self.answering) {
+                self.fences.push((Target::Sidebar, p.front_mut(Target::Sidebar).fence()));
+            }
         }
         if self.hold(event_loop, first) {
             return;

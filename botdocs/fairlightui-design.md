@@ -604,11 +604,19 @@ and zooms in the frame the scene does without the window knowing what it
 is; it is told only how many scene units make a logical pixel, for the
 outline's width.
 
-No frame waits for the panels but the first, which settles
-(`Front::settle`) on a scene from each built after everything it was told,
-since it shows the window. A frame that should show a finish edit is held --
-skipped, with the event loop still taking input -- until the viewed app's
-scene with it comes or 16 ms pass. Where this is heading is in [the
+A frame is held only for an answer: when one scene asks another for
+something, the window takes a **fence** (`Front::fence`) in what it has sent
+the scene that answers, and holds the frame -- skips it, with the event loop
+still taking input -- until every fence is reached or 16 ms pass. A fence is
+reached when the scene taken was built after the app heard everything sent
+before it, or the app has heard it all and found nothing to build; the build
+thread wakes the window when it is. A finish slider's edit fences the viewed
+app, so the scene changes in the frame the slider moves; a sidebar control
+that changes the inspector fences the sidebar, so the control moves with what
+it changed. A pan, a key or a resize fences nothing. The first frame, which
+shows the window and so cannot be woken, waits outright instead
+(`Front::settle`) for a scene from each panel built after everything it was
+told. Where this is heading is in [the
 unprivileged panels plan](plan-panels.md).
 
 Consequences worth naming:

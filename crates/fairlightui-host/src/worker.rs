@@ -65,10 +65,9 @@ pub struct Front {
     sent: u64,
     shared: Arc<Shared>,
     told: Told,
-    /// How many edits have been sent with [`rewrite`](Self::rewrite).
-    rewrites: u64,
-    /// How many of them the scene taken last was built after.
-    drawn_rewrites: u64,
+    /// How many messages the build thread had heard when it built the
+    /// scene taken last.
+    drawn_heard: u64,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -84,9 +83,14 @@ struct Told {
 
 /// What the frame thread tells the build thread.
 enum Msg {
-    Apply(Vec<Action>),
-    Pointer((Option<Id>, Vec<Id>)),
-    Focus(u64, Option<(Id, TextEdit)>),
+    /// What one input event came to, in one message, so the build thread
+    /// never builds from half of it: the intents, and the pointer and the
+    /// focus if they changed.
+    Input {
+        actions: Vec<Action>,
+        pointer: Option<(Option<Id>, Vec<Id>)>,
+        focus: Option<(u64, Option<(Id, TextEdit)>)>,
+    },
     Scheme(Scheme),
     Window(Size),
     Inset(Edges),
@@ -108,8 +112,6 @@ struct Fresh {
     snap: bool,
     /// How long it took to build.
     took: Duration,
-    /// How many edits the app had been asked to make before it was built.
-    rewrites: u64,
     /// How many messages the build thread had heard before it was built.
     heard: u64,
     anchor: Anchor,
@@ -125,6 +127,9 @@ struct Slot {
     settled: u64,
     /// What the app asked of the host, until the front takes it.
     outbox: Vec<Message>,
+    /// The furthest [`Fence`] the front is waiting for, which the build
+    /// thread wakes it for when it settles past.
+    awaited: Option<u64>,
     /// The build thread has stopped, which with the front still holding it
     /// is a panic.
     gone: bool,
@@ -158,6 +163,10 @@ impl Drop for Leaving {
         (self.wake)();
     }
 }
+
+/// A point in what has been sent to an app; see [`Front::fence`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Fence(u64);
 
 /// What a front was told by an input event.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -216,7 +225,10 @@ impl Front {
                     };
                     made.send(Ok(app.title().to_string())).expect("the front waits for the title");
                     let mut back = Back::new(app, start, shared, _leaving.wake.clone(), Box::new(say));
-                    back.hear(Msg::Scheme(scheme));
+                    // Told directly rather than as a message, which the front
+                    // did not send and so does not count.
+                    back.built.scheme(&mut back.app, scheme);
+                    back.say();
                     back.serve(from);
                 }
             })
@@ -238,8 +250,7 @@ impl Front {
             sent: 0,
             shared,
             told: Told { scheme: Some(scheme), ..Told::default() },
-            rewrites: 0,
-            drawn_rewrites: 0,
+            drawn_heard: 0,
             thread: Some(thread),
         })
     }
@@ -306,27 +317,52 @@ impl Front {
     /// For a frame that must not show the app as it was before what it was
     /// told: the first, which shows the window.
     pub fn settle(&mut self) {
-        let target = self.sent;
-        loop {
+        let fence = self.fence();
+        while !self.reached(fence) {
             let fresh = {
                 let slot = self.shared.lock();
                 let mut slot = self
                     .shared
                     .ready
-                    .wait_while(slot, |s| s.fresh.is_none() && s.settled < target && !s.gone)
+                    .wait_while(slot, |s| s.fresh.is_none() && s.settled < fence.0 && !s.gone)
                     .expect("the scene slot");
                 match slot.fresh.take() {
                     Some(fresh) => fresh,
-                    None if slot.settled >= target => return,
+                    None if slot.settled >= fence.0 => return,
                     None => panic!("the build thread stopped"),
                 }
             };
-            let heard = fresh.heard;
             self.adopt(fresh);
-            if heard >= target {
-                return;
-            }
         }
+    }
+
+    /// A fence after everything sent to the app so far, for a host that
+    /// holds a frame until the app has answered it.
+    ///
+    /// The build thread wakes the host when the fence is
+    /// [`reached`](Self::reached), so nothing has to wait on this thread:
+    /// the host holds the frame, goes on taking input, and draws when woken
+    /// or when it runs out of patience.
+    pub fn fence(&mut self) -> Fence {
+        let at = self.sent;
+        let mut slot = self.shared.lock();
+        // Settled past it already, the build thread will not settle past it
+        // again to say so; the host sees it is reached when it asks.
+        if slot.settled < at {
+            slot.awaited = Some(slot.awaited.map_or(at, |a| a.max(at)));
+        }
+        Fence(at)
+    }
+
+    /// Whether the scene taken last shows everything sent before `fence`:
+    /// it was built after the app heard all of it, or the app has heard
+    /// all of it since and found nothing more to build.
+    pub fn reached(&self, fence: Fence) -> bool {
+        if self.drawn_heard >= fence.0 {
+            return true;
+        }
+        let slot = self.shared.lock();
+        slot.fresh.is_none() && slot.settled >= fence.0
     }
 
     /// Where the scene taken last asked to go.
@@ -345,22 +381,11 @@ impl Front {
         std::mem::take(&mut self.shared.lock().outbox)
     }
 
-    /// Whether an edit sent with [`rewrite`](Self::rewrite) is in no scene
-    /// taken yet.
-    ///
-    /// For a host that holds the frame after an edit until the scene with it
-    /// is built, so the edit is drawn in the frame the control that made it
-    /// moves rather than the one after. The build thread wakes the host when
-    /// that scene is published, so nothing has to wait on this thread.
-    pub fn editing(&self) -> bool {
-        self.drawn_rewrites < self.rewrites
-    }
-
     fn adopt(&mut self, fresh: Fresh) -> Duration {
         if fresh.snap {
             self.pane.animator.snap_next();
         }
-        self.drawn_rewrites = fresh.rewrites;
+        self.drawn_heard = fresh.heard;
         self.anchor = fresh.anchor;
         self.scene = Some(fresh.scene);
         self.send(Msg::Taken);
@@ -441,19 +466,18 @@ impl Front {
     /// whether there were any actions.
     fn acted(&mut self, actions: Vec<Action>) -> bool {
         let acted = !actions.is_empty();
-        if acted {
-            self.send(Msg::Apply(actions));
-        }
         let pointer = self.pane.pointer();
-        if pointer != self.told.pointer {
+        let pointer = (pointer != self.told.pointer).then(|| {
             self.told.pointer = pointer.clone();
-            self.send(Msg::Pointer(pointer));
-        }
+            pointer
+        });
         let edits = self.pane.ui.edits();
-        if edits != self.told.edits {
+        let focus = (edits != self.told.edits).then(|| {
             self.told.edits = edits;
-            let focused = self.pane.ui.focused().map(|(id, edit)| (id, edit.clone()));
-            self.send(Msg::Focus(edits, focused));
+            (edits, self.pane.ui.focused().map(|(id, edit)| (id, edit.clone())))
+        });
+        if acted || pointer.is_some() || focus.is_some() {
+            self.send(Msg::Input { actions, pointer, focus });
         }
         acted
     }
@@ -478,7 +502,6 @@ impl Front {
 
     /// Ask the app to make an edit to its source; see [`App::rewrite`].
     pub fn rewrite(&mut self, edit: SourceEdit) {
-        self.rewrites += 1;
         self.send(Msg::Rewrite(edit));
     }
 
@@ -516,8 +539,6 @@ struct Back<A: App> {
     app: A,
     metrics: fairlightui_text::Shaper,
     built: Built,
-    /// How many edits the app has been asked to make.
-    rewrites: u64,
     /// How many messages have been heard.
     heard: u64,
     start: Instant,
@@ -540,7 +561,6 @@ impl<A: App> Back<A> {
             app,
             metrics: fairlightui_text::bundled::shaper(),
             built: Built::default(),
-            rewrites: 0,
             heard: 0,
             start,
             pointer: (None, Vec::new()),
@@ -564,8 +584,19 @@ impl<A: App> Back<A> {
             let pending = self.shared.lock().fresh.is_some();
             if !pending {
                 self.build();
-                self.shared.lock().settled = self.heard;
+                let reached = {
+                    let mut slot = self.shared.lock();
+                    slot.settled = self.heard;
+                    let reached = slot.awaited.is_some_and(|at| self.heard >= at);
+                    if reached {
+                        slot.awaited = None;
+                    }
+                    reached
+                };
                 self.shared.ready.notify_all();
+                if reached {
+                    (self.wake)();
+                }
             }
             self.post();
             let msg = match self.built.asked {
@@ -601,11 +632,15 @@ impl<A: App> Back<A> {
     fn hear(&mut self, msg: Msg) {
         self.heard += 1;
         match msg {
-            Msg::Apply(actions) => {
+            Msg::Input { actions, pointer, focus } => {
                 self.built.applied(&mut self.app, actions);
+                if let Some(pointer) = pointer {
+                    self.pointer = pointer;
+                }
+                if let Some(focus) = focus {
+                    self.focus = focus;
+                }
             }
-            Msg::Pointer(pointer) => self.pointer = pointer,
-            Msg::Focus(edits, focused) => self.focus = (edits, focused),
             Msg::Scheme(scheme) => {
                 self.built.scheme(&mut self.app, scheme);
                 self.say();
@@ -622,7 +657,6 @@ impl<A: App> Back<A> {
                 self.built.ask(Instant::now());
             }
             Msg::Rewrite(edit) => {
-                self.rewrites += 1;
                 self.app.rewrite(edit);
                 self.built.ask(Instant::now());
             }
@@ -664,7 +698,7 @@ impl<A: App> Back<A> {
         // Said before it is drawn, so a frame is never ahead of its notices.
         self.say();
         let anchor = self.app.anchor();
-        self.shared.lock().fresh = Some(Fresh { scene, snap, took, rewrites: self.rewrites, heard: self.heard, anchor });
+        self.shared.lock().fresh = Some(Fresh { scene, snap, took, heard: self.heard, anchor });
         self.shared.ready.notify_all();
         (self.wake)();
         self.built.schedule(&self.app, t, Instant::now());
@@ -881,18 +915,43 @@ mod tests {
         SourceEdit { file: "none.fui".into(), start: 0, end: 0, was: "".into(), now: String::new() }
     }
 
+    /// A message the app answers by building nothing reaches the fence
+    /// after it all the same, and wakes the host for it.
+    #[test]
+    fn a_message_that_changes_nothing_reaches_its_fence() {
+        let (mut front, built, wakes) = front(NextFrame::Idle);
+        front.wait();
+        wakes.recv_timeout(SOON).expect("woken for the first scene");
+        // Nothing the scene is built from has changed.
+        front.poll();
+        let fence = front.fence();
+        if !front.reached(fence) {
+            wakes.recv_timeout(SOON).expect("woken for the fence");
+            assert!(front.reached(fence));
+        }
+        assert!(front.take().is_none());
+        assert_eq!(built.load(Ordering::SeqCst), 1);
+    }
+
     #[test]
     fn an_edit_is_outstanding_until_a_scene_built_after_it_is_taken() {
         let (mut front, built, wakes) = front(NextFrame::Idle);
         front.wait();
         wakes.recv_timeout(SOON).expect("woken for the first scene");
-        assert!(!front.editing(), "nothing sent");
+        // Nothing but the taking of the first scene, which the build thread
+        // hears and builds nothing for.
+        let nothing = front.fence();
+        if !front.reached(nothing) {
+            wakes.recv_timeout(SOON).expect("woken for the fence");
+            assert!(front.reached(nothing));
+        }
 
         front.rewrite(edit());
-        assert!(front.editing());
+        let fence = front.fence();
+        assert!(!front.reached(fence));
         wakes.recv_timeout(SOON).expect("woken for the edited scene");
         assert!(front.take().is_some());
-        assert!(!front.editing());
+        assert!(front.reached(fence));
         assert_eq!(built.load(Ordering::SeqCst), 2);
     }
 
@@ -907,11 +966,12 @@ mod tests {
         wakes.recv_timeout(SOON).expect("woken for the hovered scene");
 
         front.rewrite(edit());
+        let fence = front.fence();
         assert!(front.take().is_some());
-        assert!(front.editing(), "took the scene from before the edit");
+        assert!(!front.reached(fence), "took the scene from before the edit");
         wakes.recv_timeout(SOON).expect("woken for the edited scene");
         assert!(front.take().is_some());
-        assert!(!front.editing());
+        assert!(front.reached(fence));
         assert_eq!(built.load(Ordering::SeqCst), 3);
     }
 

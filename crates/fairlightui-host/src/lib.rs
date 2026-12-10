@@ -60,7 +60,7 @@ use fairlightui_text::Shaper;
 pub use fairlightui_core::ui::{NextFrame, Notice, Scheme};
 pub use fairlightui_core::scene::Scene;
 pub use held::Held;
-pub use worker::{Front, Routed};
+pub use worker::{Fence, Front, Routed};
 
 /// Something sent to an app, or by one, that the toolkit carries without
 /// reading: whatever the two ends agree it is.

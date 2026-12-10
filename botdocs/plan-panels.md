@@ -46,11 +46,19 @@ Each stands alone and removes one special case.
    wait remain. Two docks on one edge are not stacked yet. The inspector
    still has its own idea of the canvas (`Inspector::canvas`, from its
    `left` and its sidebar width) for sizing the window and for tests.
-3. **Fences.** A message from one layer to another may carry a fence; the
-   receiver's published scene says which fences it has consumed; while one
-   is pending the window holds the frame, up to `PATIENCE`. The first frame
-   is a fence on each layer's first scene, and the finish edit a fence on
-   the app's rebuild, replacing `Front::editing` and its counters.
+3. **Fences.** Done, after step 4. `Front::fence` marks a point in what
+   has been sent to an app and `Front::reached` says whether the scene
+   taken shows it; the build thread wakes the host when an awaited fence
+   is reached, including when the app heard everything and built nothing.
+   The window keeps a fence per scene it waits on and holds the frame
+   until all are reached or `PATIENCE` passes. The finish edit fences the
+   viewed app (replacing `Front::editing` and its counters) and a sidebar
+   command fences the sidebar, which won back the frame step 4 cost a tab
+   click. `Front::settle` is a wait on a fence. On the way, an input event
+   became one message rather than up to three, so the build thread never
+   builds from half of one, and the starting scheme stopped counting as a
+   message, which had put the count of messages heard one ahead of the
+   count sent.
 4. **The panels hosted by `Front`.** Done. The sidebar (with the picker),
    the browser and the mark are three `App`s, each on its own `Front`.
    What they needed became capabilities any app has: `App::message` and
@@ -62,10 +70,8 @@ Each stands alone and removes one special case.
    as for a document app. `window/panels.rs` is now the three apps and the
    window's side, which still carries what one app has for another: the
    viewed scene and picks in, commands and edits out, the browser's
-   selection on to the mark. A command now shows a frame later than it
-   did, since nothing holds a frame for the sidebar's answer, and an
-   intent that only asks the window for something still rebuilds the
-   sidebar's unchanged scene once.
+   selection on to the mark. An intent that only asks the window for
+   something still rebuilds the sidebar's unchanged scene once.
 5. **Capabilities between layers.** Watch another layer's scenes; send it
    edits or messages, straight to its build thread rather than through the
    window's; issue window commands; capture input over another layer's
