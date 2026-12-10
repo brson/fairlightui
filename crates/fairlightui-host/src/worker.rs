@@ -254,35 +254,15 @@ impl Front {
         Some(self.adopt(fresh))
     }
 
-    /// Wait until `deadline` for a scene built after every edit sent with
-    /// [`rewrite`](Self::rewrite), taking each scene published meanwhile,
-    /// and say how many it took and how long they took to build together.
+    /// Whether an edit sent with [`rewrite`](Self::rewrite) is in no scene
+    /// taken yet.
     ///
-    /// For the frame drawn just after an edit, so that it shows the edit
-    /// rather than leaving it to the frame after, a frame behind the control
-    /// that made it. A scene slower to build than `deadline` allows is drawn
-    /// when it comes, as any other is. Nothing is waited for when no edit is
-    /// outstanding.
-    pub fn take_edited(&mut self, deadline: Instant) -> (u32, Duration) {
-        let mut took = self.take().map_or((0, Duration::ZERO), |d| (1, d));
-        while self.drawn_rewrites < self.rewrites {
-            let Some(wait) = deadline.checked_duration_since(Instant::now()) else { break };
-            let fresh = {
-                let slot = self.shared.lock();
-                let (mut slot, _) = self
-                    .shared
-                    .ready
-                    .wait_timeout_while(slot, wait, |s| s.fresh.is_none() && !s.gone)
-                    .expect("the scene slot");
-                slot.fresh.take()
-            };
-            // Timed out, or the build thread stopped, which the next take
-            // reports.
-            let Some(fresh) = fresh else { break };
-            took.0 += 1;
-            took.1 += self.adopt(fresh);
-        }
-        took
+    /// For a host that holds the frame after an edit until the scene with it
+    /// is built, so the edit is drawn in the frame the control that made it
+    /// moves rather than the one after. The build thread wakes the host when
+    /// that scene is published, so nothing has to wait on this thread.
+    pub fn editing(&self) -> bool {
+        self.drawn_rewrites < self.rewrites
     }
 
     fn adopt(&mut self, fresh: Fresh) -> Duration {
@@ -721,22 +701,24 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_after_an_edit_waits_for_the_scene_that_made_it() {
+    fn an_edit_is_outstanding_until_a_scene_built_after_it_is_taken() {
         let (mut front, built, wakes) = front(NextFrame::Idle);
         front.wait();
         wakes.recv_timeout(SOON).expect("woken for the first scene");
-        assert_eq!(front.take_edited(Instant::now() + SOON).0, 0, "nothing to take and nothing to wait for");
+        assert!(!front.editing(), "nothing sent");
 
         front.rewrite(edit());
-        let (taken, _) = front.take_edited(Instant::now() + SOON);
-        assert_eq!(taken, 1);
+        assert!(front.editing());
+        wakes.recv_timeout(SOON).expect("woken for the edited scene");
+        assert!(front.take().is_some());
+        assert!(!front.editing());
         assert_eq!(built.load(Ordering::SeqCst), 2);
     }
 
-    /// A scene built before the edit and not yet taken is taken, and the
-    /// one after it waited for, rather than drawing the one before.
+    /// A scene built before the edit and not yet taken leaves the edit
+    /// outstanding, and the one after it is built once it is taken.
     #[test]
-    fn a_scene_from_before_the_edit_is_taken_and_the_next_waited_for() {
+    fn a_scene_from_before_the_edit_leaves_it_outstanding() {
         let (mut front, built, wakes) = front(NextFrame::Idle);
         front.wait();
         wakes.recv_timeout(SOON).expect("woken for the first scene");
@@ -744,22 +726,12 @@ mod tests {
         wakes.recv_timeout(SOON).expect("woken for the hovered scene");
 
         front.rewrite(edit());
-        let (taken, _) = front.take_edited(Instant::now() + SOON);
-        assert_eq!(taken, 2, "drew the scene from before the edit");
+        assert!(front.take().is_some());
+        assert!(front.editing(), "took the scene from before the edit");
+        wakes.recv_timeout(SOON).expect("woken for the edited scene");
+        assert!(front.take().is_some());
+        assert!(!front.editing());
         assert_eq!(built.load(Ordering::SeqCst), 3);
-    }
-
-    #[test]
-    fn a_frame_waits_no_longer_than_its_deadline() {
-        let (mut front, _, wakes) = front(NextFrame::Idle);
-        front.wait();
-        wakes.recv_timeout(SOON).expect("woken for the first scene");
-        assert!(front.input(at(EventKind::PointerMove)).changed);
-        wakes.recv_timeout(SOON).expect("woken for the hovered scene");
-        // The edit is sent after the deadline has passed, so the scene from
-        // before it is all there is to take.
-        front.rewrite(edit());
-        assert_eq!(front.take_edited(Instant::now()).0, 1);
     }
 
     #[test]

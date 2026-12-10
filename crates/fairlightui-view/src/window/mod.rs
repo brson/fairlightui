@@ -28,7 +28,7 @@ use fairlightui_host::{Front, Held, Pane};
 use fairlightui_text::Shaper;
 use web_time::Instant;
 use winit::application::ApplicationHandler;
-use winit::event::{KeyEvent, MouseScrollDelta, WindowEvent};
+use winit::event::{KeyEvent, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorIcon, Theme, Window, WindowId};
 
@@ -48,13 +48,14 @@ use stats::{Stages, Startup};
 /// What the app's thread wakes the event loop with: a scene is ready.
 pub struct Built;
 
-/// How long a frame drawn just after a finish slider moved waits for the
+/// How long a frame drawn just after a finish slider moved is held for the
 /// scene with that edit in it, so the scene changes in the frame the slider
 /// does rather than one behind it.
 ///
 /// A frame at 60 Hz: an edit is a write and a reparse, which is a few
-/// milliseconds unoptimised, and a document slower than this is drawn the
-/// frame after, as it was before there was any waiting.
+/// milliseconds unoptimised, and a document slower than this is drawn as it
+/// was until the scene comes. The frame is held, not waited for: the event
+/// loop goes on taking input, and the build thread's wake draws it.
 const EDIT_PATIENCE: std::time::Duration = std::time::Duration::from_millis(16);
 
 /// Run the app `make` makes in a window, building its scenes on a thread of
@@ -112,6 +113,7 @@ pub fn run<A: App + 'static>(
         startup: Some(Startup::new()),
         stages: Stages::new(),
         drawn: 0,
+        held_until: None,
     };
     event_loop.run_app(&mut host).expect("run");
 }
@@ -351,6 +353,9 @@ struct Host {
     stages: Stages,
     /// Frames presented, for `--frames`.
     drawn: u32,
+    /// Until when frames are held for the scene with an edit in it; see
+    /// [`EDIT_PATIENCE`].
+    held_until: Option<Instant>,
 }
 
 /// The window in logical pixels, and how many device pixels each is.
@@ -699,14 +704,23 @@ impl Host {
             self.sources = sources;
             self.front.sources(sources);
         }
-        let (built, took) = self.front.take_edited(Instant::now() + EDIT_PATIENCE);
-        if built > 0 {
+        if let Some(took) = self.front.take() {
             self.stages.build += took;
-            self.stages.built += built;
+            self.stages.built += 1;
             if let (Some(scene), Some(p)) = (self.front.scene(), self.panels.as_mut()) {
                 p.observe(scene);
             }
         }
+        if self.front.editing() {
+            let now = Instant::now();
+            let until = *self.held_until.get_or_insert(now + EDIT_PATIENCE);
+            if now < until {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(until));
+                return;
+            }
+        }
+        self.held_until = None;
+        event_loop.set_control_flow(ControlFlow::Wait);
 
         // Where the scene lands is the inspector's business when there is
         // one: it holds the zoom and the pan, and knows how much of the
@@ -862,6 +876,14 @@ impl ApplicationHandler<Built> for Host {
         // that is not visible, so a redraw requested would wait for a window
         // that waits for it.
         self.redraw(event_loop);
+    }
+
+    /// A frame held for an edit whose scene did not come in time: drawn
+    /// without it.
+    fn new_events(&mut self, _event_loop: &ActiveEventLoop, cause: StartCause) {
+        if let StartCause::ResumeTimeReached { .. } = cause {
+            self.redraw_later();
+        }
     }
 
     /// A scene built on the app's thread, ready to draw.
