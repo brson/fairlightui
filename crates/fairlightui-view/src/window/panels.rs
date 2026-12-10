@@ -14,10 +14,11 @@
 //! Between them go messages one way -- what the panels are drawn from, the
 //! gestures their routers produced, the app's newest scene, a pick -- and
 //! the other way the panels' scenes and what their gestures asked of the
-//! window: commands for the inspector and edits for the app. The panels'
-//! thread says how many messages it has heard with each publication, so the
-//! window can tell whether the scenes it holds were built from everything it
-//! sent, and hold a frame until they are.
+//! window: commands for the inspector and edits for the app. Each scene
+//! comes with how it docks, and the window places it from that, at the
+//! window's size that frame (see [`crate::layout`]). No frame waits for the
+//! panels but the first: what changes in them shows a frame late, as an
+//! app's content does.
 //!
 //! The documents are made on the panels' thread, since a document is not
 //! `Send`.
@@ -47,7 +48,8 @@ use crate::inspector::{Command, Inspector, Mode};
 use crate::picker::Picker;
 use crate::sidebar::{Intent, Sidebar};
 
-use super::present::{Anchor, Layer};
+use super::present::Layer;
+use crate::layout::{Anchor, Dock};
 use super::route::{PANELS, Target};
 
 /// How often the panels' documents are looked at for a save.
@@ -85,8 +87,6 @@ enum Msg {
 /// What the browser's state means to the window.
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Browsing {
-    /// Logical pixels it takes from the window's left.
-    width: f32,
     open: bool,
     picking: bool,
 }
@@ -96,8 +96,8 @@ struct Browsing {
 struct Out {
     /// How many messages had been heard when it was built.
     heard: u64,
-    sidebar: Option<(Arc<Scene>, Fit)>,
-    browser: Option<(Arc<Scene>, Fit)>,
+    sidebar: Option<(Arc<Scene>, Dock)>,
+    browser: Option<(Arc<Scene>, Dock)>,
     /// The browser's selection, outlined in the app's scene's units.
     mark: Option<Arc<Scene>>,
     /// Which of the sidebar and the browser were reloaded since the window
@@ -113,9 +113,6 @@ struct Slot {
     out: Out,
     /// Whether the documents opened, once they have been tried.
     opened: Option<Result<(), String>>,
-    /// The window is holding a frame until `heard` catches up, so the
-    /// panels' thread wakes it when it does.
-    waiting: bool,
     /// The panels' thread has stopped, which with the window still holding
     /// it is a panic.
     gone: bool,
@@ -173,18 +170,18 @@ pub struct Panels {
     pub browser_pane: Pane,
     /// The mark's, which nothing routes to.
     mark_pane: Pane,
-    sidebar: Option<(Arc<Scene>, Fit)>,
-    browser: Option<(Arc<Scene>, Fit)>,
+    sidebar: Option<(Arc<Scene>, Dock)>,
+    browser: Option<(Arc<Scene>, Dock)>,
     mark: Option<Arc<Scene>>,
     browsing: Browsing,
+    /// The window the panels were last placed in, in logical pixels, and
+    /// device pixels to each.
+    window: (LogicalSize, ScaleFactor),
     told: Option<Drawn>,
     zoomed: Option<f32>,
     scheme: Option<Scheme>,
     /// How many messages have been sent.
     sent: u64,
-    /// How many had been when the last was sent whose answer a frame is
-    /// worth holding for; see [`due`](Self::due).
-    due: u64,
     to: Option<Sender<Msg>>,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
@@ -230,11 +227,11 @@ impl Panels {
             browser: None,
             mark: None,
             browsing: Browsing::default(),
+            window: (LogicalSize::new(0.0, 0.0), ScaleFactor::ONE),
             told: None,
             zoomed: None,
             scheme: None,
             sent: 0,
-            due: 0,
             to: Some(to),
             shared,
             thread: Some(thread),
@@ -261,41 +258,38 @@ impl Panels {
         let snap = std::mem::take(&mut out.snap);
         let asked = Asked { commands: std::mem::take(&mut out.commands), edits: std::mem::take(&mut out.edits) };
         drop(slot);
-        for (pane, snap, built) in
-            [(&mut self.sidebar_pane, snap[0], &self.sidebar), (&mut self.browser_pane, snap[1], &self.browser)]
-        {
+        for (pane, snap) in [(&mut self.sidebar_pane, snap[0]), (&mut self.browser_pane, snap[1]), (&mut self.mark_pane, snap[1])] {
             if snap {
                 pane.animator.snap_next();
             }
-            if let Some((_, fit)) = built {
-                pane.ui.set_fit(*fit);
-            }
         }
-        if snap[1] {
-            self.mark_pane.animator.snap_next();
-        }
+        self.place();
         asked
     }
 
-    /// What a frame drawn now would want the panels' scenes built from:
-    /// everything the window, the inspector and the panels' gestures asked
-    /// of them.
-    ///
-    /// Not the app's scene or a pick in it, whose answers -- the outline,
-    /// the mark, the finish page -- can come a frame after it without
-    /// anything looking wrong. An app that builds a scene every frame would
-    /// otherwise have every frame wait for the panels to read it.
-    pub fn due(&self) -> u64 {
-        self.due
+    /// Place the panels in a `window` this big, at `unit` device pixels per
+    /// logical one, as the scenes they last published dock, and give the
+    /// browser's width to the inspector, which sizes the window with it.
+    pub fn lay_out(&mut self, window: LogicalSize, unit: ScaleFactor) {
+        self.window = (window, unit);
+        self.place();
     }
 
-    /// Whether what was `due` is in no scene published yet. If so, the
-    /// panels' thread wakes the window when it is.
-    pub fn behind(&self, due: u64) -> bool {
-        let mut slot = self.shared.lock();
-        let behind = slot.out.heard < due;
-        slot.waiting = behind;
-        behind
+    fn place(&mut self) {
+        let (window, unit) = self.window;
+        for (pane, built) in [(&mut self.sidebar_pane, &self.sidebar), (&mut self.browser_pane, &self.browser)] {
+            if let Some((_, dock)) = built {
+                pane.ui.set_fit(dock.fit(window, unit));
+            }
+        }
+        self.inspector.left = self.browser.as_ref().map_or(0.0, |(_, dock)| dock.takes);
+    }
+
+    /// What of a `window` this big the panels leave to the canvas, as they
+    /// are drawn: by the scenes they last published, not by what the
+    /// inspector has been told since.
+    pub fn canvas(&self, window: LogicalSize) -> LogicalRect {
+        crate::layout::canvas(window, [&self.sidebar, &self.browser].into_iter().flatten().map(|(_, dock)| *dock))
     }
 
     /// Wait until everything sent is in the scenes published, and take
@@ -314,9 +308,6 @@ impl Panels {
 
     fn send(&mut self, msg: Msg) {
         self.sent += 1;
-        if !matches!(msg, Msg::Scene(_) | Msg::Zoomed(_) | Msg::Pick { .. }) {
-            self.due = self.sent;
-        }
         let to = self.to.as_ref().expect("sent to until dropped");
         // Gone is a panic on that thread, which the next take reports.
         let _ = to.send(msg);
@@ -390,17 +381,19 @@ impl Panels {
 
     /// A panel's router, and the scene it last took and where that is.
     pub fn part(&self, panel: Target) -> (&Pane, Option<(&Scene, Fit)>) {
+        let (window, unit) = self.window;
         match panel {
-            Target::Sidebar => (&self.sidebar_pane, self.sidebar.as_ref().map(|(s, f)| (&**s, *f))),
-            Target::Browser => (&self.browser_pane, self.browser.as_ref().map(|(s, f)| (&**s, *f))),
+            Target::Sidebar => (&self.sidebar_pane, placed(&self.sidebar, window, unit)),
+            Target::Browser => (&self.browser_pane, placed(&self.browser, window, unit)),
             Target::Scene => panic!("the scene is not a panel"),
         }
     }
 
     pub fn part_mut(&mut self, panel: Target) -> (&mut Pane, Option<(&Scene, Fit)>) {
+        let (window, unit) = self.window;
         match panel {
-            Target::Sidebar => (&mut self.sidebar_pane, self.sidebar.as_ref().map(|(s, f)| (&**s, *f))),
-            Target::Browser => (&mut self.browser_pane, self.browser.as_ref().map(|(s, f)| (&**s, *f))),
+            Target::Sidebar => (&mut self.sidebar_pane, placed(&self.sidebar, window, unit)),
+            Target::Browser => (&mut self.browser_pane, placed(&self.browser, window, unit)),
             Target::Scene => panic!("the scene is not a panel"),
         }
     }
@@ -440,11 +433,6 @@ impl Panels {
         self.inspector.mode == Mode::Finish || self.browsing.open
     }
 
-    /// Give the canvas what the browser leaves of the window's left.
-    pub fn dock(&mut self) {
-        self.inspector.left = self.browsing.width;
-    }
-
     pub fn moving(&self) -> bool {
         self.sidebar_pane.moving() || self.browser_pane.moving() || self.mark_pane.moving()
     }
@@ -454,10 +442,11 @@ impl Panels {
     ///
     /// The mark first, so the panels cover it where they overlap the canvas.
     pub fn layers(&mut self, t: f64, canvas: Fit) -> Vec<Layer<'_>> {
-        let Panels { sidebar, sidebar_pane, browser, browser_pane, mark, mark_pane, .. } = self;
+        let Panels { sidebar, sidebar_pane, browser, browser_pane, mark, mark_pane, window: (window, unit), .. } = self;
+        let (window, unit) = (*window, *unit);
         let mark = mark.as_ref().map(|s| (s, Anchor::Canvas));
-        let sidebar = sidebar.as_ref().map(|(s, f)| (s, Anchor::Window(*f)));
-        let browser = browser.as_ref().map(|(s, f)| (s, Anchor::Window(*f)));
+        let sidebar = sidebar.as_ref().map(|(s, d)| (s, Anchor::Dock(*d)));
+        let browser = browser.as_ref().map(|(s, d)| (s, Anchor::Dock(*d)));
         [(mark, mark_pane), (sidebar, sidebar_pane), (browser, browser_pane)]
             .into_iter()
             .filter_map(|(last, pane)| {
@@ -466,7 +455,7 @@ impl Panels {
                     list: pane.animator.present(&scene.display, t),
                     materials: &scene.materials,
                     lighting: scene.lighting,
-                    fit: anchor.fit(canvas),
+                    fit: anchor.fit(window, unit, canvas),
                     glyphs: &mut pane.glyphs,
                 })
             })
@@ -632,7 +621,6 @@ impl Back {
             browser: self.browser.last().map(|(s, f)| (s.clone(), f)),
             mark: self.browser.mark_scene(zoomed, &mut self.metrics).cloned(),
             browsing: Browsing {
-                width: self.browser.panel_w(d.inspector.ui),
                 open: self.browser.is_open(),
                 picking: self.browser.is_picking(),
             },
@@ -643,7 +631,7 @@ impl Back {
     }
 
     /// Publish the scenes and what was asked of the window, and wake the
-    /// window if any of it is new or it is waiting.
+    /// window if any of it is new.
     fn publish(&mut self) {
         let fresh = self.build() || !self.asked.is_empty() || self.snap.iter().any(|s| *s);
         let mut slot = self.shared.lock();
@@ -659,20 +647,25 @@ impl Back {
         let asked = std::mem::take(&mut self.asked);
         out.commands.extend(asked.commands);
         out.edits.extend(asked.edits);
-        let wake = fresh || std::mem::take(&mut slot.waiting);
         drop(slot);
         self.shared.ready.notify_all();
-        if wake {
+        if fresh {
             (self.wake)();
         }
     }
 }
 
+/// A panel's scene and where it is drawn in a `window` this big, at `unit`
+/// device pixels per logical one.
+fn placed(built: &Option<(Arc<Scene>, Dock)>, window: LogicalSize, unit: ScaleFactor) -> Option<(&Scene, Fit)> {
+    built.as_ref().map(|(s, d)| (&**s, d.fit(window, unit)))
+}
+
 /// The panels' scenes as last built.
 #[derive(Default)]
 struct Built {
-    sidebar: Option<(Arc<Scene>, Fit)>,
-    browser: Option<(Arc<Scene>, Fit)>,
+    sidebar: Option<(Arc<Scene>, Dock)>,
+    browser: Option<(Arc<Scene>, Dock)>,
     mark: Option<Arc<Scene>>,
     browsing: Browsing,
 }
@@ -680,7 +673,7 @@ struct Built {
 impl Built {
     /// Whether these are the scenes `other` holds, rather than equal ones.
     fn same(&self, other: &Built) -> bool {
-        let same = |a: &Option<(Arc<Scene>, Fit)>, b: &Option<(Arc<Scene>, Fit)>| match (a, b) {
+        let same = |a: &Option<(Arc<Scene>, Dock)>, b: &Option<(Arc<Scene>, Dock)>| match (a, b) {
             (Some((a, fa)), Some((b, fb))) => Arc::ptr_eq(a, b) && fa == fb,
             (None, None) => true,
             _ => false,

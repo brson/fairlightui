@@ -19,10 +19,11 @@ use fairlightui_core::node::Id;
 use fairlightui_core::scene::Scene;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
-use fairlightui_core::window::{LogicalPoint, LogicalSize, ScaleFactor};
+use fairlightui_core::window::{LogicalSize, ScaleFactor};
 use fairlightui_lang::{Scheme, Value};
 
 use crate::inspector::{Command, Inspector, Mode, Source, Tab};
+use crate::layout::{Dock, Edge};
 use crate::panel::{self, PanelDoc, Refresh, record, text};
 use crate::picker;
 use crate::rig::{self, LAYERS, Layers, PARAMS, TINT};
@@ -59,8 +60,8 @@ pub struct Sidebar {
     panel: PanelDoc,
     /// What the router has under the pointer and what it holds down.
     pointer: (Option<Id>, Vec<Id>),
-    /// The last scene built, what it was built from, and where it goes.
-    built: Option<(Shown, Arc<Scene>, Fit)>,
+    /// The last scene built, what it was built from, and how it docks.
+    built: Option<(Shown, Arc<Scene>, Dock)>,
 }
 
 /// Everything the sidebar's scene is built from.
@@ -245,34 +246,36 @@ impl Sidebar {
             choice: insp.scheme,
         };
         if self.built.as_ref().is_none_or(|(was, ..)| *was != shown) {
-            let (scene, fit) = self.build(&shown, insp.panel_w(), metrics);
-            self.built = Some((shown, Arc::new(scene), fit));
+            let (scene, dock) = self.build(&shown, insp, metrics);
+            self.built = Some((shown, Arc::new(scene), dock));
         }
-        let (_, scene, fit) = self.built.as_ref().expect("just built");
-        (&**scene, *fit)
+        let (_, scene, dock) = self.built.as_ref().expect("just built");
+        (&**scene, dock.fit(window, unit))
     }
 
     /// The scene last built, for routing a gesture to the controls that were
-    /// drawn. `None` before the first.
-    pub fn last(&self) -> Option<(&Arc<Scene>, Fit)> {
-        self.built.as_ref().map(|(_, scene, fit)| (scene, *fit))
+    /// drawn, and how it docks. `None` before the first.
+    pub fn last(&self) -> Option<(&Arc<Scene>, Dock)> {
+        self.built.as_ref().map(|(_, scene, dock)| (scene, *dock))
     }
 
-    fn build(&mut self, shown: &Shown, panel_w: f32, metrics: &mut dyn TextMeasure) -> (Scene, Fit) {
+    /// The scene, and how it docks: against the window's right edge, across
+    /// the panel's width whether or not it is folded, so the switch that
+    /// opens it stays where the one that closed it was, and taking from the
+    /// canvas only what it covers.
+    fn build(&mut self, shown: &Shown, insp: &Inspector, metrics: &mut dyn TextMeasure) -> (Scene, Dock) {
         let doc = &self.panel.doc;
         if !shown.shown {
             let empty = DisplayList { viewport: shown.window.as_scene(), ..Default::default() };
-            return (Scene::new(empty, doc.materials().clone(), *doc.lighting()), Fit::IDENTITY);
+            let dock = Dock { edge: Edge::Right, scale: 1.0, across: 0.0, takes: 0.0 };
+            return (Scene::new(empty, doc.materials().clone(), *doc.lighting()), dock);
         }
         self.write(shown);
         let doc = &mut self.panel.doc;
         doc.pointer(shown.pointer.0, &shown.pointer.1);
         let s = doc.scene(0.0, metrics).unwrap_or_else(|e| panic!("{e}"));
-        // Its place in the window's logical pixels, then those in device
-        // pixels.
-        let at = LogicalPoint::new(shown.window.w - panel_w, 0.0).to_device(shown.unit);
-        let fit = Fit { scale: panel::scale(shown.ui) * shown.unit.get(), dx: at.x, dy: at.y };
-        (s, fit)
+        let dock = Dock { edge: Edge::Right, scale: panel::scale(shown.ui), across: insp.panel_w(), takes: insp.sidebar_w() };
+        (s, dock)
     }
 
     /// The control the router has under the pointer and the ones it holds

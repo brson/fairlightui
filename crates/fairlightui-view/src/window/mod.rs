@@ -6,7 +6,8 @@
 //! inspector there are three scenes in the window -- the app's, the
 //! sidebar's and the browser's -- each with its own router, and the only
 //! decision that adds is which one an event is for. The panels are built on
-//! a thread of their own too, behind [`Panels`].
+//! a thread of their own too, behind [`Panels`], and placed by the window
+//! each frame as their scenes dock.
 
 mod keys;
 mod monitor;
@@ -45,10 +46,9 @@ use stats::{Stages, Startup};
 /// is ready.
 pub struct Built;
 
-/// How long a frame is held for a scene still being built: the app's, after
-/// a finish slider moved, or the panels', after something they show did. So
-/// the scene changes in the frame the slider does rather than one behind it,
-/// and a panel moves with the window and the pointer rather than after them.
+/// How long a frame is held for the app's scene after a finish slider
+/// moved, so the scene changes in the frame the slider does rather than one
+/// behind it.
 ///
 /// A frame at 60 Hz: an edit is a write and a reparse, which is a few
 /// milliseconds unoptimised, and a scene slower than this is drawn as it
@@ -183,9 +183,9 @@ struct Host {
     stages: Stages,
     /// Frames presented, for `--frames`.
     drawn: u32,
-    /// Until when a frame is held for a scene being built, and what it waits
-    /// for of the panels; see [`Host::hold`].
-    holding: Option<(Instant, u64)>,
+    /// Until when a frame is held for the app's scene with an edit in it;
+    /// see [`Host::hold`].
+    holding: Option<Instant>,
 }
 
 /// The window in logical pixels, and how many device pixels each is.
@@ -296,7 +296,7 @@ impl Host {
             None => Target::Scene,
             Some(p) => {
                 let grab = p.grab().or_else(|| self.front.pane.ui.active().map(|_| Target::Scene));
-                route(p.inspector.canvas(logical), ev.pos.to_logical(unit), p.hit(ev.pos), grab)
+                route(p.canvas(logical), ev.pos.to_logical(unit), p.hit(ev.pos), grab)
             }
         };
 
@@ -366,7 +366,7 @@ impl Host {
             let natural = natural(&self.front);
             if let (Some(state), Some(p)) = (self.state.as_ref(), self.panels.as_mut()) {
                 let (logical, unit) = logical(state);
-                let canvas = p.inspector.canvas(logical);
+                let canvas = p.canvas(logical);
                 p.inspector.pan_by(was.to_logical(unit), to.to_logical(unit), natural, canvas);
             }
             self.redraw_later();
@@ -400,7 +400,7 @@ impl Host {
         {
             if pressed && p.grab().is_none() && self.front.pane.ui.active().is_none() {
                 let (logical, unit) = logical(state);
-                if p.inspector.canvas(logical).contains(self.cursor.to_logical(unit)) {
+                if p.canvas(logical).contains(self.cursor.to_logical(unit)) {
                     self.panning = true;
                     return;
                 }
@@ -428,7 +428,7 @@ impl Host {
     fn zoom_gesture(&mut self, dy: f32) -> bool {
         let (Some(state), Some(p)) = (self.state.as_ref(), self.panels.as_mut()) else { return false };
         let (logical, unit) = logical(state);
-        if dy == 0.0 || !p.inspector.canvas(logical).contains(self.cursor.to_logical(unit)) {
+        if dy == 0.0 || !p.canvas(logical).contains(self.cursor.to_logical(unit)) {
             return false;
         }
         p.inspector.zoom_step(dy > 0.0);
@@ -485,7 +485,7 @@ impl Host {
     fn command(&mut self, command: Command) {
         let (Some(state), Some(p)) = (self.state.as_ref(), self.panels.as_mut()) else { return };
         let (logical, _) = logical(state);
-        let canvas = p.inspector.canvas(logical);
+        let canvas = p.canvas(logical);
         p.command(command, natural(&self.front), canvas);
         self.choose_scheme();
     }
@@ -501,7 +501,7 @@ impl Host {
         let (logical, _) = logical(state);
         let natural = natural(&self.front);
         for command in asked.commands {
-            let canvas = p.inspector.canvas(logical);
+            let canvas = p.canvas(logical);
             p.command(command, natural, canvas);
         }
         for edit in asked.edits {
@@ -510,31 +510,23 @@ impl Host {
         self.choose_scheme();
     }
 
-    /// Whether to hold this frame for a scene still being built: the app's
-    /// with an edit in it, or the panels' with what they were last told.
-    /// Held, it is drawn when the scene comes or at [`PATIENCE`], whichever
-    /// is first.
+    /// Whether to hold this frame for the app's scene with an edit in it,
+    /// which is drawn when the scene comes or at [`PATIENCE`], whichever is
+    /// first.
     ///
     /// The first frame is not held but waits for the panels, since it shows
     /// the window, and a wake would not come until the window was shown.
-    ///
-    /// What a hold waits for of the panels is fixed when it begins, so what
-    /// is sent while it is held -- a new scene's rig, a pointer that moved
-    /// -- cannot keep putting the frame off.
+    /// After it nothing waits for them: they are drawn as last published.
     fn hold(&mut self, event_loop: &ActiveEventLoop, first: bool) -> bool {
-        let (until, due) = self.holding.unwrap_or_else(|| {
-            (Instant::now() + PATIENCE, self.panels.as_ref().map_or(0, Panels::due))
-        });
-        let behind = self.panels.as_ref().is_some_and(|p| p.behind(due));
         if first {
-            if behind {
-                let asked = self.panels.as_mut().expect("behind").wait();
+            if let Some(p) = self.panels.as_mut() {
+                let asked = p.wait();
                 assert!(asked.is_empty(), "a gesture on the panels before they were drawn");
             }
             return false;
         }
-        if (self.front.editing() || behind) && Instant::now() < until {
-            self.holding = Some((until, due));
+        let until = *self.holding.get_or_insert_with(|| Instant::now() + PATIENCE);
+        if self.front.editing() && Instant::now() < until {
             event_loop.set_control_flow(ControlFlow::WaitUntil(until));
             return true;
         }
@@ -555,12 +547,12 @@ impl Host {
         let target = DeviceSize::from_whole(state.swapchain.size());
         let (logical, unit) = logical(state);
         if let Some(p) = self.panels.as_mut() {
-            p.dock();
+            p.lay_out(logical, unit);
         }
 
         // What a scene that fills the window is laid out in: the canvas
         // between the panels, or the whole window.
-        let area = self.panels.as_ref().map_or(logical, |p| p.inspector.canvas(logical).size());
+        let area = self.panels.as_ref().map_or(logical, |p| p.canvas(logical).size());
         self.front.window(area.as_scene());
         let sources = self.panels.as_ref().is_some_and(Panels::wants_sources);
         if sources != self.sources {
@@ -583,6 +575,7 @@ impl Host {
         let lighting = self.front.scene().expect("built before the window opened").lighting;
         let (fit, area, lighting, pixels) = match self.panels.as_mut() {
             Some(p) => {
+                let canvas = p.canvas(logical);
                 let insp = &mut p.inspector;
                 // A wider sidebar needs a wider window to leave a canvas
                 // beside it.
@@ -594,7 +587,6 @@ impl Host {
                 }
                 insp.unit = unit;
                 insp.observe(lighting);
-                let canvas = insp.canvas(logical);
                 // Every frame: a zoom-out or a resize moves the limit, so
                 // clamping only on a drag would leave a scene flung off an
                 // edge it was legal before.

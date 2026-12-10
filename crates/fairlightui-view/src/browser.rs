@@ -33,6 +33,7 @@ use fairlightui_core::ui::Action;
 use fairlightui_core::window::{LogicalSize, ScaleFactor};
 use fairlightui_lang::{Model, Scheme, Value};
 
+use crate::layout::{Dock, Edge};
 use crate::panel::{self, PanelDoc, Refresh, record, text};
 
 /// How tall a tree line and an info line are, in the document's units:
@@ -174,8 +175,8 @@ pub struct Browser {
     panel: PanelDoc,
     /// What the router has under the pointer and what it holds down.
     pointer: (Option<Id>, Vec<Id>),
-    /// The last scene built, what it was built from, and where it goes.
-    built: Option<(Shown, Arc<Scene>, Fit)>,
+    /// The last scene built, what it was built from, and how it docks.
+    built: Option<(Shown, Arc<Scene>, Dock)>,
     /// The selection mark's document, drawn over the scene in its units.
     marker: PanelDoc,
     /// The last mark built, and what it was built from.
@@ -502,7 +503,10 @@ impl Browser {
         ui: f32,
         metrics: &mut dyn TextMeasure,
     ) -> (&Scene, Fit) {
-        let fit = Fit { scale: panel::scale(ui) * unit.get(), dx: 0.0, dy: 0.0 };
+        // Against the window's left edge, taking from the canvas what it
+        // covers, which is nothing while it is folded to its switch.
+        let w = self.panel_w(ui);
+        let dock = Dock { edge: Edge::Left, scale: panel::scale(ui), across: w, takes: w };
         for _ in 0..2 {
             let shown = self.shown(window, unit, ui);
             if self.built.as_ref().is_some_and(|(was, ..)| *was == shown) {
@@ -510,20 +514,20 @@ impl Browser {
             }
             let scene = self.build(&shown, metrics);
             let room = measure(&scene);
-            self.built = Some((shown, Arc::new(scene), fit));
+            self.built = Some((shown, Arc::new(scene), dock));
             match room {
                 Some(room) if room != self.room => self.room = room,
                 _ => break,
             }
         }
-        let (_, scene, fit) = self.built.as_ref().expect("just built");
-        (&**scene, *fit)
+        let (_, scene, dock) = self.built.as_ref().expect("just built");
+        (&**scene, dock.fit(window, unit))
     }
 
     /// The scene last built, for routing a gesture to the controls that
-    /// were drawn. `None` before the first.
-    pub fn last(&self) -> Option<(&Arc<Scene>, Fit)> {
-        self.built.as_ref().map(|(_, scene, fit)| (scene, *fit))
+    /// were drawn, and how it docks. `None` before the first.
+    pub fn last(&self) -> Option<(&Arc<Scene>, Dock)> {
+        self.built.as_ref().map(|(_, scene, dock)| (scene, *dock))
     }
 
     /// The selected element outlined, in the viewed scene's units, to draw

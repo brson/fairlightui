@@ -72,6 +72,7 @@ pub mod compressor;
 pub mod gpu;
 mod headless;
 pub mod inspector;
+pub mod layout;
 pub mod panel;
 pub mod picker;
 pub mod placement;

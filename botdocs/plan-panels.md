@@ -32,15 +32,20 @@ Each stands alone and removes one special case.
    The mark is a document of its own (`mark.fui`) anchored to the canvas,
    so it pans and zooms in the frame the scene does, and the panels' thread
    is told only the zoom, as `Msg::Zoomed`, not where the scene is drawn.
-   A pan still reaches the panels' thread, and is held for, because it is
-   a field of the `Inspector` that `Drawn` carries whole; step 2 ends that
-   hold, and step 4 decides what of the window's state a panel is given.
-2. **Layers report their size; the window lays them out.** Each layer
-   publishes the size it was built at with its scene, and the window
-   computes every fit, the panels' included, in a layout of layers -- the
-   sidebar docked right at the width it reported. That removes the panels'
-   hold (`Panels::due`, `behind`, `waiting`), and a sash drag moves the panel
-   as one piece a frame late, as an app's content is.
+   A pan still reaches the panels' thread, because it is a field of the
+   `Inspector` that `Drawn` carries whole, though since step 2 nothing
+   waits for it; step 4 decides what of the window's state a panel is
+   given.
+2. **Layers report their size; the window lays them out.** Done. A panel
+   publishes a `Dock` with each scene (`layout.rs`): its edge, its scale,
+   the width it was laid out across, and how much of the canvas it takes.
+   The window computes every fit and the canvas from those at its size that
+   frame, so a resize moves the panels in the same frame, and a sash drag
+   moves the panel and the canvas together a frame late, as an app's content
+   is. The panels' hold is gone; only the edit hold and the first frame's
+   wait remain. Two docks on one edge are not stacked yet. The inspector
+   still has its own idea of the canvas (`Inspector::canvas`, from its
+   `left` and its sidebar width) for sizing the window and for tests.
 3. **Fences.** A message from one layer to another may carry a fence; the
    receiver's published scene says which fences it has consumed; while one
    is pending the window holds the frame, up to `PATIENCE`. The first frame

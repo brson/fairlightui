@@ -585,11 +585,11 @@ scene every frame and which a drag or a key changes at once; the panels'
 thread evaluates their documents and sends back what their gestures asked
 for, a command for the inspector or an edit for the app. Nothing on the
 window's thread waits on either thread after the first frame: a frame that
-should show an edit, or a panel moved by the window, is held -- skipped, with
-the event loop still taking input -- until the scene comes or 16 ms pass.
+should show an edit is held -- skipped, with the event loop still taking
+input -- until the scene comes or 16 ms pass.
 
-A layer is drawn by an **anchor**: in the window by a fit of its own, as the
-panels are, or over the canvas in the units of the scene the canvas shows
+A layer is drawn by an **anchor** (`fairlightui-view/src/layout.rs`):
+docked against an edge of the window, as the panels are, or over the canvas in the units of the scene the canvas shows
 (`Anchor::Canvas` in `window/present.rs`), drawn with whatever fit the canvas
 has that frame. The browser's selection mark is such a layer, its own small
 document (`fairlightui-view/src/mark.fui`) built on the panels' thread in the
@@ -598,6 +598,14 @@ without the window knowing what it is, and its builder is told only how many
 scene units make a logical pixel, for the outline's width. The direction this
 is heading -- the panels as an app with nothing an app could not have -- is
 in [the unprivileged panels plan](plan-panels.md).
+
+A docked layer publishes with its scene the width it was laid out across
+and how much of the canvas it takes, and the window places it, and leaves
+the canvas what the docks leave, from those at the window's size that
+frame. So a resize moves the sidebar in the frame the window changes, while
+a change in what a panel shows -- a hover, a sash dragged wider -- arrives a
+frame late with the panel and the canvas moving together, as an app's
+content does. Nothing holds a frame for the panels.
 
 Consequences worth naming:
 

@@ -72,28 +72,6 @@ pub struct Layer<'a> {
     pub glyphs: &'a mut text::Glyphs,
 }
 
-/// Where a layer goes in the window.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Anchor {
-    /// By a fit of its own, from its units to the window's pixels.
-    Window(Fit),
-    /// Over the canvas, in the units of the scene the canvas shows, so it
-    /// is drawn wherever and however large that scene is this frame:
-    /// panned and zoomed in the frame the scene is, without whoever built
-    /// it having to be told.
-    Canvas,
-}
-
-impl Anchor {
-    /// The fit it is drawn at, with the canvas drawn at `canvas`.
-    pub fn fit(self, canvas: Fit) -> Fit {
-        match self {
-            Anchor::Window(fit) => fit,
-            Anchor::Canvas => canvas,
-        }
-    }
-}
-
 impl State {
     /// Bring up the GPU for `window`, marking each step in `startup`, and
     /// say what was found.
