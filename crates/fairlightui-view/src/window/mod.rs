@@ -5,10 +5,12 @@
 //! window's thread routes input to it and draws what it last built. With an
 //! inspector there are three scenes in the window -- the app's, the
 //! sidebar's and the browser's -- each with its own router, and the only
-//! decision that adds is which one an event is for.
+//! decision that adds is which one an event is for. The panels are built on
+//! a thread of their own too, behind [`Panels`].
 
 mod keys;
 mod monitor;
+mod panels;
 mod present;
 mod route;
 mod stats;
@@ -16,47 +18,43 @@ mod stats;
 use std::sync::Arc;
 
 use fairlightui_core::fit::Fit;
-use fairlightui_core::geom::{Point, Size};
-use fairlightui_core::hit::hit_test;
+use fairlightui_core::geom::Size;
 use fairlightui_core::interact::{Button, Event, EventKind, KeyPress, Modifiers, Pointer};
-use fairlightui_core::node::Id;
-use fairlightui_core::scene::Scene;
 use fairlightui_core::semantics::Cursor;
-use fairlightui_core::window::{DevicePoint, DeviceRect, DeviceSize, LogicalRect, LogicalSize, ScaleFactor};
+use fairlightui_core::window::{DevicePoint, DeviceRect, DeviceSize, LogicalSize, ScaleFactor};
 use fairlightui_gpu::View;
-use fairlightui_host::{Front, Held, Pane};
-use fairlightui_text::Shaper;
+use fairlightui_host::{Front, Held};
 use web_time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::{KeyEvent, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorIcon, Theme, Window, WindowId};
 
-use crate::browser::Browser;
 use crate::inspector::{Command, Inspector};
-use crate::picker::Picker;
 use crate::rig::RigFlags;
-use crate::sidebar::{Intent, Sidebar};
 use crate::{App, Args, Placement, Scheme};
 
 use keys::Shortcut;
 use monitor::Opening;
+use panels::Panels;
 use present::{Layer, State};
-use route::{PANELS, Target, route};
+use route::{Target, route};
 use stats::{Stages, Startup};
 
-/// What the app's thread wakes the event loop with: a scene is ready.
+/// What the app's thread and the panels' wake the event loop with: a scene
+/// is ready.
 pub struct Built;
 
-/// How long a frame drawn just after a finish slider moved is held for the
-/// scene with that edit in it, so the scene changes in the frame the slider
-/// does rather than one behind it.
+/// How long a frame is held for a scene still being built: the app's, after
+/// a finish slider moved, or the panels', after something they show did. So
+/// the scene changes in the frame the slider does rather than one behind it,
+/// and a panel moves with the window and the pointer rather than after them.
 ///
 /// A frame at 60 Hz: an edit is a write and a reparse, which is a few
-/// milliseconds unoptimised, and a document slower than this is drawn as it
-/// was until the scene comes. The frame is held, not waited for: the event
-/// loop goes on taking input, and the build thread's wake draws it.
-const EDIT_PATIENCE: std::time::Duration = std::time::Duration::from_millis(16);
+/// milliseconds unoptimised, and a scene slower than this is drawn as it
+/// was until it comes. The frame is held, not waited for: the event loop
+/// goes on taking input, and the thread that built the scene wakes it.
+const PATIENCE: std::time::Duration = std::time::Duration::from_millis(16);
 
 /// Run the app `make` makes in a window, building its scenes on a thread of
 /// its own, with the panels around it if there is an `inspector`.
@@ -73,6 +71,12 @@ pub fn run<A: App + 'static>(
     // A scene that fills the window is laid out in what `--size` asks for
     // until the window opens and says again.
     let window = args.window();
+    let wake_panels = {
+        let proxy = proxy.clone();
+        move || {
+            let _ = proxy.send_event(Built);
+        }
+    };
     let mut front = Front::spawn(
         move || {
             let mut app = make();
@@ -90,9 +94,17 @@ pub fn run<A: App + 'static>(
         |notice| eprint!("{notice}"),
     );
     // Opened while the app builds its first scene rather than after it.
-    let panels = inspector.map(Panels::open);
+    let mut panels = inspector.map(|i| Panels::spawn(i, wake_panels));
     // The first scene decides how big the window opens.
     front.wait();
+    // The viewer is not itself without its panels.
+    if let Some(p) = panels.as_mut() {
+        if let Err(e) = p.open() {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        p.observe(front.shared_scene().expect("waited for"));
+    }
     let mut host = Host {
         args,
         front,
@@ -113,192 +125,9 @@ pub fn run<A: App + 'static>(
         startup: Some(Startup::new()),
         stages: Stages::new(),
         drawn: 0,
-        held_until: None,
+        holding: None,
     };
     event_loop.run_app(&mut host).expect("run");
-}
-
-/// The viewer's furniture around the scene, which is there whole or not at
-/// all: the sidebar and its state, the browser, and the finish page's picker.
-struct Panels {
-    inspector: Inspector,
-    sidebar: Sidebar,
-    /// The router, animator and glyphs for the sidebar's own scene.
-    ///
-    /// A pane of its own rather than a second display list through the
-    /// app's, because a router's hover and grab belong to one scene and the
-    /// scenes are genuinely separate.
-    sidebar_pane: Pane,
-    browser: Browser,
-    browser_pane: Pane,
-    /// The surface picked on the finish page, and what it was made of.
-    picker: Picker,
-    /// What the panels measure their text with. Their own, because the
-    /// app's is on the app's thread.
-    metrics: Shaper,
-}
-
-impl Panels {
-    /// The panels around an inspector, exiting if a panel's document will
-    /// not load, since the viewer is not itself without them.
-    fn open(inspector: Inspector) -> Panels {
-        let or_exit = |e: String| -> ! {
-            eprintln!("{e}");
-            std::process::exit(1);
-        };
-        Panels {
-            inspector,
-            sidebar: Sidebar::open().unwrap_or_else(|e| or_exit(e)),
-            sidebar_pane: Pane::new(),
-            browser: Browser::open().unwrap_or_else(|e| or_exit(e)),
-            browser_pane: Pane::new(),
-            picker: Picker::default(),
-            metrics: fairlightui_text::bundled::shaper(),
-        }
-    }
-
-    /// A panel's router, and the scene it last built and where that is.
-    fn part(&self, panel: Target) -> (&Pane, Option<(&Scene, Fit)>) {
-        match panel {
-            Target::Sidebar => (&self.sidebar_pane, self.sidebar.last()),
-            Target::Browser => (&self.browser_pane, self.browser.last()),
-            Target::Scene => panic!("the scene is not a panel"),
-        }
-    }
-
-    fn part_mut(&mut self, panel: Target) -> (&mut Pane, Option<(&Scene, Fit)>) {
-        match panel {
-            Target::Sidebar => (&mut self.sidebar_pane, self.sidebar.last()),
-            Target::Browser => (&mut self.browser_pane, self.browser.last()),
-            Target::Scene => panic!("the scene is not a panel"),
-        }
-    }
-
-    /// The panel with a control under `pos`, in the window's pixels.
-    fn hit(&self, pos: DevicePoint) -> Option<Target> {
-        PANELS.into_iter().find(|&p| {
-            self.part(p).1.is_some_and(|(scene, fit)| hit_test(&scene.display, fit.unpoint(pos)).is_some())
-        })
-    }
-
-    /// The panel holding a control the pointer grabbed.
-    fn grab(&self) -> Option<Target> {
-        PANELS.into_iter().find(|&p| self.part(p).0.ui.active().is_some())
-    }
-
-    /// What the routers have hovered and held, to tell when it moves.
-    fn pointers(&self) -> [(Option<Id>, Vec<Id>); 2] {
-        PANELS.map(|p| self.part(p).0.pointer())
-    }
-
-    /// The cursor of the control under the pointer in `panel`.
-    fn cursor(&self, panel: Target) -> Cursor {
-        let (pane, last) = self.part(panel);
-        last.map_or(Cursor::Arrow, |(scene, _)| pane.ui.cursor(&scene.display))
-    }
-
-    /// Whether a click on the scene picks what is under it, for the finish
-    /// page or the browser, rather than reaching the scene's controls.
-    fn picking(&self) -> bool {
-        self.inspector.is_picking() || self.browser.is_picking()
-    }
-
-    /// Whether the app has to say where its elements and finishes were
-    /// written, which costs every element built every frame.
-    fn wants_sources(&self) -> bool {
-        self.inspector.mode == crate::inspector::Mode::Finish || self.browser.is_open()
-    }
-
-    /// Give the canvas what the browser leaves of the window's left.
-    fn dock(&mut self) {
-        self.inspector.left = self.browser.panel_w(self.inspector.ui);
-    }
-
-    fn moving(&self) -> bool {
-        self.sidebar_pane.moving() || self.browser_pane.moving()
-    }
-
-    /// Take what the newest scene says of the pick and the outline.
-    fn observe(&mut self, scene: &Scene) {
-        self.picker.observe(scene);
-        self.browser.observe(scene);
-    }
-
-    /// Pick what was drawn at `at`, in the scene's units, for whichever of
-    /// the finish page and the browser is picking.
-    fn pick(&mut self, scene: &Scene, at: Point) {
-        if self.inspector.is_picking() {
-            self.picker.pick(scene, at);
-        }
-        if self.browser.is_picking() {
-            self.browser.pick(scene, at);
-        }
-    }
-
-    /// Do what a gesture on the sidebar asks: a command to the inspector, or
-    /// a finish slider's edit to the app.
-    fn apply(&mut self, intent: Intent, natural: Size, canvas: LogicalRect, front: &mut Front) {
-        match intent {
-            Intent::Inspector(command) => {
-                if let Some(line) = self.inspector.apply(command, natural, canvas) {
-                    print!("{line}");
-                }
-            }
-            Intent::Finish { slider, normalized } => {
-                if let Some(edit) = self.picker.set(slider, normalized) {
-                    front.rewrite(edit);
-                }
-            }
-        }
-    }
-
-    /// Build the panels' scenes for a `logical` window, if anything they
-    /// show has changed, with the scene drawn at `scene_fit`.
-    ///
-    /// Laid out in logical pixels and drawn at the display's scale, which is
-    /// the whole of what a fit is -- so a 248-pixel sidebar is 248 logical
-    /// pixels on any display rather than half that on a 2x one.
-    fn build(&mut self, logical: LogicalSize, unit: ScaleFactor, scene_fit: Fit) {
-        if let Some(line) = self.sidebar.refresh() {
-            eprint!("{line}");
-            self.sidebar_pane.animator.snap_next();
-        }
-        if let Some(line) = self.browser.refresh() {
-            eprint!("{line}");
-            self.browser_pane.animator.snap_next();
-        }
-        // So a held switch sinks.
-        let (hover, pressed) = self.sidebar_pane.pointer();
-        self.sidebar.pointer(hover, pressed);
-        let (hover, pressed) = self.browser_pane.pointer();
-        self.browser.pointer(hover, pressed);
-
-        let finish = self.picker.view();
-        let (_, fit) = self.sidebar.scene(&self.inspector, &finish, logical, unit, &mut self.metrics);
-        self.sidebar_pane.ui.set_fit(fit);
-        // The browser marks where the selected element is drawn, so it is
-        // built once the scene is placed.
-        let (_, fit) = self.browser.scene(logical, unit, self.inspector.ui, scene_fit, &mut self.metrics);
-        self.browser_pane.ui.set_fit(fit);
-    }
-
-    /// Each panel's scene as it is drawn at `t`, to draw over the app's.
-    fn layers(&mut self, t: f64) -> Vec<Layer<'_>> {
-        let Panels { sidebar, sidebar_pane, browser, browser_pane, .. } = self;
-        [(sidebar.last(), sidebar_pane), (browser.last(), browser_pane)]
-            .into_iter()
-            .filter_map(|(last, pane)| {
-                let (scene, fit) = last?;
-                Some(Layer {
-                    list: pane.animator.present(&scene.display, t),
-                    materials: &scene.materials,
-                    lighting: scene.lighting,
-                    fit,
-                    glyphs: &mut pane.glyphs,
-                })
-            })
-            .collect()
-    }
 }
 
 struct Host {
@@ -306,7 +135,8 @@ struct Host {
     /// The app, on a thread of its own, and what routes input to it and
     /// draws its scenes here.
     front: Front,
-    /// The sidebar and the browser, when there is an inspector.
+    /// The inspector, and the sidebar and the browser on their thread, when
+    /// there is one.
     ///
     /// Their absence is the viewer as it was: the whole window is the scene
     /// and resizing rescales it.
@@ -353,9 +183,9 @@ struct Host {
     stages: Stages,
     /// Frames presented, for `--frames`.
     drawn: u32,
-    /// Until when frames are held for the scene with an edit in it; see
-    /// [`EDIT_PATIENCE`].
-    held_until: Option<Instant>,
+    /// Until when a frame is held for a scene being built, and what it waits
+    /// for of the panels; see [`Host::hold`].
+    holding: Option<(Instant, u64)>,
 }
 
 /// The window in logical pixels, and how many device pixels each is.
@@ -430,12 +260,7 @@ impl Host {
         });
         self.front.scheme(scheme);
         if let Some(p) = self.panels.as_mut() {
-            if let Err(e) = p.sidebar.scheme(scheme) {
-                eprintln!("sidebar: will not draw {scheme}\n{e}");
-            }
-            if let Err(e) = p.browser.scheme(scheme) {
-                eprintln!("browser: will not draw {scheme}\n{e}");
-            }
+            p.scheme(scheme);
         }
     }
 
@@ -497,34 +322,19 @@ impl Host {
         let picking = self.panels.as_ref().is_some_and(Panels::picking);
         match to {
             Target::Scene if picking && kind == EventKind::PointerDown(Button::Left) => {
-                if let (Some(scene), Some(p)) = (self.front.scene(), self.panels.as_mut()) {
-                    p.pick(scene, self.scene_fit.unpoint(ev.pos));
+                if let Some(p) = self.panels.as_mut() {
+                    p.pick(self.scene_fit.unpoint(ev.pos));
                     changed = true;
                 }
             }
             Target::Scene => changed |= self.front.input(ev).redraw,
-            Target::Browser => {
+            panel => {
                 let p = self.panels.as_mut().expect("routed to a panel");
-                let Some((scene, _)) = p.browser.last() else { return changed };
-                let actions = p.browser_pane.ui.event(ev, &scene.display);
+                let (pane, last) = p.part_mut(panel);
+                let Some((scene, _)) = last else { return changed };
+                let actions = pane.ui.event(ev, &scene.display);
                 changed |= !actions.is_empty();
-                for action in actions {
-                    p.browser.apply(action);
-                }
-                p.dock();
-            }
-            Target::Sidebar => {
-                let natural = natural(&self.front);
-                let p = self.panels.as_mut().expect("routed to a panel");
-                let Some((scene, _)) = p.sidebar.last() else { return changed };
-                let actions = p.sidebar_pane.ui.event(ev, &scene.display);
-                changed |= !actions.is_empty();
-                let canvas = p.inspector.canvas(logical);
-                let intents: Vec<Intent> = actions.into_iter().filter_map(|a| p.sidebar.intent(a)).collect();
-                for intent in intents {
-                    p.apply(intent, natural, canvas, &mut self.front);
-                }
-                self.choose_scheme();
+                p.acted(panel, actions);
             }
         }
         changed
@@ -647,8 +457,7 @@ impl Host {
             }
             Some(Shortcut::Browser) => {
                 if let Some(p) = self.panels.as_mut() {
-                    p.browser.collapsed = !p.browser.collapsed;
-                    p.dock();
+                    p.toggle_browser();
                 }
             }
             Some(Shortcut::Inspector(command)) => self.command(command),
@@ -677,17 +486,71 @@ impl Host {
         let (Some(state), Some(p)) = (self.state.as_ref(), self.panels.as_mut()) else { return };
         let (logical, _) = logical(state);
         let canvas = p.inspector.canvas(logical);
-        p.apply(Intent::Inspector(command), natural(&self.front), canvas, &mut self.front);
+        p.command(command, natural(&self.front), canvas);
         self.choose_scheme();
+    }
+
+    /// Take the panels' newest scenes, and do what their gestures asked: a
+    /// command to the inspector, or a finish slider's edit to the app.
+    fn take_panels(&mut self) {
+        let (Some(state), Some(p)) = (self.state.as_ref(), self.panels.as_mut()) else { return };
+        let asked = p.take();
+        if asked.is_empty() {
+            return;
+        }
+        let (logical, _) = logical(state);
+        let natural = natural(&self.front);
+        for command in asked.commands {
+            let canvas = p.inspector.canvas(logical);
+            p.command(command, natural, canvas);
+        }
+        for edit in asked.edits {
+            self.front.rewrite(edit);
+        }
+        self.choose_scheme();
+    }
+
+    /// Whether to hold this frame for a scene still being built: the app's
+    /// with an edit in it, or the panels' with what they were last told.
+    /// Held, it is drawn when the scene comes or at [`PATIENCE`], whichever
+    /// is first.
+    ///
+    /// The first frame is not held but waits for the panels, since it shows
+    /// the window, and a wake would not come until the window was shown.
+    ///
+    /// What a hold waits for of the panels is fixed when it begins, so what
+    /// is sent while it is held -- a new scene's rig, a pointer that moved
+    /// -- cannot keep putting the frame off.
+    fn hold(&mut self, event_loop: &ActiveEventLoop, first: bool) -> bool {
+        let (until, due) = self.holding.unwrap_or_else(|| {
+            (Instant::now() + PATIENCE, self.panels.as_ref().map_or(0, Panels::due))
+        });
+        let behind = self.panels.as_ref().is_some_and(|p| p.behind(due));
+        if first {
+            if behind {
+                let asked = self.panels.as_mut().expect("behind").wait();
+                assert!(asked.is_empty(), "a gesture on the panels before they were drawn");
+            }
+            return false;
+        }
+        if (self.front.editing() || behind) && Instant::now() < until {
+            self.holding = Some((until, due));
+            event_loop.set_control_flow(ControlFlow::WaitUntil(until));
+            return true;
+        }
+        self.holding = None;
+        event_loop.set_control_flow(ControlFlow::Wait);
+        false
     }
 
     /// Draw a frame: the app's newest scene, placed, and the panels over it.
     ///
-    /// The app's scene was built on its own thread; the panels' are built
-    /// here if something they show has changed. A transition on its way
-    /// draws again without building anything.
+    /// The app's scene and the panels' were built on threads of their own.
+    /// A transition on its way draws again without building anything.
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(state) = self.state.as_mut() else { return };
+        self.take_panels();
+        let Some(state) = self.state.as_ref() else { return };
+        let first = !state.shown;
         let t = self.start.elapsed().as_secs_f64();
         let target = DeviceSize::from_whole(state.swapchain.size());
         let (logical, unit) = logical(state);
@@ -707,20 +570,10 @@ impl Host {
         if let Some(took) = self.front.take() {
             self.stages.build += took;
             self.stages.built += 1;
-            if let (Some(scene), Some(p)) = (self.front.scene(), self.panels.as_mut()) {
+            if let (Some(scene), Some(p)) = (self.front.shared_scene(), self.panels.as_mut()) {
                 p.observe(scene);
             }
         }
-        if self.front.editing() {
-            let now = Instant::now();
-            let until = *self.held_until.get_or_insert(now + EDIT_PATIENCE);
-            if now < until {
-                event_loop.set_control_flow(ControlFlow::WaitUntil(until));
-                return;
-            }
-        }
-        self.held_until = None;
-        event_loop.set_control_flow(ControlFlow::Wait);
 
         // Where the scene lands is the inspector's business when there is
         // one: it holds the zoom and the pan, and knows how much of the
@@ -758,11 +611,13 @@ impl Host {
         let place = Placement::new(natural, fit, area, pixels);
         self.scene_fit = place.fit;
 
-        let building = Instant::now();
         if let Some(p) = self.panels.as_mut() {
-            p.build(logical, unit, place.fit);
+            p.tell(logical, unit, place.fit);
         }
-        self.stages.panels += building.elapsed();
+        if self.hold(event_loop, first) {
+            return;
+        }
+        let state = self.state.as_mut().expect("checked");
 
         // Hit-testing reads the lists as built, which is where things are
         // going; this is only where they are drawn.
@@ -878,16 +733,20 @@ impl ApplicationHandler<Built> for Host {
         self.redraw(event_loop);
     }
 
-    /// A frame held for an edit whose scene did not come in time: drawn
-    /// without it.
+    /// A frame held for a scene that did not come in time: drawn without
+    /// it.
     fn new_events(&mut self, _event_loop: &ActiveEventLoop, cause: StartCause) {
         if let StartCause::ResumeTimeReached { .. } = cause {
             self.redraw_later();
         }
     }
 
-    /// A scene built on the app's thread, ready to draw.
+    /// A scene built on the app's thread or the panels', ready to draw.
+    ///
+    /// The panels' is taken now rather than at the frame, so an edit or a
+    /// command one of their gestures asked for is made as soon as it can be.
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, _built: Built) {
+        self.take_panels();
         self.redraw_later();
     }
 

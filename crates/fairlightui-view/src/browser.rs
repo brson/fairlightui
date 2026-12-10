@@ -168,7 +168,7 @@ pub struct Browser {
     /// What the router has under the pointer and what it holds down.
     pointer: (Option<Id>, Vec<Id>),
     /// The last scene built, what it was built from, and where it goes.
-    built: Option<(Shown, Scene, Fit)>,
+    built: Option<(Shown, Arc<Scene>, Fit)>,
 }
 
 impl Browser {
@@ -486,19 +486,19 @@ impl Browser {
             }
             let scene = self.build(&shown, metrics);
             let room = measure(&scene);
-            self.built = Some((shown, scene, fit));
+            self.built = Some((shown, Arc::new(scene), fit));
             match room {
                 Some(room) if room != self.room => self.room = room,
                 _ => break,
             }
         }
         let (_, scene, fit) = self.built.as_ref().expect("just built");
-        (scene, *fit)
+        (&**scene, *fit)
     }
 
     /// The scene last built, for routing a gesture to the controls that
     /// were drawn. `None` before the first.
-    pub fn last(&self) -> Option<(&Scene, Fit)> {
+    pub fn last(&self) -> Option<(&Arc<Scene>, Fit)> {
         self.built.as_ref().map(|(_, scene, fit)| (scene, *fit))
     }
 

@@ -577,6 +577,17 @@ document animated by its clock rather than by `transition`. The viewer, the
 plugin window and Android are built this way; the web page, which has no
 threads, keeps both halves on one in `Editor`.
 
+The viewer's own panels -- the sidebar, the browser and the finish page's
+picker -- are an app of the same kind and are cut the same way, on a thread
+of their own (`fairlightui-view/src/window/panels.rs`). The window's thread
+keeps their routers and the inspector's zoom, pan and rig, which place the
+scene every frame and which a drag or a key changes at once; the panels'
+thread evaluates their documents and sends back what their gestures asked
+for, a command for the inspector or an edit for the app. Nothing on the
+window's thread waits on either thread after the first frame: a frame that
+should show an edit, or a panel moved by the window, is held -- skipped, with
+the event loop still taking input -- until the scene comes or 16 ms pass.
+
 Consequences worth naming:
 
 - **Damage tracking would be a diff.** Compare frames; the union of changed

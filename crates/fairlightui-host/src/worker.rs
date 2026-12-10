@@ -213,6 +213,11 @@ impl Front {
         self.scene.as_deref()
     }
 
+    /// The scene taken last, to hand to another thread.
+    pub fn shared_scene(&self) -> Option<Arc<Scene>> {
+        self.scene.clone()
+    }
+
     /// The scene taken last and the pane that draws it, apart, so the pane
     /// can draw the scene.
     pub fn drawing(&mut self) -> (Option<&Scene>, &mut Pane) {

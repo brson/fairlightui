@@ -159,6 +159,7 @@ pub enum Command {
 }
 
 /// The sidebar's state.
+#[derive(Clone, PartialEq)]
 pub struct Inspector {
     pub mode: Mode,
     pub tab: Tab,

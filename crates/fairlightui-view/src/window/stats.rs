@@ -44,8 +44,6 @@ pub struct Stages {
     pub frames: u32,
     pub built: u32,
     pub build: Duration,
-    /// Building the sidebar's and the browser's scenes, when they changed.
-    pub panels: Duration,
     pub animate: Duration,
     pub fit: Duration,
     pub atlas: Duration,
@@ -61,7 +59,6 @@ impl Stages {
             frames: 0,
             built: 0,
             build: Duration::ZERO,
-            panels: Duration::ZERO,
             animate: Duration::ZERO,
             fit: Duration::ZERO,
             atlas: Duration::ZERO,
@@ -85,7 +82,7 @@ impl Stages {
             self.built,
             ms(self.build, self.built),
         );
-        for (name, d) in [("panels", self.panels), ("animate", self.animate), ("fit", self.fit), ("atlas", self.atlas)] {
+        for (name, d) in [("animate", self.animate), ("fit", self.fit), ("atlas", self.atlas)] {
             out.push_str(&format!("  {name:<9} {:7.3}\n", ms(d, n)));
         }
         if let Some(g) = gpu {
