@@ -339,15 +339,23 @@ impl<A: App + 'static> Host<A> {
         let kind = match kind {
             "pointermove" => EventKind::PointerMove,
             "pointerdown" => match input::button(e.button()) {
-                Some(b) => EventKind::PointerDown(b),
+                Some(b) => {
+                    // Captured, the canvas has the pointer's moves and its
+                    // release wherever it goes, and the browser holds its
+                    // leave back until the release, so a drag goes on
+                    // outside the canvas. The capture ends with the release.
+                    self.canvas.set_pointer_capture(e.pointer_id()).expect("a pointer just pressed is active");
+                    EventKind::PointerDown(b)
+                }
                 None => return,
             },
             "pointerup" => match input::button(e.button()) {
                 Some(b) => EventKind::PointerUp(b),
                 None => return,
             },
-            // The pointer leaving cancels anything in progress, as it does in
-            // the native hosts; so does the browser taking it for a gesture.
+            // A leave comes during a drag only once it has been let go, so
+            // cancelling is for what the browser took for a gesture of its
+            // own.
             "pointerleave" | "pointercancel" => EventKind::PointerLeave,
             other => unreachable!("not listened for: {other}"),
         };

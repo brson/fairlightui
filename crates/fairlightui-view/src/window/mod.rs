@@ -24,7 +24,7 @@ use fairlightui_core::scene::Scene;
 use fairlightui_core::semantics::Cursor;
 use fairlightui_core::window::{DevicePoint, DeviceRect, DeviceSize, LogicalRect, LogicalSize, ScaleFactor};
 use fairlightui_gpu::View;
-use fairlightui_host::{Front, Pane};
+use fairlightui_host::{Front, Held, Pane};
 use fairlightui_text::Shaper;
 use web_time::Instant;
 use winit::application::ApplicationHandler;
@@ -100,6 +100,7 @@ pub fn run<A: App + 'static>(
         cursor: DevicePoint::ZERO,
         mods: Modifiers::default(),
         over: Target::default(),
+        held: Held::new(),
         panning: false,
         system: None,
         sources: false,
@@ -320,6 +321,9 @@ struct Host {
     /// Which scene the pointer was last over, so the one it left can be told
     /// when it crosses.
     over: Target,
+    /// The mouse buttons down, so a drag goes on when the pointer leaves the
+    /// window.
+    held: Held,
     /// Whether a middle-button drag is panning the canvas.
     ///
     /// The pan is the canvas's, so it is here rather than in any router: no
@@ -557,6 +561,19 @@ impl Host {
     }
 
     fn mouse_input(&mut self, button: Button, pressed: bool) {
+        let left_outside = if pressed {
+            self.held.press(button);
+            false
+        } else {
+            self.held.release(button)
+        };
+        self.press_or_release(button, pressed);
+        if left_outside {
+            self.input(EventKind::PointerLeave);
+        }
+    }
+
+    fn press_or_release(&mut self, button: Button, pressed: bool) {
         // The middle button pans the canvas -- but only when there is nothing
         // to cancel, since abandoning a drag with another button is the
         // convention `Ui` implements and the one a user reaches for to get
@@ -865,8 +882,22 @@ impl ApplicationHandler<Built> for Host {
             }
             WindowEvent::MouseInput { state, button, .. } => self.mouse_input(keys::button(button), state.is_pressed()),
             WindowEvent::MouseWheel { delta, .. } => self.wheel(delta),
+            // A drag goes on outside the window, where winit still reports
+            // its moves and its release; the leave waits for that.
             WindowEvent::CursorLeft { .. } => {
-                self.input(EventKind::PointerLeave);
+                if self.held.leave() {
+                    self.input(EventKind::PointerLeave);
+                }
+            }
+            WindowEvent::CursorEntered { .. } => self.held.enter(),
+            // Whatever took the focus may have taken the pointer, and the
+            // release with it, so a drag is abandoned rather than left held.
+            WindowEvent::Focused(false) => {
+                if self.held.blur() {
+                    self.panning = false;
+                    self.input(EventKind::PointerLeave);
+                    self.redraw_later();
+                }
             }
             WindowEvent::ModifiersChanged(m) => self.mods = keys::modifiers(m.state()),
             WindowEvent::KeyboardInput { event, .. } => self.keyboard(event_loop, &event),

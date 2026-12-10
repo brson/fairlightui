@@ -48,7 +48,12 @@ pub enum EventKind {
     /// the user and to the left: what is scrolled moves down and right, as
     /// winit has it. A host given pixels divides by [`PIXELS_PER_NOTCH`].
     Scroll { dx: f32, dy: f32 },
-    /// The pointer left the surface, which cancels anything in progress.
+    /// The pointer is gone from the surface, which cancels anything in
+    /// progress.
+    ///
+    /// A mouse that leaves the window mid-drag is not gone: the window
+    /// system keeps sending its moves and release, and a host holds this
+    /// back until the release. See `fairlightui_host::Held`.
     PointerLeave,
 }
 

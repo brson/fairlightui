@@ -680,6 +680,11 @@ impl Ui {
         // One click at a time: a left press abandons a right one in progress.
         self.alt_press = None;
         let mut out = self.end_stroke();
+        // A grab still held at a press never had its release: something else
+        // took the pointer. It is abandoned, not left begun.
+        if let Some(g) = self.g.grab.take() {
+            out.push(Action::Cancel { id: g.id });
+        }
         self.hover = hit_test(list, ev.pos).map(|h| h.id);
         self.g.pan = None;
         let hit = hit_test(list, ev.pos);
@@ -1402,6 +1407,32 @@ mod tests {
             matches!(out.first(), Some(Action::SetValue { id, .. }) if *id == KNOB),
             "the drag retargeted: {out:?}"
         );
+    }
+
+    #[test]
+    fn a_drag_goes_on_outside_the_window_and_ends_there() {
+        // A host keeps a drag's moves and release coming once the pointer
+        // leaves the window, at points outside it.
+        let l = list(0.5);
+        let mut ui = Ui::new();
+        ui.event(Event::down(DevicePoint::new(40.0, 40.0), 0.0), &l);
+        let out = ui.event(Event::moved(DevicePoint::new(-30.0, -60.0), 0.1), &l);
+        assert_eq!(out, vec![Action::SetValue { id: KNOB, normalized: 1.0 }]);
+        let out = ui.event(Event::moved(DevicePoint::new(-30.0, 30.0), 0.2), &l);
+        assert_eq!(out, vec![Action::SetValue { id: KNOB, normalized: 0.55 }]);
+        let out = ui.event(Event::up(DevicePoint::new(-30.0, 500.0), 0.3), &l);
+        assert_eq!(out, vec![Action::End { id: KNOB }]);
+        assert!(ui.active().is_none());
+    }
+
+    #[test]
+    fn a_press_with_a_grab_still_held_cancels_it() {
+        let l = list(0.5);
+        let mut ui = Ui::new();
+        ui.event(Event::down(DevicePoint::new(40.0, 40.0), 0.0), &l);
+        ui.event(Event::moved(DevicePoint::new(40.0, 20.0), 0.1), &l);
+        let out = ui.event(Event::down(DevicePoint::new(200.0, 10.0), 0.2), &l);
+        assert_eq!(out, vec![Action::Cancel { id: KNOB }, Action::Begin { id: SLIDER }]);
     }
 
     #[test]

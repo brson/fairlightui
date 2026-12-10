@@ -19,6 +19,8 @@
 //!   [`Editor`].
 //! - [`Pane`], the router, the animator and the glyphs for one scene drawn
 //!   frame after frame. An editor has one; the viewer's sidebar is another.
+//! - [`Held`], the mouse buttons down, so a drag outlives the pointer
+//!   leaving the window.
 //! - [`text`], the glyph atlas.
 //! - [`document`], with the `document` feature: a `.fui` file as an app.
 //!
@@ -28,6 +30,7 @@
 
 #[cfg(feature = "document")]
 pub mod document;
+pub mod held;
 pub mod text;
 pub mod worker;
 
@@ -53,6 +56,7 @@ use fairlightui_text::Shaper;
 
 pub use fairlightui_core::ui::{NextFrame, Notice, Scheme};
 pub use fairlightui_core::scene::Scene;
+pub use held::Held;
 pub use worker::{Front, Routed};
 
 /// An application a host can run.

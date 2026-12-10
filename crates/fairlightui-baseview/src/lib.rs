@@ -88,14 +88,14 @@ use std::time::{Duration, Instant};
 
 use baseview::{
     Event as BaseviewEvent, EventStatus, HandlerError, MouseButton, MouseEvent, ScrollDelta,
-    TimerHandle, Window, WindowContext, WindowHandler, WindowSettings, WindowSize,
+    TimerHandle, Window, WindowContext, WindowEvent, WindowHandler, WindowSettings, WindowSize,
 };
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
 use fairlightui_core::window::{DevicePoint, DeviceSize};
 use fairlightui_core::interact::{Button, Event, EventKind, Modifiers, PIXELS_PER_NOTCH, Pointer};
 use fairlightui_gpu::{best_adapter, surface_choice, Renderer, Swapchain};
-use fairlightui_host::Front;
+use fairlightui_host::{Front, Held};
 
 pub use fairlightui_host::{App, NextFrame, Notice, Scheme};
 
@@ -353,6 +353,7 @@ pub fn open_with<A: App + 'static>(
             front: RefCell::new(front),
             cursor: Cell::new(DevicePoint::ZERO),
             mods: Cell::new(Modifiers::default()),
+            held: Cell::new(Held::new()),
             frames_left: Cell::new(frames),
             capture,
             natural,
@@ -622,6 +623,9 @@ struct Host {
     front: RefCell<Front>,
     cursor: Cell<DevicePoint>,
     mods: Cell<Modifiers>,
+    /// The mouse buttons down, so a drag goes on when the pointer leaves the
+    /// window.
+    held: Cell<Held>,
     /// Frames before closing, for tests.
     frames_left: Cell<Option<u64>>,
     capture: Option<Capture>,
@@ -632,6 +636,13 @@ struct Host {
 }
 
 impl Host {
+    fn held<R>(&self, f: impl FnOnce(&mut Held) -> R) -> R {
+        let mut held = self.held.get();
+        let r = f(&mut held);
+        self.held.set(held);
+        r
+    }
+
     fn elapsed(&self) -> f64 {
         self.start.elapsed().as_secs_f64()
     }
@@ -722,8 +733,17 @@ impl WindowHandler for Host {
     }
 
     fn on_event(&self, event: BaseviewEvent) -> EventStatus {
-        let BaseviewEvent::Mouse(mouse) = event else {
-            return EventStatus::Ignored;
+        let mouse = match event {
+            BaseviewEvent::Mouse(mouse) => mouse,
+            // Whatever took the focus may have taken the pointer, and the
+            // release with it, so a drag is abandoned rather than left held.
+            BaseviewEvent::Window(WindowEvent::Unfocused) => {
+                return match self.held(Held::blur) {
+                    true => self.input(EventKind::PointerLeave),
+                    false => EventStatus::Ignored,
+                };
+            }
+            _ => return EventStatus::Ignored,
         };
 
         match mouse {
@@ -736,14 +756,24 @@ impl WindowHandler for Host {
             MouseEvent::ButtonPressed { button, modifiers } => {
                 self.mods.set(translate_mods(modifiers));
                 match translate_button(button) {
-                    Some(button) => self.input(EventKind::PointerDown(button)),
+                    Some(button) => {
+                        self.held(|h| h.press(button));
+                        self.input(EventKind::PointerDown(button))
+                    }
                     None => EventStatus::Ignored,
                 }
             }
             MouseEvent::ButtonReleased { button, modifiers } => {
                 self.mods.set(translate_mods(modifiers));
                 match translate_button(button) {
-                    Some(button) => self.input(EventKind::PointerUp(button)),
+                    Some(button) => {
+                        let left_outside = self.held(|h| h.release(button));
+                        let status = self.input(EventKind::PointerUp(button));
+                        if left_outside {
+                            self.input(EventKind::PointerLeave);
+                        }
+                        status
+                    }
                     None => EventStatus::Ignored,
                 }
             }
@@ -757,9 +787,19 @@ impl WindowHandler for Host {
                 };
                 self.input(EventKind::Scroll { dx, dy })
             }
-            // The pointer leaving cancels anything in progress, which is what
-            // a user who drags off a knob and lets go expects.
-            MouseEvent::CursorLeft => self.input(EventKind::PointerLeave),
+            // A drag goes on outside the window, where baseview still reports
+            // its moves and its release -- by capture on Windows, by the
+            // implicit grab on X11 -- and the leave waits for that.
+            MouseEvent::CursorLeft => {
+                match self.held(Held::leave) {
+                    true => self.input(EventKind::PointerLeave),
+                    false => EventStatus::Ignored,
+                }
+            }
+            MouseEvent::CursorEntered => {
+                self.held(Held::enter);
+                EventStatus::Ignored
+            }
             _ => EventStatus::Ignored,
         }
     }
