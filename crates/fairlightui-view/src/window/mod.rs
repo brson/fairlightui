@@ -96,17 +96,14 @@ pub fn run<A: App + 'static>(
     );
     // Opened while the app builds its first scene rather than after it.
     // The viewer is not itself without its panels.
-    let mut panels = inspector.map(|i| {
-        Panels::spawn(i, start, args.scheme.unwrap_or_default(), wake_panels).unwrap_or_else(|e| {
+    let panels = inspector.map(|i| {
+        Panels::spawn(i, &mut front, start, args.scheme.unwrap_or_default(), wake_panels).unwrap_or_else(|e| {
             eprintln!("{e}");
             std::process::exit(1);
         })
     });
     // The first scene decides how big the window opens.
     front.wait();
-    if let Some(p) = panels.as_mut() {
-        p.observe(front.shared_scene().expect("waited for"));
-    }
     let mut host = Host {
         args,
         front,
@@ -190,10 +187,9 @@ struct Host {
     /// Until when a frame is held for the app's scene with an edit in it;
     /// see [`Host::hold`].
     holding: Option<Instant>,
-    /// What a frame is held for: a fence in what was sent to each of the
-    /// scenes, the app's or a panel's, that the frame should show the
-    /// answer to.
-    fences: Vec<(Target, Fence)>,
+    /// What a frame is held for of the app: a fence in what was sent to it
+    /// that the frame should show the answer to. The panels keep their own.
+    fences: Vec<Fence>,
     /// The sidebar asked the inspector for something since the last frame,
     /// so the frame shows the sidebar's answer to what it is told of it.
     answering: bool,
@@ -492,20 +488,16 @@ impl Host {
     /// command to the inspector, or a finish slider's edit to the app.
     fn take_panels(&mut self) {
         let (Some(state), Some(p)) = (self.state.as_ref(), self.panels.as_mut()) else { return };
-        let asked = p.take();
-        if asked.is_empty() {
+        let commands = p.take();
+        if commands.is_empty() {
             return;
         }
         let (logical, _) = logical(state);
         let natural = natural(&self.front);
-        self.answering |= !asked.commands.is_empty();
-        for command in asked.commands {
+        self.answering = true;
+        for command in commands {
             let canvas = p.canvas(logical);
             p.command(command, natural, canvas);
-        }
-        for edit in asked.edits {
-            self.front.rewrite(edit);
-            self.fences.push((Target::Scene, self.front.fence()));
         }
         self.choose_scheme();
     }
@@ -523,24 +515,25 @@ impl Host {
     fn hold(&mut self, event_loop: &ActiveEventLoop, first: bool) -> bool {
         if first {
             if let Some(p) = self.panels.as_mut() {
-                let asked = p.settle();
-                assert!(asked.is_empty(), "a gesture on the panels before they were drawn");
+                let commands = p.settle();
+                assert!(commands.is_empty(), "a gesture on the panels before they were drawn");
             }
             return false;
         }
-        let reached = |host: &Host, (who, fence): (Target, Fence)| match who {
-            Target::Scene => host.front.reached(fence),
-            panel => host.panels.as_ref().expect("fenced a panel").front(panel).reached(fence),
-        };
-        let fences = std::mem::take(&mut self.fences);
-        self.fences = fences.into_iter().filter(|&f| !reached(self, f)).collect();
+        self.fences.extend(self.front.asked());
+        let front = &self.front;
+        self.fences.retain(|&f| !front.reached(f));
+        let panels = self.panels.as_mut().is_some_and(Panels::unanswered);
         let until = *self.holding.get_or_insert_with(|| Instant::now() + PATIENCE);
-        if !self.fences.is_empty() && Instant::now() < until {
+        if (!self.fences.is_empty() || panels) && Instant::now() < until {
             event_loop.set_control_flow(ControlFlow::WaitUntil(until));
             return true;
         }
         self.holding = None;
         self.fences.clear();
+        if let Some(p) = self.panels.as_mut() {
+            p.release();
+        }
         event_loop.set_control_flow(ControlFlow::Wait);
         false
     }
@@ -572,9 +565,6 @@ impl Host {
         if let Some(took) = self.front.take() {
             self.stages.build += took;
             self.stages.built += 1;
-            if let (Some(scene), Some(p)) = (self.front.shared_scene(), self.panels.as_mut()) {
-                p.observe(scene);
-            }
         }
 
         // Where the scene lands is the inspector's business when there is
@@ -616,7 +606,7 @@ impl Host {
         if let Some(p) = self.panels.as_mut() {
             p.tell(unit, place.fit);
             if std::mem::take(&mut self.answering) {
-                self.fences.push((Target::Sidebar, p.front_mut(Target::Sidebar).fence()));
+                p.fence(Target::Sidebar);
             }
         }
         if self.hold(event_loop, first) {

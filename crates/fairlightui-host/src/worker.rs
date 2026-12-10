@@ -27,6 +27,7 @@
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -61,8 +62,9 @@ pub struct Front {
     anchor: Anchor,
     title: String,
     to: Option<Sender<Msg>>,
-    /// How many messages have been sent to the build thread.
-    sent: u64,
+    /// How many messages have been sent to the build thread, from here and
+    /// through every [`Link`] to it.
+    sent: Arc<AtomicU64>,
     shared: Arc<Shared>,
     told: Told,
     /// How many messages the build thread had heard when it built the
@@ -103,6 +105,11 @@ enum Msg {
     Sources(bool),
     Rewrite(SourceEdit),
     Message(Message),
+    /// Send the holder of this link every scene built from now on, and the
+    /// last one built.
+    Watch(Link),
+    /// The front is going: stop, whoever else holds a link.
+    Stop,
 }
 
 /// A scene built and not yet taken.
@@ -130,6 +137,9 @@ struct Slot {
     /// The furthest [`Fence`] the front is waiting for, which the build
     /// thread wakes it for when it settles past.
     awaited: Option<u64>,
+    /// The furthest message another app sent with [`Link::ask`], until the
+    /// front takes it as a fence.
+    asked: Option<u64>,
     /// The build thread has stopped, which with the front still holding it
     /// is a panic.
     gone: bool,
@@ -139,6 +149,18 @@ struct Slot {
 struct Shared {
     slot: Mutex<Slot>,
     ready: Condvar,
+}
+
+impl Slot {
+    /// Have the build thread wake the front when it settles past `at`,
+    /// unless it has already.
+    fn await_fence(&mut self, at: u64) {
+        // Settled past it already, the build thread will not settle past it
+        // again to say so; the host sees it is reached when it asks.
+        if self.settled < at {
+            self.awaited = Some(self.awaited.map_or(at, |a| a.max(at)));
+        }
+    }
 }
 
 impl Shared {
@@ -163,6 +185,63 @@ impl Drop for Leaving {
         (self.wake)();
     }
 }
+
+/// The right to send an app messages, which a host grants another app by
+/// handing it one: from [`Front::link`].
+///
+/// A message goes straight to the app's build thread, without passing
+/// through the host's. Holding a link is all it takes, so a host hands one
+/// only to an app it means to talk to that one; an app holds no other way to
+/// reach another.
+#[derive(Clone)]
+pub struct Link {
+    to: Sender<Msg>,
+    sent: Arc<AtomicU64>,
+    shared: Arc<Shared>,
+}
+
+impl Link {
+    /// Send the app a message; see [`App::message`].
+    pub fn send(&self, message: Message) {
+        self.deliver(Msg::Message(message), false);
+    }
+
+    /// Send the app a message, and ask the host to hold the frame until the
+    /// app has answered it, so whatever the sender drew of it and the
+    /// answer are drawn together; see [`Front::asked`].
+    pub fn ask(&self, message: Message) {
+        self.deliver(Msg::Message(message), true);
+    }
+
+    fn deliver(&self, msg: Msg, ask: bool) {
+        let at = self.sent.fetch_add(1, Ordering::SeqCst) + 1;
+        // Gone is an app stopped, which is no business of the sender's.
+        let _ = self.to.send(msg);
+        if ask {
+            let mut slot = self.shared.lock();
+            slot.asked = Some(slot.asked.map_or(at, |a| a.max(at)));
+            slot.await_fence(at);
+        }
+    }
+}
+
+/// The right to edit an app's source, which a host grants another app by
+/// handing it one: from [`Front::rewriter`]. Narrower than a [`Link`], which
+/// it is not.
+#[derive(Clone)]
+pub struct Rewriter(Link);
+
+impl Rewriter {
+    /// Ask the app to make an edit to its source, and the host to hold the
+    /// frame until it is drawn; see [`App::rewrite`].
+    pub fn rewrite(&self, edit: SourceEdit) {
+        self.0.deliver(Msg::Rewrite(edit), true);
+    }
+}
+
+/// A scene another app built, sent to an app granted it by
+/// [`Front::watch`].
+pub struct Watched(pub Arc<Scene>);
 
 /// A point in what has been sent to an app; see [`Front::fence`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -247,7 +326,7 @@ impl Front {
             anchor: Anchor::Canvas,
             title,
             to: Some(to),
-            sent: 0,
+            sent: Arc::default(),
             shared,
             told: Told { scheme: Some(scheme), ..Told::default() },
             drawn_heard: 0,
@@ -344,13 +423,8 @@ impl Front {
     /// the host holds the frame, goes on taking input, and draws when woken
     /// or when it runs out of patience.
     pub fn fence(&mut self) -> Fence {
-        let at = self.sent;
-        let mut slot = self.shared.lock();
-        // Settled past it already, the build thread will not settle past it
-        // again to say so; the host sees it is reached when it asks.
-        if slot.settled < at {
-            slot.awaited = Some(slot.awaited.map_or(at, |a| a.max(at)));
-        }
+        let at = self.sent.load(Ordering::SeqCst);
+        self.shared.lock().await_fence(at);
         Fence(at)
     }
 
@@ -363,6 +437,33 @@ impl Front {
         }
         let slot = self.shared.lock();
         slot.fresh.is_none() && slot.settled >= fence.0
+    }
+
+    /// A fence after the last message another app sent this one with
+    /// [`Link::ask`] since the host last asked, if any: the host should hold
+    /// the frame until it is reached, so what that app did and this one's
+    /// answer to it are drawn together.
+    pub fn asked(&mut self) -> Option<Fence> {
+        self.shared.lock().asked.take().map(Fence)
+    }
+
+    /// A link to this app, to grant another app the right to send it
+    /// messages; see [`Link`].
+    pub fn link(&self) -> Link {
+        let to = self.to.as_ref().expect("linked to until dropped").clone();
+        Link { to, sent: self.sent.clone(), shared: self.shared.clone() }
+    }
+
+    /// The right to edit this app's source, to grant another app; see
+    /// [`Rewriter`].
+    pub fn rewriter(&self) -> Rewriter {
+        Rewriter(self.link())
+    }
+
+    /// Grant whoever holds `link` every scene this app builds from now on,
+    /// starting with the last built, as a [`Watched`] message.
+    pub fn watch(&mut self, link: Link) {
+        self.send(Msg::Watch(link));
     }
 
     /// Where the scene taken last asked to go.
@@ -512,7 +613,7 @@ impl Front {
     }
 
     fn send(&mut self, msg: Msg) {
-        self.sent += 1;
+        self.sent.fetch_add(1, Ordering::SeqCst);
         let to = self.to.as_ref().expect("sent to until dropped");
         // Gone is a panic on the build thread, which the next take reports.
         let _ = to.send(msg);
@@ -523,6 +624,9 @@ impl Drop for Front {
     /// Stop the build thread and wait for it, so the app is dropped before
     /// whatever outlives the front.
     fn drop(&mut self) {
+        // Said rather than left to the channel closing, since other apps
+        // may hold links to it.
+        self.send(Msg::Stop);
         self.to = None;
         if let Some(thread) = self.thread.take()
             && thread.join().is_err()
@@ -541,6 +645,10 @@ struct Back<A: App> {
     built: Built,
     /// How many messages have been heard.
     heard: u64,
+    /// Who is sent every scene built.
+    watchers: Vec<Link>,
+    /// The front said to stop.
+    stopping: bool,
     start: Instant,
     pointer: (Option<Id>, Vec<Id>),
     focus: (u64, Option<(Id, TextEdit)>),
@@ -562,6 +670,8 @@ impl<A: App> Back<A> {
             metrics: fairlightui_text::bundled::shaper(),
             built: Built::default(),
             heard: 0,
+            watchers: Vec::new(),
+            stopping: false,
             start,
             pointer: (None, Vec::new()),
             focus: (0, None),
@@ -580,6 +690,9 @@ impl<A: App> Back<A> {
         loop {
             while let Ok(msg) = from.try_recv() {
                 self.hear(msg);
+            }
+            if self.stopping {
+                return;
             }
             let pending = self.shared.lock().fresh.is_some();
             if !pending {
@@ -665,6 +778,13 @@ impl<A: App> Back<A> {
                     self.built.ask(Instant::now());
                 }
             }
+            Msg::Watch(link) => {
+                if let Some(scene) = self.built.scene.as_ref() {
+                    link.send(Box::new(Watched(scene.clone())));
+                }
+                self.watchers.push(link);
+            }
+            Msg::Stop => self.stopping = true,
             Msg::Poll | Msg::Taken => {
                 self.built.schedule(&self.app, self.t(), Instant::now());
             }
@@ -698,6 +818,9 @@ impl<A: App> Back<A> {
         // Said before it is drawn, so a frame is never ahead of its notices.
         self.say();
         let anchor = self.app.anchor();
+        for watcher in &self.watchers {
+            watcher.send(Box::new(Watched(scene.clone())));
+        }
         self.shared.lock().fresh = Some(Fresh { scene, snap, took, heard: self.heard, anchor });
         self.shared.ready.notify_all();
         (self.wake)();
@@ -777,12 +900,21 @@ mod tests {
             self.next
         }
 
-        /// A number sets the presses, and is answered doubled.
+        /// A number sets the presses, and is answered doubled; a scene
+        /// watched is answered with a thousand.
         fn message(&mut self, message: Message) -> bool {
-            let n = *message.downcast::<u32>().expect("a number");
-            self.presses = n;
-            self.answers.push(2 * n);
-            true
+            match message.downcast::<u32>() {
+                Ok(n) => {
+                    self.presses = *n;
+                    self.answers.push(2 * *n);
+                    true
+                }
+                Err(message) => {
+                    message.downcast::<Watched>().expect("a number or a scene");
+                    self.answers.push(1000);
+                    false
+                }
+            }
         }
 
         fn outbox(&mut self) -> Vec<Message> {
@@ -897,6 +1029,76 @@ mod tests {
         let before = built.load(Ordering::SeqCst);
         front.settle();
         assert_eq!(built.load(Ordering::SeqCst), before);
+    }
+
+    /// What `front` has answered, waiting for `n` answers.
+    fn answers(front: &mut Front, wakes: &Receiver<()>, n: usize) -> Vec<u32> {
+        let mut answers = Vec::new();
+        while answers.len() < n {
+            answers.extend(front.outbox().into_iter().map(|m| *m.downcast::<u32>().unwrap()));
+            if answers.len() < n {
+                wakes.recv_timeout(SOON).expect("woken for the answers");
+            }
+        }
+        answers
+    }
+
+    /// Take scenes until `fence` is reached, waiting to be woken only when
+    /// there is nothing to take.
+    fn until_reached(front: &mut Front, wakes: &Receiver<()>, fence: Fence) {
+        loop {
+            front.take();
+            if front.reached(fence) {
+                return;
+            }
+            wakes.recv_timeout(SOON).expect("woken for the fence");
+        }
+    }
+
+    #[test]
+    fn a_link_reaches_the_app_without_its_front_and_is_fenced_for() {
+        let (mut front, _, wakes) = front(NextFrame::Idle);
+        front.wait();
+        let link = front.link();
+        // From another thread, as another app's would be.
+        std::thread::spawn(move || link.send(Box::new(7u32))).join().unwrap();
+        // The front sent nothing, but a fence counts what the link did.
+        let fence = front.fence();
+        assert_eq!(answers(&mut front, &wakes, 1), [14]);
+        until_reached(&mut front, &wakes, fence);
+        assert!(front.asked().is_none(), "a send asks for nothing");
+
+        front.link().ask(Box::new(8u32));
+        let asked = front.asked().expect("an ask is a fence for the host");
+        until_reached(&mut front, &wakes, asked);
+        let across = match front.anchor() {
+            Anchor::Dock(dock) => dock.across,
+            Anchor::Canvas => panic!("docked"),
+        };
+        assert_eq!(across, 8.0, "the fence was reached on a scene from before the ask");
+    }
+
+    #[test]
+    fn a_watcher_is_sent_the_last_scene_and_every_one_after() {
+        let (mut watched, _, watched_wakes) = front(NextFrame::Idle);
+        let (mut watcher, _, wakes) = front(NextFrame::Idle);
+        watched.wait();
+        watcher.wait();
+        watched.watch(watcher.link());
+        assert_eq!(answers(&mut watcher, &wakes, 1), [1000], "not sent the last scene");
+        watched.message(Box::new(1u32));
+        watched_wakes.recv_timeout(SOON).expect("woken");
+        assert_eq!(answers(&mut watcher, &wakes, 1), [1000], "not sent the next");
+    }
+
+    #[test]
+    fn a_front_stops_its_app_whoever_holds_a_link() {
+        let (mut front, _, _) = front(NextFrame::Idle);
+        front.wait();
+        let link = front.link();
+        drop(front);
+        // Sent to an app that has stopped, which the sender need not mind.
+        link.send(Box::new(1u32));
     }
 
     #[test]

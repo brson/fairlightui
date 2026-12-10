@@ -72,11 +72,21 @@ Each stands alone and removes one special case.
    viewed scene and picks in, commands and edits out, the browser's
    selection on to the mark. An intent that only asks the window for
    something still rebuilds the sidebar's unchanged scene once.
-5. **Capabilities between layers.** Watch another layer's scenes; send it
-   edits or messages, straight to its build thread rather than through the
-   window's; issue window commands; capture input over another layer's
-   region. Decide here what an app is allowed: whether any app may edit any
-   other's source.
+5. **Capabilities between layers.** Done, as capabilities: a host grants
+   them when it makes an app, and an app holds no other way to reach
+   another. `Front::link` gives a `Link`, the right to send messages
+   straight to an app's build thread; `Front::rewriter` a `Rewriter`, only
+   the right to edit its source; `Front::watch` grants a link's holder
+   every scene an app builds, as `Watched`. `Link::ask` and every edit ask
+   the receiver's host to hold the frame until answered (`Front::asked`).
+   The viewer grants the sidebar and the browser the viewed app's scenes,
+   the sidebar a `Rewriter` for it, and the browser a `Link` to the mark,
+   so the window no longer carries scenes, edits or the selection. What is
+   left on the window's side is what is the window's: the inspector, the
+   zoom and the UI scale told to the panels, picks routed to whichever is
+   picking, and the sidebar's commands for the inspector. Taking input
+   over another layer's region (picking) is still the window's decision,
+   from what the browser and the inspector say, not a capability.
 6. **Edits made by their target.** The picker sends "set this literal to X"
    and the app turns it into a `SourceEdit` against its own `Sources`, so
    the inspector need not know byte ranges and the target checks `was`

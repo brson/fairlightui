@@ -10,13 +10,21 @@
 //! documents when saved by [`App::next_frame`] and [`App::wake`], as a
 //! document app does.
 //!
+//! What one has for another goes between them directly, by the capabilities
+//! the window grants each when it makes them: the sidebar and the browser
+//! [watch](Front::watch) the viewed app's scenes, the sidebar holds a
+//! [`Rewriter`] for the viewed app's source, which the finish page's sliders
+//! edit, and the browser a [`Link`] to the mark, which it tells the
+//! selection. Neither an edit nor the selection passes through the window's
+//! thread, and each asks for the frame to be held until it is answered.
+//!
 //! The window's thread keeps the [`Inspector`], which places the scene every
-//! frame and which the pan, the zoom and the keys change directly, and
-//! carries between the apps what one has for another: the viewed scene and
-//! a pick to the sidebar and the browser, the sidebar's commands to the
-//! inspector and its edits to the viewed app, and the browser's selection to
-//! the mark. No frame waits for the panels but the first, which settles on
-//! scenes built from everything they were told before it.
+//! frame and which the pan, the zoom and the keys change directly; tells the
+//! sidebar of it, the browser of the UI scale and the mark of the zoom; and
+//! routes a pick on the canvas to whichever panel is picking. No frame waits
+//! for the panels but the first, which settles on scenes built from
+//! everything they were told before it, and those a panel or the window
+//! asked to be answered.
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
@@ -29,12 +37,11 @@ use fairlightui_core::hit::hit_test;
 use fairlightui_core::node::Id;
 use fairlightui_core::scene::Scene;
 use fairlightui_core::semantics::Cursor;
-use fairlightui_core::source::SourceEdit;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_core::window::{DevicePoint, LogicalRect, LogicalSize, ScaleFactor};
 use fairlightui_host::layout::{self, Anchor};
-use fairlightui_host::{App, Front, Message, NextFrame, Notice, RELOAD_POLL};
+use fairlightui_host::{App, Fence, Front, Link, Message, NextFrame, Notice, RELOAD_POLL, Rewriter, Watched};
 use fairlightui_lang::Scheme;
 
 use crate::browser::Browser;
@@ -50,26 +57,15 @@ use super::route::{PANELS, Target};
 enum ToSidebar {
     /// The inspector the sidebar is a view of, whenever it changes.
     Inspector(Box<Inspector>),
-    /// The viewed app's newest scene, for the finish page.
-    Scene(Arc<Scene>),
     /// A click on the viewed scene, at a point in its units, while the
     /// finish page is picking.
     Pick(Point),
-}
-
-/// What the sidebar asks of the window.
-enum FromSidebar {
-    Command(Command),
-    /// A finish slider's edit, for the viewed app.
-    Edit(SourceEdit),
 }
 
 /// What the window tells the browser.
 enum ToBrowser {
     /// The UI scale, whenever it changes.
     Ui(f32),
-    /// The viewed app's newest scene, for the outline.
-    Scene(Arc<Scene>),
     /// A click on the viewed scene, at a point in its units, while the
     /// browser is picking.
     Pick(Point),
@@ -82,8 +78,6 @@ struct Browsed {
     open: bool,
     /// Whether a click on the scene picks for it.
     picking: bool,
-    /// The selected element's box in the viewed scene's units, while open.
-    mark: Option<Rect>,
 }
 
 /// What the window tells the mark.
@@ -133,6 +127,8 @@ struct SidebarApp {
     window: LogicalSize,
     /// The viewed app's newest scene.
     scene: Option<Arc<Scene>>,
+    /// The right to edit the viewed app's source.
+    rewriter: Rewriter,
     outbox: Vec<Message>,
     reloads: Reloads,
 }
@@ -153,10 +149,10 @@ impl App for SidebarApp {
     fn apply(&mut self, action: Action) {
         let Some(intent) = self.sidebar.get_mut().intent(action) else { return };
         match intent {
-            Intent::Inspector(command) => self.outbox.push(Box::new(FromSidebar::Command(command))),
+            Intent::Inspector(command) => self.outbox.push(Box::new(command)),
             Intent::Finish { slider, normalized } => {
                 if let Some(edit) = self.picker.set(slider, normalized) {
-                    self.outbox.push(Box::new(FromSidebar::Edit(edit)));
+                    self.rewriter.rewrite(edit);
                 }
             }
         }
@@ -197,12 +193,16 @@ impl App for SidebarApp {
     }
 
     fn message(&mut self, message: Message) -> bool {
+        let message = match message.downcast::<Watched>() {
+            Ok(watched) => {
+                self.picker.observe(&watched.0);
+                self.scene = Some(watched.0);
+                return self.stale();
+            }
+            Err(message) => message,
+        };
         match *message.downcast::<ToSidebar>().expect("a message for the sidebar") {
             ToSidebar::Inspector(inspector) => self.inspector = *inspector,
-            ToSidebar::Scene(scene) => {
-                self.picker.observe(&scene);
-                self.scene = Some(scene);
-            }
             ToSidebar::Pick(at) => {
                 let scene = self.scene.as_ref().expect("a pick on a scene the window drew");
                 self.picker.pick(scene, at);
@@ -229,7 +229,23 @@ struct BrowserApp {
     scene: Option<Arc<Scene>>,
     /// What the window was last told of it.
     told: Option<Browsed>,
+    /// The right to tell the mark the selection, and what it was last told.
+    mark: Link,
+    marked: Option<Option<Rect>>,
     reloads: Reloads,
+}
+
+impl BrowserApp {
+    /// Tell the mark the selection if it has changed, asking for the frame
+    /// to be held until the mark shows it.
+    fn tell_mark(&mut self) {
+        let browser = self.browser.get_mut();
+        let rect = browser.mark().filter(|_| browser.is_open());
+        if self.marked != Some(rect) {
+            self.marked = Some(rect);
+            self.mark.ask(Box::new(ToMark::Rect(rect)));
+        }
+    }
 }
 
 impl App for BrowserApp {
@@ -241,6 +257,7 @@ impl App for BrowserApp {
 
     fn apply(&mut self, action: Action) {
         self.browser.get_mut().apply(action);
+        self.tell_mark();
     }
 
     fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
@@ -279,25 +296,28 @@ impl App for BrowserApp {
 
     fn message(&mut self, message: Message) -> bool {
         let browser = self.browser.get_mut();
-        match *message.downcast::<ToBrowser>().expect("a message for the browser") {
-            ToBrowser::Ui(ui) => self.ui = ui,
-            ToBrowser::Scene(scene) => {
-                browser.observe(&scene);
-                self.scene = Some(scene);
+        match message.downcast::<Watched>() {
+            Ok(watched) => {
+                browser.observe(&watched.0);
+                self.scene = Some(watched.0);
             }
-            ToBrowser::Pick(at) => {
-                let scene = self.scene.as_ref().expect("a pick on a scene the window drew");
-                browser.pick(scene, at);
-            }
-            ToBrowser::Toggle => browser.collapsed = !browser.collapsed,
+            Err(message) => match *message.downcast::<ToBrowser>().expect("a message for the browser") {
+                ToBrowser::Ui(ui) => self.ui = ui,
+                ToBrowser::Pick(at) => {
+                    let scene = self.scene.as_ref().expect("a pick on a scene the window drew");
+                    browser.pick(scene, at);
+                }
+                ToBrowser::Toggle => browser.collapsed = !browser.collapsed,
+            },
         }
+        self.tell_mark();
+        let browser = self.browser.get_mut();
         browser.stale(self.window, ScaleFactor::ONE, self.ui)
     }
 
     fn outbox(&mut self) -> Vec<Message> {
         let browser = self.browser.get_mut();
-        let open = browser.is_open();
-        let now = Browsed { open, picking: browser.is_picking(), mark: browser.mark().filter(|_| open) };
+        let now = Browsed { open: browser.is_open(), picking: browser.is_picking() };
         if self.told == Some(now) {
             return Vec::new();
         }
@@ -359,18 +379,6 @@ impl App for MarkApp {
     }
 }
 
-/// What gestures on the panels asked of the window since it last looked.
-#[derive(Default)]
-pub struct Asked {
-    pub commands: Vec<Command>,
-    pub edits: Vec<SourceEdit>,
-}
-
-impl Asked {
-    pub fn is_empty(&self) -> bool {
-        self.commands.is_empty() && self.edits.is_empty()
-    }
-}
 
 /// The window's side of the panels: their fronts, and the inspector.
 pub struct Panels {
@@ -379,6 +387,10 @@ pub struct Panels {
     browser: Front,
     mark: Front,
     browsed: Browsed,
+    /// What a frame is held for of the panels: a fence in what was sent to
+    /// one of the three, by the window or another app, that the frame should
+    /// show the answer to, by its index in [`fronts`](Self::fronts).
+    fences: Vec<(usize, Fence)>,
     /// The window the panels were last placed in, in logical pixels, and
     /// device pixels to each.
     window: (LogicalSize, ScaleFactor),
@@ -393,15 +405,27 @@ impl Panels {
     /// `scheme` and counting time from `start`, and return once their
     /// documents have opened, or say why one did not.
     ///
+    /// The sidebar and the browser are granted the `viewed` app's scenes,
+    /// and the sidebar the right to edit its source.
+    ///
     /// `wake` is called on their threads whenever there is something to
     /// take, and must ask the window system for a frame.
     pub fn spawn(
         inspector: Inspector,
+        viewed: &mut Front,
         start: Instant,
         scheme: Scheme,
         wake: impl Fn() + Clone + Send + 'static,
     ) -> Result<Panels, String> {
         let say = |notice: &Notice| eprint!("{notice}");
+        let mark = Front::try_spawn(
+            || Ok(MarkApp { mark: RefCell::new(Mark::open()?), reloads: Reloads::default() }),
+            start,
+            scheme,
+            wake.clone(),
+            say,
+        )?;
+        let rewriter = viewed.rewriter();
         let sidebar = Front::try_spawn(
             {
                 let inspector = inspector.clone();
@@ -412,6 +436,7 @@ impl Panels {
                         inspector,
                         window: LogicalSize::new(0.0, 0.0),
                         scene: None,
+                        rewriter,
                         outbox: Vec::new(),
                         reloads: Reloads::default(),
                     })
@@ -423,6 +448,7 @@ impl Panels {
             say,
         )?;
         let ui = inspector.ui;
+        let to_mark = mark.link();
         let browser = Front::try_spawn(
             move || {
                 Ok(BrowserApp {
@@ -431,21 +457,18 @@ impl Panels {
                     window: LogicalSize::new(0.0, 0.0),
                     scene: None,
                     told: None,
+                    mark: to_mark,
+                    marked: None,
                     reloads: Reloads::default(),
                 })
             },
             start,
             scheme,
-            wake.clone(),
-            say,
-        )?;
-        let mark = Front::try_spawn(
-            || Ok(MarkApp { mark: RefCell::new(Mark::open()?), reloads: Reloads::default() }),
-            start,
-            scheme,
             wake,
             say,
         )?;
+        viewed.watch(sidebar.link());
+        viewed.watch(browser.link());
         Ok(Panels {
             told: Some(inspector.clone()),
             ui: Some(ui),
@@ -454,6 +477,7 @@ impl Panels {
             browser,
             mark,
             browsed: Browsed::default(),
+            fences: Vec::new(),
             window: (LogicalSize::new(0.0, 0.0), ScaleFactor::ONE),
             zoomed: None,
         })
@@ -463,28 +487,50 @@ impl Panels {
         [&mut self.mark, &mut self.sidebar, &mut self.browser]
     }
 
-    /// Take the panels' newest scenes, and what was asked of the window
-    /// since last time, passing the browser's selection on to the mark.
-    pub fn take(&mut self) -> Asked {
+    /// Take the panels' newest scenes, and the commands the sidebar asked
+    /// of the window since last time.
+    pub fn take(&mut self) -> Vec<Command> {
         for front in self.fronts() {
             front.take();
         }
-        let mut asked = Asked::default();
-        for message in self.sidebar.outbox() {
-            match *message.downcast::<FromSidebar>().expect("what the sidebar asks") {
-                FromSidebar::Command(command) => asked.commands.push(command),
-                FromSidebar::Edit(edit) => asked.edits.push(edit),
-            }
-        }
+        let commands = self.sidebar.outbox();
+        let commands = commands.into_iter().map(|m| *m.downcast::<Command>().expect("a command"));
+        let commands = commands.collect();
         for message in self.browser.outbox() {
-            let browsed = *message.downcast::<Browsed>().expect("what the browser shows");
-            if browsed.mark != self.browsed.mark {
-                self.mark.message(Box::new(ToMark::Rect(browsed.mark)));
-            }
-            self.browsed = browsed;
+            self.browsed = *message.downcast::<Browsed>().expect("what the browser shows");
         }
         self.place();
-        asked
+        commands
+    }
+
+    /// Hold the frame until `panel` has answered everything it was sent.
+    pub fn fence(&mut self, panel: Target) {
+        let i = match panel {
+            Target::Sidebar => 1,
+            Target::Browser => 2,
+            Target::Scene => panic!("the scene is not a panel"),
+        };
+        let fence = self.fronts()[i].fence();
+        self.fences.push((i, fence));
+    }
+
+    /// Whether a frame drawn now would show a panel before it answered
+    /// something it was asked to: by the window, or by another app with
+    /// [`Link::ask`].
+    pub fn unanswered(&mut self) -> bool {
+        let mut fences = std::mem::take(&mut self.fences);
+        let mut fronts = self.fronts();
+        for (i, front) in fronts.iter_mut().enumerate() {
+            fences.extend(front.asked().map(|fence| (i, fence)));
+        }
+        let fences: Vec<_> = fences.into_iter().filter(|&(i, f)| !fronts[i].reached(f)).collect();
+        self.fences = fences;
+        !self.fences.is_empty()
+    }
+
+    /// Give up on what [`unanswered`](Self::unanswered) was waiting for.
+    pub fn release(&mut self) {
+        self.fences.clear();
     }
 
     /// Wait for each panel's scene built from everything it has been told,
@@ -492,7 +538,7 @@ impl Panels {
     ///
     /// For the first frame, which shows the window and so cannot be held
     /// for a wake that would only come once it is shown.
-    pub fn settle(&mut self) -> Asked {
+    pub fn settle(&mut self) -> Vec<Command> {
         for front in self.fronts() {
             front.settle();
         }
@@ -560,12 +606,6 @@ impl Panels {
         for front in self.fronts() {
             front.scheme(scheme);
         }
-    }
-
-    /// Hand the panels the viewed app's newest scene.
-    pub fn observe(&mut self, scene: Arc<Scene>) {
-        self.sidebar.message(Box::new(ToSidebar::Scene(scene.clone())));
-        self.browser.message(Box::new(ToBrowser::Scene(scene)));
     }
 
     /// Pick what was drawn at `at`, in the scene's units, for whichever of

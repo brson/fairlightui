@@ -582,13 +582,28 @@ browser, and the browser's selection mark -- are three apps like any other,
 each on a `Front` of its own (`fairlightui-view/src/window/panels.rs`). They
 use only what any app can: they are told what they show by `App::message`
 (the inspector, the viewed scene, a pick), ask the window for things by
-`App::outbox` (a command for the inspector, an edit for the viewed app, the
-browser's selection), and reload their documents when saved by
-`App::next_frame` and `App::wake`, as a document app does. A `Message` is a
-`Box<dyn Any + Send>`: what two apps say to each other is theirs, not the
-toolkit's. The window's thread keeps the inspector's zoom, pan and rig,
-which place the scene every frame and which a drag or a key changes at once,
-and for now carries between the apps what one has for another.
+`App::outbox` (a command for the inspector, whether the browser is open and
+picking), and reload their documents when saved by `App::next_frame` and
+`App::wake`, as a document app does. A `Message` is a `Box<dyn Any + Send>`:
+what two apps say to each other is theirs, not the toolkit's. The window's
+thread keeps the inspector's zoom, pan and rig, which place the scene every
+frame and which a drag or a key changes at once.
+
+Apps reach each other only by **capabilities** the host grants when it makes
+them, and then directly, build thread to build thread, without passing
+through the window's: a `Link` (`Front::link`) is the right to send an app
+messages, a `Rewriter` (`Front::rewriter`) only the right to edit its source,
+and `Front::watch` grants a link's holder every scene an app builds, as
+`Watched`. The viewer grants the sidebar and the browser the viewed app's
+scenes, the sidebar a `Rewriter` for the viewed app, which the finish page's
+sliders edit, and the browser a `Link` to the mark, which it tells the
+selection. An app holds no other way to reach another. A message sent with
+`Link::ask`, and every edit, asks the receiver's host to hold the frame
+until it is answered (`Front::asked`), so what the sender drew of it and the
+answer are drawn together. Messages sent by link count towards the
+receiver's fences like the host's own, and a front stops its app with a
+message of its own rather than by closing the channel, which links keep
+open.
 
 Each scene says where it goes by `App::anchor` (`fairlightui-host/src/
 layout.rs`): **docked** against an edge of the window, with the width it was
@@ -610,8 +625,9 @@ the scene that answers, and holds the frame -- skips it, with the event loop
 still taking input -- until every fence is reached or 16 ms pass. A fence is
 reached when the scene taken was built after the app heard everything sent
 before it, or the app has heard it all and found nothing to build; the build
-thread wakes the window when it is. A finish slider's edit fences the viewed
-app, so the scene changes in the frame the slider moves; a sidebar control
+thread wakes the window when it is. A finish slider's edit, which asks to be
+answered, fences the viewed app, so the scene changes in the frame the slider
+moves, as the selection fences the mark; a sidebar control
 that changes the inspector fences the sidebar, so the control moves with what
 it changed. A pan, a key or a resize fences nothing. The first frame, which
 shows the window and so cannot be woken, waits outright instead
