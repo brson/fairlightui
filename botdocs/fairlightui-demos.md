@@ -64,6 +64,9 @@ Everything a window, a PNG or a dump needs from an application. The trait is
 | `notices(&self) -> Vec<Notice>` | none | what to say since last asked; the viewer prints them and `--check` fails on a fault, the plugin host sends them to its log |
 | `sources(&mut self, on)` | ignores it | put `Scene::sources` on each scene from the next, or stop: where its finishes were written, for the finish page |
 | `rewrite(&mut self, SourceEdit)` | ignores it | make an edit the sources described, and draw what it makes |
+| `message(&mut self, Message) -> bool` | panics | a message from the host or another app (§3.1); say whether the scene has to be built again |
+| `outbox(&mut self) -> Vec<Message>` | none | what the app asks of its host, taken after each message, intent and build (§3.1) |
+| `anchor(&self) -> Anchor` | `Canvas` | where the scene goes in a window that shows several (§3.1), asked with each build |
 
 `scheme` has no default on purpose: an app with one look says so with an
 empty body.
@@ -185,6 +188,45 @@ What the router emits, from `fairlightui_core::ui::Action`:
 | `AltActivate { id }` | the same with the secondary button; a plain button ignores it |
 | `StrokeOver { id }` | a stroke from a `Control::stroke` control reached another one |
 | `SetText { id, text }` | a text field's text, as typed: on every change, or when it is let go of |
+
+### 3.1 Several apps in one window
+
+A window can show more than one app, each on a `Front` of its own: the
+viewer's sidebar, browser and selection mark are three apps over the one it
+shows, written against nothing but what follows (`fairlightui-view/src/
+window/panels.rs` is the worked example).
+
+**Where each goes** is the app's to say, by `App::anchor`, with each scene
+(`fairlightui_host::layout`): `Anchor::Dock(Dock { edge, scale, across,
+takes })` against an edge of the window, laid out `across` that many
+logical pixels and taking `takes` of them from the canvas, or
+`Anchor::Canvas`, over the canvas in the units of the scene there, so it
+pans and zooms with it. The host places every scene from these at its size
+that frame, so a scene and its place always agree.
+
+**Talking to each other** is by capabilities the host grants when it makes
+the apps; an app holds no other way to reach another:
+
+| from | gives the holder | the receiver gets |
+| --- | --- | --- |
+| `Front::link()` | a `Link`: `send(message)`, or `ask(message)` to have the frame held until it is answered | `App::message` |
+| `Front::rewriter()` | a `Rewriter`: only `rewrite(edit)`, which asks | `App::rewrite` |
+| `Front::watch(link)` | every scene the app builds, the last one first | `Watched(Arc<Scene>)` by `App::message` |
+| `Front::capture(link)` | a `Capture`: `take(on)` the clicks on the app's scene in place of its router | `Clicked(Point)`, in that scene's units, by `App::message` |
+
+A `Message` is a `Box<dyn Any + Send>`: what two apps say is theirs to
+agree, and each downcasts what it expects. `App::message`'s default panics,
+since a message to an app that takes none is a mistake in whoever sent it.
+What an app asks of its host -- the sidebar's commands for the inspector --
+goes by `App::outbox`, and the host decides whose it reads.
+
+**When a frame waits** is when one app asked another something:
+`Front::fence()` marks what has been sent so far and `Front::reached(f)`
+says whether the scene taken shows it; `Front::asked()` is the fence a
+`Link::ask` or an edit left. A host holds the frame until its fences are
+reached or a frame's worth of time passes, and the build thread wakes it
+when they are. `Front::settle()` waits outright, for a first frame.
+`Front::try_spawn` makes an app that can fail to open.
 
 ## 4. Hosting a document
 
@@ -566,6 +608,8 @@ for `--release`:
 | --- | --- |
 | `fairlightui_host::App` | the trait (§2), re-exported by every host |
 | `fairlightui_host::{Front, Editor, Pane}` | what a host runs an app through: input, building, scheduling, the animator and glyphs; `Front` builds on a thread of its own |
+| `fairlightui_host::layout::{Anchor, Dock, Edge, canvas}` | where each scene goes in a window that shows several (§3.1) |
+| `fairlightui_host::{Message, Link, Rewriter, Capture, Watched, Clicked, Fence}` | apps reaching each other by capabilities, and frames held for their answers (§3.1) |
 | `fairlightui_view::run(make)` | parse this process's arguments and host the app `make` makes |
 | `fairlightui_view::run_with(args, make)` | the same, arguments already parsed |
 | `fairlightui_view::Args::parse(prelude)` | parse, printing `prelude` and `FLAGS` on `--help` |

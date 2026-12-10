@@ -119,11 +119,19 @@ Each stands alone and removes one special case.
    while picking; `Panels::pick`, `Panels::picking`, the `Pick` messages
    and the window's `scene_fit` are gone. A capture is granted by message
    once its holder runs, since it is granted for the holder's link.
-9. **Window commands as a capability.** The window reads the sidebar's
-   outbox because it knows the sidebar is the one with commands: a granted
-   handle for asking the window would make that explicit and open to any
-   app, and is the place to narrow what the sidebar is told of the
-   inspector (all of it now, pan included).
-10. **`App::apply` saying whether anything shown changed**, so an intent
-    that only asks something of another app or the host does not rebuild
-    an unchanged scene.
+9. **Window commands as a capability.** Not done, and not worth doing
+   yet. The outbox already is the general way an app asks its host for
+   something, and only the viewer's configuration, `Panels`, knows the
+   sidebar's are `Command`s, which is where that knowledge belongs. What is
+   left is narrowing what the sidebar is told of the inspector -- all of it,
+   pan included -- which costs a message a pan frame and builds nothing,
+   since `Sidebar::stale` sees nothing it shows changed.
+10. **`App::apply` saying whether anything shown changed.** Not done: it
+    would change the signature every app implements, a dozen in the tree,
+    to save the sidebar publishing a clone of a scene it already has
+    cached, once per command. Worth it only if apply-and-ask-elsewhere
+    becomes common.
+
+Step 6 is open, and modest: the finish page reads where each literal was
+written from `Scene::sources` to show it anyway, so the gain is the target
+checking its own byte ranges rather than trusting the editor's.
