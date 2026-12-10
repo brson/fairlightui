@@ -20,6 +20,18 @@ fn has_display() -> bool {
     std::env::var_os("DISPLAY").is_some()
 }
 
+/// Hold for the length of a test, so one window is open at a time.
+///
+/// Each window makes a Vulkan device of its own, and several alive at once
+/// in one process segfaulted inside the Vulkan loader now and then, as
+/// `fairlightui-view`'s tests found; the test harness runs tests on threads
+/// side by side. Poisoning is ignored: a failed assertion in one test says
+/// nothing about the next.
+fn one_window() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// A meter that counts its frames and answers `next_frame` as it is told.
 struct Counted {
     frames: Arc<AtomicUsize>,
@@ -48,6 +60,7 @@ fn options(frames: u64) -> fairlightui_baseview::Options {
 /// An idle editor draws once when it opens, and again only when woken.
 #[test]
 fn an_idle_editor_draws_only_when_woken() {
+    let _one = one_window();
     if !has_display() {
         println!("no DISPLAY: skipped");
         return;
@@ -103,6 +116,7 @@ fn an_idle_editor_draws_only_when_woken() {
 /// than it asked to.
 #[test]
 fn after_paces_frames_through_wakes() {
+    let _one = one_window();
     if !has_display() {
         println!("no DISPLAY: skipped");
         return;
@@ -191,6 +205,7 @@ impl fairlightui_baseview::App for Sliding {
 /// scene again: the scene it is moving towards is already built.
 #[test]
 fn a_transition_draws_without_building() {
+    let _one = one_window();
     if !has_display() {
         println!("no DISPLAY: skipped");
         return;

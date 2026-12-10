@@ -34,6 +34,18 @@ fn has_display() -> bool {
     std::env::var_os("DISPLAY").is_some()
 }
 
+/// Hold for the length of a test, so one window is open at a time.
+///
+/// Each window makes a Vulkan device of its own, and several alive at once
+/// in one process segfaulted inside the Vulkan loader now and then, as
+/// `fairlightui-view`'s tests found; the test harness runs tests on threads
+/// side by side. Poisoning is ignored: a failed assertion in one test says
+/// nothing about the next.
+fn one_window() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 struct Meter;
 
 impl fairlightui_baseview::App for Meter {
@@ -139,6 +151,7 @@ fn assert_not_uniform(image: &Image, what: &str) {
 
 #[test]
 fn a_window_draws_what_an_image_draws() {
+    let _one = one_window();
     if !has_display() {
         println!("no DISPLAY: skipped");
         return;
@@ -162,6 +175,7 @@ fn a_window_draws_what_an_image_draws() {
 /// than the design at its size in a corner.
 #[test]
 fn a_scene_is_fitted_at_its_own_size_by_default() {
+    let _one = one_window();
     if !has_display() {
         println!("no DISPLAY: skipped");
         return;
@@ -177,6 +191,7 @@ fn a_scene_is_fitted_at_its_own_size_by_default() {
 /// The configuration a CLAP editor is in.
 #[test]
 fn a_parented_window_draws_the_same() {
+    let _one = one_window();
     if !has_display() {
         println!("no DISPLAY: skipped");
         return;
@@ -210,6 +225,7 @@ impl raw_window_handle::HasWindowHandle for Never {
 /// changes, so a second would never come.
 #[test]
 fn a_document_draws_in_a_plugin_window_and_says_what_is_wrong_to_its_log() {
+    let _one = one_window();
     use fairlightui_host::document::DocumentApp;
     use std::sync::{Arc, Mutex};
     if !has_display() {
