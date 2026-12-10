@@ -2,40 +2,41 @@
 
 use fairlightui_core::window::{LogicalPoint, LogicalRect};
 
-/// One of the scenes in the window: the viewed one, or a panel's.
+/// One of the scenes in the window: the viewed one, or a layer over it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Target {
     #[default]
     Scene,
-    Sidebar,
-    Browser,
+    Layer(usize),
 }
 
-/// The panels, in the order a pointer over both is given to them.
-pub const PANELS: [Target; 2] = [Target::Sidebar, Target::Browser];
-
-/// Which scene an event at `at` is for: `on` is the panel, if any, with one
-/// of its controls under the pointer, and `grab` the scene, if any, holding
-/// one.
+/// Which scene an event at `at` is for, if any: `grab` is the scene, if
+/// any, holding a control; `on` the topmost layer with one of its controls
+/// under the pointer; and `strip` the layer, if any, whose strip of the
+/// window against its edge holds the pointer.
 ///
 /// **A grab outranks position.** A drag that starts on a slider and leaves
 /// the sidebar has to keep the slider, which is the property [`Ui`] already
 /// has within one scene and which several routers would otherwise lose
-/// between them. Position only decides when none holds one, and a panel's
+/// between them. Position only decides when none holds one, and a layer's
 /// control outranks the canvas, since a collapsed panel's switch is drawn
-/// over it. Off the canvas, the left of it is the browser's and the right
-/// the sidebar's.
+/// over it. Off the canvas, a point is the layer's whose strip it is in; off
+/// both, nobody's.
 ///
 /// [`Ui`]: fairlightui_core::ui::Ui
-pub fn route(canvas: LogicalRect, at: LogicalPoint, on: Option<Target>, grab: Option<Target>) -> Target {
-    if let Some(g) = grab.or(on) {
-        g
+pub fn route(
+    canvas: LogicalRect,
+    at: LogicalPoint,
+    on: Option<usize>,
+    grab: Option<Target>,
+    strip: Option<usize>,
+) -> Option<Target> {
+    if let Some(g) = grab.or(on.map(Target::Layer)) {
+        Some(g)
     } else if canvas.contains(at) {
-        Target::Scene
-    } else if at.x < canvas.x {
-        Target::Browser
+        Some(Target::Scene)
     } else {
-        Target::Sidebar
+        strip.map(Target::Layer)
     }
 }
 
@@ -43,39 +44,41 @@ pub fn route(canvas: LogicalRect, at: LogicalPoint, on: Option<Target>, grab: Op
 mod tests {
     use super::*;
 
+    const SIDEBAR: usize = 1;
+    const BROWSER: usize = 2;
+
     #[test]
-    fn a_pointer_in_a_panel_does_not_reach_the_scene() {
+    fn a_pointer_in_a_layer_strip_does_not_reach_the_scene() {
         let canvas = LogicalRect::new(200.0, 0.0, 640.0, 420.0);
-        assert_eq!(route(canvas, LogicalPoint::new(400.0, 200.0), None, None), Target::Scene);
-        assert_eq!(route(canvas, LogicalPoint::new(900.0, 200.0), None, None), Target::Sidebar);
-        assert_eq!(route(canvas, LogicalPoint::new(100.0, 200.0), None, None), Target::Browser);
-        // The boundary belongs to the sidebar, since `Rect::contains`
-        // excludes its far edge and the sidebar starts there.
-        assert_eq!(route(canvas, LogicalPoint::new(840.0, 200.0), None, None), Target::Sidebar);
+        let at = |x| LogicalPoint::new(x, 200.0);
+        assert_eq!(route(canvas, at(400.0), None, None, None), Some(Target::Scene));
+        assert_eq!(route(canvas, at(900.0), None, None, Some(SIDEBAR)), Some(Target::Layer(SIDEBAR)));
+        assert_eq!(route(canvas, at(100.0), None, None, Some(BROWSER)), Some(Target::Layer(BROWSER)));
+        // Off the canvas and every strip, as a drag's end outside the window
+        // can be, is nobody's.
+        assert_eq!(route(canvas, at(2000.0), None, None, None), None);
     }
 
     #[test]
-    fn a_panel_control_over_the_canvas_takes_the_pointer() {
+    fn a_layer_control_over_the_canvas_takes_the_pointer() {
         // Collapsed, the canvas is the window and the switch that opens the
         // panel is drawn over it.
         let canvas = LogicalRect::new(0.0, 0.0, 1088.0, 420.0);
         let at = LogicalPoint::new(1060.0, 20.0);
-        assert_eq!(route(canvas, at, Some(Target::Sidebar), None), Target::Sidebar);
-        assert_eq!(route(canvas, at, None, None), Target::Scene);
-        assert_eq!(route(canvas, LogicalPoint::new(20.0, 20.0), Some(Target::Browser), None), Target::Browser);
+        assert_eq!(route(canvas, at, Some(SIDEBAR), None, None), Some(Target::Layer(SIDEBAR)));
+        assert_eq!(route(canvas, at, None, None, None), Some(Target::Scene));
         // A drag on the scene that passes over it keeps the scene.
-        assert_eq!(route(canvas, at, Some(Target::Sidebar), Some(Target::Scene)), Target::Scene);
+        assert_eq!(route(canvas, at, Some(SIDEBAR), Some(Target::Scene), None), Some(Target::Scene));
     }
 
     #[test]
-    fn a_drag_that_leaves_the_sidebar_keeps_the_control_it_started_on() {
+    fn a_drag_that_leaves_a_layer_keeps_the_control_it_started_on() {
         let canvas = LogicalRect::new(0.0, 0.0, 840.0, 420.0);
         // Deep in the canvas, but the sidebar holds the grab.
-        assert_eq!(route(canvas, LogicalPoint::new(40.0, 40.0), None, Some(Target::Sidebar)), Target::Sidebar);
+        let grab = Some(Target::Layer(SIDEBAR));
+        assert_eq!(route(canvas, LogicalPoint::new(40.0, 40.0), None, grab, None), Some(Target::Layer(SIDEBAR)));
         // And the other way: a knob dragged out over the controls.
-        assert_eq!(
-            route(canvas, LogicalPoint::new(900.0, 40.0), Some(Target::Sidebar), Some(Target::Scene)),
-            Target::Scene
-        );
+        let over = LogicalPoint::new(900.0, 40.0);
+        assert_eq!(route(canvas, over, Some(SIDEBAR), Some(Target::Scene), Some(SIDEBAR)), Some(Target::Scene));
     }
 }

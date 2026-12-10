@@ -91,3 +91,31 @@ Each stands alone and removes one special case.
    and the app turns it into a `SourceEdit` against its own `Sources`, so
    the inspector need not know byte ranges and the target checks `was`
    itself.
+
+## After the plan
+
+7. **A list of layers, not three named panels.** Done. The window keeps the
+   apps over the viewed one in `window/layers.rs`, bottom first, each a
+   `Front` and whether it takes the pointer. It places, draws, fences and
+   routes them without knowing which is which: a pointer event goes to the
+   layer holding a grab, else the topmost layer with a control under it,
+   else the canvas, else the layer whose strip of the window -- what it
+   takes from the canvas against its edge -- holds it, else nobody. The
+   mark takes no input, so a click goes through it. `route::Target` is
+   `Scene` or `Layer(i)`. Which layer is the sidebar, the browser or the
+   mark is known only to `Panels`, which is now the viewer's configuration:
+   it makes the three apps, grants their capabilities, and tells them what
+   is the window's.
+8. **Taking input over another layer as a capability.** Picking is still
+   the window's decision, from the inspector's mode and what the browser
+   says: a right to take clicks over another layer's region, delivered as
+   messages, would replace `Panels::picking` and its case in the window's
+   routing.
+9. **Window commands as a capability.** The window reads the sidebar's
+   outbox because it knows the sidebar is the one with commands: a granted
+   handle for asking the window would make that explicit and open to any
+   app, and is the place to narrow what the sidebar is told of the
+   inspector (all of it now, pan included).
+10. **`App::apply` saying whether anything shown changed**, so an intent
+    that only asks something of another app or the host does not rebuild
+    an unchanged scene.

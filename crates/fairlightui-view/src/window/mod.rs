@@ -3,13 +3,14 @@
 //!
 //! The app builds its scenes on a thread of its own, behind a [`Front`]; the
 //! window's thread routes input to it and draws what it last built. With an
-//! inspector there are three scenes in the window -- the app's, the
-//! sidebar's and the browser's -- each with its own router, and the only
-//! decision that adds is which one an event is for. The panels are built on
-//! a thread of their own too, behind [`Panels`], and placed by the window
-//! each frame as their scenes dock.
+//! inspector there are more apps in the window, each on a front of its own:
+//! [`Layers`](layers::Layers) over the app's scene, which the window places
+//! as their scenes anchor, draws bottom first, and routes the pointer to
+//! from the top down, without knowing which is which. Which layer is the
+//! sidebar, the browser or the mark is [`Panels`]' business.
 
 mod keys;
+mod layers;
 mod monitor;
 mod panels;
 mod present;
@@ -38,7 +39,7 @@ use crate::{App, Args, Placement, Scheme};
 use keys::Shortcut;
 use monitor::Opening;
 use panels::Panels;
-use present::{Layer, State};
+use present::{Drawing, State};
 use route::{Target, route};
 use stats::{Stages, Startup};
 
@@ -113,7 +114,7 @@ pub fn run<A: App + 'static>(
         start,
         cursor: DevicePoint::ZERO,
         mods: Modifiers::default(),
-        over: Target::default(),
+        over: None,
         held: Held::new(),
         panning: false,
         system: None,
@@ -155,7 +156,7 @@ struct Host {
     mods: Modifiers,
     /// Which scene the pointer was last over, so the one it left can be told
     /// when it crosses.
-    over: Target,
+    over: Option<Target>,
     /// The mouse buttons down, so a drag goes on when the pointer leaves the
     /// window.
     held: Held,
@@ -299,10 +300,13 @@ impl Host {
         };
         let (logical, unit) = logical(state);
         let to = match &self.panels {
-            None => Target::Scene,
+            None => Some(Target::Scene),
             Some(p) => {
-                let grab = p.grab().or_else(|| self.front.pane.ui.active().map(|_| Target::Scene));
-                route(p.canvas(logical), ev.pos.to_logical(unit), p.hit(ev.pos), grab)
+                let layers = &p.layers;
+                let grab = layers.grab().map(Target::Layer);
+                let grab = grab.or_else(|| self.front.pane.ui.active().map(|_| Target::Scene));
+                let at = ev.pos.to_logical(unit);
+                route(layers.canvas(logical), at, layers.hit(ev.pos), grab, layers.strip(at))
             }
         };
 
@@ -313,12 +317,12 @@ impl Host {
         let mut changed = false;
         if to != self.over {
             let leave = Event { kind: EventKind::PointerLeave, ..ev };
-            match self.over {
-                Target::Scene => changed |= self.front.input(leave).redraw,
-                panel => changed |= self.panels.as_mut().expect("routed to a panel").front_mut(panel).input(leave).redraw,
+            if let Some(over) = self.over {
+                changed |= self.target(over).input(leave).redraw;
             }
             self.over = to;
         }
+        let Some(to) = to else { return changed };
 
         let picking = self.panels.as_ref().is_some_and(Panels::picking);
         match to {
@@ -328,10 +332,17 @@ impl Host {
                     changed = true;
                 }
             }
-            Target::Scene => changed |= self.front.input(ev).redraw,
-            panel => changed |= self.panels.as_mut().expect("routed to a panel").front_mut(panel).input(ev).redraw,
+            to => changed |= self.target(to).input(ev).redraw,
         }
         changed
+    }
+
+    /// The front of the scene `to` is.
+    fn target(&mut self, to: Target) -> &mut Front {
+        match to {
+            Target::Scene => &mut self.front,
+            Target::Layer(i) => self.panels.as_mut().expect("routed to a layer").layers.front_mut(i),
+        }
     }
 
     /// Show the cursor of whatever the pointer was last routed to: a
@@ -339,12 +350,13 @@ impl Host {
     fn show_cursor(&mut self) {
         let Some(state) = self.state.as_ref() else { return };
         let icon = match (self.over, &self.panels) {
-            (Target::Scene, Some(p)) if p.picking() => CursorIcon::Crosshair,
-            (Target::Scene, _) => {
+            (None, _) => CursorIcon::Default,
+            (Some(Target::Scene), Some(p)) if p.picking() => CursorIcon::Crosshair,
+            (Some(Target::Scene), _) => {
                 let cursor = self.front.scene().map_or(Cursor::Arrow, |s| self.front.pane.ui.cursor(&s.display));
                 keys::cursor_icon(cursor)
             }
-            (panel, p) => keys::cursor_icon(p.as_ref().expect("routed to a panel").cursor(panel)),
+            (Some(Target::Layer(i)), p) => keys::cursor_icon(p.as_ref().expect("routed to a layer").layers.cursor(i)),
         };
         if self.cursor_icon != icon {
             self.cursor_icon = icon;
@@ -360,7 +372,7 @@ impl Host {
             let natural = natural(&self.front);
             if let (Some(state), Some(p)) = (self.state.as_ref(), self.panels.as_mut()) {
                 let (logical, unit) = logical(state);
-                let canvas = p.canvas(logical);
+                let canvas = p.layers.canvas(logical);
                 p.inspector.pan_by(was.to_logical(unit), to.to_logical(unit), natural, canvas);
             }
             self.redraw_later();
@@ -392,9 +404,9 @@ impl Host {
         if button == Button::Middle
             && let (Some(state), Some(p)) = (self.state.as_ref(), self.panels.as_ref())
         {
-            if pressed && p.grab().is_none() && self.front.pane.ui.active().is_none() {
+            if pressed && p.layers.grab().is_none() && self.front.pane.ui.active().is_none() {
                 let (logical, unit) = logical(state);
-                if p.canvas(logical).contains(self.cursor.to_logical(unit)) {
+                if p.layers.canvas(logical).contains(self.cursor.to_logical(unit)) {
                     self.panning = true;
                     return;
                 }
@@ -422,7 +434,7 @@ impl Host {
     fn zoom_gesture(&mut self, dy: f32) -> bool {
         let (Some(state), Some(p)) = (self.state.as_ref(), self.panels.as_mut()) else { return false };
         let (logical, unit) = logical(state);
-        if dy == 0.0 || !p.canvas(logical).contains(self.cursor.to_logical(unit)) {
+        if dy == 0.0 || !p.layers.canvas(logical).contains(self.cursor.to_logical(unit)) {
             return false;
         }
         p.inspector.zoom_step(dy > 0.0);
@@ -479,7 +491,7 @@ impl Host {
     fn command(&mut self, command: Command) {
         let (Some(state), Some(p)) = (self.state.as_ref(), self.panels.as_mut()) else { return };
         let (logical, _) = logical(state);
-        let canvas = p.canvas(logical);
+        let canvas = p.layers.canvas(logical);
         p.command(command, natural(&self.front), canvas);
         self.choose_scheme();
     }
@@ -496,7 +508,7 @@ impl Host {
         let natural = natural(&self.front);
         self.answering = true;
         for command in commands {
-            let canvas = p.canvas(logical);
+            let canvas = p.layers.canvas(logical);
             p.command(command, natural, canvas);
         }
         self.choose_scheme();
@@ -523,7 +535,7 @@ impl Host {
         self.fences.extend(self.front.asked());
         let front = &self.front;
         self.fences.retain(|&f| !front.reached(f));
-        let panels = self.panels.as_mut().is_some_and(Panels::unanswered);
+        let panels = self.panels.as_mut().is_some_and(|p| p.layers.unanswered());
         let until = *self.holding.get_or_insert_with(|| Instant::now() + PATIENCE);
         if (!self.fences.is_empty() || panels) && Instant::now() < until {
             event_loop.set_control_flow(ControlFlow::WaitUntil(until));
@@ -532,7 +544,7 @@ impl Host {
         self.holding = None;
         self.fences.clear();
         if let Some(p) = self.panels.as_mut() {
-            p.release();
+            p.layers.release();
         }
         event_loop.set_control_flow(ControlFlow::Wait);
         false
@@ -550,12 +562,12 @@ impl Host {
         let target = DeviceSize::from_whole(state.swapchain.size());
         let (logical, unit) = logical(state);
         if let Some(p) = self.panels.as_mut() {
-            p.lay_out(logical, unit);
+            p.layers.lay_out(logical, unit);
         }
 
         // What a scene that fills the window is laid out in: the canvas
         // between the panels, or the whole window.
-        let area = self.panels.as_ref().map_or(logical, |p| p.canvas(logical).size());
+        let area = self.panels.as_ref().map_or(logical, |p| p.layers.canvas(logical).size());
         self.front.window(area.as_scene());
         let sources = self.panels.as_ref().is_some_and(Panels::wants_sources);
         if sources != self.sources {
@@ -575,7 +587,7 @@ impl Host {
         let lighting = self.front.scene().expect("built before the window opened").lighting;
         let (fit, area, lighting, pixels) = match self.panels.as_mut() {
             Some(p) => {
-                let canvas = p.canvas(logical);
+                let canvas = p.layers.canvas(logical);
                 let insp = &mut p.inspector;
                 // A wider sidebar needs a wider window to leave a canvas
                 // beside it.
@@ -606,7 +618,7 @@ impl Host {
         if let Some(p) = self.panels.as_mut() {
             p.tell(unit, place.fit);
             if std::mem::take(&mut self.answering) {
-                p.fence(Target::Sidebar);
+                p.answered();
             }
         }
         if self.hold(event_loop, first) {
@@ -620,14 +632,14 @@ impl Host {
         let (scene, pane) = self.front.drawing();
         let scene = scene.expect("built before the window opened");
         pane.ui.set_fit(place.fit);
-        let drawn = Layer {
+        let drawn = Drawing {
             list: pane.shown(&scene.display, t),
             materials: &scene.materials,
             lighting,
             fit: place.drawn,
             glyphs: &mut pane.glyphs,
         };
-        let overlays = self.panels.as_mut().map_or_else(Vec::new, |p| p.layers(t, place.fit));
+        let overlays = self.panels.as_mut().map_or_else(Vec::new, |p| p.layers.drawings(t));
         self.stages.animate += animating.elapsed();
         let composed = state.compose(self.args.gamma, self.args.view, drawn, &place, overlays, &mut self.stages);
 
@@ -663,7 +675,7 @@ impl Host {
         // A transition on its way draws again without building: the scene
         // it is moving towards is the one already built. Anything the app
         // asked for comes from its thread.
-        if self.front.pane.moving() || self.panels.as_ref().is_some_and(Panels::moving) {
+        if self.front.pane.moving() || self.panels.as_ref().is_some_and(|p| p.layers.moving()) {
             state.window.request_redraw();
         }
     }

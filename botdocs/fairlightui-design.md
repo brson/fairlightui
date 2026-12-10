@@ -579,7 +579,12 @@ threads, keeps both halves on one in `Editor`.
 
 The viewer's own panels -- the sidebar with the finish page's picker, the
 browser, and the browser's selection mark -- are three apps like any other,
-each on a `Front` of its own (`fairlightui-view/src/window/panels.rs`). They
+each on a `Front` of its own (`fairlightui-view/src/window/panels.rs`). The
+window holds them as a list of layers over the viewed app
+(`window/layers.rs`), which it places, draws bottom first and routes the
+pointer to from the top down -- a grab first, then a control under the
+pointer, then the canvas, then the strip of the window a docked layer takes
+-- without knowing which is which. They
 use only what any app can: they are told what they show by `App::message`
 (the inspector, the viewed scene, a pick), ask the window for things by
 `App::outbox` (a command for the inspector, whether the browser is open and

@@ -33,15 +33,13 @@ use web_time::Instant;
 
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Rect, Size};
-use fairlightui_core::hit::hit_test;
 use fairlightui_core::node::Id;
 use fairlightui_core::scene::Scene;
-use fairlightui_core::semantics::Cursor;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
-use fairlightui_core::window::{DevicePoint, LogicalRect, LogicalSize, ScaleFactor};
+use fairlightui_core::window::{LogicalRect, LogicalSize, ScaleFactor};
 use fairlightui_host::layout::{self, Anchor};
-use fairlightui_host::{App, Fence, Front, Link, Message, NextFrame, Notice, RELOAD_POLL, Rewriter, Watched};
+use fairlightui_host::{App, Front, Link, Message, NextFrame, Notice, RELOAD_POLL, Rewriter, Watched};
 use fairlightui_lang::Scheme;
 
 use crate::browser::Browser;
@@ -50,8 +48,7 @@ use crate::mark::Mark;
 use crate::picker::Picker;
 use crate::sidebar::{Intent, Sidebar};
 
-use super::present::Layer;
-use super::route::{PANELS, Target};
+use super::layers::{Layer, Layers};
 
 /// What the window tells the sidebar.
 enum ToSidebar {
@@ -380,24 +377,21 @@ impl App for MarkApp {
 }
 
 
-/// The window's side of the panels: their fronts, and the inspector.
+/// The viewer's panels as layers, and the inspector they are a view of.
+///
+/// Which layer is which is known here and nowhere else: the window draws,
+/// places and routes to them as it would any layers.
 pub struct Panels {
     pub inspector: Inspector,
-    sidebar: Front,
-    browser: Front,
-    mark: Front,
+    pub layers: Layers,
+    sidebar: usize,
+    browser: usize,
     browsed: Browsed,
-    /// What a frame is held for of the panels: a fence in what was sent to
-    /// one of the three, by the window or another app, that the frame should
-    /// show the answer to, by its index in [`fronts`](Self::fronts).
-    fences: Vec<(usize, Fence)>,
-    /// The window the panels were last placed in, in logical pixels, and
-    /// device pixels to each.
-    window: (LogicalSize, ScaleFactor),
     /// What each was last told.
     told: Option<Inspector>,
     ui: Option<f32>,
     zoomed: Option<f32>,
+    mark: usize,
 }
 
 impl Panels {
@@ -469,116 +463,60 @@ impl Panels {
         )?;
         viewed.watch(sidebar.link());
         viewed.watch(browser.link());
+        // Drawn bottom first: the mark under the panels, so they cover it
+        // where they overlap the canvas.
+        let mut layers = Layers::new();
+        let mark = layers.push(Layer { front: mark, input: false, sized: false });
+        let sidebar = layers.push(Layer { front: sidebar, input: true, sized: true });
+        let browser = layers.push(Layer { front: browser, input: true, sized: true });
         Ok(Panels {
             told: Some(inspector.clone()),
             ui: Some(ui),
             inspector,
+            layers,
             sidebar,
             browser,
             mark,
             browsed: Browsed::default(),
-            fences: Vec::new(),
-            window: (LogicalSize::new(0.0, 0.0), ScaleFactor::ONE),
             zoomed: None,
         })
     }
 
-    fn fronts(&mut self) -> [&mut Front; 3] {
-        [&mut self.mark, &mut self.sidebar, &mut self.browser]
-    }
-
-    /// Take the panels' newest scenes, and the commands the sidebar asked
+    /// Take the layers' newest scenes, and the commands the sidebar asked
     /// of the window since last time.
     pub fn take(&mut self) -> Vec<Command> {
-        for front in self.fronts() {
-            front.take();
-        }
-        let commands = self.sidebar.outbox();
-        let commands = commands.into_iter().map(|m| *m.downcast::<Command>().expect("a command"));
-        let commands = commands.collect();
-        for message in self.browser.outbox() {
-            self.browsed = *message.downcast::<Browsed>().expect("what the browser shows");
-        }
-        self.place();
-        commands
+        self.layers.take();
+        self.heard()
     }
 
-    /// Hold the frame until `panel` has answered everything it was sent.
-    pub fn fence(&mut self, panel: Target) {
-        let i = match panel {
-            Target::Sidebar => 1,
-            Target::Browser => 2,
-            Target::Scene => panic!("the scene is not a panel"),
-        };
-        let fence = self.fronts()[i].fence();
-        self.fences.push((i, fence));
-    }
-
-    /// Whether a frame drawn now would show a panel before it answered
-    /// something it was asked to: by the window, or by another app with
-    /// [`Link::ask`].
-    pub fn unanswered(&mut self) -> bool {
-        let mut fences = std::mem::take(&mut self.fences);
-        let mut fronts = self.fronts();
-        for (i, front) in fronts.iter_mut().enumerate() {
-            fences.extend(front.asked().map(|fence| (i, fence)));
-        }
-        let fences: Vec<_> = fences.into_iter().filter(|&(i, f)| !fronts[i].reached(f)).collect();
-        self.fences = fences;
-        !self.fences.is_empty()
-    }
-
-    /// Give up on what [`unanswered`](Self::unanswered) was waiting for.
-    pub fn release(&mut self) {
-        self.fences.clear();
-    }
-
-    /// Wait for each panel's scene built from everything it has been told,
+    /// Wait for each layer's scene built from everything it has been told,
     /// and take them.
     ///
     /// For the first frame, which shows the window and so cannot be held
     /// for a wake that would only come once it is shown.
     pub fn settle(&mut self) -> Vec<Command> {
-        for front in self.fronts() {
-            front.settle();
-        }
-        self.take()
+        self.layers.settle();
+        self.heard()
     }
 
-    /// Place the panels in a `window` this big, at `unit` device pixels per
-    /// logical one, as their scenes dock, and tell them its size.
-    pub fn lay_out(&mut self, window: LogicalSize, unit: ScaleFactor) {
-        self.window = (window, unit);
-        for front in [&mut self.sidebar, &mut self.browser] {
-            front.window(Size::new(window.w, window.h));
+    /// What the sidebar and the browser have said since last time: the
+    /// sidebar's commands, which are returned, and whether the browser is
+    /// open and picking; and the browser's width given to the inspector,
+    /// which sizes the window with it.
+    fn heard(&mut self) -> Vec<Command> {
+        let commands = self.layers.front_mut(self.sidebar).outbox();
+        let commands = commands.into_iter().map(|m| *m.downcast::<Command>().expect("a command")).collect();
+        for message in self.layers.front_mut(self.browser).outbox() {
+            self.browsed = *message.downcast::<Browsed>().expect("what the browser shows");
         }
-        self.place();
+        self.inspector.left = self.layers.takes(layout::Edge::Left);
+        commands
     }
 
-    /// Give each panel's router where its scene is, and the inspector the
-    /// browser's width, which it sizes the window with.
-    fn place(&mut self) {
-        let (window, unit) = self.window;
-        for front in [&mut self.sidebar, &mut self.browser] {
-            if let Anchor::Dock(dock) = front.anchor() {
-                front.pane.ui.set_fit(dock.fit(window, unit));
-            }
-        }
-        self.inspector.left = match self.browser.anchor() {
-            Anchor::Dock(dock) => dock.takes,
-            Anchor::Canvas => 0.0,
-        };
-    }
-
-    /// What of a `window` this big the panels leave to the canvas, as they
-    /// are drawn: by the scenes they last published, not by what the
-    /// inspector has been told since.
-    pub fn canvas(&self, window: LogicalSize) -> LogicalRect {
-        let docks = [&self.sidebar, &self.browser].into_iter().filter_map(|f| match f.anchor() {
-            Anchor::Dock(dock) => Some(dock),
-            Anchor::Canvas => None,
-        });
-        layout::canvas(window, docks)
+    /// Hold the frame until the sidebar has answered everything it was
+    /// sent: what the window did with its commands.
+    pub fn answered(&mut self) {
+        self.layers.fence(self.sidebar);
     }
 
     /// Tell the panels what they show of the window's thread, where it has
@@ -586,25 +524,27 @@ impl Panels {
     /// which draws the viewed scene at `canvas` with `unit` device pixels to
     /// each logical one.
     pub fn tell(&mut self, unit: ScaleFactor, canvas: Fit) {
+        self.layers.follow(canvas);
         let zoomed = unit.get() / canvas.scale;
         if self.zoomed != Some(zoomed) {
             self.zoomed = Some(zoomed);
-            self.mark.message(Box::new(ToMark::Zoomed(zoomed)));
+            self.layers.front_mut(self.mark).message(Box::new(ToMark::Zoomed(zoomed)));
         }
         if self.told.as_ref() != Some(&self.inspector) {
             self.told = Some(self.inspector.clone());
-            self.sidebar.message(Box::new(ToSidebar::Inspector(Box::new(self.inspector.clone()))));
+            let inspector = Box::new(self.inspector.clone());
+            self.layers.front_mut(self.sidebar).message(Box::new(ToSidebar::Inspector(inspector)));
         }
         if self.ui != Some(self.inspector.ui) {
             self.ui = Some(self.inspector.ui);
-            self.browser.message(Box::new(ToBrowser::Ui(self.inspector.ui)));
+            self.layers.front_mut(self.browser).message(Box::new(ToBrowser::Ui(self.inspector.ui)));
         }
     }
 
     /// Draw the panels in `scheme`, as the scene is.
     pub fn scheme(&mut self, scheme: Scheme) {
-        for front in self.fronts() {
-            front.scheme(scheme);
+        for i in [self.mark, self.sidebar, self.browser] {
+            self.layers.front_mut(i).scheme(scheme);
         }
     }
 
@@ -612,15 +552,15 @@ impl Panels {
     /// the finish page and the browser is picking.
     pub fn pick(&mut self, at: Point) {
         if self.inspector.is_picking() {
-            self.sidebar.message(Box::new(ToSidebar::Pick(at)));
+            self.layers.front_mut(self.sidebar).message(Box::new(ToSidebar::Pick(at)));
         }
         if self.browsed.picking {
-            self.browser.message(Box::new(ToBrowser::Pick(at)));
+            self.layers.front_mut(self.browser).message(Box::new(ToBrowser::Pick(at)));
         }
     }
 
     pub fn toggle_browser(&mut self) {
-        self.browser.message(Box::new(ToBrowser::Toggle));
+        self.layers.front_mut(self.browser).message(Box::new(ToBrowser::Toggle));
     }
 
     /// Apply one command to the inspector, printing what it asks to be.
@@ -628,43 +568,6 @@ impl Panels {
         if let Some(line) = self.inspector.apply(command, natural, canvas) {
             print!("{line}");
         }
-    }
-
-    pub fn front(&self, panel: Target) -> &Front {
-        match panel {
-            Target::Sidebar => &self.sidebar,
-            Target::Browser => &self.browser,
-            Target::Scene => panic!("the scene is not a panel"),
-        }
-    }
-
-    pub fn front_mut(&mut self, panel: Target) -> &mut Front {
-        match panel {
-            Target::Sidebar => &mut self.sidebar,
-            Target::Browser => &mut self.browser,
-            Target::Scene => panic!("the scene is not a panel"),
-        }
-    }
-
-    /// The panel with a control under `pos`, in the window's pixels.
-    pub fn hit(&self, pos: DevicePoint) -> Option<Target> {
-        let (window, unit) = self.window;
-        PANELS.into_iter().find(|&p| {
-            let front = self.front(p);
-            let (Some(scene), Anchor::Dock(dock)) = (front.scene(), front.anchor()) else { return false };
-            hit_test(&scene.display, dock.fit(window, unit).unpoint(pos)).is_some()
-        })
-    }
-
-    /// The panel holding a control the pointer grabbed.
-    pub fn grab(&self) -> Option<Target> {
-        PANELS.into_iter().find(|&p| self.front(p).pane.ui.active().is_some())
-    }
-
-    /// The cursor of the control under the pointer in `panel`.
-    pub fn cursor(&self, panel: Target) -> Cursor {
-        let front = self.front(panel);
-        front.scene().map_or(Cursor::Arrow, |scene| front.pane.ui.cursor(&scene.display))
     }
 
     /// Whether a click on the scene picks what is under it, for the finish
@@ -677,32 +580,5 @@ impl Panels {
     /// written, which costs every element built every frame.
     pub fn wants_sources(&self) -> bool {
         self.inspector.mode == Mode::Finish || self.browsed.open
-    }
-
-    pub fn moving(&self) -> bool {
-        [&self.mark, &self.sidebar, &self.browser].iter().any(|f| f.pane.moving())
-    }
-
-    /// Each panel's scene as it is drawn at `t`, to draw over the viewed
-    /// app's, which the canvas draws at `canvas`.
-    ///
-    /// The mark first, so the panels cover it where they overlap the canvas.
-    pub fn layers(&mut self, t: f64, canvas: Fit) -> Vec<Layer<'_>> {
-        let (window, unit) = self.window;
-        self.fronts()
-            .into_iter()
-            .filter_map(|front| {
-                let fit = front.anchor().fit(window, unit, canvas);
-                let (scene, pane) = front.drawing();
-                let scene = scene?;
-                Some(Layer {
-                    list: pane.animator.present(&scene.display, t),
-                    materials: &scene.materials,
-                    lighting: scene.lighting,
-                    fit,
-                    glyphs: &mut pane.glyphs,
-                })
-            })
-            .collect()
     }
 }

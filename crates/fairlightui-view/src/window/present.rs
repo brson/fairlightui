@@ -61,7 +61,7 @@ struct Present {
 }
 
 /// One scene as it is drawn this frame.
-pub struct Layer<'a> {
+pub struct Drawing<'a> {
     /// The list as drawn at this moment of its transitions, in its own units.
     pub list: Cow<'a, DisplayList>,
     pub materials: &'a MaterialTable,
@@ -145,9 +145,9 @@ impl State {
         &mut self,
         gamma: f32,
         view: View,
-        scene: Layer,
+        scene: Drawing,
         place: &Placement,
-        overlays: Vec<Layer>,
+        overlays: Vec<Drawing>,
         stages: &mut Stages,
     ) -> bool {
         let acquiring = Instant::now();
@@ -158,13 +158,13 @@ impl State {
         let Some(target) = self.swapchain.acquire() else { return false };
         stages.acquire += acquiring.elapsed();
 
-        let Layer { list, materials, lighting, glyphs, .. } = scene;
+        let Drawing { list, materials, lighting, glyphs, .. } = scene;
         let (display, atlas) = placed(&list, place.drawn, glyphs, stages);
         let frame = self.frame(&display, materials, lighting.scaled(place.drawn.scale), atlas, gamma, view);
         self.renderer.render_magnified(&frame, place.size, place.magnify, &target.view, target.format);
 
         let (width, height) = self.swapchain.size();
-        for Layer { list, materials, lighting, fit, glyphs } in overlays {
+        for Drawing { list, materials, lighting, fit, glyphs } in overlays {
             let (display, atlas) = placed(&list, fit, glyphs, stages);
             let frame = self.frame(&display, materials, lighting.scaled(fit.scale), atlas, gamma, View::Lit);
             self.renderer.render_over(&frame, &target.view, target.format, width, height);
