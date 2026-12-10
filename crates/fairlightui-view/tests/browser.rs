@@ -46,9 +46,8 @@ fn scene_fit(scene: &Scene, left: f32) -> Fit {
     Fit::within(scene.viewport(), canvas, 1.0)
 }
 
-fn browser_scene(b: &mut Browser, scene: &Scene) -> (Scene, Fit) {
-    let fit = scene_fit(scene, b.panel_w(1.0));
-    let (s, f) = b.scene(window(), ScaleFactor::ONE, 1.0, fit, &mut bundled::shaper());
+fn browser_scene(b: &mut Browser, _scene: &Scene) -> (Scene, Fit) {
+    let (s, f) = b.scene(window(), ScaleFactor::ONE, 1.0, &mut bundled::shaper());
     (s.clone(), f)
 }
 
@@ -236,6 +235,8 @@ fn the_browser_draws_over_the_scene_and_marks_the_selection() {
     let (chrome, cfit) = browser_scene(&mut b, &scene);
     let r = fit.rect(b.mark().expect("a box"));
     assert!(r.x >= b.panel_w(1.0), "the mark is under the browser: {r:?}");
+    // The mark is in the scene's units, drawn with the scene's fit.
+    let mark = b.mark_scene(1.0 / fit.scale, &mut bundled::shaper()).expect("a mark").clone();
 
     let Some(mut renderer) = pollster::block_on(async {
         let instance = wgpu::Instance::default();
@@ -247,7 +248,9 @@ fn the_browser_draws_over_the_scene_and_marks_the_selection() {
     };
     let scene_list = scene.display.fitted(fit);
     let chrome_list = chrome.display.fitted(cfit);
+    let mark_list = mark.display.fitted(fit);
     let atlas = fairlightui_view::text::atlas_for(&scene_list);
+    let mark_atlas = fairlightui_view::text::atlas_for(&mark_list);
     let chrome_atlas = fairlightui_view::text::atlas_for(&chrome_list);
     let frame = |display, materials, lighting, glyphs| Frame {
         display,
@@ -259,20 +262,24 @@ fn the_browser_draws_over_the_scene_and_marks_the_selection() {
         glyphs,
         view: fairlightui_gpu::View::Lit,
     };
-    let img = renderer.render_layers_to_image(
-        &[
-            frame(&scene_list, &scene.materials, scene.lighting.scaled(fit.scale), &atlas),
-            frame(&chrome_list, &chrome.materials, chrome.lighting.scaled(cfit.scale), &chrome_atlas),
-        ],
-        W as u32,
-        H as u32,
-    );
+    let under = frame(&scene_list, &scene.materials, scene.lighting.scaled(fit.scale), &atlas);
+    let marked = frame(&mark_list, &mark.materials, mark.lighting.scaled(fit.scale), &mark_atlas);
+    let over = frame(&chrome_list, &chrome.materials, chrome.lighting.scaled(cfit.scale), &chrome_atlas);
+    let img = renderer.render_layers_to_image(&[under, marked, over], W as u32, H as u32);
+    let unmarked = {
+        let under = frame(&scene_list, &scene.materials, scene.lighting.scaled(fit.scale), &atlas);
+        let over = frame(&chrome_list, &chrome.materials, chrome.lighting.scaled(cfit.scale), &chrome_atlas);
+        renderer.render_layers_to_image(&[under, over], W as u32, H as u32)
+    };
     if let Ok(path) = std::env::var("FAIRLIGHTUI_SHOT") {
         img.write_ppm(&path).expect("write the shot");
         eprintln!("wrote {path}");
     }
     // The browser is opaque, and the scene is drawn beside it.
     assert_eq!(img.pixel(4, (H / 2.0) as u32)[3], 255);
+    // And the outline is just outside the selected element's box.
+    let (x, y) = ((r.x - 1.0) as u32, (r.y + r.h / 2.0) as u32);
+    assert_ne!(img.pixel(x, y), unmarked.pixel(x, y), "no outline at {x},{y} around {r:?}");
     let _ = Size::ZERO;
 }
 

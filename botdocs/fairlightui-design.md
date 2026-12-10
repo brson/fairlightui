@@ -588,6 +588,17 @@ window's thread waits on either thread after the first frame: a frame that
 should show an edit, or a panel moved by the window, is held -- skipped, with
 the event loop still taking input -- until the scene comes or 16 ms pass.
 
+A layer is drawn by an **anchor**: in the window by a fit of its own, as the
+panels are, or over the canvas in the units of the scene the canvas shows
+(`Anchor::Canvas` in `window/present.rs`), drawn with whatever fit the canvas
+has that frame. The browser's selection mark is such a layer, its own small
+document (`fairlightui-view/src/mark.fui`) built on the panels' thread in the
+viewed scene's units, so it pans and zooms in the frame the scene does
+without the window knowing what it is, and its builder is told only how many
+scene units make a logical pixel, for the outline's width. The direction this
+is heading -- the panels as an app with nothing an app could not have -- is
+in [the unprivileged panels plan](plan-panels.md).
+
 Consequences worth naming:
 
 - **Damage tracking would be a diff.** Compare frames; the union of changed

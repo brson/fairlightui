@@ -123,9 +123,16 @@ struct Shown {
     info: (usize, usize, usize),
     title: String,
     place: String,
-    /// The selected element's box, in the document's units.
-    mark: Option<Rect>,
     room: Room,
+}
+
+/// Everything the mark's scene is built from.
+#[derive(Clone, PartialEq, Debug)]
+struct Marked {
+    /// The selected element's box, in the viewed scene's units.
+    rect: Rect,
+    px: f32,
+    scheme: Scheme,
 }
 
 pub struct Browser {
@@ -169,6 +176,10 @@ pub struct Browser {
     pointer: (Option<Id>, Vec<Id>),
     /// The last scene built, what it was built from, and where it goes.
     built: Option<(Shown, Arc<Scene>, Fit)>,
+    /// The selection mark's document, drawn over the scene in its units.
+    marker: PanelDoc,
+    /// The last mark built, and what it was built from.
+    marked: Option<(Marked, Arc<Scene>)>,
 }
 
 impl Browser {
@@ -194,26 +205,41 @@ impl Browser {
             panel: PanelDoc::open("browser", path())?,
             pointer: (None, Vec::new()),
             built: None,
+            marker: PanelDoc::open("mark", panel::path("mark.fui"))?,
+            marked: None,
         })
     }
 
-    /// Reload the document if it has been saved since, keeping the one it
-    /// had if the new one will not load. Returns what to say about it, if
-    /// anything.
+    /// Reload the browser's document and the mark's if either has been
+    /// saved since, keeping the one it had if the new one will not load.
+    /// Returns what to say about it, if anything.
     pub fn refresh(&mut self) -> Option<String> {
-        match self.panel.refresh() {
+        let browser = match self.panel.refresh() {
             Refresh::Unchanged => None,
             Refresh::Refused(said) => Some(said),
             Refresh::Reloaded(said) => {
                 self.built = None;
                 Some(said)
             }
+        };
+        let mark = match self.marker.refresh() {
+            Refresh::Unchanged => None,
+            Refresh::Refused(said) => Some(said),
+            Refresh::Reloaded(said) => {
+                self.marked = None;
+                Some(said)
+            }
+        };
+        match (browser, mark) {
+            (Some(a), Some(b)) => Some(a + &b),
+            (a, b) => a.or(b),
         }
     }
 
     /// Draw in `scheme`, as the scene beside it is.
     pub fn scheme(&mut self, scheme: Scheme) -> Result<(), String> {
-        self.panel.scheme(scheme)
+        self.panel.scheme(scheme)?;
+        self.marker.scheme(scheme)
     }
 
     /// Whether the whole browser is drawn, rather than the switch that opens
@@ -463,8 +489,7 @@ impl Browser {
 
     /// The browser for a `window` this big, at `unit` device pixels per
     /// logical one and `ui` times its size, and where it goes: at the
-    /// window's left edge. The selected element is marked over the scene
-    /// where `scene_fit` draws it.
+    /// window's left edge.
     ///
     /// The scene is in the document's own units and the fit is separate, as
     /// the sidebar's is, for the router. Built again only when something it
@@ -475,12 +500,11 @@ impl Browser {
         window: LogicalSize,
         unit: ScaleFactor,
         ui: f32,
-        scene_fit: Fit,
         metrics: &mut dyn TextMeasure,
     ) -> (&Scene, Fit) {
         let fit = Fit { scale: panel::scale(ui) * unit.get(), dx: 0.0, dy: 0.0 };
         for _ in 0..2 {
-            let shown = self.shown(window, unit, ui, scene_fit, fit);
+            let shown = self.shown(window, unit, ui);
             if self.built.as_ref().is_some_and(|(was, ..)| *was == shown) {
                 break;
             }
@@ -502,19 +526,37 @@ impl Browser {
         self.built.as_ref().map(|(_, scene, fit)| (scene, *fit))
     }
 
-    fn shown(&mut self, window: LogicalSize, unit: ScaleFactor, ui: f32, scene_fit: Fit, fit: Fit) -> Shown {
+    /// The selected element outlined, in the viewed scene's units, to draw
+    /// over it wherever it is drawn; `None` while the browser is closed or
+    /// nothing is selected. `px` is how many of the scene's units make a
+    /// logical pixel where it is drawn, which only the outline's width
+    /// depends on.
+    ///
+    /// Built again only when something it shows has changed.
+    pub fn mark_scene(&mut self, px: f32, metrics: &mut dyn TextMeasure) -> Option<&Arc<Scene>> {
+        let rect = self.mark().filter(|_| self.is_open())?;
+        let marked = Marked { rect, px, scheme: self.marker.doc.scheme() };
+        if self.marked.as_ref().is_none_or(|(was, _)| *was != marked) {
+            let m = &mut self.marker.doc.model;
+            m.set("on", Value::Bool(true));
+            m.set("x", Value::num(rect.x));
+            m.set("y", Value::num(rect.y));
+            m.set("w", Value::num(rect.w));
+            m.set("h", Value::num(rect.h));
+            m.set("px", Value::num(px));
+            let scene = self.marker.doc.scene(0.0, metrics).unwrap_or_else(|e| panic!("{e}"));
+            self.marked = Some((marked, Arc::new(scene)));
+        }
+        self.marked.as_ref().map(|(_, scene)| scene)
+    }
+
+    fn shown(&mut self, window: LogicalSize, unit: ScaleFactor, ui: f32) -> Shown {
         let open = self.is_open();
         let rows = if open { self.rows() } else { Vec::new() };
         let (title, place, all) = if open { self.lines() } else { Default::default() };
         let room = self.room;
         self.info_first = self.info_first.min(all.len().saturating_sub(room.info));
         let lines = all.iter().skip(self.info_first).take(room.info).cloned().collect();
-        // From the scene's units to the window's pixels, and back from those
-        // to the browser's units.
-        let mark = self.mark().filter(|_| open).map(|r| {
-            let d = scene_fit.rect(r);
-            Rect::new((d.x - fit.dx) / fit.scale, (d.y - fit.dy) / fit.scale, d.w / fit.scale, d.h / fit.scale)
-        });
         Shown {
             window,
             unit,
@@ -531,7 +573,6 @@ impl Browser {
             info: (self.info_first, all.len(), room.info),
             title,
             place,
-            mark,
             room,
         }
     }
@@ -539,7 +580,6 @@ impl Browser {
     fn build(&mut self, s: &Shown, metrics: &mut dyn TextMeasure) -> Scene {
         let m = &mut self.panel.doc.model;
         m.set("h", Value::num(s.window.h / panel::scale(s.ui)));
-        m.set("window_w", Value::num(s.window.w / panel::scale(s.ui)));
         m.set("w", Value::num(s.width));
         let (lo, hi) = Browser::widths();
         m.set("edge", Value::num((s.width - lo) / (hi - lo)));
@@ -570,14 +610,6 @@ impl Browser {
         m.set("lines", Value::List(lines.collect()));
         m.set("title", text(&s.title));
         m.set("place", text(&s.place));
-        let r = s.mark.unwrap_or_default();
-        m.set("mark", record(&[
-            ("on", Value::Bool(s.mark.is_some())),
-            ("x", Value::num(r.x)),
-            ("y", Value::num(r.y)),
-            ("w", Value::num(r.w)),
-            ("h", Value::num(r.h)),
-        ]));
         let doc = &mut self.panel.doc;
         doc.pointer(s.pointer.0, &s.pointer.1);
         doc.scene(0.0, metrics).unwrap_or_else(|e| panic!("{e}"))

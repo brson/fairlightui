@@ -632,7 +632,7 @@ impl Host {
             fit: place.drawn,
             glyphs: &mut pane.glyphs,
         };
-        let overlays = self.panels.as_mut().map_or_else(Vec::new, |p| p.layers(t));
+        let overlays = self.panels.as_mut().map_or_else(Vec::new, |p| p.layers(t, place.fit));
         self.stages.animate += animating.elapsed();
         let composed = state.compose(self.args.gamma, self.args.view, drawn, &place, overlays, &mut self.stages);
 

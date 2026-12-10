@@ -38,6 +38,7 @@ Read in this order:
 - [Continuous integration](ci.md) -- what GitHub Actions runs, and on which platforms
 - [A virtual I/O layer](plan-vio.md) -- a plan: every file through one interface, uilib embedded
 - [Modules, bcts and datalove](plan-modules.md) -- what of bcts's module system and datalove's to share
+- [Unprivileged panels](plan-panels.md) -- a plan: the viewer's panels as an app with nothing an app could not have
 - [Releasing](release.md) -- versioning, what publishes, and publishing to crates.io
 
 ## Reports and primers

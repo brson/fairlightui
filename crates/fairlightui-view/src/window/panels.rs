@@ -47,7 +47,7 @@ use crate::inspector::{Command, Inspector, Mode};
 use crate::picker::Picker;
 use crate::sidebar::{Intent, Sidebar};
 
-use super::present::Layer;
+use super::present::{Anchor, Layer};
 use super::route::{PANELS, Target};
 
 /// How often the panels' documents are looked at for a save.
@@ -59,8 +59,6 @@ struct Drawn {
     inspector: Inspector,
     window: LogicalSize,
     unit: ScaleFactor,
-    /// Where the scene is drawn, which the browser marks the selection in.
-    scene_fit: Fit,
     /// What each panel's router has hovered and held, so a held switch
     /// sinks.
     sidebar: (Option<Id>, Vec<Id>),
@@ -73,6 +71,9 @@ enum Msg {
     Scheme(Scheme),
     /// The app's newest scene, for the outline and the pick.
     Scene(Arc<Scene>),
+    /// How many of the app's scene's units make a logical pixel where the
+    /// canvas draws it, which is all the mark needs to know of the zoom.
+    Zoomed(f32),
     /// A click on the scene at a point in its units, for the finish page if
     /// `finish` and the browser if it is picking.
     Pick { at: Point, finish: bool },
@@ -97,6 +98,8 @@ struct Out {
     heard: u64,
     sidebar: Option<(Arc<Scene>, Fit)>,
     browser: Option<(Arc<Scene>, Fit)>,
+    /// The browser's selection, outlined in the app's scene's units.
+    mark: Option<Arc<Scene>>,
     /// Which of the sidebar and the browser were reloaded since the window
     /// last took them, so their animators snap.
     snap: [bool; 2],
@@ -168,10 +171,14 @@ pub struct Panels {
     /// scenes are genuinely separate.
     pub sidebar_pane: Pane,
     pub browser_pane: Pane,
+    /// The mark's, which nothing routes to.
+    mark_pane: Pane,
     sidebar: Option<(Arc<Scene>, Fit)>,
     browser: Option<(Arc<Scene>, Fit)>,
+    mark: Option<Arc<Scene>>,
     browsing: Browsing,
     told: Option<Drawn>,
+    zoomed: Option<f32>,
     scheme: Option<Scheme>,
     /// How many messages have been sent.
     sent: u64,
@@ -218,10 +225,13 @@ impl Panels {
             inspector,
             sidebar_pane: Pane::new(),
             browser_pane: Pane::new(),
+            mark_pane: Pane::new(),
             sidebar: None,
             browser: None,
+            mark: None,
             browsing: Browsing::default(),
             told: None,
+            zoomed: None,
             scheme: None,
             sent: 0,
             due: 0,
@@ -246,6 +256,7 @@ impl Panels {
         let out = &mut slot.out;
         self.sidebar = out.sidebar.clone();
         self.browser = out.browser.clone();
+        self.mark = out.mark.clone();
         self.browsing = out.browsing;
         let snap = std::mem::take(&mut out.snap);
         let asked = Asked { commands: std::mem::take(&mut out.commands), edits: std::mem::take(&mut out.edits) };
@@ -259,6 +270,9 @@ impl Panels {
             if let Some((_, fit)) = built {
                 pane.ui.set_fit(*fit);
             }
+        }
+        if snap[1] {
+            self.mark_pane.animator.snap_next();
         }
         asked
     }
@@ -300,7 +314,7 @@ impl Panels {
 
     fn send(&mut self, msg: Msg) {
         self.sent += 1;
-        if !matches!(msg, Msg::Scene(_) | Msg::Pick { .. }) {
+        if !matches!(msg, Msg::Scene(_) | Msg::Zoomed(_) | Msg::Pick { .. }) {
             self.due = self.sent;
         }
         let to = self.to.as_ref().expect("sent to until dropped");
@@ -310,14 +324,18 @@ impl Panels {
 
     /// Tell the panels the window they are in, if anything they are drawn
     /// from has changed: the window in logical pixels, `unit` device pixels
-    /// to each, the scene drawn at `scene_fit`, and the inspector and the
-    /// routers as they are now.
-    pub fn tell(&mut self, window: LogicalSize, unit: ScaleFactor, scene_fit: Fit) {
+    /// to each, the canvas drawing the app's scene at `canvas`, and the
+    /// inspector and the routers as they are now.
+    pub fn tell(&mut self, window: LogicalSize, unit: ScaleFactor, canvas: Fit) {
+        let zoomed = unit.get() / canvas.scale;
+        if self.zoomed != Some(zoomed) {
+            self.zoomed = Some(zoomed);
+            self.send(Msg::Zoomed(zoomed));
+        }
         let drawn = Drawn {
             inspector: self.inspector.clone(),
             window,
             unit,
-            scene_fit,
             sidebar: self.sidebar_pane.pointer(),
             browser: self.browser_pane.pointer(),
         };
@@ -428,21 +446,27 @@ impl Panels {
     }
 
     pub fn moving(&self) -> bool {
-        self.sidebar_pane.moving() || self.browser_pane.moving()
+        self.sidebar_pane.moving() || self.browser_pane.moving() || self.mark_pane.moving()
     }
 
-    /// Each panel's scene as it is drawn at `t`, to draw over the app's.
-    pub fn layers(&mut self, t: f64) -> Vec<Layer<'_>> {
-        let Panels { sidebar, sidebar_pane, browser, browser_pane, .. } = self;
-        [(&*sidebar, sidebar_pane), (&*browser, browser_pane)]
+    /// Each of the panels' scenes as it is drawn at `t`, to draw over the
+    /// app's, which the canvas draws at `canvas`.
+    ///
+    /// The mark first, so the panels cover it where they overlap the canvas.
+    pub fn layers(&mut self, t: f64, canvas: Fit) -> Vec<Layer<'_>> {
+        let Panels { sidebar, sidebar_pane, browser, browser_pane, mark, mark_pane, .. } = self;
+        let mark = mark.as_ref().map(|s| (s, Anchor::Canvas));
+        let sidebar = sidebar.as_ref().map(|(s, f)| (s, Anchor::Window(*f)));
+        let browser = browser.as_ref().map(|(s, f)| (s, Anchor::Window(*f)));
+        [(mark, mark_pane), (sidebar, sidebar_pane), (browser, browser_pane)]
             .into_iter()
             .filter_map(|(last, pane)| {
-                let (scene, fit) = last.as_ref()?;
+                let (scene, anchor) = last?;
                 Some(Layer {
                     list: pane.animator.present(&scene.display, t),
                     materials: &scene.materials,
                     lighting: scene.lighting,
-                    fit: *fit,
+                    fit: anchor.fit(canvas),
                     glyphs: &mut pane.glyphs,
                 })
             })
@@ -476,6 +500,8 @@ struct Back {
     drawn: Option<Drawn>,
     /// The app's newest scene.
     scene: Option<Arc<Scene>>,
+    /// What the window last said of the zoom; see [`Msg::Zoomed`].
+    zoomed: Option<f32>,
     heard: u64,
     snap: [bool; 2],
     asked: Asked,
@@ -494,6 +520,7 @@ impl Back {
             metrics: fairlightui_text::bundled::shaper(),
             drawn: None,
             scene: None,
+            zoomed: None,
             heard: 0,
             snap: [false; 2],
             asked: Asked::default(),
@@ -549,6 +576,7 @@ impl Back {
                 self.browser.observe(&scene);
                 self.scene = Some(scene);
             }
+            Msg::Zoomed(px) => self.zoomed = Some(px),
             Msg::Pick { at, finish } => {
                 let scene = self.scene.as_ref().expect("a pick on a scene the window drew");
                 if finish {
@@ -597,12 +625,12 @@ impl Back {
         let Some(d) = self.drawn.as_ref() else { return false };
         let finish = self.picker.view();
         self.sidebar.scene(&d.inspector, &finish, d.window, d.unit, &mut self.metrics);
-        // The browser marks where the selected element is drawn, so it is
-        // built with where the scene is placed.
-        self.browser.scene(d.window, d.unit, d.inspector.ui, d.scene_fit, &mut self.metrics);
+        self.browser.scene(d.window, d.unit, d.inspector.ui, &mut self.metrics);
+        let zoomed = self.zoomed.expect("told with the first of what the panels are drawn from");
         let built = Built {
             sidebar: self.sidebar.last().map(|(s, f)| (s.clone(), f)),
             browser: self.browser.last().map(|(s, f)| (s.clone(), f)),
+            mark: self.browser.mark_scene(zoomed, &mut self.metrics).cloned(),
             browsing: Browsing {
                 width: self.browser.panel_w(d.inspector.ui),
                 open: self.browser.is_open(),
@@ -623,6 +651,7 @@ impl Back {
         out.heard = self.heard;
         out.sidebar = self.built.sidebar.clone();
         out.browser = self.built.browser.clone();
+        out.mark = self.built.mark.clone();
         out.browsing = self.built.browsing;
         for (o, s) in out.snap.iter_mut().zip(std::mem::take(&mut self.snap)) {
             *o |= s;
@@ -644,6 +673,7 @@ impl Back {
 struct Built {
     sidebar: Option<(Arc<Scene>, Fit)>,
     browser: Option<(Arc<Scene>, Fit)>,
+    mark: Option<Arc<Scene>>,
     browsing: Browsing,
 }
 
@@ -655,6 +685,13 @@ impl Built {
             (None, None) => true,
             _ => false,
         };
-        same(&self.sidebar, &other.sidebar) && same(&self.browser, &other.browser) && self.browsing == other.browsing
+        let mark = match (&self.mark, &other.mark) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        same(&self.sidebar, &other.sidebar)
+            && same(&self.browser, &other.browser)
+            && mark
+            && self.browsing == other.browsing
     }
 }

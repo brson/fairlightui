@@ -1,0 +1,39 @@
+// The viewer's mark: the element selected in the browser, outlined where
+// the scene draws it.
+//
+// Written in the viewed scene's own units and drawn over it with the same
+// fit, so it pans and zooms with the scene in the frame the scene does. The
+// host writes how many of those units make a logical pixel, so the outline
+// keeps its width on screen at any zoom. Dark under light, so it reads on
+// any scene. Not a control, so a click goes through it to the scene.
+
+// All written by the host. What is here is what opening this file on its
+// own shows.
+model {
+  on: bool = true
+  x: number = 4
+  y: number = 4
+  w: number = 20
+  h: number = 12
+  // Scene units per logical pixel.
+  px: number = 1
+}
+
+let px = model.px * 1px
+
+scene {
+  size = (model.x * 1px + model.w * 1px + 2 * px, model.y * 1px + model.h * 1px + 2 * px)
+
+  if model.on {
+    stack {
+      at = (model.x * 1px - 1.5 * px, model.y * 1px - 1.5 * px)
+      size = (model.w * 1px + 3 * px, model.h * 1px + 3 * px)
+      border = (2.5 * px, { albedo = #000000 }); radius = 2 * px
+    }
+    stack {
+      at = (model.x * 1px - px, model.y * 1px - px)
+      size = (model.w * 1px + 2 * px, model.h * 1px + 2 * px)
+      border = (1.5 * px, theme.accent); radius = 1.5 * px
+    }
+  }
+}

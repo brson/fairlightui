@@ -23,11 +23,8 @@ use uilib/float_switch as lib_float_switch
 // All written by the host. What is here is what opening this file on its
 // own shows.
 model {
-  // The window's size and the browser's width, in this file's units. The
-  // scene is the whole window, so the mark can be drawn anywhere over the
-  // canvas, and nothing but the browser is painted in it.
+  // The window's height and the browser's width, in this file's units.
   h: number = 0
-  window_w: number = 0
   w: number = 0
   // Folded away to the switch that opens it.
   collapsed: bool = false
@@ -68,9 +65,6 @@ model {
   // What is selected and where it is written.
   title: str = "stack"
   place: str = "doc.fui:16"
-  // Where the selected element is drawn over the scene, in this file's
-  // units, which is past its right edge.
-  mark: { on: bool, x: number, y: number, w: number, h: number } = { on = false, x = 0, y = 0, w = 0, h = 0 }
 
   // Where a tree line writes its index when its line is pressed, and when
   // its chevron is. The host reads which from the binding.
@@ -98,7 +92,7 @@ let shared = height - 2 * pad - row - gap - sash_h
 let tree_h = (1 - model.split) * shared
 
 scene {
-  size = (max(model.window_w * 1px, width), height)
+  size = (width, height)
 
   if model.collapsed {
     lib_float_switch {
@@ -207,22 +201,6 @@ scene {
               }
             }
           }
-        }
-      }
-
-      // The selected element, outlined where the scene draws it: dark under
-      // light, so it reads on any scene. Not a control, so a click goes
-      // through it to the scene.
-      if model.mark.on {
-        stack {
-          at = (model.mark.x * 1px - 1.5px, model.mark.y * 1px - 1.5px)
-          size = (model.mark.w * 1px + 3px, model.mark.h * 1px + 3px)
-          border = (2.5px, { albedo = #000000 }); radius = 2px
-        }
-        stack {
-          at = (model.mark.x * 1px - 1px, model.mark.y * 1px - 1px)
-          size = (model.mark.w * 1px + 2px, model.mark.h * 1px + 2px)
-          border = (1.5px, theme.accent); radius = 1.5px
         }
       }
 
