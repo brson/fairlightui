@@ -233,7 +233,7 @@ development need no flag. But then the suite tests a path nobody installing
 the crates runs, so I would not.
 
 Writing through a `StaticFs` fails, and says it is embedded. The viewer's
-source rewrites (`Document::rewrite`, from the sidebar and the browser) then
+source rewrites (`Hosted::rewrite`, from the sidebar's finish page) then
 fail on a uilib file without `--resources`, with an error saying to pass it.
 
 ## Where the handle goes

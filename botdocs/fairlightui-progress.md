@@ -78,9 +78,9 @@ controllers, wrapping text with real shaping, icons and emoji.
 | `fairlightui-core` | 16250 | 357 | geometry, colour, `Finish`, `Relief`, materials and texture, `Semantics`, node arena and builder, keys, taffy layout, display list and flatten, `Fit`, hit-testing, interaction FSMs and the router, text editing (`edit`), the `motion` animator, lighting rig, output transforms |
 | `fairlightui-lang` | 17650 | 444 | the `.fui` language: parser over `bcts`, schema, check pass, evaluator, components and controllers, schemes, the prelude's loading, diagnostics, highlighting for the website |
 | `fairlightui-gpu` | 7010 | 143 | the wgpu renderer and its one WGSL file |
-| `fairlightui-view` | 6450 | 220 | the window host (`window/`), the headless `--check`, `--dump` and `--png`, the viewer binary and its panels: the sidebar (`inspector.rs`, `rig.rs`, `sidebar.rs`, `inspector.fui`), the finish page (`picker.rs`) and the browser (`browser.rs`, `browser.fui`); the compressor fixture, the `.flui` scene file (version 20); examples (showcase, mixer, nonogram, typography, glyphs, finish editor) and benchmarks |
+| `fairlightui-view` | 6980 | 217 | the window host (`window/`), the headless `--check`, `--dump` and `--png`, the viewer binary and its panels, each an app on a front of its own (`window/panels.rs`): the sidebar (`inspector.rs`, `rig.rs`, `sidebar.rs`, `inspector.fui`) with the finish page (`picker.rs`), the browser (`browser.rs`, `browser.fui`) and its selection mark (`mark.rs`, `mark.fui`); the compressor fixture, the `.flui` scene file (version 20); examples (showcase, mixer, nonogram, typography, glyphs, finish editor) and benchmarks |
 | `fairlightui-text` | 2960 | 90 | skrifa fonts, HarfRust shaping, UAX #14 line breaking, glyph outlines and the text cache, bundled Roboto and Roboto Mono, emoji fallback |
-| `fairlightui-host` | 2170 | 25 | what every host shares: `App`, the `Editor` and `Pane` between input and a drawn scene, the `Front` that builds an app's scenes on a thread of its own, frame scheduling, the glyph atlas, `DocumentApp` |
+| `fairlightui-host` | 3350 | 41 | what every host shares: `App`, the `Editor` and `Pane` between input and a drawn scene, the `Front` that builds an app's scenes on a thread of its own, the capabilities apps reach each other by (`Link`, `Rewriter`, watching, `Capture`) and the fences frames are held for (`hold`), layers over a window's app with their layout and routing (`layers`, `layout`), frame scheduling, the glyph atlas, `DocumentApp` |
 | `fairlightui-baseview` | 790 | 7 | the plugin window: a wgpu surface on a baseview window the host owns |
 | `fairlightui-android` | 670 | 2 | the Android host: a NativeActivity, every finger a pointer, the window's insets, the system's dark mode, timing to logcat, and a swatch-library demo (see [Android](android.md)) |
 | `fairlightui-mobile` | 30 | 0 | the Android test app: `swatches/mobile.fui` in an APK of its own (see [Android](android.md)) |
@@ -334,6 +334,17 @@ saves. Flags: `--png`, `--dump`, `--check`, `--complete`, `--caps`,
 `--no-inspector`. How to run it from a sandbox is in
 [running the viewer](running-the-viewer.md).
 
+The sidebar's FINISH page edits a picked surface's colour and material in
+its file, and the browser shows the viewed document as a tree of what was
+written, outlining the selected element over the scene; see [the authoring
+guide](fairlightui-authoring.md). The panels are apps like any other, each
+on a `Front` of its own over the viewed one, using only what an app can:
+anchors for where they go, capabilities the window grants to watch the
+viewed app, take its clicks and edit its source, and fences for frames held
+for an answer. Nothing on the window's thread waits on them but the first
+frame. See the [design](fairlightui-design.md) and the
+[plan](plan-panels.md) that got them there.
+
 The edit-look loop is `Hosted`'s, in `fairlightui-lang`: rereading on save,
 the last good scene over a failed frame, the generation that stops a
 reloaded scene animating in, and notices for the host to print. The viewer's
@@ -342,8 +353,7 @@ a first frame in each scheme and exits non-zero on any fault, as it does on
 a `.fui`. `Model::set` panics on a slot the document does not declare, as a
 controller's `Scope::set` does.
 
-Not built: the G-buffer channel inspector, hover feedback on the canvas,
-material editing in the sidebar (`examples/finish` is the finish editor), a
+Not built: the G-buffer channel inspector, hover feedback on the canvas, a
 PNG with the sidebar in it.
 
 ### Testing

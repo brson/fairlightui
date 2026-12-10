@@ -1065,9 +1065,11 @@ How it works: a colour value carries the literal it was read from
 and arithmetic drops them. While the page is open the document builds
 every element every frame and puts `Sources` on the scene: each finish's
 literals by the key of the node wearing it, and each material's
-definition. An edit is a `SourceEdit` the build thread makes in the file
-before reloading, refused if the file no longer holds the text it
-replaces. See `fairlightui_core::source` and the viewer's `picker.rs`.
+definition. The sidebar is an app of its own, granted the viewed app's
+scenes and the right to edit its source: a slider's edit is a `SourceEdit`
+it sends the viewed app, whose build thread makes it in the file before
+reloading, refused if the file no longer holds the text it replaces. See
+`fairlightui_core::source` and the viewer's `picker.rs`.
 
 | key | |
 | --- | --- |
@@ -1099,7 +1101,9 @@ frame, as for the finish page, and puts an `Outline` on the scene's
 `Sources`: each element as written, inside what it is written in, with the
 nodes it built and its box. The lists are virtual: `browser.rs` writes only
 the lines in view into `browser.fui`, and reads back how many fit from
-where the document laid its lists out.
+where the document laid its lists out. The outline over the scene is an app
+of its own, `mark.fui`, drawn in the scene's units over the canvas, so it
+pans and zooms with it; the browser tells it the selection.
 
 **The height view** (`H`, or `--view height`) draws the elevation field the
 scene is lit from instead of the picture: a ramp from deep blue at the

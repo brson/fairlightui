@@ -71,6 +71,36 @@ for f in $(fd -e fui . swatches crates uilib -E prelude.fui); do
 done
 ```
 
+## Driving a window under Xvfb
+
+To check something that only a window shows -- routing between the panels,
+a drag that leaves one, a frame held for an answer -- drive the viewer with
+synthetic input on a virtual X server and look at screenshots.
+
+- **Give the screen room**: `xvfb-run -a -s "-screen 0 1400x900x24" ...`;
+  the default screen is smaller than the viewer with its panels.
+- **Input**: XTest through `python-xlib`
+  (`uv run --with python-xlib python script.py`), `xtest.fake_input` for
+  `MotionNotify`, `ButtonPress` and `ButtonRelease`, and for key presses.
+  There is no window manager, so **keys go nowhere until the window is given
+  the focus** with `set_input_focus` on the viewable top-level window. A
+  drag is a press, a run of small moves with a short sleep between, and a
+  release, or the router sees a jump rather than a drag.
+- **Screenshots**: `import -window root shot.png` (ImageMagick), then read
+  the PNG. The window opens at the screen's top left; the sidebar's left
+  edge is at the window's width less the sidebar's width.
+- **Timing**: llvmpipe takes a few hundred milliseconds a frame with the
+  panels open, so sleep a second or two before a screenshot, and expect one
+  taken too soon to show a frame half updated -- a panel at its old width,
+  a tab not yet lit -- rather than a bug. Comparing a latency against the
+  previous commit's binary, built side by side, tells a regression from
+  llvmpipe's spread, which is a few hundred milliseconds.
+- **The finish page writes files**: a slider dragged on a picked surface
+  rewrites the literal in the document or in `uilib/prelude.fui`. Restore it
+  with `git checkout` afterwards.
+- `pkill -f` on the viewer's name also matches the shell running the
+  script; kill the background job by `%1` or its pid instead.
+
 ## The GPU, from a sandbox
 
 On the native Linux host the sandbox is given a DRM render node and Mesa's

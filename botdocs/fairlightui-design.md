@@ -584,12 +584,12 @@ window holds them as a list of layers over the viewed app
 (`fairlightui_host::layers`), which it places, draws bottom first and routes the
 pointer to from the top down -- a grab first, then a control under the
 pointer, then the canvas, then the strip of the window a docked layer takes
--- without knowing which is which. They
-use only what any app can: they are told what they show by `App::message`
-(the inspector, the viewed scene, a pick), ask the window for things by
-`App::outbox` (a command for the inspector, whether the browser is open and
-picking), and reload their documents when saved by `App::next_frame` and
-`App::wake`, as a document app does. A `Message` is a `Box<dyn Any + Send>`:
+-- without knowing which is which. They use only what any app can: the
+window tells them what is its own by `App::message` (the inspector, the UI
+scale, the zoom), they ask the window for things by `App::outbox` (a command
+for the inspector, whether the browser is open), and they reload their
+documents when saved by `App::next_frame` and `App::wake`, as a document app
+does. Everything else they have from each other, below. A `Message` is a `Box<dyn Any + Send>`:
 what two apps say to each other is theirs, not the toolkit's. The window's
 thread keeps the inspector's zoom, pan and rig, which place the scene every
 frame and which a drag or a key changes at once.
@@ -628,8 +628,9 @@ is; it is told only how many scene units make a logical pixel, for the
 outline's width.
 
 A frame is held only for an answer: when one scene asks another for
-something, the window takes a **fence** (`Front::fence`) in what it has sent
-the scene that answers, and holds the frame -- skips it, with the event loop
+something, the window takes a **fence** (`Front::fence`) in what was sent
+the scene that answers, keeps it in a `fairlightui_host::hold::Hold`, and
+holds the frame -- skips it, with the event loop
 still taking input -- until every fence is reached or 16 ms pass. A fence is
 reached when the scene taken was built after the app heard everything sent
 before it, or the app has heard it all and found nothing to build; the build
@@ -1358,11 +1359,15 @@ crates/
                          readback, pass timing.
   fairlightui-host/      what every host shares, with no window library: the
                          App trait, the editor between input and a scene,
-                         frame scheduling, the glyph atlas, document hosting
-                         and reload.
+                         the Front that builds on a thread of its own and
+                         the capabilities apps reach each other by, frame
+                         scheduling and holds, layers over a window's app
+                         and their layout and routing, the glyph atlas,
+                         document hosting and reload.
   fairlightui-view/      the window host and the viewer binary on it:
-                         window, PNG output, the .flui scene file, the sidebar (§3.7)
-                         and the browser; the examples.
+                         window, PNG output, the .flui scene file, and the
+                         viewer's panels as apps of its own: the sidebar
+                         (§3.7), the browser and its mark; the examples.
   fairlightui-baseview/  the plugin host: a wgpu surface on a baseview window
                          the plugin's host owns.
   fairlightui-web/       the web host: WebGPU, or WebGL2, in a page's canvas;
