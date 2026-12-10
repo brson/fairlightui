@@ -135,7 +135,13 @@ fn after_paces_frames_through_wakes() {
     waking.join().expect("waking thread");
 
     // The first frame comes when the window opens; the other three are paced.
-    assert_eq!(frames.load(Ordering::SeqCst), 4, "frames drawn");
+    // Each scene is built while the one before it is drawn, so the window
+    // closing after its fourth frame may leave a fifth built and never
+    // drawn, when drawing is slow enough for the next `After` to come due
+    // first. Chains of frames started by the wakes would close the window
+    // early, which the time taken catches.
+    let built = frames.load(Ordering::SeqCst);
+    assert!((4..=5).contains(&built), "{built} scenes built for four frames");
     assert!(
         elapsed >= interval * 3,
         "four frames in {elapsed:?}, faster than one per {interval:?}"
