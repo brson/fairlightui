@@ -1,5 +1,6 @@
 ## In progress
 
+- de-priviledging the viewer panels
 - color/finish/material editor
 - default colors and materials and finishes
 
