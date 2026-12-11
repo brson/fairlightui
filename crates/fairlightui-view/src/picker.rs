@@ -11,6 +11,11 @@
 //! Until that scene arrives the page holds what it sent: the literals it
 //! rewrote, moved by its own edits, and the values it asked for. A scene
 //! built before the last edit says nothing new and is not read for the pick.
+//!
+//! The edits are drafts: the app draws them at once and writes them only
+//! when the page's COMMIT asks it to. Its UNDO, REDO and REVERT are
+//! revisions the app makes too, and the page reads what they did from the
+//! scene after them; see [`Revision`].
 
 use std::sync::Arc;
 
@@ -23,7 +28,7 @@ use fairlightui_core::material::Material;
 use fairlightui_core::node::Key;
 use fairlightui_core::paint_kind::Albedo;
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{MaterialSource, Site, SourceEdit};
+use fairlightui_core::source::{Drafted, MaterialSource, Revision, Site, SourceEdit};
 
 /// A material field the page can move, as the `materials` block names it.
 pub struct Field {
@@ -80,6 +85,8 @@ pub struct View {
     pub readout: String,
     pub emission: String,
     pub material: String,
+    /// How many edits are drafted and not yet written.
+    pub drafted: String,
     /// The albedo's sliders, if it has a literal, then the material's.
     pub sliders: Vec<Slider>,
 }
@@ -142,8 +149,11 @@ pub struct Picker {
     /// Where the albedo sliders are, which the colour is made from, kept so
     /// a grey keeps the hue it had.
     lch: [f32; 3],
-    /// How many edits have been sent.
+    /// How many revisions have been sent.
     sent: u64,
+    /// Where the app's drafts stood, as of the last scene built after
+    /// everything sent.
+    drafted: Drafted,
 }
 
 impl Picker {
@@ -159,14 +169,22 @@ impl Picker {
         self.observe(scene);
     }
 
+    /// A revision other than an edit was sent: what is picked is read
+    /// again from the scene built after it.
+    pub fn revised(&mut self, revision: &Revision) {
+        assert!(!matches!(revision, Revision::Edit(_)), "edits are made by `set`");
+        self.sent += 1;
+    }
+
     /// Read what the newest scene says of the pick, unless it was built
-    /// before the last edit sent.
+    /// before the last revision sent.
     pub fn observe(&mut self, scene: &Scene) {
-        let Some(key) = self.key else { return };
         let Some(sources) = scene.sources.as_deref() else { return };
         if sources.edits != self.sent {
             return;
         }
+        self.drafted = sources.drafted;
+        let Some(key) = self.key else { return };
         let drawn = scene.display.cmds.iter().find(|c| c.key() == Some(key));
         let Some(finish) = drawn.and_then(|c| c.finishes().next()) else {
             self.pick = None;
@@ -197,8 +215,7 @@ impl Picker {
     }
 
     /// Slider `i` of [`View::sliders`] moved to `normalized`: the edit it
-    /// makes, if it changes what is written, for the app to make in the
-    /// file.
+    /// makes, if it changes what is written, for the app to draft.
     pub fn set(&mut self, i: usize, normalized: f32) -> Option<SourceEdit> {
         let pick = self.pick.as_mut()?;
         let n = normalized.clamp(0.0, 1.0);
@@ -238,12 +255,17 @@ impl Picker {
 
     /// What the page shows.
     pub fn view(&self) -> View {
+        let drafted = match self.drafted.uncommitted {
+            0 => "nothing uncommitted".into(),
+            1 => "1 uncommitted step".into(),
+            n => format!("{n} uncommitted steps"),
+        };
         let Some(p) = &self.pick else {
             let title = match self.key {
                 Some(_) => "nothing there was given a finish; pick another".into(),
                 None => "click a surface in the scene to pick it".into(),
             };
-            return View { title, ..View::default() };
+            return View { title, drafted, ..View::default() };
         };
         let mut sliders = Vec::new();
         let colour = p.finish.solid();
@@ -307,6 +329,7 @@ impl Picker {
             readout,
             emission,
             material,
+            drafted,
             sliders,
         }
     }

@@ -7,7 +7,7 @@ use fairlightui_core::display::Cmd;
 use fairlightui_core::material::MaterialId;
 use fairlightui_core::node::Key;
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::Sources;
+use fairlightui_core::source::{Drafted, Revision, Sources};
 use fairlightui_core::text::FixedMetrics;
 use fairlightui_lang::{Document, Hosted};
 
@@ -102,7 +102,7 @@ fn a_colour_is_traced_through_names_to_its_literal() {
 }
 
 #[test]
-fn a_rewrite_changes_the_file_and_what_is_drawn() {
+fn an_edit_is_drawn_at_once_and_written_when_committed() {
     let path = dir("rewrite").join("doc.fui");
     std::fs::write(&path, DOC).unwrap();
     let mut hosted = Hosted::new(Document::open(&path).unwrap());
@@ -111,31 +111,77 @@ fn a_rewrite_changes_the_file_and_what_is_drawn() {
     let key = fills(&scene)[0].0;
     let site = sources(&scene).get(key).unwrap().albedo.clone().unwrap();
 
-    hosted.rewrite(&site.edit("#808080")).unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains("let base = #808080"), "{text}");
-
+    hosted.revise(Revision::Edit(site.edit("#808080"))).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), DOC, "drafted, not written");
     let scene = frame(&mut hosted);
     assert_eq!(sources(&scene).edits, 1);
+    assert_eq!(sources(&scene).drafted, Drafted { undo: true, redo: false, uncommitted: 1 });
     let (k, c) = fills(&scene)[0];
     assert_eq!(k, key, "the same node");
     assert_eq!(c, Color::hex(0x808080));
 
-    // The same edit again finds the file moved, and writes nothing, but is
-    // counted all the same.
-    assert!(hosted.rewrite(&site.edit("#000000")).is_err());
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    // The same edit again finds the literal moved, and drafts nothing, but
+    // is counted all the same.
+    assert!(hosted.revise(Revision::Edit(site.edit("#000000"))).is_err());
     assert_eq!(sources(&frame(&mut hosted)).edits, 2);
 
     // A number of another length moves what follows it.
+    hosted.revise(Revision::Close).unwrap();
     let m = sources(&scene).material(material(&scene, key)).unwrap().clone();
-    hosted.rewrite(&m.fields[0].2.edit("0.375")).unwrap();
+    hosted.revise(Revision::Edit(m.fields[0].2.edit("0.375"))).unwrap();
+    hosted.revise(Revision::Close).unwrap();
     let scene = frame(&mut hosted);
     let id = material(&scene, key);
     let m = sources(&scene).material(id).unwrap();
     assert_eq!(m.fields[0].1, 0.375);
     assert_eq!(&*m.fields[2].2.text, "0.25");
     assert_eq!(scene.materials.get(id).roughness, 0.375);
+    assert_eq!(sources(&scene).drafted.uncommitted, 2);
+
+    // Undone, the roughness is back and the albedo stays.
+    hosted.revise(Revision::Undo).unwrap();
+    let scene = frame(&mut hosted);
+    let id = material(&scene, key);
+    assert_eq!(scene.materials.get(id).roughness, 1.0);
+    assert_eq!(fills(&scene)[0].1, Color::hex(0x808080));
+
+    hosted.revise(Revision::Commit).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("let base = #808080"), "{text}");
+    assert_eq!(sources(&frame(&mut hosted)).drafted, Drafted { undo: true, redo: true, uncommitted: 0 });
+
+    // Redone and reverted: back to what was committed, and no file written.
+    hosted.revise(Revision::Redo).unwrap();
+    hosted.revise(Revision::Revert).unwrap();
+    let scene = frame(&mut hosted);
+    assert_eq!(scene.materials.get(material(&scene, key)).roughness, 1.0);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+}
+
+#[test]
+fn a_drafted_file_saved_elsewhere_drops_the_drafts() {
+    let path = dir("saved_elsewhere").join("doc.fui");
+    std::fs::write(&path, DOC).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    hosted.set_sources(true);
+    let scene = frame(&mut hosted);
+    let key = fills(&scene)[0].0;
+    let site = sources(&scene).get(key).unwrap().albedo.clone().unwrap();
+    hosted.revise(Revision::Edit(site.edit("#808080"))).unwrap();
+
+    // Saved with a later stamp, as an editor would.
+    let saved = format!("{DOC}// Saved in another editor.\n");
+    std::fs::write(&path, &saved).unwrap();
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+    hosted.reload_if_changed(|_, _| {});
+    let said: Vec<_> = hosted.take_notices().into_iter().map(|n| n.text().to_string()).collect();
+    assert!(said.iter().any(|s| s.contains("saved elsewhere; 1 uncommitted")), "{said:?}");
+    let scene = frame(&mut hosted);
+    assert_ne!(fills(&scene)[0].1, Color::hex(0x808080));
+    assert_eq!(sources(&scene).drafted, Drafted::default());
+    assert!(hosted.revise(Revision::Commit).is_ok(), "nothing to write");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
 }
 
 /// The material of the fill drawn by `key`.

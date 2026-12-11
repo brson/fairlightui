@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use fairlightui_core::edit::TextEdit;
 use fairlightui_core::geom::Size;
 use fairlightui_core::node::{Edges, Id};
-use fairlightui_core::source::SourceEdit;
+use fairlightui_core::source::Revision;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_lang::{Document, Hosted, Notice, Scheme};
@@ -24,7 +24,7 @@ use crate::{App, NextFrame, Scene};
 pub struct DocumentApp {
     hosted: RefCell<Hosted>,
     title: String,
-    /// What went wrong rewriting the document, until the notices are taken.
+    /// What went wrong revising the document, until the notices are taken.
     said: RefCell<Vec<Notice>>,
 }
 
@@ -155,9 +155,21 @@ impl App for DocumentApp {
         self.hosted.get_mut().set_sources(on);
     }
 
-    fn rewrite(&mut self, edit: SourceEdit) {
-        if let Err(e) = self.hosted.get_mut().rewrite(&edit) {
+    fn revise(&mut self, revision: Revision) {
+        if let Err(e) = self.hosted.get_mut().revise(revision) {
             self.said.get_mut().push(Notice::Fault(format!("{e}\n")));
+        }
+    }
+}
+
+/// Edits drafted and never committed are lost with the app, and said so,
+/// there being no one left to take a notice.
+impl Drop for DocumentApp {
+    fn drop(&mut self) {
+        let hosted = self.hosted.get_mut();
+        let lost = hosted.uncommitted();
+        if lost > 0 {
+            eprintln!("{}: {lost} uncommitted edit step(s) not written", hosted.doc.files().next().expect("a document is read from a file"));
         }
     }
 }

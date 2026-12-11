@@ -12,7 +12,7 @@ have too.
    hit-testing and `scene.sources` read the app's scene, which the window
    hands to the panels' thread.
 2. **Editing another layer's source.** The picker's `SourceEdit` goes back
-   to the window and on through `Front::rewrite`.
+   to the window and on through `Front::rewrite` (now `Rewriter::revise`).
 3. **Taking a share of the window.** The sidebar and the browser dock, and
    the canvas shrinks to what they leave.
 4. **Window commands.** Zoom, scheme, mode and the layer switches come back
@@ -171,6 +171,18 @@ Each stands alone and removes one special case.
     either is open. A click on nothing lets both go. An element whose own
     box has no finish -- a `row` -- is picked as nothing given a finish,
     as a click on one always was.
+
+13. **Drafted edits.** Done. The finish page's edits are drafts: a
+    `Revision` (`fairlightui_core::source`) is an edit, the end of a step,
+    an abandoned step, undo, redo, revert or commit, sent by
+    `Rewriter::revise` to `App::revise`. `Hosted` reads its document
+    through a `DraftFs` (`fairlightui-vio`) over its filesystem and keeps
+    the steps in `fairlightui_lang::history`; a scene's `Sources::drafted`
+    says where they stand. A finish slider's `Begin` and `End` close a step
+    and its `Cancel` abandons one, so a drag is one step, and its edits of
+    one literal fold into one. A drafted file saved elsewhere drops the
+    drafts and the steps, with a notice. The history is the app's, not the
+    overlay's, so it and the drafts cannot disagree.
 
 Step 6 is open, and modest: the finish page reads where each literal was
 written from `Scene::sources` to show it anyway, so the gain is the target

@@ -12,6 +12,7 @@ pub mod files;
 #[cfg(feature = "formal")]
 pub mod formal;
 pub mod highlight;
+pub mod history;
 pub mod parse;
 pub mod check;
 pub mod props;

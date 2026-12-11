@@ -1050,7 +1050,7 @@ emission; its material; and where each is written. That is the literal
 itself, followed back through every `let`, `defs` entry, list, loop and
 theme role, so a patch of `swatches/colors.fui` drawn with
 `colors.gray3_dark` names `gray3_static = #4b4b4b`, not the alias. The
-sliders rewrite that literal in the file, which reloads and redraws: the
+sliders rewrite that literal, which reloads and redraws: the
 albedo by CIE L*, C* and hue, held to what reflectance allows, and every
 number the material's `materials` entry writes as a literal. Editing a
 colour an alias reads edits everything else that reads it, which is the
@@ -1059,6 +1059,17 @@ gradient, a host's model value, or a number written as an expression has
 no literal to rewrite, and the page says so. A theme role is written in the
 prelude, so picking an unthemed control and moving its sliders edits
 `uilib/prelude.fui`.
+
+Edits are drafts. They are drawn at once and kept in memory, and no file
+is written until COMMIT, below the page. Each slider drag is one step:
+UNDO and REDO step through them, REVERT goes back to what was last
+committed (and can itself be redone), and the line above the buttons says
+how many steps the drafts are from it. A drafted file saved in another
+editor drops the drafts and says so; COMMIT refuses to write over such a
+save. Closing the viewer with drafts left loses them, with a line on
+stderr. The drafts are a `DraftFs` over the document's filesystem, held by
+`Hosted`, with the steps in `fairlightui_lang::history`, so any host of a
+`Hosted` gets them by sending `Revision`s.
 
 How it works: a colour value carries the literal it was read from
 (`Value::Colour`'s `Lit`), a finish carries its albedo's and emission's,

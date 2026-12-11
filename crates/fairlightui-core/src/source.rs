@@ -91,6 +91,57 @@ impl SourceEdit {
     }
 }
 
+impl SourceEdit {
+    /// The edit that takes this one back, made on the text this one left.
+    pub fn inverse(&self) -> SourceEdit {
+        SourceEdit {
+            file: self.file.clone(),
+            start: self.start,
+            end: self.start + self.now.len() as u32,
+            was: Arc::from(self.now.as_str()),
+            now: self.was.to_string(),
+        }
+    }
+
+    /// This edit followed by `next`, as one, if `next` rewrites exactly the
+    /// text this one wrote: a slider dragged over one literal.
+    pub fn then(&self, next: &SourceEdit) -> Option<SourceEdit> {
+        let wrote = self.start + self.now.len() as u32;
+        let same = next.file == self.file && next.start == self.start && next.end == wrote && *next.was == *self.now;
+        same.then(|| SourceEdit { now: next.now.clone(), ..self.clone() })
+    }
+}
+
+/// A change an editor asks of an app's source.
+///
+/// Edits are drafted, not written: the app draws them at once and writes
+/// them to their files only when committed. The edits between two
+/// [`Revision::Close`]s are one step, undone and redone together.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Revision {
+    /// Make an edit, as part of the step being made.
+    Edit(SourceEdit),
+    /// End the step being made: a gesture began or finished.
+    Close,
+    /// Undo the step being made and forget it: a gesture abandoned.
+    Abandon,
+    Undo,
+    Redo,
+    /// Undo or redo to what was last committed.
+    Revert,
+    /// Write every drafted edit to its file.
+    Commit,
+}
+
+/// Where an app's drafted edits stand, as its last scene says.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Drafted {
+    pub undo: bool,
+    pub redo: bool,
+    /// How many steps the source is from what was last committed.
+    pub uncommitted: usize,
+}
+
 /// A material's definition: its name where it is written, and each number
 /// written as a literal in it.
 #[derive(Clone, PartialEq, Debug)]
@@ -123,6 +174,8 @@ pub struct Sources {
     /// How many edits the producer had made when it built the scene, so an
     /// editor can tell a scene built before its last edit from one after.
     pub edits: u64,
+    /// Where the producer's drafted edits stood when it built the scene.
+    pub drafted: Drafted,
     pub picked: Vec<(Key, Picked)>,
     /// Every material defined in a file, by its id in the scene's table.
     pub materials: Vec<(MaterialId, MaterialSource)>,

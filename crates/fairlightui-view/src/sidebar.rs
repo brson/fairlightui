@@ -17,6 +17,7 @@ use fairlightui_core::geom::Size;
 use fairlightui_core::lighting::Lighting;
 use fairlightui_core::node::Id;
 use fairlightui_core::scene::Scene;
+use fairlightui_core::source::Revision;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_core::window::{LogicalSize, ScaleFactor};
@@ -48,12 +49,16 @@ pub fn design() -> Size {
 }
 
 /// What a gesture on the sidebar asks for.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Intent {
     Inspector(Command),
     /// Slider `slider` of the finish page, which the picker answers, moved
     /// to `normalized`.
     Finish { slider: usize, normalized: f32 },
+    /// A revision of the viewed source that is not an edit: a finish
+    /// slider's gesture beginning, ending or abandoned, or the finish page's
+    /// undo, redo, revert and commit.
+    Revise(Revision),
 }
 
 pub struct Sidebar {
@@ -173,6 +178,7 @@ impl Sidebar {
         m.set("f_readout", text(&f.readout));
         m.set("f_emission", text(&f.emission));
         m.set("f_material", text(&f.material));
+        m.set("f_drafted", text(&f.drafted));
         let params = f.sliders.iter().map(|s| {
             record(&[
                 ("label", text(&s.label)),
@@ -310,6 +316,15 @@ impl Sidebar {
     pub fn intent(&self, action: Action) -> Option<Intent> {
         let id = match action {
             Action::Activate { id } | Action::SetValue { id, .. } => id,
+            // A finish slider's gesture is one step of the edits it makes.
+            Action::Begin { id } | Action::End { id } | Action::Cancel { id } => {
+                let b = self.panel.doc.binding_of(id)?;
+                if b.slot != "f_vals" {
+                    return None;
+                }
+                let cancel = matches!(action, Action::Cancel { .. });
+                return Some(Intent::Revise(if cancel { Revision::Abandon } else { Revision::Close }));
+            }
             _ => return None,
         };
         let b = self.panel.doc.binding_of(id)?;
@@ -342,13 +357,28 @@ impl Sidebar {
                 other => panic!("`inspector.fui` has a scheme switch writing {other}, which nothing answers"),
             }),
             (_, "act", _) => match b.payload.as_ref() {
-                Some(Value::Str(name)) => momentary(name.as_str()),
+                Some(Value::Str(name)) => match revision(name.as_str()) {
+                    Some(revision) => return Some(Intent::Revise(revision)),
+                    None => momentary(name.as_str()),
+                },
                 other => panic!("`inspector.fui` has a momentary switch writing {other:?}, not a name"),
             },
             (_, slot, _) => panic!("`inspector.fui` binds a control to `{slot}`, which nothing answers"),
         };
         Some(Intent::Inspector(command))
     }
+}
+
+/// The revision the finish page's momentary switch that writes `name` into
+/// `act` asks for, if it is one of those.
+fn revision(name: &str) -> Option<Revision> {
+    Some(match name {
+        "undo" => Revision::Undo,
+        "redo" => Revision::Redo,
+        "revert" => Revision::Revert,
+        "commit" => Revision::Commit,
+        _ => return None,
+    })
 }
 
 /// What the momentary switch that writes `name` into `act` does.
@@ -423,7 +453,9 @@ mod tests {
         for line in src.lines().filter(|l| l.contains("slot = model.act")) {
             let (_, after) = line.split_once("value = \"").expect("a momentary switch writes a name");
             let name = after.split('"').next().unwrap();
-            momentary(name);
+            if revision(name).is_none() {
+                momentary(name);
+            }
             names += 1;
         }
         assert!(names >= 9, "found only {names} momentary switches");

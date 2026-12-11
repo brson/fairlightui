@@ -56,7 +56,7 @@ use fairlightui_core::edit::TextEdit;
 use fairlightui_core::interact::{Event, KeyPress};
 use fairlightui_core::motion::Animator;
 use fairlightui_core::node::{Edges, Id};
-use fairlightui_core::source::SourceEdit;
+use fairlightui_core::source::Revision;
 use fairlightui_core::output::{OOTF_UNITY, OutputTransform};
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::{Action, Clipboard, LocalClipboard, Ui};
@@ -232,11 +232,12 @@ pub trait App {
         let _ = on;
     }
 
-    /// Make an edit a scene's [`Sources`](fairlightui_core::source::Sources)
-    /// described, and draw what it makes from the next scene on, or say
-    /// why not in the notices. The default has no file to edit.
-    fn rewrite(&mut self, edit: SourceEdit) {
-        let _ = edit;
+    /// Make a revision of the source a scene's
+    /// [`Sources`](fairlightui_core::source::Sources) described -- an edit,
+    /// an undo, a commit -- and draw what it makes from the next scene on,
+    /// or say why not in the notices. The default has no source to revise.
+    fn revise(&mut self, revision: Revision) {
+        let _ = revision;
     }
 
     /// Hear a message from the host, or from another app by way of it, and
@@ -382,8 +383,8 @@ impl<A: App + ?Sized> App for Box<A> {
         (**self).sources(on)
     }
 
-    fn rewrite(&mut self, edit: SourceEdit) {
-        (**self).rewrite(edit)
+    fn revise(&mut self, revision: Revision) {
+        (**self).revise(revision)
     }
 
     fn views(&self) -> usize {

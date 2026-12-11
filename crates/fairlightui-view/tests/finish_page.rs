@@ -1,6 +1,6 @@
 //! The finish page, end to end: pick a surface in a document's scene, drag a
-//! slider in the sidebar, and find the literal rewritten in the file and the
-//! next scene drawn from it.
+//! slider in the sidebar, and find the next scene drawn from the literal
+//! rewritten, and the file rewritten once committed.
 //!
 //! Set `FAIRLIGHTUI_SHOT=/tmp/finish.ppm` to write the window the last test
 //! ends on, which is the way to look at the page without opening one.
@@ -12,6 +12,7 @@ use fairlightui_core::window::{DevicePoint, LogicalSize, ScaleFactor};
 use fairlightui_core::interact::Event;
 use fairlightui_core::output::{OOTF_UNITY, OutputTransform};
 use fairlightui_core::scene::Scene;
+use fairlightui_core::source::Revision;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Ui;
 use fairlightui_gpu::{Frame, Renderer};
@@ -45,7 +46,7 @@ scene {
 "#;
 
 /// The window, at one device pixel per logical one.
-const WINDOW: LogicalSize = LogicalSize::new(1000.0, 600.0);
+const WINDOW: LogicalSize = LogicalSize::new(1000.0, 760.0);
 const UNIT: ScaleFactor = ScaleFactor::ONE;
 
 fn file(name: &str) -> PathBuf {
@@ -104,7 +105,7 @@ impl Host {
     }
 
     /// Send each event to the sidebar as the viewer does, the picker's
-    /// sliders to the picker and its edits to the app.
+    /// sliders to the picker and its revisions to the app.
     fn gesture(&mut self, events: impl IntoIterator<Item = Event>) -> usize {
         let mut edits = 0;
         for ev in events {
@@ -114,9 +115,13 @@ impl Host {
                 match intent {
                     Intent::Finish { slider, normalized } => {
                         if let Some(edit) = self.picker.set(slider, normalized) {
-                            self.app.rewrite(edit);
+                            self.app.revise(Revision::Edit(edit));
                             edits += 1;
                         }
+                    }
+                    Intent::Revise(revision) => {
+                        self.picker.revised(&revision);
+                        self.app.revise(revision);
                     }
                     Intent::Inspector(command) => {
                         let natural = self.scene.viewport();
@@ -131,6 +136,36 @@ impl Host {
 
     fn view(&self) -> View {
         self.picker.view()
+    }
+
+    /// Click the button labelled `label`.
+    fn press(&mut self, label: &str) {
+        let at = self.centre_of(label);
+        self.gesture([Event::down(at, 0.0), Event::up(at, 0.1)]);
+    }
+
+    /// Drag the slider labelled `label` by `dx`.
+    fn drag(&mut self, label: &str, dx: f32) {
+        let at = self.centre_of(label);
+        let to = at.offset(dx, 0.0);
+        let moves = (1..=4).map(|i| Event::moved(at.offset(dx * i as f32 / 4.0, 0.0), 0.1 * i as f64));
+        let edits = self.gesture(std::iter::once(Event::down(at, 0.0)).chain(moves).chain([Event::up(to, 0.5)]));
+        assert!(edits > 1, "the drag of {label} made {edits} edits");
+    }
+
+    /// The roughness the first patch is drawn with.
+    fn roughness(&self) -> f32 {
+        let id = self
+            .scene
+            .display
+            .cmds
+            .iter()
+            .find_map(|c| {
+                (c.key().is_some() && c.rect().is_some_and(|r| r.contains(Point::new(40.0, 50.0))))
+                    .then(|| c.finishes().next().unwrap().material)
+            })
+            .unwrap();
+        self.scene.materials.get(id).roughness
     }
 }
 
@@ -168,6 +203,10 @@ fn dragging_a_slider_rewrites_the_literal_and_the_scene_follows() {
     let to = at.offset(40.0, 0.0);
     let edits = host.gesture([Event::down(at, 0.0), Event::moved(to, 0.1), Event::up(to, 0.2)]);
     assert!(edits > 0, "the drag rewrote nothing");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), DOC, "drafted, not yet written");
+    assert_eq!(host.view().drafted, "1 uncommitted step");
+    host.press("COMMIT");
+    assert_eq!(host.view().drafted, "nothing uncommitted");
     let text = std::fs::read_to_string(&path).unwrap();
     let written = text.lines().nth(1).unwrap().trim().strip_prefix("let gray = #").expect("still a literal").to_string();
     let v = host.view();
@@ -182,6 +221,7 @@ fn dragging_a_slider_rewrites_the_literal_and_the_scene_follows() {
     let at = host.centre_of("ROUGHNESS");
     let to = at.offset(-50.0, 0.0);
     assert!(host.gesture([Event::down(at, 0.0), Event::moved(to, 0.1), Event::up(to, 0.2)]) > 0);
+    host.press("COMMIT");
     let text = std::fs::read_to_string(&path).unwrap();
     let rough: f32 = text
         .split("roughness = ")
@@ -263,4 +303,46 @@ fn a_line_chosen_in_the_browser_is_the_finish_pages_pick() {
     assert_eq!(browser.selected_key(), None);
     host.picker.pick(&host.scene, off);
     assert!(!host.view().picked);
+}
+
+/// Each drag is one step, undone and redone whole; a revert goes back to
+/// what was committed; and only a commit writes the file.
+#[test]
+fn undo_redo_and_revert_step_through_the_drafts() {
+    let path = file("history");
+    let mut host = Host::open(&path);
+    host.picker.pick(&host.scene, Point::new(40.0, 50.0));
+    let grey = host.view().hex;
+
+    host.drag("L*", 40.0);
+    let lighter = host.view().hex;
+    assert_ne!(lighter, grey);
+    host.drag("ROUGHNESS", -50.0);
+    let rough = host.roughness();
+    assert!(rough < 1.0, "{rough}");
+    assert_eq!(host.view().drafted, "2 uncommitted steps");
+
+    host.press("UNDO");
+    assert_eq!(host.roughness(), 1.0, "the roughness drag undone whole");
+    assert_eq!(host.view().hex, lighter, "the lightness kept");
+    let at = host.view().sliders.iter().find(|s| s.label == "ROUGHNESS").unwrap().at;
+    assert_eq!(at, 1.0, "the slider follows the undo");
+    host.press("UNDO");
+    assert_eq!(host.view().hex, grey);
+    assert_eq!(host.view().drafted, "nothing uncommitted");
+    host.press("REDO");
+    host.press("REDO");
+    assert_eq!((host.view().hex, host.roughness()), (lighter.clone(), rough));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), DOC);
+
+    // Committed, changed again, and reverted to the commit.
+    host.press("COMMIT");
+    let committed = std::fs::read_to_string(&path).unwrap();
+    assert!(committed.contains(&format!("let gray = {lighter}")), "{committed}");
+    host.drag("L*", -80.0);
+    assert_ne!(host.view().hex, lighter);
+    host.press("REVERT");
+    assert_eq!((host.view().hex, host.roughness()), (lighter, rough));
+    assert_eq!(host.view().drafted, "nothing uncommitted");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), committed);
 }

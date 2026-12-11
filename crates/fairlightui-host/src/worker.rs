@@ -45,7 +45,7 @@ use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Size};
 use fairlightui_core::interact::{Event, KeyPress};
 use fairlightui_core::node::{Edges, Id};
-use fairlightui_core::source::SourceEdit;
+use fairlightui_core::source::Revision;
 use fairlightui_core::ui::{Action, Clipboard, LocalClipboard};
 use fairlightui_core::window::DevicePoint;
 use fairlightui_gpu::{Renderer, Target};
@@ -138,7 +138,7 @@ enum Msg {
     /// one is.
     Taken,
     Sources(bool),
-    Rewrite(SourceEdit),
+    Revise(Revision),
     Message(Message),
     /// Send the holder of this link every scene of the view built from now
     /// on, and the last one built.
@@ -267,10 +267,10 @@ impl Link {
 pub struct Rewriter(Link);
 
 impl Rewriter {
-    /// Ask the app to make an edit to its source, and the host to hold the
-    /// frame until it is drawn; see [`App::rewrite`].
-    pub fn rewrite(&self, edit: SourceEdit) {
-        self.0.deliver(Msg::Rewrite(edit), true);
+    /// Ask the app to revise its source, and the host to hold the frame
+    /// until it is drawn; see [`App::revise`].
+    pub fn revise(&self, revision: Revision) {
+        self.0.deliver(Msg::Revise(revision), true);
     }
 }
 
@@ -715,9 +715,9 @@ impl Front {
         self.send(Msg::Sources(on));
     }
 
-    /// Ask the app to make an edit to its source; see [`App::rewrite`].
-    pub fn rewrite(&mut self, edit: SourceEdit) {
-        self.send(Msg::Rewrite(edit));
+    /// Ask the app to revise its source; see [`App::revise`].
+    pub fn revise(&mut self, revision: Revision) {
+        self.send(Msg::Revise(revision));
     }
 
     /// Draw the scene last taken into `target`: see [`Pane::draw_sdr`].
@@ -872,8 +872,8 @@ impl<A: App> Back<A> {
                 self.app.sources(on);
                 self.built.ask(Instant::now());
             }
-            Msg::Rewrite(edit) => {
-                self.app.rewrite(edit);
+            Msg::Revise(revision) => {
+                self.app.revise(revision);
                 self.built.ask(Instant::now());
             }
             Msg::Message(message) => {
@@ -960,6 +960,7 @@ impl<A: App> Back<A> {
 mod tests {
     use super::*;
     use crate::NextFrame;
+    use fairlightui_core::source::SourceEdit;
     use fairlightui_core::build::Builder;
     use fairlightui_core::window::DevicePoint;
     use fairlightui_core::interact::{Button, EventKind};
@@ -1260,8 +1261,8 @@ mod tests {
         assert_eq!(made.err(), Some("no document".to_string()));
     }
 
-    fn edit() -> SourceEdit {
-        SourceEdit { file: "none.fui".into(), start: 0, end: 0, was: "".into(), now: String::new() }
+    fn edit() -> Revision {
+        Revision::Edit(SourceEdit { file: "none.fui".into(), start: 0, end: 0, was: "".into(), now: String::new() })
     }
 
     /// A message the app answers by building nothing reaches the fence
@@ -1295,7 +1296,7 @@ mod tests {
             assert!(front.reached(nothing));
         }
 
-        front.rewrite(edit());
+        front.revise(edit());
         let fence = front.fence();
         assert!(!front.reached(fence));
         wakes.recv_timeout(SOON).expect("woken for the edited scene");
@@ -1314,7 +1315,7 @@ mod tests {
         assert!(front.input(at(EventKind::PointerMove)).changed);
         wakes.recv_timeout(SOON).expect("woken for the hovered scene");
 
-        front.rewrite(edit());
+        front.revise(edit());
         let fence = front.fence();
         assert!(front.take().is_some());
         assert!(!front.reached(fence), "took the scene from before the edit");

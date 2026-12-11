@@ -63,7 +63,7 @@ Everything a window, a PNG or a dump needs from an application. The trait is
 | `generation(&self) -> u64` | `0` | bumped on a reload, so the new scene does not animate in |
 | `notices(&self) -> Vec<Notice>` | none | what to say since last asked; the viewer prints them and `--check` fails on a fault, the plugin host sends them to its log |
 | `sources(&mut self, on)` | ignores it | put `Scene::sources` on each scene from the next, or stop: where its finishes were written, for the finish page |
-| `rewrite(&mut self, SourceEdit)` | ignores it | make an edit the sources described, and draw what it makes |
+| `revise(&mut self, Revision)` | ignores it | make a revision of the source the sources described -- an edit, drafted; the end of a step; undo, redo, revert to the commit, commit -- and draw what it makes |
 | `message(&mut self, Message) -> bool` | panics | a message from the host or another app (§3.1); say whether the scene has to be built again |
 | `outbox(&mut self) -> Vec<Message>` | none | what the app asks of its host, taken after each message, intent and build (§3.1) |
 | `anchor(&self) -> Anchor` | `Canvas` | where the scene goes in a window that shows several (§3.1), asked with each build |
@@ -222,7 +222,7 @@ the apps; an app holds no other way to reach another:
 | from | gives the holder | the receiver gets |
 | --- | --- | --- |
 | `Front::link()` | a `Link`: `send(message)`, or `ask(message)` to have the frame held until it is answered | `App::message` |
-| `Front::rewriter()` | a `Rewriter`: only `rewrite(edit)`, which asks | `App::rewrite` |
+| `Front::rewriter()` | a `Rewriter`: only `revise(revision)`, which asks | `App::revise` |
 | `Front::watch(link)` | every scene the front's view builds, the last one first | `Watched(Arc<Scene>)` by `App::message` |
 | `Front::capture(link)` | a `Capture`: `take(on)` the clicks on the app's scene in place of its router | `Clicked(Point)`, in that scene's units, by `App::message` |
 

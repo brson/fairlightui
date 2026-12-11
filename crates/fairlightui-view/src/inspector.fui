@@ -79,6 +79,7 @@ model {
   f_readout: str = ""
   f_emission: str = ""
   f_material: str = ""
+  f_drafted: str = "nothing uncommitted"
   f_params: [{ label: str, unit: str, lo: number, hi: number, albedo: bool }] = [{ label = "L*", unit = "", lo = 0, hi = 100, albedo = true }]
   f_vals: [number] = [0.5]
 }
@@ -143,7 +144,8 @@ scene {
 
         if model.mode == 1 {
           // The finish page: a click on the scene picks a surface, and each
-          // slider rewrites a literal in the file it was made from.
+          // slider rewrites a literal in the file it was made from: drafted,
+          // drawn at once, and written when committed.
           lib_panel {
             inset; clip; grow = 1
 
@@ -209,6 +211,23 @@ scene {
               }
               stack { grow = 1 }
             }
+          }
+          // The drafts, outside the panel so a long page cannot clip them.
+          text {
+            content = model.f_drafted; size = label * 0.95
+            finish = { albedo = theme.text_label.albedo }
+          }
+          row {
+            h = row; gap = tight; align = stretch
+
+            lib_switch { id = f_undo; grow = 1; h = row; slot = model.act; value = "undo"; active = false; label = "UNDO" }
+            lib_switch { id = f_redo; grow = 1; h = row; slot = model.act; value = "redo"; active = false; label = "REDO" }
+          }
+          row {
+            h = row; gap = tight; align = stretch
+
+            lib_switch { id = f_revert; grow = 1; h = row; slot = model.act; value = "revert"; active = false; label = "REVERT" }
+            lib_switch { id = f_commit; grow = 1; h = row; slot = model.act; value = "commit"; active = false; label = "COMMIT" }
           }
         } else {
           // Whose rig the sliders show.

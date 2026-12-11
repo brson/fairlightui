@@ -17,7 +17,7 @@ use fairlightui_core::lighting::Lighting;
 use fairlightui_core::node::{Dim, Edges, Id, Node, NodeId, Paint, Tree};
 use fairlightui_core::semantics::Stop;
 use fairlightui_core::material::{Grain, Material, MaterialId, MaterialTable};
-use fairlightui_core::source::{Field, MaterialSource, Outline, Picked, Site, SourceEdit, Sources};
+use fairlightui_core::source::{Drafted, Field, MaterialSource, Outline, Picked, Revision, Site, SourceEdit, Sources};
 use fairlightui_core::source::Written as WrittenDown;
 use fairlightui_core::texture::{Pattern, SEED_MASK};
 use fairlightui_core::text::{Available, Str, TextMeasure, TextSpec};
@@ -27,7 +27,8 @@ use crate::ast::{self, Scheme};
 use crate::build::{self, Bound};
 use crate::diag::{Diag, Span, Warnings};
 use crate::files;
-use fairlightui_vio::{DynFs, Fs};
+use fairlightui_vio::{DraftFs, DynFs, Fs};
+use crate::history::{History, Revert};
 use crate::env::{Closed, Env, Inputs, Instance, MOST, Model, Read, Slot, Trace, element_number, eval};
 use crate::unit::Unit;
 use crate::schema::{self, Prop};
@@ -1257,7 +1258,7 @@ impl Document {
             })
             .collect();
         let outline = Outline { written: said.outline.take(), keys: (0..tree.len()).map(|i| tree.node(NodeId(i as u32)).key.unwrap_or(fairlightui_core::node::Key::ROOT)).collect() };
-        Sources { edits: 0, picked, materials, outline }
+        Sources { edits: 0, drafted: Drafted::default(), picked, materials, outline }
     }
 
     /// Where `lit` is, in its module's file.
@@ -3438,15 +3439,18 @@ pub struct Hosted {
     /// Whether each frame says where its finishes were written, this
     /// document and every one a reload replaces it with.
     sources: bool,
-    /// How many edits [`Hosted::rewrite`] has been asked for.
+    /// How many revisions [`Hosted::revise`] has been asked for.
     edits: u64,
+    /// What the document is read through: the files it was opened from,
+    /// with the edits made since the last commit drafted over them.
+    drafts: Arc<DraftFs>,
+    history: History,
 }
 
 impl Hosted {
     pub fn new(doc: Document) -> Self {
         Hosted {
             stamp: doc.stamp(),
-            doc,
             last: RefCell::new(None),
             error: RefCell::new(None),
             factories: Vec::new(),
@@ -3457,6 +3461,9 @@ impl Hosted {
             notices: Vec::new(),
             sources: false,
             edits: 0,
+            drafts: Arc::new(DraftFs::new(doc.source.clone())),
+            history: History::default(),
+            doc,
         }
     }
 
@@ -3467,23 +3474,92 @@ impl Hosted {
         self.doc.set_sources(on);
     }
 
-    /// Make `edit` in its file, and read the document again from what that
-    /// leaves, keeping the model as it was.
+    /// Make `revision`, and read the document again from what it leaves,
+    /// keeping the model as it was.
     ///
-    /// Refused, with nothing written, when the file no longer holds what the
-    /// edit replaces. Counted in the [`Sources::edits`] of every later scene
-    /// whether it was made or refused, so an editor waiting for the scene
-    /// after its last edit is not left waiting for one that failed.
-    pub fn rewrite(&mut self, edit: &SourceEdit) -> Result<(), String> {
+    /// Edits are drafted in memory, where every file the document is read
+    /// from is read through, and written to their files only when
+    /// committed; see [`Revision`].
+    ///
+    /// An edit is refused, with nothing drafted, when its file no longer
+    /// holds what it replaces. Every revision is counted in the
+    /// [`Sources::edits`] of every later scene whether it was made or
+    /// refused, so an editor waiting for the scene after its last is not
+    /// left waiting for one that failed.
+    pub fn revise(&mut self, revision: Revision) -> Result<(), String> {
         self.edits += 1;
-        let file = Path::new(&*edit.file);
-        let fs = self.doc.source.clone();
-        let src = fs.read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
-        let Some(now) = edit.apply(&src) else {
-            return Err(format!("{}: `{}` is no longer at {}..{}; not rewritten", file.display(), edit.was, edit.start, edit.end));
-        };
-        fs.write(file, now.as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
-        let mut doc = Document::open_with(self.doc.source.clone(), Path::new(&self.path()), self.doc.mode)?;
+        match revision {
+            Revision::Edit(edit) => {
+                self.make(std::slice::from_ref(&edit))?;
+                self.history.edit(edit);
+                Ok(())
+            }
+            Revision::Close => {
+                self.history.close();
+                Ok(())
+            }
+            Revision::Abandon => {
+                let edits = self.history.abandon();
+                self.remake(&edits)
+            }
+            Revision::Undo => {
+                let edits = self.history.undo();
+                self.remake(&edits)
+            }
+            Revision::Redo => {
+                let edits = self.history.redo();
+                self.remake(&edits)
+            }
+            Revision::Revert => match self.history.revert() {
+                Revert::Make(edits) => self.remake(&edits),
+                Revert::Discard => {
+                    self.drafts.discard();
+                    self.history.clear();
+                    self.reopen()
+                }
+            },
+            Revision::Commit => {
+                self.drafts.commit().map_err(|e| e.to_string())?;
+                self.history.committed();
+                // The files are as drafted, so what was read need not be
+                // read again for having been saved.
+                self.stamp = self.doc.stamp();
+                Ok(())
+            }
+        }
+    }
+
+    /// How many steps the drafts are from what was last committed.
+    pub fn uncommitted(&self) -> usize {
+        self.history.state().uncommitted
+    }
+
+    /// Make `edits` in the drafts, in order, and read the document again.
+    fn make(&mut self, edits: &[SourceEdit]) -> Result<(), String> {
+        for edit in edits {
+            let file = Path::new(&*edit.file);
+            let src = self.drafts.read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+            let Some(now) = edit.apply(&src) else {
+                return Err(format!("{}: `{}` is no longer at {}..{}; not rewritten", file.display(), edit.was, edit.start, edit.end));
+            };
+            self.drafts.write(file, now.as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
+        }
+        self.reopen()
+    }
+
+    /// Make `edits` the history asked for, which were made on these drafts
+    /// and so cannot be refused, unless there are none.
+    fn remake(&mut self, edits: &[SourceEdit]) -> Result<(), String> {
+        if edits.is_empty() {
+            return Ok(());
+        }
+        self.make(edits).unwrap_or_else(|e| panic!("the history's edits are of its own drafts: {e}"));
+        Ok(())
+    }
+
+    /// Read the document again through the drafts, keeping the model.
+    fn reopen(&mut self) -> Result<(), String> {
+        let mut doc = Document::open_with(self.drafts.clone(), Path::new(&self.path()), self.doc.mode)?;
         doc.model.carry(&self.doc.model);
         self.reload(doc)
     }
@@ -3573,12 +3649,25 @@ impl Hosted {
         }
         self.stamp = self.doc.stamp();
         let path = self.path();
+        // A drafted file saved elsewhere has moved under every edit made in
+        // it, so the drafts and the steps that made them are let go of.
+        let changed = self.drafts.changed_under();
+        if !changed.is_empty() {
+            let names: Vec<_> = changed.iter().map(|p| p.display().to_string()).collect();
+            let lost = self.uncommitted();
+            self.notices.push(Notice::Fault(format!(
+                "{}: saved elsewhere; {lost} uncommitted edit step(s) dropped\n",
+                names.join(", ")
+            )));
+            self.drafts.discard();
+            self.history.clear();
+        }
         // A reload is an event, not a state, so it is said every time, and
         // not through the frame error's slot: that one compares against the
         // last thing said, and a file that was fine, was saved and is still
         // fine compares equal to itself. Nor is a parse failure a frame
         // failure; the old document keeps drawing perfectly well.
-        let opened = Document::open_with(self.doc.source.clone(), Path::new(&path), self.doc.mode);
+        let opened = Document::open_with(self.drafts.clone(), Path::new(&path), self.doc.mode);
         match opened {
             Ok(mut doc) => {
                 prepare(&self.doc, &mut doc);
@@ -3678,7 +3767,9 @@ impl Hosted {
         match scene {
             Ok(mut s) => {
                 if let Some(sources) = &mut s.sources {
-                    Arc::get_mut(sources).expect("made by this frame").edits = self.edits;
+                    let sources = Arc::get_mut(sources).expect("made by this frame");
+                    sources.edits = self.edits;
+                    sources.drafted = self.history.state();
                 }
                 *self.error.borrow_mut() = None;
                 *self.last.borrow_mut() = Some(s.clone());

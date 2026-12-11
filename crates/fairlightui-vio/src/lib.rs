@@ -9,7 +9,7 @@
 //!
 //! This is datalove's `datalove-vio`, with the same names and signatures for
 //! what the two share, so that they can become one crate. What is new here is
-//! [`Fs::modified`], [`Fs::canonicalize`], [`MountFs`], a [`StaticFs`] over
+//! [`Fs::modified`], [`Fs::canonicalize`], [`MountFs`], [`DraftFs`], a [`StaticFs`] over
 //! more than one table, and [`embed`], which writes those tables.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -556,6 +556,133 @@ impl Fs for MountFs {
     }
 }
 
+/// A filesystem whose writes are drafts, held in memory over another until
+/// committed.
+///
+/// A file written is read back as written, and every other file is read
+/// from beneath. Nothing reaches the filesystem beneath until
+/// [`commit`](DraftFs::commit), which refuses if a drafted file was changed
+/// there since it was first drafted. A draft is of a file that exists.
+///
+/// Drafts are keyed by the path beneath's [`canonicalize`](Fs::canonicalize),
+/// so two names for one file share one draft. Directories are not drafted:
+/// [`create_dir_all`](Fs::create_dir_all) is made beneath at once.
+#[derive(Debug)]
+pub struct DraftFs {
+    under: DynFs,
+    drafts: Mutex<BTreeMap<PathBuf, Draft>>,
+}
+
+#[derive(Debug)]
+struct Draft {
+    /// The file beneath when first drafted, which a commit expects to find.
+    base: Vec<u8>,
+    now: Vec<u8>,
+}
+
+impl DraftFs {
+    pub fn new(under: DynFs) -> DraftFs {
+        DraftFs { under, drafts: Mutex::new(BTreeMap::new()) }
+    }
+
+    /// Whether any file is drafted, even back to what it was.
+    pub fn is_drafted(&self) -> bool {
+        !self.drafts.lock().unwrap().is_empty()
+    }
+
+    /// The drafted files changed beneath since they were first drafted.
+    pub fn changed_under(&self) -> Vec<PathBuf> {
+        let drafts = self.drafts.lock().unwrap();
+        drafts.iter().filter(|(path, d)| self.under.read(path).ok().as_ref() != Some(&d.base)).map(|(p, _)| p.clone()).collect()
+    }
+
+    /// Write every draft beneath, and drop them.
+    ///
+    /// Refused, with nothing written, if a drafted file was changed beneath
+    /// since it was first drafted. A draft back to what it was is dropped
+    /// without being written.
+    pub fn commit(&self) -> io::Result<()> {
+        let mut drafts = self.drafts.lock().unwrap();
+        if let Some((path, _)) = drafts.iter().find(|(path, d)| self.under.read(path).ok().as_ref() != Some(&d.base)) {
+            return Err(io::Error::other(format!("{}: changed since it was drafted; not written", path.display())));
+        }
+        for (path, d) in drafts.iter().filter(|(_, d)| d.now != d.base) {
+            self.under.write(path, &d.now)?;
+        }
+        drafts.clear();
+        Ok(())
+    }
+
+    /// Drop every draft, so files read as they are beneath.
+    pub fn discard(&self) {
+        self.drafts.lock().unwrap().clear();
+    }
+
+    /// The draft of `path`, if it has one.
+    fn drafted(&self, path: &Path) -> Option<Vec<u8>> {
+        let drafts = self.drafts.lock().unwrap();
+        if drafts.is_empty() {
+            return None;
+        }
+        let key = self.under.canonicalize(path).ok()?;
+        drafts.get(&key).map(|d| d.now.clone())
+    }
+}
+
+impl Fs for DraftFs {
+    fn current_dir(&self) -> &Path {
+        self.under.current_dir()
+    }
+
+    fn kind(&self, path: &Path) -> io::Result<Option<EntryKind>> {
+        self.under.kind(path)
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        match self.drafted(path) {
+            Some(now) => Ok(now),
+            None => self.under.read(path),
+        }
+    }
+
+    fn read_to_string(&self, path: &Path) -> io::Result<String> {
+        match self.drafted(path) {
+            Some(now) => String::from_utf8(now).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e)),
+            None => self.under.read_to_string(path),
+        }
+    }
+
+    fn list_dir(&self, path: &Path) -> io::Result<Vec<PathBuf>> {
+        self.under.list_dir(path)
+    }
+
+    fn write(&self, path: &Path, data: &[u8]) -> io::Result<()> {
+        let key = self.under.canonicalize(path)?;
+        let mut drafts = self.drafts.lock().unwrap();
+        match drafts.get_mut(&key) {
+            Some(d) => d.now = data.to_vec(),
+            None => {
+                let base = self.under.read(&key)?;
+                drafts.insert(key, Draft { base, now: data.to_vec() });
+            }
+        }
+        Ok(())
+    }
+
+    fn create_dir_all(&self, path: &Path) -> io::Result<()> {
+        self.under.create_dir_all(path)
+    }
+
+    /// When the file beneath last changed: a draft is not a save.
+    fn modified(&self, path: &Path) -> io::Result<Option<SystemTime>> {
+        self.under.modified(path)
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        self.under.canonicalize(path)
+    }
+}
+
 /// Embedding a directory's files in a crate, for its build script.
 ///
 /// The build script calls [`write_table`]; the crate includes what it wrote
@@ -633,6 +760,46 @@ mod tests {
         let dir = rmx::tempfile::tempdir().unwrap();
         f(&HostFs::at(dir.path()));
         f(&MemFs::with_current_dir("/work"));
+    }
+
+    #[test]
+    fn a_draft_is_read_back_and_written_only_when_committed() {
+        let dir = rmx::tempfile::tempdir().unwrap();
+        let host: DynFs = Arc::new(HostFs::at(dir.path()));
+        host.write(Path::new("f"), b"one").unwrap();
+        host.write(Path::new("g"), b"other").unwrap();
+        let fs = DraftFs::new(host.clone());
+        assert!(!fs.is_drafted());
+
+        fs.write(Path::new("f"), b"two").unwrap();
+        fs.write(Path::new("./f"), b"three").unwrap();
+        assert_eq!(fs.read_to_string(Path::new("f")).unwrap(), "three");
+        assert_eq!(fs.read_to_string(Path::new("g")).unwrap(), "other");
+        assert_eq!(host.read_to_string(Path::new("f")).unwrap(), "one");
+
+        fs.commit().unwrap();
+        assert!(!fs.is_drafted());
+        assert_eq!(host.read_to_string(Path::new("f")).unwrap(), "three");
+
+        fs.write(Path::new("f"), b"four").unwrap();
+        fs.discard();
+        assert_eq!(fs.read_to_string(Path::new("f")).unwrap(), "three");
+    }
+
+    #[test]
+    fn a_commit_refuses_a_file_changed_beneath_its_draft() {
+        let dir = rmx::tempfile::tempdir().unwrap();
+        let host: DynFs = Arc::new(HostFs::at(dir.path()));
+        host.write(Path::new("f"), b"one").unwrap();
+        let fs = DraftFs::new(host.clone());
+        fs.write(Path::new("f"), b"two").unwrap();
+        assert!(fs.changed_under().is_empty());
+
+        host.write(Path::new("f"), b"saved elsewhere").unwrap();
+        assert_eq!(fs.changed_under(), [host.canonicalize(Path::new("f")).unwrap()]);
+        assert!(fs.commit().is_err());
+        assert_eq!(host.read_to_string(Path::new("f")).unwrap(), "saved elsewhere");
+        assert_eq!(fs.read_to_string(Path::new("f")).unwrap(), "two", "kept until discarded");
     }
 
     #[test]

@@ -17,7 +17,8 @@
 //! [`App::wake`], as a document app does. What it has of the viewed app it
 //! has by the capabilities the window grants it when it makes it: it
 //! [watches](Front::watch) the viewed app's scenes, holds a [`Rewriter`] for
-//! its source, which the finish page's sliders edit, and a [`Capture`] of
+//! its source, which the finish page's sliders edit and its undo, redo,
+//! revert and commit revise, and a [`Capture`] of
 //! its clicks, which it takes while the finish page or the browser is
 //! picking. An edit and a click each ask for the frame to be held until
 //! they are answered.
@@ -42,6 +43,7 @@ use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
 use fairlightui_core::node::Id;
 use fairlightui_core::scene::Scene;
+use fairlightui_core::source::Revision;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_core::window::{LogicalRect, LogicalSize, ScaleFactor};
@@ -193,8 +195,12 @@ impl App for Overlay {
                 Some(Intent::Inspector(command)) => self.outbox.push(Box::new(command)),
                 Some(Intent::Finish { slider, normalized }) => {
                     if let Some(edit) = self.picker.set(slider, normalized) {
-                        self.rewriter.rewrite(edit);
+                        self.rewriter.revise(Revision::Edit(edit));
                     }
+                }
+                Some(Intent::Revise(revision)) => {
+                    self.picker.revised(&revision);
+                    self.rewriter.revise(revision);
                 }
                 None => {}
             },
