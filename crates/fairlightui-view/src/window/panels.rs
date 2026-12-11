@@ -22,6 +22,11 @@
 //! picking. An edit and a click each ask for the frame to be held until
 //! they are answered.
 //!
+//! There is one selection: the browser's. A click on the scene selects
+//! what is under it in the browser and picks it for the finish page, and a
+//! line chosen in the tree is the finish page's pick too. The mark outlines
+//! it while either is open.
+//!
 //! The window's thread keeps the [`Inspector`], which places the scene every
 //! frame and which the pan, the zoom and the keys change directly, and tells
 //! the overlay of it and of the zoom. No frame waits for the overlay but the
@@ -135,20 +140,17 @@ impl Overlay {
         if let Some(capture) = &self.capture {
             capture.take(self.inspector.is_picking() || browser.is_picking());
         }
-        self.mark.get_mut().rect = browser.mark().filter(|_| browser.is_open());
+        let shown = browser.is_open() || self.inspector.is_picking();
+        self.mark.get_mut().rect = browser.mark().filter(|_| shown);
     }
 
-    /// A click on the viewed scene, at `at` in its units, for whatever is
-    /// picking.
+    /// A click on the viewed scene, at `at` in its units, which selects
+    /// what is under it in both the browser and the finish page, whichever
+    /// is picking.
     fn clicked(&mut self, at: fairlightui_core::geom::Point) {
         let scene = self.scene.as_ref().expect("a click on a scene it watched");
-        if self.inspector.is_picking() {
-            self.picker.pick(scene, at);
-        }
-        let browser = self.browser.get_mut();
-        if browser.is_picking() {
-            browser.pick(scene, at);
-        }
+        self.picker.pick(scene, at);
+        self.browser.get_mut().pick(scene, at);
     }
 }
 
@@ -197,7 +199,16 @@ impl App for Overlay {
                 None => {}
             },
             BROWSER => {
-                self.browser.get_mut().apply(action);
+                let browser = self.browser.get_mut();
+                let was = browser.selected_key();
+                browser.apply(action);
+                // A line chosen in the tree is the finish page's pick too.
+                let now = browser.selected_key();
+                if now != was
+                    && let Some(scene) = &self.scene
+                {
+                    self.picker.choose(scene, now);
+                }
             }
             _ => unreachable!("the mark takes no input"),
         }

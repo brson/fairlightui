@@ -161,10 +161,16 @@ Each stands alone and removes one special case.
     and the first waited for a build the untaken others blocked.
 
     `window/panels.rs` is now one `Overlay` app with views for the mark,
-    the sidebar and the browser, in that order. The selection is a field
-    the mark reads, one capture is on while the finish page or the browser
-    is picking, and a click picks for whichever are. The viewer grants it
-    the viewed app's scenes, a capture of its clicks, and a `Rewriter`.
+    the sidebar and the browser, in that order. The viewer grants it the
+    viewed app's scenes, a capture of its clicks, and a `Rewriter`.
+12. **One selection.** Done. The browser's selection is the overlay's: a
+    click on the scene, taken while the finish page or the browser is
+    picking, selects in the browser and picks for the finish page; a line
+    chosen in the tree is the finish page's pick, by the key of its
+    element's own box (`Picker::choose`); and the mark outlines it while
+    either is open. A click on nothing lets both go. An element whose own
+    box has no finish -- a `row` -- is picked as nothing given a finish,
+    as a click on one always was.
 
 Step 6 is open, and modest: the finish page reads where each literal was
 written from `Scene::sources` to show it anyway, so the gain is the target

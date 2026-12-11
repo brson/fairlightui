@@ -238,3 +238,29 @@ fn shoot(host: &Host) {
     img.write_ppm(&path).expect("write the shot");
     eprintln!("wrote {path}");
 }
+
+/// The browser's selection is the finish page's pick: a line chosen in the
+/// tree is picked by the key of its element's own box, and a click on
+/// nothing lets both go.
+#[test]
+fn a_line_chosen_in_the_browser_is_the_finish_pages_pick() {
+    let path = file("browsed");
+    let mut host = Host::open(&path);
+    let mut browser = fairlightui_view::browser::Browser::open().unwrap();
+    browser.observe(&host.scene);
+    let o = &host.scene.sources.as_ref().unwrap().outline;
+    let red = o
+        .written
+        .iter()
+        .position(|w| &*w.name == "stack" && w.rect.is_some_and(|r| r.contains(Point::new(120.0, 50.0))))
+        .expect("the red patch");
+    browser.select(red);
+    host.picker.choose(&host.scene, browser.selected_key());
+    assert_eq!(host.view().hex, "#f33535");
+
+    let off = Point::new(-10.0, -10.0);
+    assert!(!browser.pick(&host.scene, off));
+    assert_eq!(browser.selected_key(), None);
+    host.picker.pick(&host.scene, off);
+    assert!(!host.view().picked);
+}

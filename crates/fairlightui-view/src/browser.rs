@@ -294,6 +294,11 @@ impl Browser {
         self.outline()?.find(*key, name)
     }
 
+    /// The key of the selected element's own box, if anything is selected.
+    pub fn selected_key(&self) -> Option<Key> {
+        self.selected.as_ref().map(|(key, _)| *key)
+    }
+
     /// Select element `i` of the outline.
     pub fn select(&mut self, i: usize) {
         self.selected = self.ident(i);
@@ -318,10 +323,14 @@ impl Browser {
     }
 
     /// Select whatever was drawn at `at`, in the scene's units, and bring
-    /// it into view. Returns whether anything was.
+    /// it into view. Returns whether anything was; where nothing was, the
+    /// selection is let go of.
     pub fn pick(&mut self, scene: &Scene, at: Point) -> bool {
-        let Some(key) = drawn_at(&scene.display, at).and_then(|c| c.key()) else { return false };
-        let Some(i) = self.outline().and_then(|o| o.of(key)) else { return false };
+        let i = drawn_at(&scene.display, at).and_then(|c| c.key()).and_then(|key| self.outline()?.of(key));
+        let Some(i) = i else {
+            self.selected = None;
+            return false;
+        };
         self.select(i);
         self.reveal_at(i);
         true

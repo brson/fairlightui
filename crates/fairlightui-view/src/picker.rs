@@ -149,7 +149,12 @@ pub struct Picker {
 impl Picker {
     /// Pick the topmost thing drawn at `p`, in the scene's own units.
     pub fn pick(&mut self, scene: &Scene, p: Point) {
-        self.key = drawn_at(&scene.display, p).and_then(Cmd::key);
+        self.choose(scene, drawn_at(&scene.display, p).and_then(Cmd::key));
+    }
+
+    /// Pick the node keyed `key` in `scene`, or nothing.
+    pub fn choose(&mut self, scene: &Scene, key: Option<Key>) {
+        self.key = key;
         self.pick = None;
         self.observe(scene);
     }
