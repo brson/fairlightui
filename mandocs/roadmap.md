@@ -8,12 +8,9 @@
 ## On deck
 
 - vio, modules and uilib packaging
-- fix out-of-window drags
 - prelude
 - uilib
 - slidedeck/streaming overlay
-- kani
-- lean
 - svg and sprite tools
 
 
