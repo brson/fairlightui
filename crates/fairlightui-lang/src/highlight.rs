@@ -413,9 +413,16 @@ mod tests {
     /// Every swatch in the repository highlights without overlapping runs.
     #[test]
     fn swatches() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../swatches");
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let src = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+        let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../swatches")];
+        let mut files = Vec::new();
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() { dirs.push(path) } else { files.push(path) }
+            }
+        }
+        for path in files {
+            let src = std::fs::read_to_string(path).unwrap();
             let hs = highlight(&src);
             assert!(!hs.is_empty());
             for pair in hs.windows(2) {

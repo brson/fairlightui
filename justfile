@@ -86,7 +86,7 @@ web-module:
 # in a browser with WebGPU; `just web-serve` does both halves.
 web: web-module
     cp crates/fairlightui-web/demo/index.html target/web/
-    for f in swatches/*.fui; do jq -n --arg p "$f" --rawfile s "$f" '{($p): $s}'; done | jq -s add > target/web/files.json
+    for f in swatches/*.fui swatches/*/*.fui; do jq -n --arg p "$f" --rawfile s "$f" '{($p): $s}'; done | jq -s add > target/web/files.json
 
 # `just web`, served at http://localhost:8000.
 web-serve: web

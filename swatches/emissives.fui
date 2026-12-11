@@ -1,0 +1,61 @@
+// Lights, for choosing the emissives a theme is made from.
+//
+// Eight hues and white, one to a row, each lit at three levels left to right:
+// dim, normal and bright, in multiples of diffuse white. The hues are the
+// static ones of `palette/colors.fui`, so a colour changed there is changed
+// here. Normal is the level of the prelude's `accent`.
+//
+// Each light is a round dome of lens over a dark window of its own hue, as
+// the accent is. The lights do not change with the mode; the plate behind them
+// is a dark gray in dark mode and a light gray in light mode.
+
+use "palette/colors.fui" as colors
+
+defs lamp {
+  let dim = 1
+  let normal = 6
+  let bright = 24
+  // How much of its hue the unlit window returns.
+  let window = 0.15
+}
+
+palette {
+  plate = { albedo = colors.gray2_dark, material = matte_plastic }
+}
+palette light {
+  plate = { albedo = colors.gray2_light, material = matte_plastic }
+}
+
+let hues = [
+  colors.red_static,
+  colors.orange_static,
+  colors.yellow_static,
+  colors.green_static,
+  colors.cyan_static,
+  colors.blue_static,
+  colors.purple_static,
+  colors.pink_static,
+  colors.white,
+]
+let levels = [lamp.dim, lamp.normal, lamp.bright]
+
+scene {
+  size = (196px, 476px)
+  finish = plate
+
+  column {
+    pin = 24px; gap = 12px; align = center
+    for hue in hues {
+      row {
+        gap = 20px
+        for level in levels {
+          stack {
+            size = (36px, 36px); radius = 18px
+            elevation = 3px; profile = dome
+            finish = { albedo = hue * lamp.window, emission = hue * level, material = lens }
+          }
+        }
+      }
+    }
+  }
+}

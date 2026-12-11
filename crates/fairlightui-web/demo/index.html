@@ -21,7 +21,11 @@
   const files = await (await fetch("files.json")).json();
   const pick = document.getElementById("pick");
   const error = document.getElementById("error");
-  const docs = Object.keys(files).filter((p) => p.startsWith("swatches/")).sort();
+  // A file in a directory under swatches/ is definitions a sheet uses, not a
+  // sheet of its own.
+  const docs = Object.keys(files)
+    .filter((p) => p.startsWith("swatches/") && !p.slice(9).includes("/"))
+    .sort();
   for (const path of docs) pick.add(new Option(path, path));
   const asked = new URLSearchParams(location.search).get("doc");
   if (asked) pick.value = asked;

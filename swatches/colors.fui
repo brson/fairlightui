@@ -1,9 +1,9 @@
 // Grays and hues, for choosing the colours a theme is made from.
 //
-// Every patch is a flat square of paint, read from `colors` below, so a value
-// is changed in one place and seen here. The sheet is drawn three times, left
-// to right: the static colours on black, then dark mode and light mode, each
-// on its own `gray1`.
+// Every patch is a flat square of paint, read from `palette/colors.fui`, so a
+// value is changed in one place and seen here and in `emissives.fui`. The
+// sheet is drawn three times, left to right: the static colours on black, then
+// dark mode and light mode, each on its own `gray1`.
 //
 // The static grays are eight even steps of lightness, L*, between black and
 // the lightest paint there is: an albedo of 0.9 linear, #f3f3f3, at L* 96.
@@ -14,67 +14,7 @@
 // Dark mode and light mode are made from the static colours. Light mode's
 // grays run the other way, so its `gray1` is the lightest.
 
-defs colors {
-  let gray1_static = #1d1d1d
-  let gray2_static = #333333
-  let gray3_static = #4b4b4b
-  let gray4_static = #656565
-  let gray5_static = #7f7f7f
-  let gray6_static = #9b9b9b
-  let gray7_static = #b8b8b8
-  let gray8_static = #d5d5d5
-
-  let red_static = #f35256
-  let orange_static = #f3923d
-  let yellow_static = #f3dc30
-  let green_static = #56f360
-  let cyan_static = #57ddf3
-  let blue_static = #618bf3
-  let purple_static = #c680f3
-  let pink_static = #f35091
-  let brown_static = #b67c55
-
-  let gray1_dark = gray1_static
-  let gray2_dark = gray2_static
-  let gray3_dark = gray3_static
-  let gray4_dark = gray4_static
-  let gray5_dark = gray5_static
-  let gray6_dark = gray6_static
-  let gray7_dark = gray7_static
-  let gray8_dark = gray8_static
-
-  let red_dark = red_static
-  let orange_dark = orange_static
-  let yellow_dark = yellow_static
-  let green_dark = green_static
-  let cyan_dark = cyan_static
-  let blue_dark = blue_static
-  let purple_dark = purple_static
-  let pink_dark = pink_static
-  let brown_dark = brown_static
-
-  let gray1_light = gray8_static
-  let gray2_light = gray7_static
-  let gray3_light = gray6_static
-  let gray4_light = gray5_static
-  let gray5_light = gray4_static
-  let gray6_light = gray3_static
-  let gray7_light = gray2_static
-  let gray8_light = gray1_static
-
-  let red_light = red_static
-  let orange_light = orange_static
-  let yellow_light = yellow_static
-  let green_light = green_static
-  let cyan_light = cyan_static
-  let blue_light = blue_static
-  let purple_light = purple_static
-  let pink_light = pink_static
-  let brown_light = brown_static
-
-  let black = #000000
-  let white = #f3f3f3
-}
+use "palette/colors.fui" as colors
 
 // Paint with no highlight, so each patch is its albedo and black is black.
 materials {

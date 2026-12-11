@@ -7,16 +7,19 @@ use fairlightui_lang::{Bundle, Document, Hosted};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
-/// `uilib/` and the swatch `name`, at the paths they have in the checkout.
+/// `uilib/`, `swatches/palette/` and the swatch `name`, at the paths they have
+/// in the checkout.
 fn bundle_with_swatch(name: &str) -> Bundle {
     let mut b = Bundle::new();
-    for entry in std::fs::read_dir(Path::new(ROOT).join("uilib")).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|e| e != "fui") {
-            continue;
+    for dir in ["uilib", "swatches/palette"] {
+        for entry in std::fs::read_dir(Path::new(ROOT).join(dir)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "fui") {
+                continue;
+            }
+            let name = path.file_name().unwrap().to_str().unwrap().to_string();
+            b.insert(format!("{dir}/{name}"), std::fs::read_to_string(&path).unwrap());
         }
-        let name = path.file_name().unwrap().to_str().unwrap().to_string();
-        b.insert(format!("uilib/{name}"), std::fs::read_to_string(&path).unwrap());
     }
     let swatch = Path::new(ROOT).join("swatches").join(name);
     b.insert(format!("swatches/{name}"), std::fs::read_to_string(swatch).unwrap());
@@ -27,7 +30,7 @@ fn bundle_with_swatch(name: &str) -> Bundle {
 /// `use`s found by their paths relative to it.
 #[test]
 fn a_bundled_document_draws_what_the_file_does() {
-    for name in ["controls.fui", "library.fui"] {
+    for name in ["controls.fui", "library.fui", "emissives.fui"] {
         let disk = Document::open_strict(Path::new(ROOT).join("swatches").join(name)).unwrap_or_else(|e| panic!("{e}"));
         let bundled = Document::open_in(bundle_with_swatch(name).fs(), format!("swatches/{name}"))
             .unwrap_or_else(|e| panic!("{e}"));
