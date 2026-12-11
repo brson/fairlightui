@@ -100,12 +100,10 @@ synthetic input on a virtual X server and look at screenshots.
   with `git checkout` afterwards.
 - `pkill -f` on the viewer's name also matches the shell running the
   script; kill the background job by `%1` or its pid instead.
-- **A black window** in every screenshot, with the log naming a hardware
-  adapter or llvmpipe alike, was seen on a host whose sandbox has a render
-  node: the viewer runs and takes input, but nothing it presents reaches
-  Xvfb's screen, for the old binary as much as the new. A plain X window
-  shows, so the screenshot is fine. Driving it still checks that input,
-  routing and holds do not panic; looking needs another host.
+- **A black screen** in every screenshot, with the log naming a hardware
+  adapter rather than llvmpipe, means `WAYLAND_DISPLAY` was left set: the
+  window opened on the host's compositor, not on Xvfb. Every `xvfb-run`
+  that opens a window needs `env -u WAYLAND_DISPLAY` in front of it.
 
 ## The GPU, from a sandbox
 
