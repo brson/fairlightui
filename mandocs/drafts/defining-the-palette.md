@@ -262,7 +262,11 @@ These will be responsive to light/dark mode.
 
 
 
-## The test swatch and an editor
+## The test swatches and an editor
+
+- swatches/colors.fui
+- swatches/emissives.fui
+  - 8 colors plus white at three intensity levels
 
 
 
