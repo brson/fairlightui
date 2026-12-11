@@ -3,11 +3,12 @@
 //!
 //! The app builds its scenes on a thread of its own, behind a [`Front`]; the
 //! window's thread routes input to it and draws what it last built. With an
-//! inspector there are more apps in the window, each on a front of its own:
-//! [`Layers`](fairlightui_host::layers::Layers) over the app's scene, which the window places
-//! as their scenes anchor, draws bottom first, and routes the pointer to
-//! from the top down, without knowing which is which. Which layer is the
-//! sidebar, the browser or the mark is [`Panels`]' business.
+//! inspector there is another app in the window, the overlay, on a thread
+//! of its own and drawn as three views, each on a front of its own:
+//! [`Layers`](fairlightui_host::layers::Layers) over the app's scene, which
+//! the window places as their scenes anchor, draws bottom first, and routes
+//! the pointer to from the top down, without knowing which is which. Which
+//! layer is the sidebar, the browser or the mark is [`Panels`]' business.
 
 mod keys;
 mod monitor;
@@ -545,7 +546,8 @@ impl Host {
 
     /// Draw a frame: the app's newest scene, placed, and the panels over it.
     ///
-    /// The app's scene and the panels' were built on threads of their own.
+    /// The app's scene and the panels' were built on threads of their own,
+    /// the app's and the overlay's.
     /// A transition on its way draws again without building anything.
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         self.take_panels();

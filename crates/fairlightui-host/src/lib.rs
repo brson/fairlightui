@@ -14,9 +14,10 @@
 //! - [`Front`], in [`worker`], the same editor cut in two: the app on a
 //!   thread of its own, where its scenes are built, and the router, the
 //!   animator and the drawing on the window's thread, so a slow build does
-//!   not stop a transition or a scroll. The viewer, the plugin window and
-//!   Android run apps through it; the web page, with no threads, through
-//!   [`Editor`].
+//!   not stop a transition or a scroll. An app of several
+//!   [views](App::views) has a front for each. The viewer, the plugin
+//!   window and Android run apps through it; the web page, with no
+//!   threads, through [`Editor`].
 //! - [`Pane`], the router, the animator and the glyphs for one scene drawn
 //!   frame after frame. An editor has one, and so does a front.
 //! - [`Held`], the mouse buttons down, so a drag outlives the pointer
@@ -261,6 +262,58 @@ pub trait App {
     fn anchor(&self) -> layout::Anchor {
         layout::Anchor::Canvas
     }
+
+    /// How many views the app draws, asked once, when it is made.
+    ///
+    /// A view is a scene of its own, placed by its own anchor and routed by
+    /// its own router. An app whose parts go to different places in a window
+    /// -- a panel against each edge, an outline over the canvas -- draws a
+    /// view for each, all from its one state: they are built on one thread,
+    /// and those built together are published together, so no view is ever
+    /// drawn a build behind another. The methods that take a view are about
+    /// one of them; the rest are the app's. The default is one view, whose
+    /// methods are those without.
+    fn views(&self) -> usize {
+        1
+    }
+
+    /// Build view `view`'s scene; see [`scene`](App::scene).
+    ///
+    /// The scene returned last for the view, the same `Arc`, says it has not
+    /// changed, and is not drawn again. Every view is asked whenever anything
+    /// of the app's own might have changed it -- an intent applied in any
+    /// view, a message, the scheme -- so an app keeps a view's scene for as
+    /// long as what it shows has not changed. The default is the one view's.
+    fn view_scene(&self, view: usize, t: f64, metrics: &mut dyn TextMeasure) -> Arc<Scene> {
+        assert_eq!(view, 0, "an app of one view");
+        Arc::new(self.scene(t, metrics))
+    }
+
+    /// Apply an intent from a control in `view`; see [`apply`](App::apply).
+    fn view_apply(&mut self, view: usize, action: Action) {
+        assert_eq!(view, 0, "an app of one view");
+        self.apply(action)
+    }
+
+    /// What the pointer is over and holds down in `view`; see
+    /// [`pointer`](App::pointer).
+    fn view_pointer(&mut self, view: usize, hover: Option<Id>, pressed: &[Id]) {
+        assert_eq!(view, 0, "an app of one view");
+        self.pointer(hover, pressed)
+    }
+
+    /// The text field in `view` that has the keyboard; see
+    /// [`focus`](App::focus).
+    fn view_focus(&mut self, view: usize, focused: Option<(Id, &TextEdit)>) {
+        assert_eq!(view, 0, "an app of one view");
+        self.focus(focused)
+    }
+
+    /// Where `view` goes; see [`anchor`](App::anchor).
+    fn view_anchor(&self, view: usize) -> layout::Anchor {
+        assert_eq!(view, 0, "an app of one view");
+        self.anchor()
+    }
 }
 
 /// So a host can hold whichever app it was given as `Box<dyn App>`.
@@ -331,6 +384,30 @@ impl<A: App + ?Sized> App for Box<A> {
 
     fn rewrite(&mut self, edit: SourceEdit) {
         (**self).rewrite(edit)
+    }
+
+    fn views(&self) -> usize {
+        (**self).views()
+    }
+
+    fn view_scene(&self, view: usize, t: f64, metrics: &mut dyn TextMeasure) -> Arc<Scene> {
+        (**self).view_scene(view, t, metrics)
+    }
+
+    fn view_apply(&mut self, view: usize, action: Action) {
+        (**self).view_apply(view, action)
+    }
+
+    fn view_pointer(&mut self, view: usize, hover: Option<Id>, pressed: &[Id]) {
+        (**self).view_pointer(view, hover, pressed)
+    }
+
+    fn view_focus(&mut self, view: usize, focused: Option<(Id, &TextEdit)>) {
+        (**self).view_focus(view, focused)
+    }
+
+    fn view_anchor(&self, view: usize) -> layout::Anchor {
+        (**self).view_anchor(view)
     }
 }
 
@@ -457,18 +534,18 @@ impl<A: App> Editor<A> {
     /// The same, measuring with a shaper already warmed by frames built
     /// before there was a window.
     pub fn with_metrics(app: A, metrics: Shaper) -> Self {
-        Editor { app, metrics, pane: Pane::new(), clipboard: Box::new(LocalClipboard::default()), built: Built::default() }
+        Editor { app, metrics, pane: Pane::new(), clipboard: Box::new(LocalClipboard::default()), built: Built::new(1) }
     }
 
     /// The scene as last built, once there is one.
     pub fn scene(&self) -> Option<&Scene> {
-        self.built.scene.as_deref()
+        self.built.views[0].scene.as_deref()
     }
 
     /// The scene as last built and the pane that draws it, apart, so the
     /// pane can draw the scene.
     pub fn drawing(&mut self) -> (Option<&Scene>, &mut Pane) {
-        (self.built.scene.as_deref(), &mut self.pane)
+        (self.built.views[0].scene.as_deref(), &mut self.pane)
     }
 
     /// Tell the app which scheme to draw in, if that is not what it was last
@@ -502,20 +579,20 @@ impl<A: App> Editor<A> {
     pub fn input(&mut self, event: Event) -> bool {
         // Nothing has been drawn, so there is nothing to hit. Not an error: a
         // pointer can be inside the window before the first frame.
-        let Some(scene) = self.built.scene.as_ref() else { return false };
+        let Some(scene) = self.built.views[0].scene.as_ref() else { return false };
         let before = seen(&self.pane.ui);
         let actions = self.pane.ui.event(event, &scene.display);
-        self.built.applied(&mut self.app, actions) || seen(&self.pane.ui) != before
+        self.built.applied(&mut self.app, 0, actions) || seen(&self.pane.ui) != before
     }
 
     /// A key pressed, for the text field that has the keyboard, and say
     /// whether it changed anything drawn. What the key types comes to
     /// [`text`](Self::text).
     pub fn key(&mut self, press: KeyPress) -> bool {
-        let Some(scene) = self.built.scene.as_ref() else { return false };
+        let Some(scene) = self.built.views[0].scene.as_ref() else { return false };
         let before = self.pane.ui.edits();
         let actions = self.pane.ui.key(press, &scene.display, &mut *self.clipboard);
-        self.built.applied(&mut self.app, actions) || self.pane.ui.edits() != before
+        self.built.applied(&mut self.app, 0, actions) || self.pane.ui.edits() != before
     }
 
     /// Text typed into the field that has the keyboard, and say whether it
@@ -523,7 +600,7 @@ impl<A: App> Editor<A> {
     pub fn text(&mut self, text: &str) -> bool {
         let before = self.pane.ui.edits();
         let actions = self.pane.ui.text(text);
-        self.built.applied(&mut self.app, actions) || self.pane.ui.edits() != before
+        self.built.applied(&mut self.app, 0, actions) || self.pane.ui.edits() != before
     }
 
     /// Whether a text field has the keyboard, so a host knows whether keys
@@ -539,10 +616,10 @@ impl<A: App> Editor<A> {
     pub fn build(&mut self, t: f64, now: Instant) -> bool {
         let pointer = self.pane.pointer();
         let ui = &self.pane.ui;
-        match self.built.build(&mut self.app, &mut self.metrics, t, now, &pointer, (ui.edits(), ui.focused())) {
+        match self.built.build(&mut self.app, &mut self.metrics, t, now, &[(&pointer, (ui.edits(), ui.focused()))]) {
             None => false,
-            Some(generation) => {
-                if generation {
+            Some((_, snap)) => {
+                if snap {
                     self.pane.animator.snap_next();
                 }
                 true
@@ -577,7 +654,7 @@ impl<A: App> Editor<A> {
     /// as built, which is where things are going; this draws where they are
     /// on the way.
     pub fn draw_sdr(&mut self, renderer: &mut Renderer, target: &Target, size: (u32, u32), t: f64, fit: Fit) -> bool {
-        let scene = self.built.scene.as_ref().expect("a scene is built before it is drawn");
+        let scene = self.built.views[0].scene.as_ref().expect("a scene is built before it is drawn");
         self.pane.draw_sdr(scene, renderer, target, size, t, fit)
     }
 
@@ -595,29 +672,22 @@ fn seen(ui: &Ui) -> (Option<Id>, Vec<Id>, u64, u64) {
     (ui.hover(), ui.pressed(), ui.scroll_moves(), ui.edits())
 }
 
-/// The app's last scene, and whether it is still what the app would build.
+/// The app's last scenes, one for each view, and whether each is still
+/// what the app would build.
 ///
 /// A scene is built from the app's state, the clock, the pointer and the
 /// scheme, and from nothing else. Everything after it -- the fit, the
 /// viewer's pan and zoom and rig, the window's size -- is the host's, and
 /// changing any of it draws this scene again rather than building another.
-#[derive(Default)]
 struct Built {
-    scene: Option<Arc<Scene>>,
-    /// An intent was applied, or the scheme changed, since `scene` was
-    /// built.
-    stale: bool,
-    /// The pointer as the app was last told it.
-    pointer: (Option<Id>, Vec<Id>),
-    /// The router's count of edits when the app was last told the focus.
-    edits: u64,
+    views: Vec<Shown>,
     /// The scheme as the app was last told it.
     scheme: Option<Scheme>,
     /// The window as the app was last told it.
     window: Option<Size>,
     /// The insets as the app was last told them, nothing until it is.
     inset: Edges,
-    /// The app's generation when `scene` was built.
+    /// The app's generation when its scenes were last built.
     generation: u64,
     /// The earliest time the app asked for a scene to be built at, until a
     /// scene is built at or after it.
@@ -632,11 +702,41 @@ struct Built {
     wait: Option<Duration>,
 }
 
+/// One view's last scene, and what it was built from of the router's.
+#[derive(Default)]
+struct Shown {
+    scene: Option<Arc<Scene>>,
+    /// Something of the app's changed since `scene` was built: an intent
+    /// applied, the scheme, a message.
+    stale: bool,
+    /// The pointer as the app was last told it.
+    pointer: (Option<Id>, Vec<Id>),
+    /// The router's count of edits when the app was last told the focus.
+    edits: u64,
+}
+
+/// What a view's router has that its scene is built from: the pointer, and
+/// its count of edits and the text field that has the keyboard.
+type Seen<'a> = (&'a (Option<Id>, Vec<Id>), (u64, Option<(Id, &'a TextEdit)>));
+
 impl Built {
-    /// Whether the scene has to be built before it is drawn, with the
-    /// pointer now at `pointer`.
-    fn due(&self, pointer: &(Option<Id>, Vec<Id>)) -> bool {
-        self.scene.is_none() || self.stale || *pointer != self.pointer
+    fn new(views: usize) -> Built {
+        Built {
+            views: (0..views).map(|_| Shown::default()).collect(),
+            scheme: None,
+            window: None,
+            inset: Edges::default(),
+            generation: 0,
+            asked: None,
+            wait: None,
+        }
+    }
+
+    /// Every view has to be asked for its scene again.
+    fn stale(&mut self) {
+        for view in &mut self.views {
+            view.stale = true;
+        }
     }
 
     fn scheme(&mut self, app: &mut (impl App + ?Sized), scheme: Scheme) -> bool {
@@ -644,7 +744,7 @@ impl Built {
             return false;
         }
         self.scheme = Some(scheme);
-        self.stale = true;
+        self.stale();
         app.scheme(scheme);
         true
     }
@@ -654,7 +754,7 @@ impl Built {
             return false;
         }
         self.window = Some(window);
-        self.stale = true;
+        self.stale();
         app.window(Some(window));
         true
     }
@@ -664,57 +764,71 @@ impl Built {
             return false;
         }
         self.inset = inset;
-        self.stale = true;
+        self.stale();
         app.inset(inset);
         true
     }
 
-    /// Apply `actions` and say whether there were any.
-    fn applied(&mut self, app: &mut (impl App + ?Sized), actions: Vec<Action>) -> bool {
+    /// Apply `actions` from `view`'s controls and say whether there were
+    /// any.
+    fn applied(&mut self, app: &mut (impl App + ?Sized), view: usize, actions: Vec<Action>) -> bool {
         let acted = !actions.is_empty();
         for action in actions {
-            app.apply(action);
+            app.view_apply(view, action);
         }
-        self.stale |= acted;
+        if acted {
+            self.stale();
+        }
         acted
     }
 
-    /// Build the scene for `t`, at `now`, if anything it is built from has
-    /// changed, with the router's pointer and its count of edits and focus
-    /// as they are now.
+    /// Build the scene of each view for `t`, at `now`, if anything it is
+    /// built from has changed, with each view's router as it is now in
+    /// `seen`.
     ///
-    /// `None` if nothing had; otherwise whether the scene is of a new
-    /// generation, which the animator snaps to.
+    /// `None` if no view has a new scene; otherwise which do, and whether
+    /// they are of a new generation, which the animator snaps to.
     fn build(
         &mut self,
         app: &mut (impl App + ?Sized),
         metrics: &mut Shaper,
         t: f64,
         now: Instant,
-        pointer: &(Option<Id>, Vec<Id>),
-        (edits, focused): (u64, Option<(Id, &TextEdit)>),
-    ) -> Option<bool> {
+        seen: &[Seen<'_>],
+    ) -> Option<(Vec<usize>, bool)> {
+        assert_eq!(seen.len(), self.views.len(), "a router for each view");
         if self.asked.is_some_and(|at| at <= now) {
             self.asked = None;
-            self.stale = true;
+            self.stale();
         }
-        if !self.due(pointer) && edits == self.edits {
+        let mut new = Vec::new();
+        for (i, (view, &(pointer, (edits, focused)))) in self.views.iter_mut().zip(seen).enumerate() {
+            if view.scene.is_some() && !view.stale && *pointer == view.pointer && edits == view.edits {
+                continue;
+            }
+            if *pointer != view.pointer {
+                app.view_pointer(i, pointer.0, &pointer.1);
+                view.pointer = pointer.clone();
+            }
+            if edits != view.edits {
+                app.view_focus(i, focused);
+                view.edits = edits;
+            }
+            let scene = app.view_scene(i, t, metrics);
+            view.stale = false;
+            if view.scene.as_ref().is_some_and(|was| Arc::ptr_eq(was, &scene)) {
+                continue;
+            }
+            view.scene = Some(scene);
+            new.push(i);
+        }
+        if new.is_empty() {
             return None;
         }
-        if *pointer != self.pointer {
-            app.pointer(pointer.0, &pointer.1);
-            self.pointer = pointer.clone();
-        }
-        if edits != self.edits {
-            app.focus(focused);
-            self.edits = edits;
-        }
-        self.scene = Some(Arc::new(app.scene(t, metrics)));
-        self.stale = false;
         let generation = app.generation();
         let snap = generation != self.generation;
         self.generation = generation;
-        Some(snap)
+        Some((new, snap))
     }
 
     fn schedule(&mut self, app: &(impl App + ?Sized), t: f64, now: Instant) -> Option<Instant> {
@@ -921,19 +1035,19 @@ mod tests {
         let now = Instant::now();
         let mut ed = Editor::new(Springy::default());
         ed.build(0.0, now);
-        ed.pane.animator.present(&ed.built.scene.as_ref().unwrap().display, 0.0);
+        ed.pane.animator.present(&ed.built.views[0].scene.as_ref().unwrap().display, 0.0);
 
         ed.app.x = 200.0;
-        ed.built.stale = true;
+        ed.built.views[0].stale = true;
         ed.build(1.0, now);
-        ed.pane.animator.present(&ed.built.scene.as_ref().unwrap().display, 1.0);
+        ed.pane.animator.present(&ed.built.views[0].scene.as_ref().unwrap().display, 1.0);
         assert!(ed.pane.animator.moving(), "a change of the same generation did not move");
 
         ed.app.x = 0.0;
         ed.app.generation = 1;
-        ed.built.stale = true;
+        ed.built.views[0].stale = true;
         ed.build(1.05, now);
-        ed.pane.animator.present(&ed.built.scene.as_ref().unwrap().display, 1.05);
+        ed.pane.animator.present(&ed.built.views[0].scene.as_ref().unwrap().display, 1.05);
         assert!(!ed.pane.animator.moving(), "a new generation moved");
     }
 

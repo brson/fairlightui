@@ -126,15 +126,51 @@ Each stands alone and removes one special case.
    left is narrowing what the sidebar is told of the inspector -- all of it,
    pan included -- which costs a message a pan frame and builds nothing,
    since `Sidebar::stale` sees nothing it shows changed.
-10. **`App::apply` saying whether anything shown changed.** Not done: it
-    would change the signature every app implements, a dozen in the tree,
-    to save the sidebar publishing a clone of a scene it already has
-    cached, once per command. Worth it only if apply-and-ask-elsewhere
-    becomes common.
+10. **`App::apply` saying whether anything shown changed.** Not done, and
+    no longer wanted: an app of several views returns the `Arc` it kept
+    from `App::view_scene` when a view has not changed, which is not
+    published again (item 11), so the overlay no longer publishes a copy
+    of a scene it had.
+11. **One overlay app, drawn as three views.** Done. Three apps for one
+    overlay cost more than they bought: what one showed of another went by
+    message (the browser's selection to the mark by `Link::ask`, whether
+    the browser is open to the window), two captures of the viewed scene's
+    clicks were each on whenever their holder picked, and the frame hold
+    had to line up answers from several apps. Their asynchrony bought only
+    that the browser's outline did not slow the sidebar, unmeasured and
+    curable by caching. What does matter -- the overlay never waiting on
+    the viewed app, and the viewed app built as it would be alone -- is
+    between the overlay and the viewed app, which stay apart.
+
+    So the host learned that one app can draw several **views**
+    (`App::views`, `App::view_scene`, `view_apply`, `view_pointer`,
+    `view_focus`, `view_anchor`, all defaulting to the one view an app
+    has): each a scene of its own with its own anchor and router, all built
+    on the app's one thread from its one state.
+    `Front::try_spawn_views` makes a front for each, which share the
+    thread, the channel and the slot; a host places, routes to and draws
+    them as fronts of separate apps, so `Layers`, the hold and the window
+    did not change. The views built in one turn are published under one
+    lock, and `Front::reached` holds out while another view of the app has
+    a scene untaken, so a turn's scenes are drawn in one frame. Every view
+    is asked whenever anything of the app's own might have changed it --
+    an intent in any view, a message, the scheme -- and one that returns
+    the `Arc` it returned last is not published. With several views the
+    build thread builds while any view's slot is free, replacing an untaken
+    scene with a newer: `Front::settle` settles the fronts one at a time,
+    and the first waited for a build the untaken others blocked.
+
+    `window/panels.rs` is now one `Overlay` app with views for the mark,
+    the sidebar and the browser, in that order. The selection is a field
+    the mark reads, one capture is on while the finish page or the browser
+    is picking, and a click picks for whichever are. The viewer grants it
+    the viewed app's scenes, a capture of its clicks, and a `Rewriter`.
 
 Step 6 is open, and modest: the finish page reads where each literal was
 written from `Scene::sources` to show it anyway, so the gain is the target
 checking its own byte ranges rather than trusting the editor's.
+
+Since item 8: the two captures became one, the overlay's (item 11).
 
 Since: the layer list, the routing rule and `Drawing` moved from the viewer
 to `fairlightui_host::layers`, and the frame hold to

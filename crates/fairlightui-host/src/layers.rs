@@ -93,9 +93,16 @@ impl Layers {
 
     /// Wait for each layer's scene built from everything it has been told,
     /// and take them.
+    ///
+    /// Taken again once all are settled, since an app of several views may
+    /// have built a newer scene for one settled earlier while the next
+    /// settled.
     pub fn settle(&mut self) {
         for front in self.fronts() {
             front.settle();
+        }
+        for front in self.fronts() {
+            front.take();
         }
         self.place();
     }

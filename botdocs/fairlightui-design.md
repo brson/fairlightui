@@ -577,19 +577,36 @@ document animated by its clock rather than by `transition`. The viewer, the
 plugin window and Android are built this way; the web page, which has no
 threads, keeps both halves on one in `Editor`.
 
-The viewer's own panels -- the sidebar with the finish page's picker, the
-browser, and the browser's selection mark -- are three apps like any other,
-each on a `Front` of its own (`fairlightui-view/src/window/panels.rs`). The
-window holds them as a list of layers over the viewed app
-(`fairlightui_host::layers`), which it places, draws bottom first and routes the
-pointer to from the top down -- a grab first, then a control under the
-pointer, then the canvas, then the strip of the window a docked layer takes
--- without knowing which is which. They use only what any app can: the
-window tells them what is its own by `App::message` (the inspector, the UI
-scale, the zoom), they ask the window for things by `App::outbox` (a command
-for the inspector, whether the browser is open), and they reload their
-documents when saved by `App::next_frame` and `App::wake`, as a document app
-does. Everything else they have from each other, below. A `Message` is a `Box<dyn Any + Send>`:
+An app can draw several **views** (`App::views`): scenes of its own, each
+with its own anchor and router, all built on the app's one thread from its
+one state. `Front::try_spawn_views` makes a front for each, sharing the
+thread, the channel and the slot, which a host places, routes to and draws
+as it would fronts of separate apps. Input carries its view
+(`App::view_apply`, `view_pointer`, `view_focus`), and each view's scene
+comes from `App::view_scene` and goes where `App::view_anchor` says; an app
+of one view has the plain methods, to which these default. The views built
+in one turn are published together, and `Front::reached` holds out while
+another view has a scene untaken, so they are drawn in one frame. Every
+view is asked whenever anything of the app's might have changed it, and a
+view that returns the `Arc` it returned last is not published again.
+
+The viewer's overlay -- the sidebar with the finish page's picker, the
+browser, and the browser's selection mark -- is one app like any other, on
+fronts of its own, drawn as three views since its parts go to three places
+(`fairlightui-view/src/window/panels.rs`). Asynchrony is worth its cost
+between the overlay and the viewed app, which is arbitrary and may be slow,
+and not between parts of the overlay, which share one purpose: what one
+part shows of another is a field. The window holds the views as a list of
+layers over the viewed app (`fairlightui_host::layers`), which it places,
+draws bottom first and routes the pointer to from the top down -- a grab
+first, then a control under the pointer, then the canvas, then the strip
+of the window a docked layer takes -- without knowing which is which. The
+overlay uses only what any app can: the window tells it what is its own by
+`App::message` (the inspector, the zoom), it asks the window for things by
+`App::outbox` (a command for the inspector, whether the browser is open),
+and it reloads its documents when saved by `App::next_frame` and
+`App::wake`, as a document app does. What it has of the viewed app is
+below. A `Message` is a `Box<dyn Any + Send>`:
 what two apps say to each other is theirs, not the toolkit's. The window's
 thread keeps the inspector's zoom, pan and rig, which place the scene every
 frame and which a drag or a key changes at once.
@@ -601,11 +618,11 @@ messages, a `Rewriter` (`Front::rewriter`) only the right to edit its source,
 `Front::watch` grants a link's holder every scene an app builds, as
 `Watched`, and `Front::capture` the clicks on an app's scene, which the
 holder takes while it says so and is sent as `Clicked`, in that scene's
-units, in place of the app's router. The viewer grants the sidebar and the
-browser the viewed app's scenes and a capture of its clicks, which the
-finish page and the browser pick with; the sidebar a `Rewriter` for the
-viewed app, which the finish page's sliders edit; and the browser a `Link`
-to the mark, which it tells the selection. An app holds no other way to reach another. A message sent with
+units, in place of the app's router. The viewer grants the overlay the
+viewed app's scenes, a capture of its clicks, which it takes while the
+finish page or the browser is picking, and a `Rewriter` for its source,
+which the finish page's sliders edit. An app holds no other way to reach
+another. A message sent with
 `Link::ask`, and every edit, asks the receiver's host to hold the frame
 until it is answered (`Front::asked`), so what the sender drew of it and the
 answer are drawn together. Messages sent by link count towards the
@@ -636,11 +653,12 @@ reached when the scene taken was built after the app heard everything sent
 before it, or the app has heard it all and found nothing to build; the build
 thread wakes the window when it is. A finish slider's edit, which asks to be
 answered, fences the viewed app, so the scene changes in the frame the slider
-moves, as the selection fences the mark; a sidebar control
-that changes the inspector fences the sidebar, so the control moves with what
-it changed. A pan, a key or a resize fences nothing. The first frame, which
+moves, as a click picked in the viewed scene fences the overlay, so the
+browser's line and the mark move with it; a sidebar control that changes
+the inspector fences the overlay, so the control moves with what it
+changed. A pan, a key or a resize fences nothing. The first frame, which
 shows the window and so cannot be woken, waits outright instead
-(`Front::settle`) for a scene from each panel built after everything it was
+(`Front::settle`) for a scene of each view built after everything it was
 told. Where this is heading is in [the
 unprivileged panels plan](plan-panels.md).
 
@@ -1359,15 +1377,17 @@ crates/
                          readback, pass timing.
   fairlightui-host/      what every host shares, with no window library: the
                          App trait, the editor between input and a scene,
-                         the Front that builds on a thread of its own and
-                         the capabilities apps reach each other by, frame
+                         the Front that builds on a thread of its own, an
+                         app's views, and the capabilities apps reach each
+                         other by, frame
                          scheduling and holds, layers over a window's app
                          and their layout and routing, the glyph atlas,
                          document hosting and reload.
   fairlightui-view/      the window host and the viewer binary on it:
                          window, PNG output, the .flui scene file, and the
-                         viewer's panels as apps of its own: the sidebar
-                         (§3.7), the browser and its mark; the examples.
+                         viewer's overlay as an app of its own, in three
+                         views: the sidebar (§3.7), the browser and its
+                         mark; the examples.
   fairlightui-baseview/  the plugin host: a wgpu surface on a baseview window
                          the plugin's host owns.
   fairlightui-web/       the web host: WebGPU, or WebGL2, in a page's canvas;

@@ -24,6 +24,12 @@
 //!
 //! The app is made on the build thread, by a closure the host hands over,
 //! since a document is not `Send`.
+//!
+//! An app that draws several [views](App::views) has a front for each, which
+//! a host places, routes to and draws as it would fronts of apps of their
+//! own. They share the one build thread: what is sent through any of them
+//! goes to the one app, and the scenes built in one turn are published
+//! together.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::rc::Rc;
@@ -54,6 +60,8 @@ use crate::{App, Built, Message, Notice, Pane, Scene, Scheme, seen};
 /// before each frame. Dropping it stops the build thread, and the app with
 /// it.
 pub struct Front {
+    /// Which of the app's views this is.
+    view: usize,
     pub pane: Pane,
     /// Where cut and copied text goes and pasted text comes from. One of the
     /// front's own until a host gives it the system's.
@@ -62,9 +70,9 @@ pub struct Front {
     /// Where the scene taken last asked to go.
     anchor: Anchor,
     title: String,
-    to: Option<Sender<Msg>>,
-    /// How many messages have been sent to the build thread, from here and
-    /// through every [`Link`] to it.
+    run: Arc<Running>,
+    /// How many messages have been sent to the build thread, from every
+    /// front of the app and through every [`Link`] to it.
     sent: Arc<AtomicU64>,
     /// Who may take the clicks on this app's scene, and whether each is
     /// taking them now; see [`capture`](Self::capture).
@@ -74,7 +82,28 @@ pub struct Front {
     /// How many messages the build thread had heard when it built the
     /// scene taken last.
     drawn_heard: u64,
+}
+
+/// The build thread, for as long as any front of the app holds it.
+struct Running {
+    to: Sender<Msg>,
     thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for Running {
+    /// Stop the build thread and wait for it, so the app is dropped before
+    /// whatever outlives its fronts.
+    fn drop(&mut self) {
+        // Said rather than left to the channel closing, since other apps
+        // may hold links to it. Gone is a panic, which the join reports.
+        let _ = self.to.send(Msg::Stop);
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+            && !std::thread::panicking()
+        {
+            panic!("the build thread panicked");
+        }
+    }
 }
 
 /// What the build thread was last told, so as not to tell it again.
@@ -93,6 +122,7 @@ enum Msg {
     /// never builds from half of it: the intents, and the pointer and the
     /// focus if they changed.
     Input {
+        view: usize,
         actions: Vec<Action>,
         pointer: Option<(Option<Id>, Vec<Id>)>,
         focus: Option<(u64, Option<(Id, TextEdit)>)>,
@@ -104,14 +134,15 @@ enum Msg {
     Again,
     /// Ask the app when it next wants a frame: something woke the window.
     Poll,
-    /// The scene published was taken, so another can be built.
+    /// A scene published was taken, so another can be built once every
+    /// one is.
     Taken,
     Sources(bool),
     Rewrite(SourceEdit),
     Message(Message),
-    /// Send the holder of this link every scene built from now on, and the
-    /// last one built.
-    Watch(Link),
+    /// Send the holder of this link every scene of the view built from now
+    /// on, and the last one built.
+    Watch(usize, Link),
     /// The front is going: stop, whoever else holds a link.
     Stop,
 }
@@ -128,10 +159,10 @@ struct Fresh {
     anchor: Anchor,
 }
 
-/// The slot a scene is published to.
+/// The slot scenes are published to, one for each view.
 #[derive(Default)]
 struct Slot {
-    fresh: Option<Fresh>,
+    fresh: Vec<Option<Fresh>>,
     /// How many messages the build thread had heard when it last found
     /// nothing more to build: everything they changed is in the newest
     /// scene published or taken.
@@ -313,6 +344,20 @@ impl Front {
         wake: impl Fn() + Send + 'static,
         say: impl Fn(&Notice) + Send + 'static,
     ) -> Result<Front, String> {
+        let mut fronts = Front::try_spawn_views(make, start, scheme, wake, say)?;
+        assert_eq!(fronts.len(), 1, "an app of several views has a front for each");
+        Ok(fronts.pop().expect("one"))
+    }
+
+    /// [`try_spawn`](Self::try_spawn), for an app of any number of
+    /// [views](App::views): a front for each, in order.
+    pub fn try_spawn_views<A: App + 'static>(
+        make: impl FnOnce() -> Result<A, String> + Send + 'static,
+        start: Instant,
+        scheme: Scheme,
+        wake: impl Fn() + Send + 'static,
+        say: impl Fn(&Notice) + Send + 'static,
+    ) -> Result<Vec<Front>, String> {
         let shared = Arc::new(Shared::default());
         let (to, from) = mpsc::channel();
         let (made, title) = mpsc::sync_channel(0);
@@ -329,7 +374,9 @@ impl Front {
                             return;
                         }
                     };
-                    made.send(Ok(app.title().to_string())).expect("the front waits for the title");
+                    let views = app.views();
+                    shared.lock().fresh = (0..views).map(|_| None).collect();
+                    made.send(Ok((app.title().to_string(), views))).expect("the front waits for the title");
                     let mut back = Back::new(app, start, shared, _leaving.wake.clone(), Box::new(say));
                     // Told directly rather than as a message, which the front
                     // did not send and so does not count.
@@ -339,27 +386,31 @@ impl Front {
                 }
             })
             .expect("spawn the build thread");
-        let title = match title.recv().expect("the app was not made") {
-            Ok(title) => title,
+        let (title, views) = match title.recv().expect("the app was not made") {
+            Ok(made) => made,
             Err(e) => {
                 thread.join().expect("the build thread stopped");
                 return Err(e);
             }
         };
-        Ok(Front {
-            pane: Pane::new(),
-            clipboard: Box::new(LocalClipboard::default()),
-            scene: None,
-            anchor: Anchor::Canvas,
-            title,
-            to: Some(to),
-            sent: Arc::default(),
-            captures: Vec::new(),
-            shared,
-            told: Told { scheme: Some(scheme), ..Told::default() },
-            drawn_heard: 0,
-            thread: Some(thread),
-        })
+        let run = Arc::new(Running { to, thread: Some(thread) });
+        let sent = Arc::<AtomicU64>::default();
+        Ok((0..views)
+            .map(|view| Front {
+                view,
+                pane: Pane::new(),
+                clipboard: Box::new(LocalClipboard::default()),
+                scene: None,
+                anchor: Anchor::Canvas,
+                title: title.clone(),
+                run: run.clone(),
+                sent: sent.clone(),
+                captures: Vec::new(),
+                shared: shared.clone(),
+                told: Told { scheme: Some(scheme), ..Told::default() },
+                drawn_heard: 0,
+            })
+            .collect())
     }
 
     /// The app's title, as it was when it was made.
@@ -391,8 +442,9 @@ impl Front {
     pub fn take(&mut self) -> Option<Duration> {
         let fresh = {
             let mut slot = self.shared.lock();
-            assert!(!slot.gone || slot.fresh.is_some(), "the build thread stopped");
-            slot.fresh.take()
+            let fresh = slot.fresh[self.view].take();
+            assert!(!slot.gone || fresh.is_some(), "the build thread stopped");
+            fresh
         };
         fresh.map(|f| self.adopt(f))
     }
@@ -410,10 +462,9 @@ impl Front {
             let mut slot = self
                 .shared
                 .ready
-                .wait_while(slot, |s| s.fresh.is_none() && !s.gone)
+                .wait_while(slot, |s| s.fresh[self.view].is_none() && !s.gone)
                 .expect("the scene slot");
-            assert!(slot.fresh.is_some(), "the build thread stopped before its first scene");
-            slot.fresh.take().expect("waited for")
+            slot.fresh[self.view].take().expect("the build thread stopped before its first scene")
         };
         Some(self.adopt(fresh))
     }
@@ -425,15 +476,15 @@ impl Front {
     /// told: the first, which shows the window.
     pub fn settle(&mut self) {
         let fence = self.fence();
-        while !self.reached(fence) {
+        while !self.shows(&self.shared.lock(), fence) {
             let fresh = {
                 let slot = self.shared.lock();
                 let mut slot = self
                     .shared
                     .ready
-                    .wait_while(slot, |s| s.fresh.is_none() && s.settled < fence.0 && !s.gone)
+                    .wait_while(slot, |s| s.fresh[self.view].is_none() && s.settled < fence.0 && !s.gone)
                     .expect("the scene slot");
-                match slot.fresh.take() {
+                match slot.fresh[self.view].take() {
                     Some(fresh) => fresh,
                     None if slot.settled >= fence.0 => return,
                     None => panic!("the build thread stopped"),
@@ -456,15 +507,24 @@ impl Front {
         Fence(at)
     }
 
-    /// Whether the scene taken last shows everything sent before `fence`:
-    /// it was built after the app heard all of it, or the app has heard
-    /// all of it since and found nothing more to build.
+    /// Whether the scene taken last shows everything sent before `fence`,
+    /// and so does every other view's: it was built after the app heard all
+    /// of it, or the app has heard all of it since and found nothing more
+    /// to build; and no other view has a scene waiting to be taken.
+    ///
+    /// A host takes every view's scene each frame, so a view with one
+    /// waiting would be drawn a frame behind this one: what the app built
+    /// in one turn is drawn together.
     pub fn reached(&self, fence: Fence) -> bool {
-        if self.drawn_heard >= fence.0 {
-            return true;
-        }
         let slot = self.shared.lock();
-        slot.fresh.is_none() && slot.settled >= fence.0
+        let others = slot.fresh.iter().enumerate().all(|(view, fresh)| view == self.view || fresh.is_none());
+        others && self.shows(&slot, fence)
+    }
+
+    /// Whether this view's scene taken last shows everything sent before
+    /// `fence`, whatever the other views have waiting.
+    fn shows(&self, slot: &Slot, fence: Fence) -> bool {
+        self.drawn_heard >= fence.0 || slot.fresh[self.view].is_none() && slot.settled >= fence.0
     }
 
     /// A fence after the last message another app sent this one with
@@ -478,8 +538,7 @@ impl Front {
     /// A link to this app, to grant another app the right to send it
     /// messages; see [`Link`].
     pub fn link(&self) -> Link {
-        let to = self.to.as_ref().expect("linked to until dropped").clone();
-        Link { to, sent: self.sent.clone(), shared: self.shared.clone() }
+        Link { to: self.run.to.clone(), sent: self.sent.clone(), shared: self.shared.clone() }
     }
 
     /// The right to edit this app's source, to grant another app; see
@@ -488,10 +547,10 @@ impl Front {
         Rewriter(self.link())
     }
 
-    /// Grant whoever holds `link` every scene this app builds from now on,
-    /// starting with the last built, as a [`Watched`] message.
+    /// Grant whoever holds `link` every scene of this view the app builds
+    /// from now on, starting with the last built, as a [`Watched`] message.
     pub fn watch(&mut self, link: Link) {
-        self.send(Msg::Watch(link));
+        self.send(Msg::Watch(self.view, link));
     }
 
     /// Grant whoever holds `link` the right to take the clicks on this app's
@@ -633,7 +692,7 @@ impl Front {
             (edits, self.pane.ui.focused().map(|(id, edit)| (id, edit.clone())))
         });
         if acted || pointer.is_some() || focus.is_some() {
-            self.send(Msg::Input { actions, pointer, focus });
+            self.send(Msg::Input { view: self.view, actions, pointer, focus });
         }
         acted
     }
@@ -669,26 +728,8 @@ impl Front {
 
     fn send(&mut self, msg: Msg) {
         self.sent.fetch_add(1, Ordering::SeqCst);
-        let to = self.to.as_ref().expect("sent to until dropped");
         // Gone is a panic on the build thread, which the next take reports.
-        let _ = to.send(msg);
-    }
-}
-
-impl Drop for Front {
-    /// Stop the build thread and wait for it, so the app is dropped before
-    /// whatever outlives the front.
-    fn drop(&mut self) {
-        // Said rather than left to the channel closing, since other apps
-        // may hold links to it.
-        self.send(Msg::Stop);
-        self.to = None;
-        if let Some(thread) = self.thread.take()
-            && thread.join().is_err()
-            && !std::thread::panicking()
-        {
-            panic!("the build thread panicked");
-        }
+        let _ = self.run.to.send(msg);
     }
 }
 
@@ -700,13 +741,14 @@ struct Back<A: App> {
     built: Built,
     /// How many messages have been heard.
     heard: u64,
-    /// Who is sent every scene built.
-    watchers: Vec<Link>,
+    /// Who is sent every scene of a view built, with which view.
+    watchers: Vec<(usize, Link)>,
     /// The front said to stop.
     stopping: bool,
     start: Instant,
-    pointer: (Option<Id>, Vec<Id>),
-    focus: (u64, Option<(Id, TextEdit)>),
+    /// Each view's pointer and focus, as its router last said.
+    pointer: Vec<(Option<Id>, Vec<Id>)>,
+    focus: Vec<(u64, Option<(Id, TextEdit)>)>,
     shared: Arc<Shared>,
     wake: Rc<dyn Fn()>,
     say: Box<dyn Fn(&Notice)>,
@@ -720,16 +762,17 @@ impl<A: App> Back<A> {
         wake: Rc<dyn Fn()>,
         say: Box<dyn Fn(&Notice)>,
     ) -> Self {
+        let views = app.views();
         Back {
             app,
             metrics: fairlightui_text::bundled::shaper(),
-            built: Built::default(),
+            built: Built::new(views),
             heard: 0,
             watchers: Vec::new(),
             stopping: false,
             start,
-            pointer: (None, Vec::new()),
-            focus: (0, None),
+            pointer: vec![(None, Vec::new()); views],
+            focus: vec![(0, None); views],
             shared,
             wake,
             say,
@@ -749,7 +792,12 @@ impl<A: App> Back<A> {
             if self.stopping {
                 return;
             }
-            let pending = self.shared.lock().fresh.is_some();
+            // Built ahead of no view: an app of one view builds once its
+            // scene is taken, and one of several once any is, replacing a
+            // scene not yet taken with a newer, since the fronts take theirs
+            // one at a time and a front settling waits for builds while the
+            // others' scenes wait for it.
+            let pending = self.shared.lock().fresh.iter().all(Option::is_some);
             if !pending {
                 self.build();
                 let reached = {
@@ -800,13 +848,13 @@ impl<A: App> Back<A> {
     fn hear(&mut self, msg: Msg) {
         self.heard += 1;
         match msg {
-            Msg::Input { actions, pointer, focus } => {
-                self.built.applied(&mut self.app, actions);
+            Msg::Input { view, actions, pointer, focus } => {
+                self.built.applied(&mut self.app, view, actions);
                 if let Some(pointer) = pointer {
-                    self.pointer = pointer;
+                    self.pointer[view] = pointer;
                 }
                 if let Some(focus) = focus {
-                    self.focus = focus;
+                    self.focus[view] = focus;
                 }
             }
             Msg::Scheme(scheme) => {
@@ -833,11 +881,11 @@ impl<A: App> Back<A> {
                     self.built.ask(Instant::now());
                 }
             }
-            Msg::Watch(link) => {
-                if let Some(scene) = self.built.scene.as_ref() {
+            Msg::Watch(view, link) => {
+                if let Some(scene) = self.built.views[view].scene.as_ref() {
                     link.send(Box::new(Watched(scene.clone())));
                 }
-                self.watchers.push(link);
+                self.watchers.push((view, link));
             }
             Msg::Stop => self.stopping = true,
             Msg::Poll | Msg::Taken => {
@@ -857,26 +905,45 @@ impl<A: App> Back<A> {
         (self.wake)();
     }
 
-    /// Build if anything the scene is built from changed, publish it, and
-    /// ask the app when it next wants one.
+    /// Build each view whose scene is built from something that changed,
+    /// publish the new scenes together, and ask the app when it next wants
+    /// one.
     fn build(&mut self) {
         let began = Instant::now();
         let t = self.t();
-        let focused = self.focus.1.as_ref().map(|(id, edit)| (*id, edit));
-        let Some(snap) =
-            self.built.build(&mut self.app, &mut self.metrics, t, began, &self.pointer, (self.focus.0, focused))
-        else {
+        let seen: Vec<_> = self
+            .pointer
+            .iter()
+            .zip(&self.focus)
+            .map(|(pointer, (edits, focused))| (pointer, (*edits, focused.as_ref().map(|(id, edit)| (*id, edit)))))
+            .collect();
+        let Some((new, snap)) = self.built.build(&mut self.app, &mut self.metrics, t, began, &seen) else {
             return;
         };
-        let scene = self.built.scene.clone().expect("just built");
         let took = began.elapsed();
         // Said before it is drawn, so a frame is never ahead of its notices.
         self.say();
-        let anchor = self.app.anchor();
-        for watcher in &self.watchers {
-            watcher.send(Box::new(Watched(scene.clone())));
+        let fresh: Vec<_> = new
+            .into_iter()
+            .map(|view| {
+                let scene = self.built.views[view].scene.clone().expect("just built");
+                for (_, watcher) in self.watchers.iter().filter(|(v, _)| *v == view) {
+                    watcher.send(Box::new(Watched(scene.clone())));
+                }
+                let anchor = self.app.view_anchor(view);
+                (view, Fresh { scene, snap, took, heard: self.heard, anchor })
+            })
+            .collect();
+        {
+            let mut slot = self.shared.lock();
+            for (view, mut fresh) in fresh {
+                // A new generation snaps whichever scene of it is drawn.
+                if let Some(was) = slot.fresh[view].take() {
+                    fresh.snap |= was.snap;
+                }
+                slot.fresh[view] = Some(fresh);
+            }
         }
-        self.shared.lock().fresh = Some(Fresh { scene, snap, took, heard: self.heard, anchor });
         self.shared.ready.notify_all();
         (self.wake)();
         self.built.schedule(&self.app, t, Instant::now());
@@ -1267,5 +1334,162 @@ mod tests {
         assert!(began.elapsed() >= Duration::from_millis(20), "built early, at {:?}", began.elapsed());
         assert_eq!(built.load(Ordering::SeqCst), 2);
         assert!(front.take().is_some());
+    }
+
+    /// Two views of one count: a button that counts its presses and shows
+    /// its hover, and a swatch that shows only the count, each kept until
+    /// what it shows changes, and counting the scenes each built.
+    struct Pair {
+        presses: u32,
+        hovered: bool,
+        kept: std::cell::RefCell<[Option<((u32, bool), Arc<Scene>)>; 2]>,
+        built: [Arc<AtomicUsize>; 2],
+    }
+
+    impl Pair {
+        fn square(shade: u32, metrics: &mut dyn TextMeasure) -> Scene {
+            let mut b = Builder::new();
+            let tree = b.build(Node::fill(Style::stack().fill(), Albedo::hex(0x343434)), |b| {
+                b.leaf(
+                    Node::rounded(Style::stack().at(0.0, 0.0).size(100.0, 100.0), Albedo::hex(shade), 8.0)
+                        .id(BUTTON)
+                        .semantics(Semantics::new(Role::Button).label("GO").actions(Actions::ACTIVATE)),
+                );
+            });
+            let layout = layout::solve(tree, Size::new(200.0, 200.0), metrics);
+            Scene::new(fairlightui_core::display::flatten(tree, &layout), MaterialTable::new(), Lighting::STUDIO)
+        }
+    }
+
+    impl App for Pair {
+        fn scene(&self, _t: f64, _metrics: &mut dyn TextMeasure) -> Scene {
+            unreachable!("built by view")
+        }
+
+        fn scheme(&mut self, _scheme: Scheme) {}
+
+        fn next_frame(&self, _t: f64) -> NextFrame {
+            NextFrame::Idle
+        }
+
+        fn views(&self) -> usize {
+            2
+        }
+
+        fn view_scene(&self, view: usize, _t: f64, metrics: &mut dyn TextMeasure) -> Arc<Scene> {
+            let shows = (self.presses, view == 0 && self.hovered);
+            let mut kept = self.kept.borrow_mut();
+            if let Some((was, scene)) = &kept[view]
+                && *was == shows
+            {
+                return scene.clone();
+            }
+            self.built[view].fetch_add(1, Ordering::SeqCst);
+            let scene = Arc::new(Pair::square(0x101010 * (shows.0 % 8) + if shows.1 { 0x080808 } else { 0 }, metrics));
+            kept[view] = Some((shows, scene.clone()));
+            scene
+        }
+
+        fn view_apply(&mut self, view: usize, action: Action) {
+            assert_eq!(view, 0, "only the button acts");
+            if let Action::Activate { id: BUTTON } = action {
+                self.presses += 1;
+            }
+        }
+
+        fn view_pointer(&mut self, view: usize, hover: Option<Id>, _pressed: &[Id]) {
+            if view == 0 {
+                self.hovered = hover == Some(BUTTON);
+            }
+        }
+
+        fn view_anchor(&self, view: usize) -> Anchor {
+            match view {
+                0 => Anchor::Dock(crate::layout::Dock {
+                    edge: crate::layout::Edge::Left,
+                    scale: 1.0,
+                    across: 100.0,
+                    takes: 100.0,
+                }),
+                _ => Anchor::Canvas,
+            }
+        }
+    }
+
+    #[test]
+    fn the_views_of_one_app_are_built_together_and_only_when_they_change() {
+        let built = [Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))];
+        let (woke, wakes) = mpsc::channel();
+        let mut fronts = Front::try_spawn_views(
+            {
+                let built = built.clone();
+                move || Ok(Pair { presses: 0, hovered: false, kept: Default::default(), built })
+            },
+            Instant::now(),
+            Scheme::Dark,
+            move || {
+                let _ = woke.send(());
+            },
+            |_| {},
+        )
+        .expect("made");
+        assert_eq!(fronts.len(), 2);
+        let [button, swatch] = &mut fronts[..] else { unreachable!() };
+        button.wait();
+        swatch.wait();
+        assert!(matches!(button.anchor(), Anchor::Dock(_)));
+        assert_eq!(swatch.anchor(), Anchor::Canvas);
+        let count = |v: usize| built[v].load(Ordering::SeqCst);
+        assert_eq!((count(0), count(1)), (1, 1));
+
+        // The hover is the button's alone: the swatch is not built again,
+        // nor published.
+        assert!(button.input(at(EventKind::PointerMove)).changed);
+        let fence = button.fence();
+        until_reached(button, &wakes, fence);
+        assert!(swatch.take().is_none());
+        assert_eq!((count(0), count(1)), (2, 1));
+
+        // A press in the button changes what both show, and both are
+        // published in one turn. Neither is reached while the other's scene
+        // waits to be taken, or it would be drawn a frame behind.
+        button.input(at(EventKind::PointerDown(Button::Left)));
+        button.input(at(EventKind::PointerUp(Button::Left)));
+        let fence = button.fence();
+        let took = loop {
+            if swatch.take().is_some() {
+                assert!(!swatch.reached(fence), "reached with the button's scene waiting");
+                assert!(button.take().is_some(), "the button's scene was not published with the swatch's");
+                break true;
+            }
+            wakes.recv_timeout(SOON).expect("woken for the press");
+        };
+        assert!(took && swatch.reached(fence) && button.reached(fence));
+        assert_eq!((count(0), count(1)), (3, 2));
+    }
+
+    /// Each view settles in turn, as a host's first frame does, though the
+    /// others' scenes wait untaken while it does.
+    #[test]
+    fn the_views_of_one_app_settle_one_after_another() {
+        let built = [Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))];
+        let mut fronts = Front::try_spawn_views(
+            move || Ok(Pair { presses: 0, hovered: false, kept: Default::default(), built }),
+            Instant::now(),
+            Scheme::Dark,
+            || {},
+            |_| {},
+        )
+        .expect("made");
+        // Heard after the first scenes were built, maybe: settling has to
+        // wait for a build while the other view's first scene is untaken.
+        for front in &mut fronts {
+            front.window(Size::new(300.0, 200.0));
+        }
+        let fence = fronts[0].fence();
+        for front in &mut fronts {
+            front.settle();
+        }
+        assert!(fronts.iter().all(|f| f.scene().is_some() && f.reached(fence)));
     }
 }

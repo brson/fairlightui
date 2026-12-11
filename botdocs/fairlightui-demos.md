@@ -67,6 +67,8 @@ Everything a window, a PNG or a dump needs from an application. The trait is
 | `message(&mut self, Message) -> bool` | panics | a message from the host or another app (§3.1); say whether the scene has to be built again |
 | `outbox(&mut self) -> Vec<Message>` | none | what the app asks of its host, taken after each message, intent and build (§3.1) |
 | `anchor(&self) -> Anchor` | `Canvas` | where the scene goes in a window that shows several (§3.1), asked with each build |
+| `views(&self) -> usize` | 1 | how many scenes the app draws, each placed and routed apart (§3.1); asked once |
+| `view_scene`, `view_apply`, `view_pointer`, `view_focus`, `view_anchor` | the plain methods, for view 0 | the same, for one view of several |
 
 `scheme` has no default on purpose: an app with one look says so with an
 empty body.
@@ -192,9 +194,19 @@ What the router emits, from `fairlightui_core::ui::Action`:
 ### 3.1 Several apps in one window
 
 A window can show more than one app, each on a `Front` of its own: the
-viewer's sidebar, browser and selection mark are three apps over the one it
-shows, written against nothing but what follows (`fairlightui-view/src/
-window/panels.rs` is the worked example).
+viewer's overlay -- the sidebar, the browser and the selection mark -- is an
+app over the one it shows, written against nothing but what follows
+(`fairlightui-view/src/window/panels.rs` is the worked example).
+
+**One app, several places** is an app of several views: `App::views` says
+how many, and `App::view_scene`, `view_apply`, `view_pointer`, `view_focus`
+and `view_anchor` take which; each defaults to the plain method, for an
+app of one. `Front::try_spawn_views` makes a front for each view, which the
+host places and routes to like any other, while the app keeps one state on
+one thread. The views built together are published together, and a view
+whose `view_scene` returns the `Arc` it returned last is not published
+again, so keep each view's scene until what it shows changes. Make parts
+separate apps only where one must not wait for the other.
 
 **Where each goes** is the app's to say, by `App::anchor`, with each scene
 (`fairlightui_host::layout`): `Anchor::Dock(Dock { edge, scale, across,
@@ -211,7 +223,7 @@ the apps; an app holds no other way to reach another:
 | --- | --- | --- |
 | `Front::link()` | a `Link`: `send(message)`, or `ask(message)` to have the frame held until it is answered | `App::message` |
 | `Front::rewriter()` | a `Rewriter`: only `rewrite(edit)`, which asks | `App::rewrite` |
-| `Front::watch(link)` | every scene the app builds, the last one first | `Watched(Arc<Scene>)` by `App::message` |
+| `Front::watch(link)` | every scene the front's view builds, the last one first | `Watched(Arc<Scene>)` by `App::message` |
 | `Front::capture(link)` | a `Capture`: `take(on)` the clicks on the app's scene in place of its router | `Clicked(Point)`, in that scene's units, by `App::message` |
 
 A `Message` is a `Box<dyn Any + Send>`: what two apps say is theirs to

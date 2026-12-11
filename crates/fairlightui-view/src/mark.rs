@@ -5,6 +5,8 @@
 //! does. It is told the selected element's box and how many of the scene's
 //! units make a logical pixel, so its outline keeps its width on screen.
 
+use std::sync::Arc;
+
 use fairlightui_core::display::DisplayList;
 use fairlightui_core::geom::Rect;
 use fairlightui_core::scene::Scene;
@@ -19,15 +21,30 @@ pub struct Mark {
     pub rect: Option<Rect>,
     /// The viewed scene's units per logical pixel where it is drawn.
     pub px: f32,
+    /// The scene last built, and the box and width it shows.
+    built: Option<((Option<Rect>, f32), Arc<Scene>)>,
 }
 
 impl Mark {
     pub fn open() -> Result<Mark, String> {
-        Ok(Mark { panel: PanelDoc::open("mark", panel::path("mark.fui"))?, rect: None, px: 1.0 })
+        Ok(Mark { panel: PanelDoc::open("mark", panel::path("mark.fui"))?, rect: None, px: 1.0, built: None })
     }
 
-    /// The outline, or nothing drawn when nothing is selected.
-    pub fn scene(&mut self, metrics: &mut dyn TextMeasure) -> Scene {
+    /// The outline, or nothing drawn when nothing is selected: the scene
+    /// last built, unless what it shows has changed since.
+    pub fn scene(&mut self, metrics: &mut dyn TextMeasure) -> Arc<Scene> {
+        let shows = (self.rect, self.px);
+        if let Some((was, scene)) = &self.built
+            && *was == shows
+        {
+            return scene.clone();
+        }
+        let scene = Arc::new(self.build(metrics));
+        self.built = Some((shows, scene.clone()));
+        scene
+    }
+
+    fn build(&mut self, metrics: &mut dyn TextMeasure) -> Scene {
         let doc = &mut self.panel.doc;
         let Some(rect) = self.rect else {
             return Scene::new(DisplayList::default(), doc.materials().clone(), *doc.lighting());
@@ -47,7 +64,11 @@ impl Mark {
     pub fn refresh(&mut self) -> Option<String> {
         match self.panel.refresh() {
             Refresh::Unchanged => None,
-            Refresh::Refused(said) | Refresh::Reloaded(said) => Some(said),
+            Refresh::Refused(said) => Some(said),
+            Refresh::Reloaded(said) => {
+                self.built = None;
+                Some(said)
+            }
         }
     }
 
@@ -57,6 +78,7 @@ impl Mark {
 
     /// Draw in `scheme`, as the scene beneath it is.
     pub fn scheme(&mut self, scheme: Scheme) -> Result<(), String> {
+        self.built = None;
         self.panel.scheme(scheme)
     }
 }
