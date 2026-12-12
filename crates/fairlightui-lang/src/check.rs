@@ -782,6 +782,26 @@ fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<
     }
 
     let tys: Vec<Ty> = args.iter().map(|a| synth(scope, a, out)).collect();
+    // A colour function: `env::colour_call` says what each argument is.
+    if let Some(arity) = crate::env::colour_function(name) {
+        if tys.len() != arity {
+            out.push(
+                Diag::new(span, format!("`{name}` takes {arity} arguments, given {}", tys.len()))
+                    .about("the wrong number of arguments"),
+            );
+        }
+        let wants: &[(Want, &str)] = match name {
+            "oklch" => &[(Want::Ratio, "lightness"), (Want::Ratio, "chroma"), (Want::Angle, "hue")],
+            "mix" => &[(Want::Colour, "first colour"), (Want::Colour, "second colour"), (Want::Ratio, "fraction")],
+            _ => &[(Want::Colour, "colour"), (Want::Ratio, "amount")],
+        };
+        for ((a, t), (want, what)) in args.iter().zip(&tys).zip(wants) {
+            if let Err(d) = satisfies(want, t, &format!("`{name}`'s {what}"), a.span) {
+                out.push(d);
+            }
+        }
+        return Ty::Colour;
+    }
     // Which arguments are numbers, in the evaluator's sentence for one that
     // is not. `fill` repeats anything a number of times, and `sin` and `cos`
     // take an angle, said below.

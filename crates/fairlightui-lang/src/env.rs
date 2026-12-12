@@ -1395,8 +1395,17 @@ impl<'a> Env<'a> {
 /// The closed set of functions a document may call.
 pub const FUNCTIONS: &[&str] = &[
     "lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "fill", "fixed",
-    "signed",
+    "signed", "oklch", "mix", "lighten", "darken",
 ];
+
+/// The functions that make a colour, and how many arguments each takes.
+pub fn colour_function(name: &str) -> Option<usize> {
+    match name {
+        "oklch" | "mix" => Some(3),
+        "lighten" | "darken" => Some(2),
+        _ => None,
+    }
+}
 
 /// How many leading arguments of a function must be one quantity, and which
 /// argument, if any, is a bare fraction.
@@ -1673,6 +1682,67 @@ pub fn not_whole(what: &str, this: &str) -> String {
     format!("{what} is a whole number, and this is {this}")
 }
 
+/// A colour function of the values `vs`, written as `args`: `oklch(l, c,
+/// h)` of a lightness from 0 to 1, a chroma and a hue in degrees, `mix(a,
+/// b, t)` of two colours and a fraction, and `lighten(c, by)` and
+/// `darken(c, by)` of a colour and how far to move its lightness. All are in
+/// OKLCH and give the nearest colour the display shows: see
+/// [`Color::oklch`].
+///
+/// A colour given is one the display shows, no brighter than white: a light
+/// is made by scaling a colour after, `lighten(c, 0.1) * 6`.
+fn colour_call(name: &str, vs: &[Value], args: &[Expr], span: Span) -> Result<Color, Diag> {
+    let arity = colour_function(name).expect("a colour function");
+    if vs.len() != arity {
+        return Err(Diag::new(span, format!("`{name}` takes {arity} arguments, given {}", vs.len())));
+    }
+    let number = |i: usize, what: &str| -> Result<f32, Diag> {
+        match vs[i].quantity() {
+            Some((k, Unit::None)) => Ok(k),
+            Some((_, u)) => Err(Diag::new(args[i].span, format!("`{name}`'s {what} is a bare number, and this is {}", u.quantity()))),
+            None => Err(Diag::new(args[i].span, format!("expected a number, found {}", vs[i].kind()))),
+        }
+    };
+    let within = |i: usize, what: &str, v: f32| -> Result<f32, Diag> {
+        match (0.0..=1.0).contains(&v) {
+            true => Ok(v),
+            false => Err(Diag::new(args[i].span, format!("`{name}`'s {what} is from 0 to 1, found {v}"))),
+        }
+    };
+    let colour = |i: usize| -> Result<Color, Diag> {
+        match &vs[i] {
+            Value::Colour(c, _) if !c.is_over_white() => Ok(*c),
+            Value::Colour(..) => Err(Diag::new(args[i].span, format!("`{name}` is given a light brighter than white"))
+                .note("make the colour first and scale it into a light after: `lighten(c, 0.1) * 6`")),
+            v => Err(Diag::new(args[i].span, format!("expected a colour, found {}", v.kind()))),
+        }
+    };
+    Ok(match name {
+        "oklch" => {
+            let l = within(0, "lightness", number(0, "lightness")?)?;
+            let c = number(1, "chroma")?;
+            if c < 0.0 {
+                return Err(Diag::new(args[1].span, format!("`oklch`'s chroma is not less than 0, found {c}")));
+            }
+            let h = match vs[2] {
+                Value::Num(h, Unit::Deg) => h,
+                _ => {
+                    return Err(Diag::new(args[2].span, format!("`oklch`'s hue is an angle, and this is {}", vs[2].kind()))
+                        .help("an angle is written in degrees, `250deg`"));
+                }
+            };
+            Color::oklch(l, c, h)
+        }
+        "mix" => {
+            let t = within(2, "fraction", number(2, "fraction")?)?;
+            colour(0)?.mixed(colour(1)?, t)
+        }
+        "lighten" => colour(0)?.lightened(number(1, "amount")?),
+        "darken" => colour(0)?.lightened(-number(1, "amount")?),
+        _ => unreachable!("every colour function is answered"),
+    })
+}
+
 /// `v` as a factor to scale by: a number with no unit.
 fn factor(v: &Value) -> Option<f32> {
     v.quantity().filter(|(_, u)| *u == Unit::None).map(|(k, _)| k)
@@ -1926,6 +1996,9 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
         };
         let r = angle(name, v, a.span)?;
         return Ok(Value::num(if name == "sin" { r.sin() } else { r.cos() }));
+    }
+    if colour_function(name).is_some() {
+        return colour_call(name, &vs, args, span).map(Value::colour);
     }
     // A function that picks or blends between numbers gives back what they
     // were measured in: `lerp(-180deg, 180deg, t)` is an angle, and the rig

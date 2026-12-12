@@ -507,6 +507,11 @@ value and the same leaves of generated programs with `let`, `if`, `and`,
 lists, indexing and loops. 50,000 agree. Records and components are in the
 Rust and not yet the model.
 
+The model of the check pass does not have the colour functions, `oklch`,
+`mix`, `lighten` and `darken` (`env::colour_function`): its `functions`
+list in `Expr.lean` is the language's as it was before them, and a call of
+one is a tagged value to it. Nothing the oracle tests generate calls one.
+
 ## What it found
 
 Modelling `check`'s rules for a form found the check pass and the readers

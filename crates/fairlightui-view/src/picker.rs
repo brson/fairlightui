@@ -231,9 +231,17 @@ impl Literal {
     }
 }
 
-/// The range a number's slider spans: from nothing to twice it, or either
-/// side of nothing for a negative one, and at least a whole one.
-fn range(value: f32) -> (f32, f32) {
+/// The range a number's slider spans: an angle once round, a fraction
+/// from nothing to one, as a lightness or a mix is; and otherwise from
+/// nothing to twice it, or either side of nothing for a negative one, and
+/// at least a whole one.
+fn range(value: f32, unit: &str, whole: bool) -> (f32, f32) {
+    if unit == "deg" && (0.0..=360.0).contains(&value) {
+        return (0.0, 360.0);
+    }
+    if !whole && unit.is_empty() && (0.0..=1.0).contains(&value) {
+        return (0.0, 1.0);
+    }
     let m = (2.0 * value.abs()).max(1.0);
     if value < 0.0 { (-m, m) } else { (0.0, m) }
 }
@@ -380,10 +388,10 @@ impl Picker {
         let Some(i) = pick.chosen(self.asked) else { return };
         match Literal::of(&pick.leaves[i].text) {
             Literal::Colour(v) if v != lch_hex(self.lch) => self.lch = lch_of(Color::hex(v)),
-            Literal::Number { value, .. } => {
+            Literal::Number { value, unit, whole } => {
                 let keep = self.range.is_some_and(|(at, lo, hi)| at == i && (lo..=hi).contains(&value));
                 if !keep {
-                    let (lo, hi) = range(value);
+                    let (lo, hi) = range(value, &unit, whole);
                     self.range = Some((i, lo, hi));
                 }
             }
@@ -680,6 +688,17 @@ mod tests {
         let [l, c, _] = lch_of(Color::hex(hex));
         assert!((l - 50.0).abs() < 1.0, "{l}");
         assert!(c < 150.0 && c > 40.0, "{c}");
+    }
+
+    #[test]
+    fn a_numbers_slider_spans_what_the_number_is_for() {
+        assert_eq!(range(0.66, "", false), (0.0, 1.0), "a fraction stays one");
+        assert_eq!(range(0.0, "", false), (0.0, 1.0));
+        assert_eq!(range(23.0, "deg", false), (0.0, 360.0), "a hue goes round");
+        assert_eq!(range(1.5, "", false), (0.0, 3.0));
+        assert_eq!(range(1.0, "", true), (0.0, 2.0), "a whole one is no fraction");
+        assert_eq!(range(20.0, "px", false), (0.0, 40.0));
+        assert_eq!(range(-2.0, "", false), (-4.0, 4.0));
     }
 
     #[test]

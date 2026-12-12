@@ -3,25 +3,32 @@
 // Definitions only, read as `colors.x` by the sheets that `use` this file:
 // `swatches/colors.fui` draws them as paint, `swatches/emissives.fui` as
 // lights.
+//
+// Each is written in OKLCH: a lightness from 0 to 1, a chroma, and a hue.
+// The comment beside one is the sRGB it comes to, which is what it was
+// written as before. Each hue's variant for a mode moves its lightness from
+// the static one, by nothing until someone moves it: `lighten` in the dark
+// scheme and `darken` in the light, each its own number to try on the
+// finish page.
 
-let gray1_static = #1d1d1d
-let gray2_static = #333333
-let gray3_static = #4b4b4b
-let gray4_static = #656565
-let gray5_static = #7f7f7f
-let gray6_static = #9b9b9b
-let gray7_static = #b8b8b8
-let gray8_static = #d5d5d5
+let gray1_static = oklch(0.231, 0, 0deg)  // #1d1d1d
+let gray2_static = oklch(0.321, 0, 0deg)  // #333333
+let gray3_static = oklch(0.413, 0, 0deg)  // #4b4b4b
+let gray4_static = oklch(0.507, 0, 0deg)  // #656565
+let gray5_static = oklch(0.596, 0, 0deg)  // #7f7f7f
+let gray6_static = oklch(0.689, 0, 0deg)  // #9b9b9b
+let gray7_static = oklch(0.783, 0, 0deg)  // #b8b8b8
+let gray8_static = oklch(0.873, 0, 0deg)  // #d5d5d5
 
-let red_static = #f35256
-let orange_static = #f3923d
-let yellow_static = #f3dc30
-let green_static = #56f360
-let cyan_static = #57ddf3
-let blue_static = #618bf3
-let purple_static = #c680f3
-let pink_static = #f35091
-let brown_static = #b67c55
+let red_static = oklch(0.660, 0.197, 23.0deg)  // #f35256
+let orange_static = oklch(0.748, 0.152, 58.0deg)  // #f3923d
+let yellow_static = oklch(0.8869, 0.1743, 101.1deg)  // #f3dc30
+let green_static = oklch(0.852, 0.231, 144.2deg)  // #56f360
+let cyan_static = oklch(0.833, 0.119, 210.2deg)  // #57ddf3
+let blue_static = oklch(0.656, 0.162, 265.6deg)  // #618bf3
+let purple_static = oklch(0.717, 0.175, 310.8deg)  // #c680f3
+let pink_static = oklch(0.672, 0.205, 359.8deg)  // #f35091
+let brown_static = oklch(0.637, 0.090, 54.3deg)  // #b67c55
 
 let gray1_dark = gray1_static
 let gray2_dark = gray2_static
@@ -32,15 +39,15 @@ let gray6_dark = gray6_static
 let gray7_dark = gray7_static
 let gray8_dark = gray8_static
 
-let red_dark = red_static
-let orange_dark = orange_static
-let yellow_dark = yellow_static
-let green_dark = green_static
-let cyan_dark = cyan_static
-let blue_dark = blue_static
-let purple_dark = purple_static
-let pink_dark = pink_static
-let brown_dark = brown_static
+let red_dark = lighten(red_static, 0.0)
+let orange_dark = lighten(orange_static, 0.0)
+let yellow_dark = lighten(yellow_static, 0.0)
+let green_dark = lighten(green_static, 0.0)
+let cyan_dark = lighten(cyan_static, 0.0)
+let blue_dark = lighten(blue_static, 0.0)
+let purple_dark = lighten(purple_static, 0.0)
+let pink_dark = lighten(pink_static, 0.0)
+let brown_dark = lighten(brown_static, 0.0)
 
 let gray1_light = gray8_static
 let gray2_light = gray7_static
@@ -51,15 +58,15 @@ let gray6_light = gray3_static
 let gray7_light = gray2_static
 let gray8_light = gray1_static
 
-let red_light = red_static
-let orange_light = orange_static
-let yellow_light = yellow_static
-let green_light = green_static
-let cyan_light = cyan_static
-let blue_light = blue_static
-let purple_light = purple_static
-let pink_light = pink_static
-let brown_light = brown_static
+let red_light = darken(red_static, 0.0)
+let orange_light = darken(orange_static, 0.0)
+let yellow_light = darken(yellow_static, 0.0)
+let green_light = darken(green_static, 0.0)
+let cyan_light = darken(cyan_static, 0.0)
+let blue_light = darken(blue_static, 0.0)
+let purple_light = darken(purple_static, 0.0)
+let pink_light = darken(pink_static, 0.0)
+let brown_light = darken(brown_static, 0.0)
 
-let black = #000000
-let white = #f3f3f3
+let black = oklch(0, 0, 0deg)  // #000000
+let white = oklch(0.964, 0, 0deg)  // #f3f3f3

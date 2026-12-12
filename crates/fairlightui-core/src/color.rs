@@ -176,6 +176,47 @@ impl Color {
         }
     }
 
+    /// The colour of OKLCH lightness `l`, chroma `c` and hue `h` in degrees,
+    /// as the nearest eight-bit sRGB colour that is.
+    ///
+    /// `l` is held to 0 to 1. A colour the display cannot show gives up
+    /// chroma until it can, keeping its lightness and hue, as CSS's gamut
+    /// mapping does. Rounding to eight bits is what makes a colour written
+    /// this way exactly the hex literal it rounds to, so that one at the
+    /// albedo ceiling, `#f3dc30`, is not a hair over it.
+    pub fn oklch(l: f32, c: f32, h: f32) -> Color {
+        let v = gamut_mapped(l.clamp(0.0, 1.0), c.max(0.0), h);
+        let [r, g, b, _] = Color::linear(v[0], v[1], v[2], 1.0).to_srgb8();
+        Color::hex(((r as u32) << 16) | ((g as u32) << 8) | b as u32)
+    }
+
+    /// OKLCH lightness, chroma and hue in degrees, from 0 to 360. A grey's
+    /// hue is 0.
+    pub fn to_oklch(self) -> [f32; 3] {
+        let [l, a, b] = oklab([self.r, self.g, self.b]);
+        let c = (a * a + b * b).sqrt();
+        let h = if c < 1e-4 { 0.0 } else { b.atan2(a).to_degrees().rem_euclid(360.0) };
+        [l, c, h]
+    }
+
+    /// This colour with its OKLCH lightness moved by `by`, held to 0 to 1:
+    /// lighter for a positive `by` and darker for a negative one, of the
+    /// same chroma and hue as far as the display can show them. See
+    /// [`Color::oklch`].
+    pub fn lightened(self, by: f32) -> Color {
+        let [l, c, h] = self.to_oklch();
+        Color::oklch(l + by, c, h)
+    }
+
+    /// The colour `t` of the way from this one to `other`, in OKLab, where
+    /// halfway looks halfway. See [`Color::oklch`].
+    pub fn mixed(self, other: Color, t: f32) -> Color {
+        let (p, q) = (oklab([self.r, self.g, self.b]), oklab([other.r, other.g, other.b]));
+        let [l, a, b] = [0, 1, 2].map(|i| p[i] + (q[i] - p[i]) * t);
+        let c = (a * a + b * b).sqrt();
+        Color::oklch(l, c, b.atan2(a).to_degrees())
+    }
+
     /// Rec. 709 relative luminance, in the same unbounded units as the
     /// channels. 1.0 is diffuse white.
     pub fn luminance(self) -> f32 {
@@ -247,8 +288,139 @@ impl From<Color> for Brush {
     }
 }
 
+/// The linear sRGB colour, each channel 0 to 1, nearest OKLCH `l`, `c` and
+/// `h` in degrees: CSS Color 4's gamut mapping.
+///
+/// One a hair outside is clipped, since clipping it moves it less than can
+/// be seen: a just noticeable difference in OKLab, 0.02. One further out
+/// gives up chroma, by bisection, to the most that clips to within that.
+/// Bisecting on whether it fits alone is not enough: near a corner of the
+/// gamut, less chroma at the same lightness and hue can be further out, and
+/// a pure blue rounded to four places came back a different blue.
+fn gamut_mapped(l: f32, c: f32, h: f32) -> [f32; 3] {
+    const JND: f32 = 0.02;
+    const EPSILON: f32 = 1e-4;
+    let (sin, cos) = h.to_radians().sin_cos();
+    let at = |c: f32| from_oklab([l, c * cos, c * sin]);
+    let fits = |v: [f32; 3]| v.iter().all(|x| (0.0..=1.0).contains(x));
+    let clip = |v: [f32; 3]| v.map(|x| x.clamp(0.0, 1.0));
+    let apart = |p: [f32; 3], q: [f32; 3]| {
+        let (p, q) = (oklab(p), oklab(q));
+        ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
+    };
+    let asked = at(c);
+    if fits(asked) {
+        return asked;
+    }
+    if l >= 1.0 {
+        return [1.0; 3];
+    }
+    if l <= 0.0 {
+        return [0.0; 3];
+    }
+    let clipped = clip(asked);
+    if apart(clipped, asked) < JND {
+        return clipped;
+    }
+    let (mut lo, mut hi, mut lo_fits) = (0.0, c, true);
+    while hi - lo > EPSILON {
+        let mid = (lo + hi) / 2.0;
+        let now = at(mid);
+        if lo_fits && fits(now) {
+            lo = mid;
+            continue;
+        }
+        let clipped = clip(now);
+        let e = apart(clipped, now);
+        if e < JND {
+            if JND - e < EPSILON {
+                return clipped;
+            }
+            lo_fits = false;
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    clip(at(lo))
+}
+
+/// OKLab of a linear sRGB colour: Björn Ottosson's, 2020.
+fn oklab([r, g, b]: [f32; 3]) -> [f32; 3] {
+    let l = (0.412_221_47 * r + 0.536_332_55 * g + 0.051_445_99 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_84 * g + 0.629_978_7 * b).cbrt();
+    [
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+    ]
+}
+
+/// Linear sRGB of an OKLab colour, unclamped.
+fn from_oklab([l, a, b]: [f32; 3]) -> [f32; 3] {
+    let l_ = (l + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+    let m_ = (l - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
+    let s_ = (l - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+    [
+        4.076_741_7 * l_ - 3.307_711_6 * m_ + 0.230_969_94 * s_,
+        -1.268_438 * l_ + 2.609_757_4 * m_ - 0.341_319_38 * s_,
+        -0.004_196_086_3 * l_ - 0.703_418_6 * m_ + 1.707_614_7 * s_,
+    ]
+}
+
 #[cfg(test)]
 mod tests {
+    /// Every eight-bit sRGB colour of a coarse grid comes back from its
+    /// OKLCH exactly, so a hex literal rewritten as `oklch`, its lightness
+    /// and chroma to five places and its hue to three, is the same colour.
+    /// Four is not enough near nothing of a channel, where sRGB is steep.
+    #[test]
+    fn a_hex_colour_survives_the_trip_through_oklch() {
+        for r in (0..=255).step_by(17) {
+            for g in (0..=255).step_by(17) {
+                for b in (0..=255).step_by(51) {
+                    let hex = (r << 16) | (g << 8) | b;
+                    let [l, c, h] = Color::hex(hex).to_oklch();
+                    let round = |x: f32, k: f32| (x * k).round() / k;
+                    let back = Color::oklch(round(l, 1e5), round(c, 1e5), round(h, 1e3));
+                    assert_eq!(back, Color::hex(hex), "#{hex:06x}");
+                    assert_eq!(Color::hex(hex).lightened(0.0), Color::hex(hex), "#{hex:06x}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn oklch_gives_up_chroma_to_fit_and_keeps_its_lightness() {
+        let c = Color::oklch(0.7, 0.4, 150.0);
+        assert!(!c.is_over_white());
+        let [l, chroma, h] = c.to_oklch();
+        // Within what can be seen of what was asked, which is what CSS's
+        // mapping promises once it gives up chroma.
+        assert!((l - 0.7).abs() < 0.02, "{l}");
+        assert!(chroma < 0.4 && chroma > 0.1, "{chroma}");
+        assert!((h - 150.0).abs() < 5.0, "{h}");
+    }
+
+    #[test]
+    fn lightening_and_mixing_move_lightness_as_asked() {
+        let red = Color::hex(0xf35256);
+        let [l, ..] = red.to_oklch();
+        // Within a just noticeable difference, which is what the gamut
+        // mapping may move a colour it clips.
+        for by in [0.05, 0.1, 0.2, -0.1, -0.2] {
+            let now = red.lightened(by).to_oklch()[0];
+            assert!((now - (l + by)).abs() < 0.02, "{by}: {now}");
+        }
+        assert_eq!(red.lightened(2.0), Color::hex(0xffffff));
+        assert_eq!(red.lightened(-2.0), Color::hex(0x000000));
+        let (black, white) = (Color::hex(0x000000), Color::hex(0xffffff));
+        assert_eq!(black.mixed(white, 0.0), black);
+        assert_eq!(black.mixed(white, 1.0), white);
+        let mid = black.mixed(white, 0.5).to_oklch()[0];
+        assert!((mid - 0.5).abs() < 0.02, "{mid}");
+    }
     use super::*;
 
     fn close(a: f32, b: f32) -> bool {
