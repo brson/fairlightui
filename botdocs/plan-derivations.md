@@ -320,6 +320,34 @@ the next to be useful.
    the check pass's model `let`, loops and components, and the conformance
    theorem across them. Components' generics after that, if wanted.
 
+## Progress
+
+- **Phase 1, done.** `crates/fairlightui-derive`: the calculus, the
+  evaluator with derivations, the resolver, replay. Its laws -- erasure,
+  replay, completeness, local edits, that a replay reads only leaves,
+  equality ignoring derivations, resolution -- are checked on every
+  expression up to three nodes (four with `DERIVE_SIZE=4`, about a million
+  programs) in five contexts, and on generated deeper programs
+  (`DERIVE_COUNT`). Each check was shown to catch a deliberately broken
+  derivation. Two design points came out of it:
+  - **Replay is lazy.** A container's elements are found reading only what
+    decides its shape, and only the element read is replayed, so a replay
+    reads no literal that is not a leaf.
+  - **An index is a decision**, like an `if`'s test: a replay whose index
+    names another element diverges. This keeps replay structural, which the
+    Lean model needs, and costs nothing an editor uses.
+  It also found a bug in itself: an index or loop over a model list panicked,
+  its elements having no derivation.
+- **Phase 2, mostly done.** `formal/Fairlight/Derive/`: the calculus with
+  scalars, `let`, `if`, `and`/`or`, lists, indexing and loops, with the
+  operators as parameters, so the laws hold for any operator semantics. Proved,
+  on the standard axioms alone: erasure, replay, local edits, congruence of
+  replay on leaves and of `elements` on shape, and completeness. Not yet in the
+  model: records, components, the resolution law, and the oracle against the
+  Rust.
+- **Phase 3**, solving, is left until the editing (phase 6) needs it.
+- **Phase 4**, derivations in the language: under way.
+
 ## Risks and open questions
 
 - **Reuse.** An element reused from the last frame is not built and makes no

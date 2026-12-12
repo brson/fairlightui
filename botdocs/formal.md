@@ -12,6 +12,7 @@ its type checker.
 - [The shape of the answer](#the-shape-of-the-answer)
 - [What is modelled](#what-is-modelled)
 - [What is proved](#what-is-proved)
+- [Derivations](#derivations)
 - [What it found](#what-it-found)
 - [Running it](#running-it)
 - [Keeping it true](#keeping-it-true)
@@ -488,6 +489,17 @@ repetition, so the key's rule has no could-be: a complete check says
 nothing more of one than a normal check does. `Ty.keyless` and
 `Ty.unsure` read a union in a union member by member, as the carve's rule
 does, which the check pass never makes.
+
+## Derivations
+
+A second, concrete model sits beside this one: `formal/Fairlight/Derive/`,
+the calculus of `crates/fairlightui-derive`, whose values carry how they
+were made. Its operators are parameters (`Ops`), so what it proves holds for
+every operator semantics and needs no floating point. It proves erasure,
+replay, local edits, completeness, and that a replay reads only its
+derivation's leaves; see `botdocs/plan-derivations.md` and the header of
+`Proofs.lean`. It is not yet held to the Rust by the oracle; the Rust crate's
+own tests check the same laws exhaustively on small programs.
 
 ## What it found
 
