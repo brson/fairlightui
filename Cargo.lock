@@ -1225,6 +1225,7 @@ name = "fairlightui-formal-tests"
 version = "0.1.0"
 dependencies = [
  "fairlightui-core",
+ "fairlightui-derive",
  "fairlightui-lang",
  "rustmax",
 ]

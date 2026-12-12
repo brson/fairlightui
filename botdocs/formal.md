@@ -498,8 +498,14 @@ were made. Its operators are parameters (`Ops`), so what it proves holds for
 every operator semantics and needs no floating point. It proves erasure,
 replay, local edits, completeness, and that a replay reads only its
 derivation's leaves; see `botdocs/plan-derivations.md` and the header of
-`Proofs.lean`. It is not yet held to the Rust by the oracle; the Rust crate's
-own tests check the same laws exhaustively on small programs.
+`Proofs.lean`. The Rust crate's own tests check the same laws exhaustively
+on small programs, and the oracle holds the Rust to the model: its `derive`
+query runs the model with a semantics of whole numbers, booleans and lists
+that the Rust computes the same (`Derive/Concrete.lean`), and
+`crates/fairlightui-formal-tests/tests/derive_oracle.rs` requires the same
+value and the same leaves of generated programs with `let`, `if`, `and`,
+lists, indexing and loops. 50,000 agree. Records and components are in the
+Rust and not yet the model.
 
 ## What it found
 

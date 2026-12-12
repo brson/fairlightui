@@ -45,6 +45,7 @@ fairlightui-gpu = { version = "0.1.0", path = "crates/fairlightui-gpu" }
 fairlightui-host = { version = "0.1.0", path = "crates/fairlightui-host" }
 fairlightui-icons = { version = "0.1.0", path = "crates/fairlightui-icons" }
 fairlightui-lang = { version = "0.1.0", path = "crates/fairlightui-lang" }
+fairlightui-derive = { version = "0.1.0", path = "crates/fairlightui-derive" }
 fairlightui-test = { version = "0.1.0", path = "crates/fairlightui-test" }
 fairlightui-text = { version = "0.1.0", path = "crates/fairlightui-text" }
 fairlightui-uilib = { version = "0.1.0", path = "uilib" }

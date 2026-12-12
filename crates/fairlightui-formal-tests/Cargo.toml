@@ -11,3 +11,4 @@ publish = false
 rmx.workspace = true
 fairlightui-core.workspace = true
 fairlightui-lang = { workspace = true, features = ["formal"] }
+fairlightui-derive.workspace = true

@@ -370,7 +370,16 @@ the next to be useful.
   refused. The language now refuses it too, in the evaluator and the
   checker. The language's checker warns of an ill-typed part of an `and`
   or an `if` that is not taken, as the calculus does not; the test reads
-  that as no difference. The comparison with the Lean model is still to do.
+  that as no difference.
+
+  The core crate against the Lean model: the oracle's `derive` query (see
+  `formal.md`) and `fairlightui-formal-tests/tests/derive_oracle.rs`, run
+  by `just test-formal`. 50,000 programs of whole numbers, booleans, lists,
+  `let`, `if`, `and`/`or`, indexing and loops agree in value and leaves. So
+  the chain is closed for that fragment: the laws are proved of the model,
+  the Rust core is the model where they meet, and the language's leaves
+  are the core's. Not in it: records and components (in Rust, not Lean),
+  and numbers with units, colours and calls (no concrete semantics in Lean).
 
   Cost, measured on `crates/fairlightui-lang/examples/compressor.fui` in
   release: a frame that does not explain is unchanged (about 0.2 ms); one
