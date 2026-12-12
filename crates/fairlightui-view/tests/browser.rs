@@ -159,8 +159,12 @@ fn selecting_a_line_says_what_the_element_was_written_as() {
     };
     b.apply(fairlightui_core::ui::Action::SetValue { id: bar, normalized: 0.0 });
     let end = texts(&mut b);
+    let info = b.info();
+    let last = info.last().expect("lines");
+    let said = [&last.value, &last.note, &last.name].into_iter().find(|t| !t.trim().is_empty()).expect("a line says something");
+    assert!(end.iter().any(|t| t.trim() == said.trim()), "the end shows the last line, {said:?}, in {end:?}");
     for want in ["SLOTS", "in input", "LETS"] {
-        assert!(end.iter().any(|t| t.contains(want)), "no {want} in {end:?}");
+        assert!(info.iter().any(|l| l.name.contains(want) || l.note.contains(want)), "no {want} in the info");
     }
 }
 

@@ -13,8 +13,9 @@ page gained drafted edits; nothing here is built yet.
 - [The design](#the-design)
 - [What is proved and what is tested](#what-is-proved-and-what-is-tested)
 - [The plan](#the-plan)
+- [Progress](#progress)
 - [Risks and open questions](#risks-and-open-questions)
-- [Decisions wanted](#decisions-wanted)
+- [Decisions](#decisions)
 
 ## The problem
 
@@ -346,7 +347,21 @@ the next to be useful.
   model: records, components, the resolution law, and the oracle against the
   Rust.
 - **Phase 3**, solving, is left until the editing (phase 6) needs it.
-- **Phase 4**, derivations in the language: under way.
+- **Phase 4, first cut done.** The language explains each property the
+  browser is told of (`source::Field::derived`, a `source::Derived` tree),
+  in `crates/fairlightui-lang/src/doc/explain.rs`. Rather than put a
+  derivation on every `Value`, it builds one beside the evaluator: every
+  value and every choice it shows is the real evaluator's, in the same scope,
+  so only the structure can be wrong; a scope keeps each name's derivation
+  beside its value (`Env::push_explained`). Completeness is held against the
+  language itself by rewriting each literal of a document and checking what
+  it is no leaf of (`crates/fairlightui-lang/tests/explain.rs`), a check
+  shown to catch a broken derivation. Not yet: the three-way differential
+  tests against the core crate, a measure of the cost, and opting the
+  explained element out of reuse.
+- **Phase 5, first cut done.** The browser shows, beneath each property not
+  written as a literal, what it was made of, down to each literal and where
+  it is written. Read-only, all of it open, bounded at 16 lines a property.
 
 ## Risks and open questions
 
