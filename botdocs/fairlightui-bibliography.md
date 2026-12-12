@@ -20,6 +20,7 @@ against the code in a report.
 - [Performance, energy, latency](#performance-energy-latency)
 - [Accessibility](#accessibility)
 - [GUI semantics / automation / testing](#gui-semantics--automation--testing)
+- [Provenance and direct manipulation](#provenance-and-direct-manipulation)
 - [Known gaps](#known-gaps)
 
 ---
@@ -142,6 +143,28 @@ effective 2026-03-17](https://terathon.com/blog/decade-slug.html) ·
 | *A Multimodal GUI Architecture for Interfacing with LLM-Based Conversational Assistants*, arXiv:2510.06223 | |
 | *MUD: Towards a Large-Scale and Noise-Filtered UI Dataset for Modern Style UI Modeling*, arXiv:2405.07090 | |
 | *Understanding Automated Web GUI Testing: Exploration Strategies and State Abstractions*, arXiv:2606.16650 | |
+
+---
+
+## Provenance and direct manipulation
+
+Read for [plan-derivations.md](plan-derivations.md). Cited from memory when
+the plan was written; to be checked against the papers when fetched.
+
+| Citation | Notes |
+|---|---|
+| Chugh, Hempel, Spradlin, Albers, *Programmatic and Direct Manipulation, Together at Last*, PLDI 2016 | Sketch-n-Sketch: numbers carry traces of literals and operations; a drag solves the trace for one literal. The nearest prior art. |
+| Mayer, Kunčak, Chugh, *Bidirectional Evaluation with Direct Manipulation*, OOPSLA 2018 | Output edits pushed back through the whole evaluator. |
+| Perera, Acar, Cheney, Levy, *Functional Programs that Explain Their Work*, ICFP 2012 | Traces, backward and forward slicing as a Galois connection; trace validity, which the plan's law 4 assumes. |
+| Ricciotti, Stolarek, Perera, Cheney, *Imperative Functional Programs that Explain their Work*, ICFP 2017 | The same with effects. |
+| Perera et al., *Linked Visualisations via Galois Dependencies*, POPL 2022 | Fluid: a chart's parts linked to the data they came from. |
+| Buneman, Khanna, Tan, *Why and Where: A Characterization of Data Provenance*, ICDT 2001 | Where-provenance, which `Lit` is. |
+| Green, Karvounarakis, Tannen, *Provenance Semirings*, PODS 2007 | How-provenance, which a derivation is. |
+| Abadi, Banerjee, Heintze, Riecke, *A Core Calculus of Dependency*, POPL 1999 | Dependency as noninterference: the plan's completeness law. |
+| Cheney, Ahmed, Acar, *Provenance as Dependency Analysis*, DBPL 2007 | Ties provenance to dependency analysis. |
+| Weiser, *Program Slicing*, ICSE 1981 | Slicing, of which a derivation's leaves are a dynamic case. |
+| Foster, Greenwald, Moore, Pierce, Schmitt, *Combinators for Bidirectional Tree Transformations*, POPL 2005, TOPLAS 2007 | Lenses: GetPut and PutGet, the laws of solving for a literal. |
+| Runciman, Naylor, Lindblad, *SmallCheck and Lazy SmallCheck*, Haskell Symposium 2008 | Every input to a bound: the plan's exhaustive tests. |
 
 ---
 

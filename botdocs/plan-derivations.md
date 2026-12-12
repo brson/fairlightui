@@ -1,0 +1,354 @@
+# Derivations: every literal behind a value, editable
+
+A proposal and plan: values that carry how they were made, an editor that
+shows that structure and edits every literal in it, and a formal model and
+test suite that say it is right. Written December 2026, after the finish
+page gained drafted edits; nothing here is built yet.
+
+## Contents
+
+- [The problem](#the-problem)
+- [What it would be like](#what-it-would-be-like)
+- [Grounding](#grounding)
+- [The design](#the-design)
+- [What is proved and what is tested](#what-is-proved-and-what-is-tested)
+- [The plan](#the-plan)
+- [Risks and open questions](#risks-and-open-questions)
+- [Decisions wanted](#decisions-wanted)
+
+## The problem
+
+The finish page edits a value only when the value *is* a literal, reached
+through names. A colour evaluates to `Value::Colour(c, Some(Lit))`
+(`value.rs`), the `Lit` travels with the value through `let`s, `defs`,
+lists, loops, props and theme roles, and the page rewrites the literal it
+names. Arithmetic drops it. So `finish = { albedo = base * 5 }` has no
+editable albedo: the page says "made by arithmetic" and stops, although
+`base` is a literal two names away and `5` is written right there.
+
+The same wall stands in front of the rig (a field that reads the model, or
+`normalize` rescaling what was written), of numbers in materials written as
+expressions, and of every layout number. A document written well -- named
+constants, a few derived from others -- is exactly the one the editor can
+do least with.
+
+In the vocabulary below: what the toolkit has is *where-provenance*, the
+literal a value was copied from. What it needs is *how-provenance*: the
+expression that made the value, down to every literal that fed it.
+
+## What it would be like
+
+Pick a surface, and each property of its finish is shown as the expression
+that made it, with the value of every part beside it, down to literals:
+
+```
+albedo     base_color * 5                       #55ffaa
+             base_color = palette.teal           #11331f     theme.fui:12
+               teal = #11331f       [edit]       used by 14 surfaces
+             5                      [edit]
+roughness  0.4                      [edit]                    doc.fui:7
+emission   if model.on { glow } else { #000 }   #ffcc00
+             model.on               true         live state
+             glow = #ffcc00         [edit]
+```
+
+- The inner values are what give the leaves their meaning: the `* 5` is
+  visibly why the teal is bright.
+- Every literal is editable in place, as a colour or a number, keeping its
+  unit, through the existing drafts, undo and commit.
+- Each literal says how many surfaces in the frame it reaches, and whether
+  it is in another file -- the prelude, a component -- whose edit reaches
+  other documents.
+- The property itself keeps a slider. Moving it solves back along the
+  expression for one chosen literal: lighter albedo, with `base_color`
+  absorbing the change, so `base_color` becomes `target / 5`. Today's
+  finish page is the case where the path is the identity.
+
+Model state, `t` and host values are shown and not edited. An `if` shows
+its condition and the branch taken. A literal reached twice is shown once
+and then as "(as above)". Structural edits stay with a text editor, except
+one: *make this a literal here*, which replaces a subexpression by its
+present value, so one surface stops sharing a constant.
+
+The rig is the same thing: `normalize` is a node in the expression, and a
+field the document does not write is a leaf in the prelude with an
+*override here* that inserts it. So is the browser's property list, whose
+`written`/`value` pairs (`source::Field`) become expandable trees.
+
+## Grounding
+
+This is well-trodden ground; the design takes its shape and its laws from
+these, cited from memory and to be checked against the papers when they are
+fetched. Each is added to the [bibliography](fairlightui-bibliography.md).
+
+- **Sketch-n-Sketch.** Chugh, Hempel, Spradlin, Albers, *Programmatic and
+  Direct Manipulation, Together at Last*, PLDI 2016. The nearest prior art:
+  a program draws SVG, every number carries a trace of the literals and
+  operations that made it, and a drag on the output solves the trace for one
+  literal, picked by heuristics or by freezing the others. Followed by Mayer,
+  Kunčak, Chugh, *Bidirectional Evaluation with Direct Manipulation*, OOPSLA
+  2018, which pushes output edits back through the whole evaluator. Their
+  experience says where it is hard: which literal absorbs a change, and edits
+  that change control flow.
+- **Programs that explain their work.** Perera, Acar, Cheney, Levy,
+  *Functional Programs that Explain Their Work*, ICFP 2012: evaluation
+  traces, sliced backward from part of an output to the program and input it
+  needed, and forward from part of an input to what it determines, the two
+  slices a Galois connection. Ricciotti, Stolarek, Perera, Cheney, ICFP 2017,
+  extend it to effects; Perera et al., *Linked Visualisations via Galois
+  Dependencies*, POPL 2022 (the Fluid language), apply it to charts linked to
+  their data, which is the browser and the finish page with proofs.
+- **Data provenance.** Buneman, Khanna, Tan, *Why and Where: A
+  Characterization of Data Provenance*, ICDT 2001: where-provenance, which
+  `Lit` is. Green, Karvounarakis, Tannen, *Provenance Semirings*, PODS 2007:
+  how-provenance as the expression that combined the inputs, which a
+  derivation is.
+- **Dependency.** Abadi, Banerjee, Heintze, Riecke, *A Core Calculus of
+  Dependency*, POPL 1999, and Cheney, Ahmed, Acar, *Provenance as Dependency
+  Analysis*, DBPL 2007: the form of the completeness law below, that what a
+  derivation leaves out cannot affect the value -- noninterference. Dynamic
+  program slicing, after Weiser, *Program Slicing*, ICSE 1981, is the same
+  idea for imperative code.
+- **Lenses.** Foster, Greenwald, Moore, Pierce, Schmitt, *Combinators for
+  Bidirectional Tree Transformations*, POPL 2005 and TOPLAS 2007. Evaluating
+  along one path is `get`, solving for the chosen literal is `put`, and the
+  laws that make dragging trustworthy are GetPut and PutGet.
+- **Small scopes.** Jackson's small scope hypothesis (Alloy), and Runciman,
+  Naylor, Lindblad, *SmallCheck and Lazy SmallCheck*, Haskell Symposium
+  2008: most bugs show on small inputs, so check every input up to a bound.
+
+## The design
+
+### A value carries its derivation
+
+`Lit` generalises to an optional handle on a **derivation**, a node in a
+small DAG built as the value is computed:
+
+```
+Derivation
+  Literal { site, ty, unit }      a literal written in a file: editable
+  Op      { op, span, args }      an operator, a builtin call, a field, an index
+  Name    { name, span, of }      a name as written, and what it is bound to
+  Cond    { span, test, taken }   the condition and the branch taken
+  Model   { path }                a model slot's live value
+  Time | Host | Opaque { why }    `t`, what a host put there, anything else
+```
+
+Each arm of `env::eval` that makes a value makes its node from its operands'
+nodes. A bound name holds the value it was given, derivation and all, so a
+`let`, a `defs` entry, a loop variable (an element of a list), a prop (the
+caller's argument, in the caller's scope, or the default, in the
+component's), a theme role and a record field all lead back where they
+should, by the evaluator's own rules. This is how `Lit` works today and the
+reason to keep that shape: the alternative, resolving names again from the
+AST after the fact, is a second resolver that has to agree with `eval` on
+shadowing, scopes, instances and the prelude palette, and would drift.
+
+The derivation-building in the real evaluator is kept as dumb as possible:
+each arm makes its node and does nothing else. Everything clever -- solving,
+ranges, counting uses, rendering -- is in a crate that consumes derivations,
+so the evaluator need only be a faithful producer, which is what the
+differential tests can hold it to.
+
+Derivations are built only on frames an editor asked for, the frames that
+already carry `Scene::sources`, in an arena per frame. Values compare equal
+whatever their derivations, or memoising and reuse would see every frame as
+changed. A frame not explaining pays an empty pointer per value.
+
+### What the editor is sent
+
+The editor names the node it is looking at, as it turns sources on now, and
+the scene's `Sources` carries that node's properties as derivation trees,
+cut off at a depth and with a long list shown as "element i of [...]". The
+element explained, and the elements around it whose props it reads, are
+built afresh on that frame rather than reused, so the trees are of this
+frame.
+
+### Editing a leaf
+
+An edit is a `SourceEdit` of the literal's site, through `Revision::Edit`:
+drafted, undoable, written on commit, all as now. A colour gets the L*C*h
+sliders, a number a slider, and units stay as written. Its range is:
+
+- the schema's, where the path from literal to property is the identity, as
+  for material fields now;
+- the property's range carried backward through the path where every step
+  inverts: an albedo channel in [0, 1] makes `base` in `base * 5` lie in
+  [0, 0.2];
+- otherwise a relative scrubber: logarithmic for a factor, additive for a
+  term.
+
+How many surfaces a literal reaches is counted from the frame's own
+derivations, so it is exact for the frame and costs nothing more.
+
+### Driving the result
+
+The property's own slider moves the result, and one literal, chosen by the
+user from the leaves (the nearest editable one by default), absorbs the
+change. Each step of the path is inverted locally: `* k` divides, `+ k`
+subtracts, a colour's channels separately, `mix` is linear in each
+argument, and sRGB's transfer function is monotone. A monotone step with no
+inverse written is solved by bisection. A step that does not invert -- `min`,
+`max`, the test of an `if` -- stops the solve there, and the leaves past it
+cannot be chosen.
+
+A solve is previewed by *replaying* the derivation with the new leaf, which
+needs no reparse, and confirmed by the scene the drafted edit makes.
+Replaying is only right while the edit does not change which way an `if` or
+a loop goes; see the laws.
+
+## What is proved and what is tested
+
+### A core calculus, self-contained
+
+A crate of its own, `fairlightui-derive`, with:
+
+- **values**: numbers with units, colours, booleans, strings, lists,
+  records;
+- **expressions**: literals, names, `let`, a field, an index, `if`, unary
+  and binary operators, the builtins that matter (`mix` and the colour
+  functions), a loop over a list, and components as calls with named
+  arguments, defaults and a body;
+- **a resolver**: each use of a name to its binder -- a `let`, a loop's
+  variable, a prop and whether it was passed, a file binding, the prelude's
+  palette, `theme.x`, `model.x` -- by the language's shadowing rules;
+- **a reference evaluator** to a value and its derivation, and **replay**;
+- **local inverses** for each operator and builtin, and the solve along a
+  path.
+
+What it leaves out is everything that does not bear on where a value came
+from: elements, layout, drawing, the model's writes and memoising. Model
+reads and `t` enter as opaque leaves.
+
+### The laws
+
+Over the calculus, in Lean, as a second model beside the check pass's:
+
+1. **Erasure.** Tracing does not change values: the value of
+   `evalD e ρ` is `eval e ρ`. What makes it safe to trace on editor frames.
+2. **Replay.** A derivation makes its value again: `replay d = value`.
+3. **Completeness**, as noninterference. Changing any literal that is not a
+   leaf of `d` does not change the value. What makes "every literal that
+   matters is shown" a theorem. An `if`'s test is in its node, so a literal
+   that could turn it is a leaf; the branch not taken is not, and nothing in
+   it changes the value.
+4. **Local edits.** Where an edit to leaf `l` leaves every `if` and loop
+   going the way it went (the *trace validity* of Perera et al.),
+   re-evaluating the edited program is replaying `d` with `l` changed. What
+   lets a drag be previewed without a reparse.
+5. **The lens laws** of solving. PutGet: solve for target `v`, re-evaluate,
+   and get `v`. GetPut: solving for the present value changes nothing. Over
+   ℚ, with sRGB's transfer function an opaque monotone bijection stated as
+   axioms. Over `f32` they hold within a tolerance, which is a test's claim
+   and not a theorem's.
+6. **Equality ignores derivations**, so memoising and reuse are unchanged.
+7. **Resolution.** The resolver is a function of the program alone, and
+   every use of a name it resolves is bound where the evaluator binds it.
+
+### How it relates to the check pass's model
+
+The model in `formal/` is *abstract*: no magnitudes (`.hex` is `.colour`),
+every outcome some run could have, and an environment that is a flat list
+of names already bound -- no `let`, no scopes, no loops, no components. The
+binding tests in `fairlightui-formal-tests` stand in for the walk that binds
+names. That model is right for what it proves, that the check pass never
+complains of a document that works, and cannot be stretched to this:
+derivations need concrete values, and they are most interesting exactly at
+loops and components, which it has not.
+
+So the derivation model is a second, concrete one. What the two can share is
+the **resolver**: it is syntax and scoping, with no values in it. Built once
+for the concrete model, it can later be put in front of the abstract model
+to give the check pass's model `let`, loops and components, with the same
+scoping rules held to the Rust once. A further theorem then becomes
+statable: a concrete value conforms to the type the abstract model gives the
+same expression, through loops and components, which `formal.md` lists as
+not covered. That is optional, and the derivation work does not wait on it.
+
+### The tests
+
+- **Exhaustive, to a bound.** Every program up to depth 4 over two literals
+  of each kind, two names, every operator and builtin, one `if`, one loop
+  and one component, each checked against laws 1 to 7; law 3 by perturbing
+  every literal in turn and law 4 by editing every leaf. In `just test`,
+  with the bound low enough to run in seconds and a larger bound behind an
+  environment variable.
+- **Generated, beyond the bound**, with shrinking.
+- **Three ways, differentially**, on the same programs: the Lean model as
+  oracle, the core crate, and `fairlightui-lang`'s evaluator with
+  derivations on, agreeing on values, on leaves and on solves. The existing
+  oracle harness and JSON bridge (`formal/Fairlight/Json.lean`) carry over,
+  and the binding tests' document generator already writes `let`s, loops,
+  `if`s and props.
+- **Law tests in plain Rust**, so a law the Rust breaks fails `just test`
+  without Lean, as the check pass's laws already do.
+
+### The gap no proof closes
+
+The theorems are about the calculus. That the shipped evaluator builds the
+same derivations as the calculus, on what they share, rests on the
+differential tests, as the check pass's model's guarantees already do. The
+producer being dumb is what keeps that gap small.
+
+## The plan
+
+Each phase ends with `just test` passing and its laws holding; none needs
+the next to be useful.
+
+1. **The core calculus in Rust.** `fairlightui-derive`: values, expressions,
+   the resolver, the evaluator with derivations, replay. Exhaustive and
+   generated tests of laws 1, 2, 3, 6 and 7. No Lean yet, no viewer changes.
+   This is the phase that finds out whether the shape is right.
+2. **The concrete Lean model.** The calculus transcribed, with proofs of
+   laws 1 to 4 and 7, and the oracle wired into `fairlightui-formal-tests`
+   against the core crate. Documented in `formal.md`.
+3. **Solving.** Local inverses, the solve along a path, ranges carried
+   backward; laws 5 tested in Rust, then proved over ℚ in Lean.
+4. **Derivations in the real evaluator.** `Lit` folded into derivations;
+   `eval`'s arms make nodes; the explained node opts out of reuse; the
+   three-way differential tests. Measured: how much slower an editor frame
+   is with derivations on, on the compressor and on a generated large
+   document.
+5. **The browser, read-only.** The selected element's properties as
+   expandable trees. The first thing a user sees, and it edits nothing.
+6. **The finish page on derivations.** Leaves edited in place, blast radius,
+   *make this a literal here*, and the property sliders driving the result.
+   The finish page's present literal-only path removed.
+7. **The rig and layout numbers** on the same machinery, the rig's `override
+   here` inserting a field the document does not write.
+8. **Optional: the shared resolver in front of the abstract model,** giving
+   the check pass's model `let`, loops and components, and the conformance
+   theorem across them. Components' generics after that, if wanted.
+
+## Risks and open questions
+
+- **Reuse.** An element reused from the last frame is not built and makes no
+  derivation. The explained element, and the callers whose arguments it
+  reads, must be built afresh on editor frames. How far up that reaches, and
+  what it costs, is the first thing phase 4 measures; if it is most of the
+  frame, derivations are made on demand for one element instead, which is
+  harder to keep right.
+- **Animation.** A derivation that reads `t` or model state differs each
+  frame. The tree is kept stable in shape and its values update, or it is
+  snapshotted when picked.
+- **Size.** A value built by a loop over a long list could carry a large
+  DAG. Depth limits, and lists shown by the element taken.
+- **Control flow during a drag.** A solve that pushes an `if` the other way
+  or changes a list's length invalidates the replayed preview (law 4's
+  condition). The drafted reload is the truth; the preview is dropped when
+  they disagree.
+- **Numbers.** Proofs over ℚ, the Rust over `f32`, and sRGB's curve as an
+  axiom: the tolerance the laws hold to in Rust is a number to choose and
+  defend.
+- **Which literal absorbs a change** is a matter of taste Sketch-n-Sketch
+  found hard. The nearest editable leaf, with the user's choice remembered
+  per property, is the starting point.
+
+## Decisions wanted
+
+- Whether phase 8 is wanted at all, or the check pass's model stays as it
+  is.
+- Whether the browser's read-only trees (phase 5) ship before the editing
+  (phase 6), or the two go together.
+- The crate's name, and whether the core calculus lives in its own crate or
+  as a module of `fairlightui-lang` that the evaluator does not use.
