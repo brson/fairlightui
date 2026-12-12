@@ -9,6 +9,7 @@ use fairlightui_core::color::Color;
 use fairlightui_core::geom::Size;
 use fairlightui_core::material::MaterialTable;
 use fairlightui_core::node::{Edges, Id, Key};
+use fairlightui_core::source::Derived;
 use fairlightui_core::ui::Scheme;
 use fairlightui_core::texture::SEED_MASK;
 use fairlightui_core::text::Str;
@@ -201,6 +202,17 @@ impl Model {
     }
 }
 
+/// How the names of a scope were made, beside them: each `None` where
+/// nothing explained it, and padded only as far as anything was, so a scope
+/// that explains nothing keeps nothing.
+#[derive(Clone, Default)]
+struct Explained {
+    locals: Vec<Option<Arc<Derived>>>,
+    file: Rc<Vec<Option<Arc<Derived>>>>,
+    theme: Rc<Vec<Option<Arc<Derived>>>>,
+    shared: Rc<Vec<Option<Arc<Derived>>>>,
+}
+
 /// A file's bindings, frozen once it has bound them all.
 #[derive(Default)]
 struct File {
@@ -225,9 +237,14 @@ impl File {
 
     #[inline]
     fn get(&self, name: &str) -> Option<&Value> {
+        self.position(name).map(|i| &self.names[i].1)
+    }
+
+    #[inline]
+    fn position(&self, name: &str) -> Option<usize> {
         match &self.index {
-            Some(index) => index.get(name).map(|&i| &self.names[i].1),
-            None => self.names.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v),
+            Some(index) => index.get(name).copied(),
+            None => self.names.iter().rposition(|(k, _)| k == name),
         }
     }
 }
@@ -254,6 +271,8 @@ pub struct Env<'a> {
     theme: Rc<Vec<(String, Value)>>,
     /// The prelude's palette, in every module's scope beneath its own names.
     shared: Rc<Vec<(String, Value)>>,
+    /// How each name was made, where a pass explains its values.
+    explained: Explained,
     /// The document's materials, which say what a material's name is.
     /// Static, so reading one is not a read a pass writes down.
     materials: Option<Rc<MaterialTable>>,
@@ -783,6 +802,7 @@ impl<'a> Env<'a> {
             instance: Rc::new(Instance::default()),
             theme: Rc::default(),
             shared: Rc::default(),
+            explained: Explained::default(),
             materials: None,
             clock_read: Rc::default(),
             window: Size::new(f32::NAN, f32::NAN),
@@ -1050,6 +1070,11 @@ impl<'a> Env<'a> {
             instance: Rc::new(instance),
             theme: self.theme.clone(),
             shared: self.shared.clone(),
+            explained: Explained {
+                theme: self.explained.theme.clone(),
+                shared: self.explained.shared.clone(),
+                ..Explained::default()
+            },
             materials: self.materials.clone(),
             clock_read: self.clock_read.clone(),
             window: self.window,
@@ -1185,10 +1210,50 @@ impl<'a> Env<'a> {
     pub fn freeze(&mut self) {
         assert!(self.file.names.is_empty(), "a scope's file is bound once");
         self.file = Rc::new(File::new(std::mem::take(&mut self.locals)));
+        self.explained.file = Rc::new(std::mem::take(&mut self.explained.locals));
     }
 
     pub fn push(&mut self, name: &str, v: Value) {
         self.locals.push((name.to_string(), v));
+    }
+
+    /// Bind `name` to `v`, made as `how` says.
+    pub fn push_explained(&mut self, name: &str, v: Value, how: Option<Arc<Derived>>) {
+        if how.is_some() {
+            self.explained.locals.resize(self.locals.len(), None);
+            self.explained.locals.push(how);
+        }
+        self.push(name, v);
+    }
+
+    /// How what `name` is bound to here was made, where that was explained;
+    /// found as [`Env::get`] finds the value, and read as nothing.
+    pub fn explained(&self, name: &str) -> Option<Arc<Derived>> {
+        if let Some(at) = self.locals.iter().rposition(|(k, _)| k == name) {
+            return self.explained.locals.get(at).cloned().flatten();
+        }
+        if let Some(at) = self.file.position(name) {
+            return self.explained.file.get(at).cloned().flatten();
+        }
+        let at = self.shared.iter().rposition(|(k, _)| k == name)?;
+        self.explained.shared.get(at).cloned().flatten()
+    }
+
+    /// How the theme's entry `name` was made, where that was explained.
+    pub fn explained_theme(&self, name: &str) -> Option<Arc<Derived>> {
+        let at = self.theme.iter().position(|(k, _)| k == name)?;
+        self.explained.theme.get(at).cloned().flatten()
+    }
+
+    /// How each entry of the theme was made, beside [`Env::set_theme`].
+    pub fn set_theme_explained(&mut self, how: Rc<Vec<Option<Arc<Derived>>>>) {
+        self.explained.theme = how;
+    }
+
+    /// How each entry of the prelude's palette was made, beside
+    /// [`Env::set_shared`].
+    pub fn set_shared_explained(&mut self, how: Rc<Vec<Option<Arc<Derived>>>>) {
+        self.explained.shared = how;
     }
 
     pub fn mark(&self) -> usize {
@@ -1198,6 +1263,7 @@ impl<'a> Env<'a> {
     /// Drop everything bound since `mark`, which is how a block scope ends.
     pub fn truncate(&mut self, mark: usize) {
         self.locals.truncate(mark);
+        self.explained.locals.truncate(mark);
     }
 
     /// What `name` is bound to here, if anything.

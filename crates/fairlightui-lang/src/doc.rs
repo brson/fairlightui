@@ -17,7 +17,7 @@ use fairlightui_core::lighting::Lighting;
 use fairlightui_core::node::{Dim, Edges, Id, Node, NodeId, Paint, Tree};
 use fairlightui_core::semantics::Stop;
 use fairlightui_core::material::{Grain, Material, MaterialId, MaterialTable};
-use fairlightui_core::source::{Drafted, Field, MaterialSource, Outline, Picked, Revision, Site, SourceEdit, Sources};
+use fairlightui_core::source::{Derived, Drafted, Field, How, MaterialSource, Outline, Picked, Revision, Site, SourceEdit, Sources};
 use fairlightui_core::source::Written as WrittenDown;
 use fairlightui_core::texture::{Pattern, SEED_MASK};
 use fairlightui_core::text::{Available, Str, TextMeasure, TextSpec};
@@ -29,6 +29,8 @@ use crate::diag::{Diag, Span, Warnings};
 use crate::files;
 use fairlightui_vio::{DraftFs, DynFs, Fs};
 use crate::history::{History, Revert};
+
+mod explain;
 use crate::env::{Closed, Env, Inputs, Instance, MOST, Model, Read, Slot, Trace, element_number, eval};
 use crate::unit::Unit;
 use crate::schema::{self, Prop};
@@ -121,6 +123,11 @@ struct Program {
     prelude_theme: [Rc<Vec<(String, Value)>>; 2],
     /// The prelude's palette, beneath every module's own names.
     prelude_palette: [Rc<Vec<(String, Value)>>; 2],
+    /// How each entry of the prelude's theme and palette was made, beside
+    /// them, for an editor to follow a role or a named colour into the
+    /// prelude. Made at load, as they are.
+    prelude_theme_explained: [Rc<Vec<Option<Arc<Derived>>>>; 2],
+    prelude_palette_explained: [Rc<Vec<Option<Arc<Derived>>>>; 2],
     /// The prelude's rig, which the document's `lighting` block overrides.
     prelude_rig: [Lighting; 2],
     /// The prelude's table plus the document's own. Static, unlike the rig:
@@ -146,8 +153,9 @@ impl Program {
     }
 }
 
-/// A definitions module's names as a record, and what evaluating it read.
-type Defined = (Value, Option<Closed>);
+/// A definitions module's names as a record, how it was made where the pass
+/// explains, and what evaluating it read.
+type Defined = (Value, Option<Arc<Derived>>, Option<Closed>);
 
 /// A node an element with a `finish` built, the element's name, where its
 /// `finish` is written and in which module, and the literals it was made
@@ -405,6 +413,8 @@ struct Pass<'p> {
 struct PreludeScheme {
     theme: Vec<(String, Value)>,
     palette: Vec<(String, Value)>,
+    theme_explained: Vec<Option<Arc<Derived>>>,
+    palette_explained: Vec<Option<Arc<Derived>>>,
     fields: Vec<(Prop, RigValue)>,
     normalize: bool,
 }
@@ -562,6 +572,8 @@ impl Document {
                 prelude,
                 prelude_theme: Default::default(),
                 prelude_palette: Default::default(),
+                prelude_theme_explained: Default::default(),
+                prelude_palette_explained: Default::default(),
                 // Both rigs are set by `prepare` before anything reads them,
                 // from a prelude that must give every field.
                 prelude_rig: Default::default(),
@@ -1053,7 +1065,7 @@ impl Document {
 
         for scheme in Scheme::ALL {
             let (found, _) = self.pass(|pass| self.prelude_scheme(pass, scheme));
-            let PreludeScheme { theme, palette, fields, normalize } = found?;
+            let PreludeScheme { theme, palette, theme_explained, palette_explained, fields, normalize } = found?;
             let missing: Vec<&str> = schema::LIGHTING
                 .iter()
                 .filter(|s| s.name != Prop::Normalize && !fields.iter().any(|(p, _)| *p == s.name))
@@ -1073,6 +1085,8 @@ impl Document {
             self.prog.prelude_rig[at] = if normalize { rig.normalized() } else { rig };
             self.prog.prelude_theme[at] = Rc::new(theme);
             self.prog.prelude_palette[at] = Rc::new(palette);
+            self.prog.prelude_theme_explained[at] = Rc::new(theme_explained);
+            self.prog.prelude_palette_explained[at] = Rc::new(palette_explained);
         }
         Ok(())
     }
@@ -1096,6 +1110,7 @@ impl Document {
         }
 
         let mut theme = Vec::new();
+        let mut theme_explained = Vec::new();
         for p in &view.theme {
             let f = (|| {
                 let v = eval(&p.value, &env)?;
@@ -1106,8 +1121,11 @@ impl Document {
             })()
             .map_err(|d: Diag| self.render(pm, &d))?;
             theme.push((p.name.clone(), f));
+            theme_explained.push(Some(explain::explain(&self.prog, &p.value, &env)));
             env.set_theme(Rc::new(theme.clone()));
+            env.set_theme_explained(Rc::new(theme_explained.clone()));
         }
+        let mut palette_explained = Vec::new();
 
         for (name, e) in &view.palette {
             let f = (|| {
@@ -1119,12 +1137,14 @@ impl Document {
             })()
             .map_err(|d: Diag| self.render(pm, &d))?;
             palette.push((name.clone(), f.clone()));
-            env.push(name, f);
+            let how = explain::explain(&self.prog, e, &env);
+            palette_explained.push(Some(how.clone()));
+            env.push_explained(name, f, Some(how));
         }
 
         // Every field, so that no rig value comes from anywhere but a file.
         let (fields, normalize) = pass.rig_fields(pm, &env);
-        Ok(PreludeScheme { theme, palette, fields, normalize })
+        Ok(PreludeScheme { theme, palette, theme_explained, palette_explained, fields, normalize })
     }
 
     /// Check, from the next frame on, what each frame could have kept of the
@@ -1608,6 +1628,12 @@ impl Document {
 }
 
 impl<'p> Pass<'p> {
+    /// How `e`, evaluated in `env`, was made, where this pass says where
+    /// things were written; see [`explain`].
+    fn explain(&self, e: &ast::Expr, env: &Env<'_>) -> Option<Arc<Derived>> {
+        self.said.sources.get().then(|| explain::explain(self.prog, e, env))
+    }
+
     /// Say that something was repaired rather than raised, in the module
     /// whose code is running.
     fn warn(&self, d: Diag) {
@@ -1618,7 +1644,12 @@ impl<'p> Pass<'p> {
     ///
     /// The palette binds first, so a `let` may build on a named colour, and
     /// the `let`s bind in order, so a later one may use an earlier.
-    fn bind_document(&self, env: &mut Env<'_>, module: usize, given: &[(String, Value)]) -> Result<(), Diag> {
+    fn bind_document(
+        &self,
+        env: &mut Env<'_>,
+        module: usize,
+        given: &[(String, Value, Option<Arc<Derived>>)],
+    ) -> Result<(), Diag> {
         let ast = &self.prog.modules[module].ast;
         let view = self.prog.view(module, env.scheme());
         // Its materials first, which its theme and palette are made of.
@@ -1640,8 +1671,11 @@ impl<'p> Pass<'p> {
             let at = env.scheme().index();
             env.set_theme(self.prog.prelude_theme[at].clone());
             env.set_shared(self.prog.prelude_palette[at].clone());
+            env.set_theme_explained(self.prog.prelude_theme_explained[at].clone());
+            env.set_shared_explained(self.prog.prelude_palette_explained[at].clone());
             env.set_materials(self.prog.materials.clone());
             let mut theme = (*self.prog.prelude_theme[at]).clone();
+            let mut theme_explained = (*self.prog.prelude_theme_explained[at]).clone();
             for p in &view.theme {
                 let Some(at) = theme.iter().position(|(k, _)| *k == p.name) else {
                     self.damaged(unknown_theme_entry(p, &self.prog.theme_names()), "leaving the theme as it was");
@@ -1652,6 +1686,11 @@ impl<'p> Pass<'p> {
                 let f = props.finish_value(&v, p.value.span, &p.name)?;
                 self.drain(&props);
                 theme[at].1 = Value::Finish(f, FinishLits::of(&v));
+                if let Some(how) = self.explain(&p.value, env) {
+                    theme_explained.resize(theme.len(), None);
+                    theme_explained[at] = Some(how);
+                    env.set_theme_explained(Rc::new(theme_explained.clone()));
+                }
                 env.set_theme(Rc::new(theme.clone()));
             }
         }
@@ -1659,8 +1698,8 @@ impl<'p> Pass<'p> {
         // by name: `sizes.label`.
         for (alias, j) in &self.prog.modules[module].uses {
             if self.prog.modules[*j].defs {
-                let v = self.defined(*j, env);
-                env.push(alias, v);
+                let (v, how) = self.defined(*j, env);
+                env.push_explained(alias, v, how);
             }
         }
         for (name, e) in &view.palette {
@@ -1673,15 +1712,16 @@ impl<'p> Pass<'p> {
             let props = Props::bare("palette", e.span, self.prog.materials.clone());
             let f = props.finish_value(&v, e.span, name)?;
             self.drain(&props);
-            env.push(name, Value::Finish(f, FinishLits::of(&v)));
+            let how = self.explain(e, env);
+            env.push_explained(name, Value::Finish(f, FinishLits::of(&v)), how);
         }
         // Props after the palette, so a default may name a finish, and before
         // the `let`s, which may build on them. What the caller gave is used
         // as given, and its default is not evaluated.
         for (i, (name, e, ..)) in ast.props.iter().enumerate() {
-            let v = match given.iter().find(|(k, _)| k == name) {
-                Some((_, v)) => v.clone(),
-                None => eval(e, env)?,
+            let (v, how) = match given.iter().find(|(k, ..)| k == name) {
+                Some((_, v, how)) => (v.clone(), how.clone()),
+                None => (eval(e, env)?, self.explain(e, env)),
             };
             let v = match &self.prog.modules[module].prop_types[i] {
                 crate::check::Ty::Finish => {
@@ -1694,13 +1734,14 @@ impl<'p> Pass<'p> {
             };
             #[cfg(feature = "formal")]
             crate::formal::held(e, name, &v);
-            env.push(name, v);
+            env.push_explained(name, v, how);
         }
         for (name, e) in &ast.lets {
             let v = eval(e, env)?;
             #[cfg(feature = "formal")]
             crate::formal::held(e, name, &v);
-            env.push(name, v);
+            let how = self.explain(e, env);
+            env.push_explained(name, v, how);
         }
         env.freeze();
         Ok(())
@@ -1712,12 +1753,12 @@ impl<'p> Pass<'p> {
     /// the window, and no model, since definitions belong to no instance.
     /// Ones that will not evaluate are reported against their file and leave
     /// the record without them, so it is each use that says what is missing.
-    fn defined(&self, m: usize, env: &Env<'_>) -> Value {
-        if let Some((v, read)) = &self.said.defined.borrow()[m] {
+    fn defined(&self, m: usize, env: &Env<'_>) -> (Value, Option<Arc<Derived>>) {
+        if let Some((v, how, read)) = &self.said.defined.borrow()[m] {
             if let Some(read) = read {
                 env.replay(read);
             }
-            return v.clone();
+            return (v.clone(), how.clone());
         }
         let mut inner = env.instance(Instance { module: m, slots: Some(Vec::new()), ..Instance::default() });
         // Kept for the pass, so an element that uses it after the first
@@ -1732,10 +1773,27 @@ impl<'p> Pass<'p> {
         let names = self.prog.view(m, env.scheme()).palette.iter().map(|(n, _)| n).chain(ast.lets.iter().map(|(n, _)| n));
         let fields: Vec<(String, Value)> =
             names.filter_map(|n| inner.get(n).map(|v| (n.clone(), v))).collect();
+        // A record of the module's names, each made as its scope explained.
+        let how = self.said.sources.get().then(|| {
+            let parts: Vec<Arc<Derived>> = fields
+                .iter()
+                .map(|(n, v)| {
+                    inner.explained(n).unwrap_or_else(|| {
+                        Arc::new(Derived { written: Arc::from(n.as_str()), value: Arc::from(shown(v)), how: How::Name, parts: Vec::new() })
+                    })
+                })
+                .collect();
+            Arc::new(Derived {
+                written: Arc::from(self.prog.modules[m].path.as_str()),
+                value: Arc::from(""),
+                how: How::Record(fields.iter().map(|(n, _)| Arc::from(n.as_str())).collect()),
+                parts,
+            })
+        });
         let v = Value::Record(fields.into());
         let read = inner.close();
-        self.said.defined.borrow_mut()[m] = Some((v.clone(), read));
-        v
+        self.said.defined.borrow_mut()[m] = Some((v.clone(), how.clone(), read));
+        (v, how)
     }
 
     /// A scene's own size, which is a length in pixels: a fraction of the
@@ -1998,7 +2056,8 @@ impl<'p> Pass<'p> {
                     Ok(v) => {
                         #[cfg(feature = "formal")]
                         crate::formal::held(e, name, &v);
-                        env.push(name, v)
+                        let how = self.explain(e, env);
+                        env.push_explained(name, v, how)
                     }
                     // Unbound rather than bound to nothing: a later use is a
                     // bare name, which the property that receives it reports
@@ -2033,6 +2092,11 @@ impl<'p> Pass<'p> {
                             .and_then(|lo| Ok((lo, end(b, env)?)))
                             .and_then(|(lo, hi)| steps(lo, hi).map_err(|m| Diag::new(seq.span(), m))),
                     };
+                    // The list, explained once, and each element as it.
+                    let list = match seq {
+                        ast::Over::Each(e) => self.explain(e, env),
+                        ast::Over::Count(..) => None,
+                    };
                     match each {
                         Err(d) => self.damaged(d, "drawing no repetitions"),
                         Ok(items) => {
@@ -2042,11 +2106,18 @@ impl<'p> Pass<'p> {
                                 if let Some(ix) = index {
                                     #[cfg(feature = "formal")]
                                     crate::formal::held(seq.site(), ix, &Value::int(i as i64));
-                                    env.push(ix, Value::int(i as i64));
+                                    let how = self.said.sources.get().then(|| explain::place(ix, i));
+                                    env.push_explained(ix, Value::int(i as i64), how);
                                 }
                                 #[cfg(feature = "formal")]
                                 crate::formal::held(seq.site(), binding, &v);
-                                env.push(binding, v);
+                                let how = match (&list, seq) {
+                                    (Some(list), _) => Some(explain::element(list, i, &v)),
+                                    // A count's element is its place.
+                                    (None, ast::Over::Count(..)) if self.said.sources.get() => Some(explain::place(binding, i)),
+                                    (None, _) => None,
+                                };
+                                env.push_explained(binding, v, how);
                                 // A repetition is where it is in the list,
                                 // unless it says what it is.
                                 let step = match key {
@@ -2409,7 +2480,7 @@ impl<'p> Pass<'p> {
                 }
             } else if ast.props.iter().any(|(n, ..)| *n == p.name) {
                 match eval(&p.value, env) {
-                    Ok(v) => given.push((p.name.clone(), v)),
+                    Ok(v) => given.push((p.name.clone(), v, self.explain(&p.value, env))),
                     Err(d) => self.damaged(d, "leaving it at its default"),
                 }
             } else if ast.model.iter().any(|(n, ..)| *n == p.name) {
@@ -2545,7 +2616,12 @@ impl<'p> Pass<'p> {
                         if !w.props.iter().any(|f| *f.name == **name) {
                             let v = inner.get(name).map(|v| shown(&v)).unwrap_or_default();
                             let written = self.written(m, default.span);
-                            w.props.push(Field { name: Arc::from(name.as_str()), value: Arc::from(same_or(&written, v)), written: Arc::from(written) });
+                            w.props.push(Field {
+                                name: Arc::from(name.as_str()),
+                                value: Arc::from(same_or(&written, v)),
+                                written: Arc::from(written),
+                                derived: inner.explained(name),
+                            });
                         }
                     }
                     (w.slots, w.lets) = (slots, lets);
@@ -2729,7 +2805,12 @@ impl<'p> Pass<'p> {
     fn field(&self, m: usize, name: &str, e: &ast::Expr, env: &Env<'_>) -> Field {
         let written = self.written(m, e.span);
         let value = eval(e, env).map(|v| shown(&v)).unwrap_or_else(|d| format!("will not read: {}", d.message));
-        Field { name: Arc::from(name), value: Arc::from(same_or(&written, value)), written: Arc::from(written) }
+        Field {
+            name: Arc::from(name),
+            value: Arc::from(same_or(&written, value)),
+            written: Arc::from(written),
+            derived: self.explain(e, env),
+        }
     }
 
     /// Module `m`'s model slots and `let`s, as `env`, its scope, holds them.
@@ -2747,6 +2828,7 @@ impl<'p> Pass<'p> {
                     name: Arc::from(name.as_str()),
                     written: Arc::from(stored.unwrap_or_default()),
                     value: Arc::from(env.slot(name).map(|v| shown(&v)).unwrap_or_default()),
+                    derived: None,
                 }
             })
             .collect();
@@ -2757,7 +2839,12 @@ impl<'p> Pass<'p> {
             .map(|(name, e)| {
                 let written = self.written(m, e.span);
                 let value = env.get(name).map(|v| shown(&v)).unwrap_or_default();
-                Field { name: Arc::from(name.as_str()), value: Arc::from(same_or(&written, value)), written: Arc::from(written) }
+                Field {
+                    name: Arc::from(name.as_str()),
+                    value: Arc::from(same_or(&written, value)),
+                    written: Arc::from(written),
+                    derived: env.explained(name),
+                }
             })
             .collect();
         (slots, lets)

@@ -191,6 +191,64 @@ pub struct Field {
     /// The expression as written, or empty where nothing was.
     pub written: Arc<str>,
     pub value: Arc<str>,
+    /// How the value was made, where the producer explains it.
+    pub derived: Option<Arc<Derived>>,
+}
+
+/// How a value was made, as an editor shows it: the expression as written,
+/// what it came to, and the parts it was made from, down to the literals
+/// written in a file.
+///
+/// A part another reaches too, a name read twice, is the same `Arc`. The
+/// literals that can change the value are [`Derived::literals`]; see
+/// `botdocs/plan-derivations.md` for the calculus this follows.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Derived {
+    pub written: Arc<str>,
+    pub value: Arc<str>,
+    pub how: How,
+    pub parts: Vec<Arc<Derived>>,
+}
+
+/// What made a value, one step.
+#[derive(Clone, PartialEq, Debug)]
+pub enum How {
+    /// A literal written in a file: what an editor changes.
+    Literal(Site),
+    /// A name, and `parts[0]` what it is bound to.
+    Name,
+    /// An operator or a function of its parts, or a string with holes.
+    Made,
+    /// A list of its parts.
+    List,
+    /// A record of its parts, by these names.
+    Record(Vec<Arc<str>>),
+    /// One element of a container: `parts[0]` the element, and the rest what
+    /// chose it, an index, and whatever decided which container it was.
+    Chosen,
+    /// An `if` or an `and` or `or` decided by its left side: `parts[0]` the
+    /// test, and `parts[1]`, if any, the branch taken.
+    Decided,
+    /// From outside the document: the model, the clock, the window, the
+    /// pointer, or a bare name.
+    Input,
+}
+
+impl Derived {
+    /// Every literal that can change the value, each once.
+    pub fn literals(&self) -> Vec<&Site> {
+        let mut out: Vec<&Site> = Vec::new();
+        let mut stack = vec![self];
+        while let Some(d) = stack.pop() {
+            if let How::Literal(site) = &d.how
+                && !out.contains(&site)
+            {
+                out.push(site);
+            }
+            stack.extend(d.parts.iter().map(|p| &**p));
+        }
+        out
+    }
 }
 
 /// One element of the scene as written, as it was built this frame: a
