@@ -28,7 +28,7 @@ impl Gen {
         if depth == 0 || self.rng.random_range(0..4) == 0 {
             return self.pick(atoms);
         }
-        let mut sub = |g: &mut Gen| g.expr(atoms, depth - 1);
+        let sub = |g: &mut Gen| g.expr(atoms, depth - 1);
         match self.rng.random_range(0..12) {
             0 => unary(self.pick(&[Unary::Neg, Unary::Not]), sub(self)),
             1..=4 => {
