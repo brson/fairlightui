@@ -92,6 +92,12 @@ pub enum UnitOf {
     Unknown,
 }
 
+/// Whether a value of type `t` can be a factor to scale by: a number with no
+/// unit, as far as is known.
+fn factor(t: &Ty) -> bool {
+    matches!(t, Ty::Num(UnitOf::Known(Unit::None) | UnitOf::Unknown) | Ty::Int | Ty::Unknown)
+}
+
 impl Ty {
     fn num(u: Unit) -> Ty {
         Ty::Num(UnitOf::Known(u))
@@ -1005,18 +1011,19 @@ pub(crate) fn binary_ty(scope: &Scope<'_>, op: &str, x: Ty, y: Ty, span: Span, a
             return Ty::Bool;
         }
         // Scaling a finish or a colour turns its light down and is not
-        // arithmetic on a number.
-        "*" if matches!((&x, &y), (Ty::Finish | Ty::Colour, Ty::Num(_) | Ty::Int | Ty::Unknown) | (Ty::Num(_) | Ty::Int | Ty::Unknown, Ty::Finish | Ty::Colour)) => {
+        // arithmetic on a number. It is by a factor, a number with no unit,
+        // as the evaluator has it: a colour times a length is nothing.
+        "*" if matches!((&x, &y), (Ty::Finish | Ty::Colour, _) | (_, Ty::Finish | Ty::Colour))
+            && (factor(&x) || factor(&y)) =>
+        {
             return if x == Ty::Finish || y == Ty::Finish { Ty::Finish } else { Ty::Colour };
         }
         // An albedo scales whichever it is, a gradient stop by stop, and is
         // still an albedo.
-        "*" if (x.is_gradient() && matches!(y, Ty::Num(_) | Ty::Int | Ty::Unknown))
-            || (y.is_gradient() && matches!(x, Ty::Num(_) | Ty::Int | Ty::Unknown)) =>
-        {
+        "*" if (x.is_gradient() && factor(&y)) || (y.is_gradient() && factor(&x)) => {
             return Ty::gradient();
         }
-        "*" if (x == Ty::albedo() && matches!(y, Ty::Num(_) | Ty::Int | Ty::Unknown)) || (y == Ty::albedo() && matches!(x, Ty::Num(_) | Ty::Int | Ty::Unknown)) => {
+        "*" if (x == Ty::albedo() && factor(&y)) || (y == Ty::albedo() && factor(&x)) => {
             return Ty::albedo();
         }
         "+" if x.is_text() && y.is_text() => return Ty::Str,

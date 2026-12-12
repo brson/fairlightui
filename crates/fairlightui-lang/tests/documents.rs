@@ -361,6 +361,17 @@ fn warnings(src: &str) -> String {
     doc.take_warnings().concat()
 }
 
+/// The checker says at load what the evaluator refuses: a colour scaled
+/// by a length.
+#[test]
+fn a_colour_scaled_by_a_length_is_reported_at_load() {
+    let ok = warnings("let c = #4fc3f7 * 6\nscene { size = (10px, 10px) }");
+    assert_eq!(ok, "", "a factor is fine");
+    let refused = Document::parse("t.fui", "let c = #4fc3f7 * 6px\nscene { size = (10px, 10px) }").err();
+    let said = refused.expect("a colour times a length loaded");
+    assert!(said.contains("cannot apply `*` to a colour"), "{said}");
+}
+
 #[test]
 fn an_albedo_outside_the_physical_range_is_repaired_and_reported() {
     // The range still holds -- an impossible colour never reaches the display

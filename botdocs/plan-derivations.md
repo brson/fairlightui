@@ -356,8 +356,21 @@ the next to be useful.
   beside its value (`Env::push_explained`). Completeness is held against the
   language itself by rewriting each literal of a document and checking what
   it is no leaf of (`crates/fairlightui-lang/tests/explain.rs`), a check
-  shown to catch a broken derivation. Not yet: the three-way differential
-  tests against the core crate.
+  shown to catch a broken derivation.
+
+  The core crate against the language: `crates/fairlightui-derive/tests/
+  language.rs` writes generated programs of the fragment both have (a
+  document's `let`s, and expressions without the calculus's `let`, `for`
+  and components) out as documents, and requires the same leaves of each
+  either way, in both directions, so a leaf the language shows that does
+  nothing is caught as a missing one is. 70,000 programs, 21,000 of which
+  made a value both ways, found no difference in the leaves. It found one
+  in the language's semantics: a colour, a finish or a gradient scaled by a
+  length (`#804020 * 4px`), which the language took and the calculus
+  refused. The language now refuses it too, in the evaluator and the
+  checker. The language's checker warns of an ill-typed part of an `and`
+  or an `if` that is not taken, as the calculus does not; the test reads
+  that as no difference. The comparison with the Lean model is still to do.
 
   Cost, measured on `crates/fairlightui-lang/examples/compressor.fui` in
   release: a frame that does not explain is unchanged (about 0.2 ms); one

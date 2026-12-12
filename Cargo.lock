@@ -1216,6 +1216,7 @@ name = "fairlightui-derive"
 version = "0.1.0"
 dependencies = [
  "fairlightui-core",
+ "fairlightui-lang",
  "rustmax",
 ]
 

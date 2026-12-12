@@ -1673,6 +1673,11 @@ pub fn not_whole(what: &str, this: &str) -> String {
     format!("{what} is a whole number, and this is {this}")
 }
 
+/// `v` as a factor to scale by: a number with no unit.
+fn factor(v: &Value) -> Option<f32> {
+    v.quantity().filter(|(_, u)| *u == Unit::None).map(|(k, _)| k)
+}
+
 fn binary(op: &str, l: &Expr, r: &Expr, span: Span, env: &Env<'_>) -> Result<Value, Diag> {
     // Short-circuit before evaluating the right side.
     if op == "and" || op == "or" {
@@ -1728,17 +1733,20 @@ pub(crate) fn binary_values(op: &str, a: Value, b: Value, span: Span) -> Result<
         return Ok(Value::Bool(a.equals(&b) == (op == "==")));
     }
 
+    // Each of these scales by a plain number, a factor: a colour times a
+    // length is nothing.
+    //
     // Scaling a finish scales its *light* and leaves its paint alone:
     // `theme.accent * 0.35` is the same lamp turned down, and a lens is
     // as dark as it is whatever sits behind it. Every other term of a surface
     // is a property of the surface rather than a level.
     if op == "*"
-        && let (Value::Finish(f, lits), Some(k)) = (&a, b.as_num())
+        && let (Value::Finish(f, lits), Some(k)) = (&a, factor(&b))
     {
         return Ok(Value::Finish(f.with_emission(f.emission.scale(k)), FinishLits::scaled(lits)));
     }
     if op == "*"
-        && let (Some(k), Value::Finish(f, lits)) = (a.as_num(), &b)
+        && let (Some(k), Value::Finish(f, lits)) = (factor(&a), &b)
     {
         return Ok(Value::Finish(f.with_emission(f.emission.scale(k)), FinishLits::scaled(lits)));
     }
@@ -1746,12 +1754,12 @@ pub(crate) fn binary_values(op: &str, a: Value, b: Value, span: Span) -> Result<
     // `emission` field takes the light itself, so `#4fc3f7 * 6` is an
     // indicator's worth of it.
     if op == "*"
-        && let (Value::Colour(c, _), Some(k)) = (&a, b.as_num())
+        && let (Value::Colour(c, _), Some(k)) = (&a, factor(&b))
     {
         return Ok(Value::colour(c.scale(k)));
     }
     if op == "*"
-        && let (Some(k), Value::Colour(c, _)) = (a.as_num(), &b)
+        && let (Some(k), Value::Colour(c, _)) = (factor(&a), &b)
     {
         return Ok(Value::colour(c.scale(k)));
     }
@@ -1759,8 +1767,8 @@ pub(crate) fn binary_values(op: &str, a: Value, b: Value, span: Span) -> Result<
     // stop, so `face.albedo * 1.4` is a lighter face whichever it holds.
     if op == "*"
         && let Some((g, k)) = match (&a, &b) {
-            (Value::Call(..), _) => b.as_num().map(|k| (&a, k)),
-            (_, Value::Call(..)) => a.as_num().map(|k| (&b, k)),
+            (Value::Call(..), _) => factor(&b).map(|k| (&a, k)),
+            (_, Value::Call(..)) => factor(&a).map(|k| (&b, k)),
             _ => None,
         }
         && let Value::Call(tag, args) = g
@@ -2045,6 +2053,16 @@ mod tests {
         let m = Model::default();
         let env = Env::new(Inputs::at(&m, 0.0));
         eval(&e, &env).unwrap_err()
+    }
+
+    /// A colour scales by a factor, a number with no unit, and by nothing
+    /// else: a colour times a length is nothing.
+    #[test]
+    fn a_colour_scales_by_a_plain_number_alone() {
+        assert!(matches!(ev("#ff0000 * 2"), Value::Colour(..)));
+        assert!(matches!(ev("0.5 * #ff0000"), Value::Colour(..)));
+        assert!(!err("#ff0000 * 2px").message.is_empty());
+        assert!(!err("2deg * #ff0000").message.is_empty());
     }
 
     /// Digits alone are a whole number, worked out whole; a point, an
