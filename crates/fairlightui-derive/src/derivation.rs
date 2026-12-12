@@ -9,10 +9,13 @@
 //!   which is the value the edited program makes so long as every `if` and
 //!   loop it passed through goes the same way (the local-edits law).
 //!
-//! A container's *shape* -- a list's length, a record's fields -- is told
-//! apart from what it holds: an element read out of a list depends on that
-//! element and on whatever decided which list it was, and not on its
-//! neighbours.
+//! A container's *shape* -- which list or record it is, its length, its
+//! fields -- is told apart from what it holds: an element read out of a list
+//! depends on that element and on whatever decided which list it was, and not
+//! on its neighbours. Replay is as lazy: it finds a container's elements
+//! reading only what decides its shape, and replays the one read. So a
+//! replay reads no literal that is not a leaf, which is what makes the
+//! completeness law follow from the other two.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -64,6 +67,15 @@ pub enum Input {
     Model(Arc<str>),
     /// A bare name that named no binding.
     Word(Arc<str>),
+}
+
+/// What a container is made of, for a replay to read one element of.
+#[derive(Clone, Debug)]
+pub enum Elements {
+    List(Vec<Derivation>),
+    Record(Vec<(Arc<str>, Derivation)>),
+    /// No container traced element by element: replayed whole.
+    Whole(Value),
 }
 
 /// Why a replay has no value.
@@ -204,10 +216,22 @@ impl Derivation {
                 let fs = fields.iter().map(|(k, d)| Ok((k.clone(), d.replay(edit)?))).collect::<Result<Vec<_>, _>>()?;
                 Ok(Value::plain(Data::Record(fs.into())))
             }
-            How::Field { key, record, .. } => ops::field(&record.replay(edit)?, key).map_err(Replay::Failed),
+            How::Field { key, record, .. } => match record.elements(edit)? {
+                Elements::Record(fields) => match fields.iter().find(|(k, _)| k == key) {
+                    Some((_, d)) => d.replay(edit),
+                    None => Err(Replay::Failed(format!("no field `{key}`"))),
+                },
+                Elements::List(_) => Err(Replay::Failed(format!("a list has no field `{key}`"))),
+                Elements::Whole(v) => ops::field(&v, key).map_err(Replay::Failed),
+            },
             How::Index { list, index, .. } => {
-                let l = list.replay(edit)?;
-                ops::index(&l, &index.replay(edit)?).map_err(Replay::Failed)
+                let elements = list.elements(edit)?;
+                let i = index.replay(edit)?;
+                match elements {
+                    Elements::List(items) => items[ops::element(&i, items.len()).map_err(Replay::Failed)?].replay(edit),
+                    Elements::Record(_) => Err(Replay::Failed("cannot index a record".into())),
+                    Elements::Whole(v) => ops::index(&v, &i).map_err(Replay::Failed),
+                }
             }
             How::Cond { at, test, taken, branch } => {
                 let t = test.replay(edit)?;
@@ -218,11 +242,13 @@ impl Derivation {
                 branch.replay(edit)
             }
             How::For { at, list, bodies } => {
-                let l = list.replay(edit)?;
-                let Data::List(xs) = &l.data else {
-                    return Err(Replay::Failed(format!("a loop runs over a list, not {}", l.described())));
+                let n = match list.elements(edit)? {
+                    Elements::List(items) => items.len(),
+                    Elements::Whole(Value { data: Data::List(xs), .. }) => xs.len(),
+                    Elements::Record(_) => return Err(Replay::Failed("a loop runs over a list, not a record".into())),
+                    Elements::Whole(v) => return Err(Replay::Failed(format!("a loop runs over a list, not {}", v.described()))),
                 };
-                if xs.len() != bodies.len() {
+                if n != bodies.len() {
                     return Err(Replay::Diverged(*at));
                 }
                 let vs = bodies.iter().map(|d| d.replay(edit)).collect::<Result<Vec<_>, _>>()?;
@@ -230,6 +256,60 @@ impl Derivation {
             }
             How::Position { i, .. } => Ok(Value::plain(Data::Int(*i as i64))),
             How::Use { body, .. } => body.replay(edit),
+        }
+    }
+
+    /// The elements of the container this made, as the derivations of each,
+    /// found reading only what decides its shape; or, of a value that is no
+    /// container or holds none traced, the value whole.
+    pub fn elements(&self, edit: &dyn Fn(Span) -> Option<Lit>) -> Result<Elements, Replay> {
+        match self.how() {
+            How::List { items, .. } => Ok(Elements::List(items.clone())),
+            How::Record { fields, .. } => Ok(Elements::Record(fields.clone())),
+            How::Name { of, .. } => of.elements(edit),
+            How::Cond { at, test, taken, branch } => {
+                let t = test.replay(edit)?;
+                let t = t.as_bool().ok_or_else(|| Replay::Failed(format!("a condition is true or false, not {}", t.described())))?;
+                if t != *taken {
+                    return Err(Replay::Diverged(*at));
+                }
+                branch.elements(edit)
+            }
+            How::For { at, list, bodies } => {
+                let n = match list.elements(edit)? {
+                    Elements::List(items) => items.len(),
+                    Elements::Whole(Value { data: Data::List(xs), .. }) => xs.len(),
+                    _ => return Err(Replay::Failed("a loop runs over a list".into())),
+                };
+                if n != bodies.len() {
+                    return Err(Replay::Diverged(*at));
+                }
+                Ok(Elements::List(bodies.clone()))
+            }
+            How::Field { key, record, .. } => match record.elements(edit)? {
+                Elements::Record(fields) => match fields.iter().find(|(k, _)| k == key) {
+                    Some((_, d)) => d.elements(edit),
+                    None => Err(Replay::Failed(format!("no field `{key}`"))),
+                },
+                Elements::List(_) => Err(Replay::Failed(format!("a list has no field `{key}`"))),
+                Elements::Whole(v) => ops::field(&v, key).map(Elements::Whole).map_err(Replay::Failed),
+            },
+            How::Use { body, .. } => body.elements(edit),
+            How::Index { list, index, .. } => {
+                let elements = list.elements(edit)?;
+                let i = index.replay(edit)?;
+                match elements {
+                    Elements::List(items) => items[ops::element(&i, items.len()).map_err(Replay::Failed)?].elements(edit),
+                    _ => Ok(Elements::Whole(self.replay(edit)?)),
+                }
+            }
+            How::Literal { .. }
+            | How::Input { .. }
+            | How::Unary { .. }
+            | How::Binary { .. }
+            | How::Decided { .. }
+            | How::Call { .. }
+            | How::Position { .. } => Ok(Elements::Whole(self.replay(edit)?)),
         }
     }
 

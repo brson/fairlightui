@@ -90,6 +90,11 @@ pub fn laws(p: &Program, inputs: &Inputs, tally: &mut Tally) -> Result<(), Strin
             let edited = p.with_literal(*span, q.clone());
             let now = value_of(&edited, inputs);
             if !leaves.contains(span) {
+                // A replay reads nothing but the leaves.
+                match d.replay(&|s| (s == *span).then(|| q.clone())) {
+                    Ok(v) if v == plain => {}
+                    other => return Err(format!("replay read {span:?}, not a leaf, written {q:?}: made {other:?}")),
+                }
                 // Completeness: what is not a leaf cannot change the value.
                 if let Ok(v) = &now
                     && *v != plain

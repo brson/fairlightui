@@ -167,18 +167,26 @@ pub fn call(f: Builtin, vs: &[Value]) -> Result<Data, String> {
     ))
 }
 
-/// The element of a list an index names, as it is held: with how it was
-/// made.
-pub fn index(container: &Value, i: &Value) -> Result<Value, String> {
+/// The element an index names, of a list `len` long.
+pub fn element(i: &Value, len: usize) -> Result<usize, String> {
     let n = match i.data {
         Data::Int(n) => usize::try_from(n).map_err(|_| format!("an element is numbered from 0, found {n}"))?,
         Data::Num(..) => return Err(format!("an index is a whole number, and this is {}", i.described())),
         _ => return Err(format!("expected an index, found {}", i.described())),
     };
+    if n >= len {
+        return Err(format!("index {n} is past the end of a list"));
+    }
+    Ok(n)
+}
+
+/// The element of a list an index names, as it is held: with how it was
+/// made.
+pub fn index(container: &Value, i: &Value) -> Result<Value, String> {
     match &container.data {
-        Data::List(xs) => xs.get(n).cloned().ok_or_else(|| format!("index {n} is past the end of a list")),
-        Data::Word(_) => Err("cannot index a name".into()),
-        _ => Err(format!("cannot index {}", container.described())),
+        Data::List(xs) => Ok(xs[element(i, xs.len())?].clone()),
+        Data::Word(_) => element(i, usize::MAX).and(Err("cannot index a name".into())),
+        _ => element(i, usize::MAX).and(Err(format!("cannot index {}", container.described()))),
     }
 }
 

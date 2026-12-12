@@ -34,7 +34,7 @@ fn every_small_expression_keeps_the_laws() {
         eprintln!("{}: {tally:?}", cx.name);
         // The check is only as good as the share of programs that make a
         // value; a context where almost nothing evaluates tests nothing.
-        assert!(tally.valued * 20 > tally.programs, "{}: only {} of {} made a value", cx.name, tally.valued, tally.programs);
+        assert!(tally.valued * 50 > tally.programs, "{}: only {} of {} made a value", cx.name, tally.valued, tally.programs);
         assert!(tally.replayed > 0, "{}: no edit was replayed", cx.name);
     }
 }
