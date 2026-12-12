@@ -198,6 +198,7 @@ impl App for Overlay {
                         self.rewriter.revise(Revision::Edit(edit));
                     }
                 }
+                Some(Intent::Literal(leaf)) => self.picker.choose_literal(leaf),
                 Some(Intent::Revise(revision)) => {
                     self.picker.revised(&revision);
                     self.rewriter.revise(revision);

@@ -371,6 +371,25 @@ the next to be useful.
 - **Phase 5, first cut done.** The browser shows, beneath each property not
   written as a literal, what it was made of, down to each literal and where
   it is written. Read-only, all of it open, bounded at 16 lines a property.
+- **Phase 6, first cut done: direct editing, no solving.** The finish page
+  (`crates/fairlightui-view/src/picker.rs`) shows what the picked finish
+  was made of, from the `finish` property's derivation in the outline,
+  each literal a switch. The chosen literal gets the first sliders: L*, C*
+  and hue for a `#rrggbb`, one VALUE slider for a number, its unit kept,
+  over a range set from its value when chosen (0 to twice it, at least 1)
+  and held while it is dragged. The albedo's literal is chosen until
+  another is. Every edit is a drafted literal edit, so undo, redo, revert
+  and commit work as before, and a literal shared with other places
+  changes them too. A choice is held by the literal's place in the tree, so
+  it survives edits and undo while the tree keeps its shape.
+  `tests/finish_page.rs` drives `albedo = base * gain` end to end. The
+  scene's own properties are now in the outline, so the backdrop's finish
+  has a tree as well.
+
+  Rough edges: the page does not scroll, so a deep tree (at most 10 lines)
+  pushes the material sliders under the panel's edge; booleans, strings,
+  short and translucent colours are shown but not edited; nothing says a
+  literal is shared, or by what.
 
 ## Risks and open questions
 

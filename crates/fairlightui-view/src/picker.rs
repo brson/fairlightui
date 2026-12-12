@@ -12,6 +12,13 @@
 //! rewrote, moved by its own edits, and the values it asked for. A scene
 //! built before the last edit says nothing new and is not read for the pick.
 //!
+//! What the finish was made of is shown as a tree, down to every literal
+//! that fed it, through names, lists, loops, a component's props and the
+//! prelude's theme. Any of those literals can be chosen, and the page's
+//! first sliders rewrite the one chosen: a colour by its lightness, chroma
+//! and hue, a number across a range about its value. The albedo's literal,
+//! when it is one, is chosen until another is.
+//!
 //! The edits are drafts: the app draws them at once and writes them only
 //! when the page's COMMIT asks it to. Its UNDO, REDO and REVERT are
 //! revisions the app makes too, and the page reads what they did from the
@@ -28,7 +35,7 @@ use fairlightui_core::material::Material;
 use fairlightui_core::node::Key;
 use fairlightui_core::paint_kind::Albedo;
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{Drafted, MaterialSource, Revision, Site, SourceEdit};
+use fairlightui_core::source::{Derived, Drafted, How, MaterialSource, Revision, Site, SourceEdit};
 
 /// A material field the page can move, as the `materials` block names it.
 pub struct Field {
@@ -65,7 +72,11 @@ pub const FIELDS: [Field; 15] = [
     Field { name: "texture_seed", label: "TEXTURE SEED", unit: "", lo: 0.0, hi: 64.0, whole: true },
 ];
 
-/// The albedo's three sliders: CIE L*, C* and h, D65.
+/// The most lines the tree of what a finish was made of takes, past which
+/// the rest is counted.
+pub const MADE: usize = 10;
+
+/// A colour literal's three sliders: CIE L*, C* and h, D65.
 pub const LCH: [(&str, &str, f32); 3] = [("L*", "", 100.0), ("C*", "", 150.0), ("HUE", "deg", 360.0)];
 
 /// What the page shows, all of it, so two equal ones draw the same.
@@ -87,19 +98,37 @@ pub struct View {
     pub material: String,
     /// How many edits are drafted and not yet written.
     pub drafted: String,
-    /// The albedo's sliders, if it has a literal, then the material's.
+    /// What the finish was made of, a line a part.
+    pub made: Vec<Made>,
+    /// The literal the first sliders rewrite, by its index in the lines'
+    /// [`Made::leaf`].
+    pub chosen: Option<usize>,
+    /// The chosen literal's sliders, then the material's.
     pub sliders: Vec<Slider>,
+}
+
+/// One line of the tree of what a finish was made of.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Made {
+    /// How far in it is: 0 for a part of the finish as written.
+    pub depth: u32,
+    /// The part as written.
+    pub written: String,
+    /// What it came to, or where a literal is written.
+    pub note: String,
+    /// For a literal, which: the page chooses it by this.
+    pub leaf: Option<usize>,
 }
 
 /// One of the finish page's sliders.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Slider {
     pub label: String,
-    pub unit: &'static str,
+    pub unit: String,
     pub lo: f32,
     pub hi: f32,
-    /// Whether it is one of the albedo's, rather than a material field.
-    pub albedo: bool,
+    /// Whether it rewrites the chosen literal, rather than a material field.
+    pub literal: bool,
     /// Where it is, 0 to 1.
     pub at: f32,
 }
@@ -113,13 +142,18 @@ struct Pick {
     albedo: Option<Site>,
     emission: Option<Site>,
     material: Option<(MaterialSource, Material)>,
+    /// Every literal the finish was made of, each once, in the order the
+    /// tree first shows them.
+    leaves: Vec<Site>,
+    /// The tree, as the page draws it.
+    made: Vec<Made>,
 }
 
 impl Pick {
     /// Every literal held, moved by `edit`.
     fn after(&mut self, edit: &SourceEdit) {
         self.at = self.at.after(edit);
-        for s in [&mut self.albedo, &mut self.emission].into_iter().flatten() {
+        for s in [&mut self.albedo, &mut self.emission].into_iter().flatten().chain(&mut self.leaves) {
             *s = s.after(edit);
         }
         if let Some((m, _)) = &mut self.material {
@@ -140,15 +174,138 @@ impl Pick {
             .filter_map(|(i, (name, ..))| FIELDS.iter().find(|f| f.name == &**name).map(|f| (i, f)))
             .collect()
     }
+
+    /// The literal the first sliders rewrite: `asked`, while there is one
+    /// there, or else the albedo's, or else the first that can be.
+    fn chosen(&self, asked: Option<usize>) -> Option<usize> {
+        if let Some(i) = asked.filter(|i| *i < self.leaves.len()) {
+            return Some(i);
+        }
+        let albedo = self.albedo.as_ref().and_then(|a| self.leaves.iter().position(|l| same(l, a)));
+        albedo.or_else(|| self.leaves.iter().position(|l| !matches!(Literal::of(&l.text), Literal::Other)))
+    }
+}
+
+/// Whether two sites are the same literal.
+fn same(a: &Site, b: &Site) -> bool {
+    a.file == b.file && a.start == b.start
+}
+
+/// What a literal is, for the sliders that rewrite it.
+#[derive(Clone, PartialEq, Debug)]
+enum Literal {
+    /// `#rrggbb`.
+    Colour(u32),
+    /// A number and its unit as written, and whether it is written whole
+    /// and without one, which is how an integer is.
+    Number { value: f32, unit: String, whole: bool },
+    /// Anything else: a `true`, a string, a short or translucent colour.
+    Other,
+}
+
+impl Literal {
+    fn of(text: &str) -> Literal {
+        if text.starts_with('#') {
+            return match parse_hex(text) {
+                Some(v) if text.len() == 7 => Literal::Colour(v),
+                _ => Literal::Other,
+            };
+        }
+        let digits = text.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%');
+        match digits.parse::<f32>() {
+            Ok(value) => {
+                let unit = text[digits.len()..].to_string();
+                Literal::Number { whole: unit.is_empty() && !digits.contains('.'), value, unit }
+            }
+            Err(_) => Literal::Other,
+        }
+    }
+
+    /// How many sliders rewrite it.
+    fn sliders(&self) -> usize {
+        match self {
+            Literal::Colour(_) => LCH.len(),
+            Literal::Number { .. } => 1,
+            Literal::Other => 0,
+        }
+    }
+}
+
+/// The range a number's slider spans: from nothing to twice it, or either
+/// side of nothing for a negative one, and at least a whole one.
+fn range(value: f32) -> (f32, f32) {
+    let m = (2.0 * value.abs()).max(1.0);
+    if value < 0.0 { (-m, m) } else { (0.0, m) }
+}
+
+/// Every literal `d` was made of, each once, in the order a walk down it
+/// first reaches them.
+fn leaves(d: &Derived) -> Vec<Site> {
+    fn walk(d: &Derived, out: &mut Vec<Site>) {
+        if let How::Literal(site) = &d.how
+            && !out.iter().any(|l| same(l, site))
+        {
+            out.push(site.clone());
+        }
+        for p in &d.parts {
+            walk(p, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(d, &mut out);
+    out
+}
+
+/// The tree of the parts of `d`, a line a part, the literals among them by their index
+/// in `leaves`, at most [`MADE`] lines. A part reached twice is shown once.
+fn made_of(d: &Arc<Derived>, leaves: &[Site]) -> Vec<Made> {
+    fn walk(out: &mut Vec<Made>, d: &Arc<Derived>, depth: u32, leaves: &[Site], seen: &mut Vec<*const Derived>, cut: &mut usize) {
+        if out.len() == MADE {
+            *cut += 1;
+            return;
+        }
+        let ptr = Arc::as_ptr(d);
+        if seen.contains(&ptr) {
+            out.push(Made { depth, written: d.written.to_string(), note: "as above".into(), leaf: None });
+            return;
+        }
+        seen.push(ptr);
+        let (note, leaf) = match &d.how {
+            How::Literal(site) => (site.place(), leaves.iter().position(|l| same(l, site))),
+            How::Input => ("input".into(), None),
+            _ if d.value == d.written => (String::new(), None),
+            _ => (d.value.to_string(), None),
+        };
+        out.push(Made { depth, written: d.written.to_string(), note, leaf });
+        for p in &d.parts {
+            walk(out, p, depth + 1, leaves, seen, cut);
+        }
+    }
+    // From its parts: the finish as written is the element's, which the
+    // title says where to find, and what it came to is the swatch.
+    let (mut out, mut cut, mut seen) = (Vec::new(), 0, Vec::new());
+    for p in &d.parts {
+        walk(&mut out, p, 0, leaves, &mut seen, &mut cut);
+    }
+    if cut > 0 {
+        out.push(Made { depth: 0, written: "...".into(), note: format!("{cut} more parts"), leaf: None });
+    }
+    out
 }
 
 #[derive(Default)]
 pub struct Picker {
     key: Option<Key>,
     pick: Option<Pick>,
-    /// Where the albedo sliders are, which the colour is made from, kept so
+    /// The literal asked for, by its index in the pick's leaves; `None`
+    /// until one is, which leaves it to [`Pick::chosen`].
+    asked: Option<usize>,
+    /// Where the colour sliders are, which the colour is made from, kept so
     /// a grey keeps the hue it had.
     lch: [f32; 3],
+    /// The chosen number's range, by the leaf it was set for, kept while
+    /// the slider moves it so the range does not move under the drag.
+    range: Option<(usize, f32, f32)>,
     /// How many revisions have been sent.
     sent: u64,
     /// Where the app's drafts stood, as of the last scene built after
@@ -166,7 +323,33 @@ impl Picker {
     pub fn choose(&mut self, scene: &Scene, key: Option<Key>) {
         self.key = key;
         self.pick = None;
+        self.asked = None;
         self.observe(scene);
+    }
+
+    /// Choose the literal the first sliders rewrite, by its index in the
+    /// lines' [`Made::leaf`].
+    pub fn choose_literal(&mut self, leaf: usize) {
+        self.asked = Some(leaf);
+        self.follow();
+    }
+
+    /// Start the sliders from the chosen literal, where they did not write
+    /// it: a new pick or a new choice, or an edit in an editor.
+    fn follow(&mut self) {
+        let Some(pick) = &self.pick else { return };
+        let Some(i) = pick.chosen(self.asked) else { return };
+        match Literal::of(&pick.leaves[i].text) {
+            Literal::Colour(v) if v != lch_hex(self.lch) => self.lch = lch_of(Color::hex(v)),
+            Literal::Number { value, .. } => {
+                let keep = self.range.is_some_and(|(at, lo, hi)| at == i && (lo..=hi).contains(&value));
+                if !keep {
+                    let (lo, hi) = range(value);
+                    self.range = Some((i, lo, hi));
+                }
+            }
+            _ => {}
+        }
     }
 
     /// A revision other than an edit was sent: what is picked is read
@@ -195,23 +378,25 @@ impl Picker {
             return;
         };
         let material = sources.material(finish.material).map(|m| (m.clone(), scene.materials.get(finish.material).clone()));
-        let pick = Pick {
+        // How the finish was made, from the element that wore it as written.
+        let o = &sources.outline;
+        let derived = o
+            .find(key, &made.element)
+            .and_then(|w| o.written[w].props.iter().find(|f| &*f.name == "finish"))
+            .and_then(|f| f.derived.clone());
+        let leaves = derived.as_deref().map(leaves).unwrap_or_default();
+        let made_lines = derived.as_ref().map(|d| made_of(d, &leaves)).unwrap_or_default();
+        self.pick = Some(Pick {
             element: made.element.clone(),
             at: made.at.clone(),
             finish,
             albedo: made.albedo.clone(),
             emission: made.emission.clone(),
             material,
-        };
-        // A literal the sliders did not write -- a new pick, or an edit in
-        // an editor -- is where they start from.
-        if let Some(site) = &pick.albedo
-            && parse_hex(&site.text) != Some(lch_hex(self.lch))
-            && let Some(v) = parse_hex(&site.text)
-        {
-            self.lch = lch_of(Color::hex(v));
-        }
-        self.pick = Some(pick);
+            leaves,
+            made: made_lines,
+        });
+        self.follow();
     }
 
     /// Slider `i` of [`View::sliders`] moved to `normalized`: the edit it
@@ -219,20 +404,37 @@ impl Picker {
     pub fn set(&mut self, i: usize, normalized: f32) -> Option<SourceEdit> {
         let pick = self.pick.as_mut()?;
         let n = normalized.clamp(0.0, 1.0);
-        let edit = if let Some(site) = pick.albedo.as_ref()
-            && i < LCH.len()
-        {
-            self.lch[i] = n * LCH[i].2;
-            let hex = lch_hex(self.lch);
-            let text = format!("#{hex:06x}");
-            let text = if site.text.chars().any(|c| c.is_ascii_uppercase()) { text.to_uppercase() } else { text };
+        let chosen = pick.chosen(self.asked);
+        let literal = chosen.map(|c| Literal::of(&pick.leaves[c].text)).unwrap_or(Literal::Other);
+        let edit = if i < literal.sliders() {
+            let site = &pick.leaves[chosen.expect("a literal has sliders only when chosen")];
+            let text = match &literal {
+                Literal::Colour(_) => {
+                    self.lch[i] = n * LCH[i].2;
+                    let hex = lch_hex(self.lch);
+                    let text = format!("#{hex:06x}");
+                    if site.text.chars().any(|c| c.is_ascii_uppercase()) { text.to_uppercase() } else { text }
+                }
+                Literal::Number { unit, whole, .. } => {
+                    let (_, lo, hi) = self.range.expect("a number's range is set when it is chosen");
+                    let v = lo + n * (hi - lo);
+                    let v = if *whole { v.round() } else { (v * 1000.0).round() / 1000.0 };
+                    format!("{}{unit}", number(v))
+                }
+                Literal::Other => unreachable!("no sliders"),
+            };
             if text == *site.text {
                 return None;
             }
-            pick.finish.albedo = Brush::Solid(Color::hex(hex));
+            // The albedo as it will be drawn, until the scene says.
+            if let (Literal::Colour(_), Some(albedo)) = (&literal, &pick.albedo)
+                && same(albedo, site)
+            {
+                pick.finish.albedo = Brush::Solid(Color::hex(lch_hex(self.lch)));
+            }
             site.edit(text)
         } else {
-            let i = i - if pick.albedo.is_some() { LCH.len() } else { 0 };
+            let i = i - literal.sliders();
             let (at, f) = *pick.fields().get(i)?;
             let (m, _) = pick.material.as_mut().expect("it has fields");
             let v = f.lo + n * (f.hi - f.lo);
@@ -268,25 +470,29 @@ impl Picker {
             return View { title, drafted, ..View::default() };
         };
         let mut sliders = Vec::new();
+        let chosen = p.chosen(self.asked);
+        match chosen.map(|i| (i, Literal::of(&p.leaves[i].text))) {
+            Some((_, Literal::Colour(_))) => {
+                for (i, (label, unit, hi)) in LCH.iter().enumerate() {
+                    let unit = unit.to_string();
+                    sliders.push(Slider { label: label.to_string(), unit, lo: 0.0, hi: *hi, literal: true, at: self.lch[i] / hi });
+                }
+            }
+            Some((i, Literal::Number { value, unit, .. })) => {
+                let (_, lo, hi) = self.range.filter(|(at, ..)| *at == i).expect("a number's range is set when it is chosen");
+                let at = ((value - lo) / (hi - lo)).clamp(0.0, 1.0);
+                sliders.push(Slider { label: "VALUE".into(), unit, lo, hi, literal: true, at });
+            }
+            _ => {}
+        }
         let colour = p.finish.solid();
         let [r, g, b, _] = colour.to_srgb8();
         let lab = lab(colour);
         let albedo = match (&p.albedo, p.finish.albedo) {
-            (Some(s), _) => {
-                for (i, (label, unit, hi)) in LCH.iter().enumerate() {
-                    sliders.push(Slider {
-                        label: label.to_string(),
-                        unit,
-                        lo: 0.0,
-                        hi: *hi,
-                        albedo: true,
-                        at: self.lch[i] / hi,
-                    });
-                }
-                format!("ALBEDO {}  {}", s.text, s.place())
-            }
+            (Some(s), _) => format!("ALBEDO {}  {}", s.text, s.place()),
             (None, Brush::Linear { .. }) => "ALBEDO a gradient, which is not edited here".into(),
-            (None, Brush::Solid(_)) => "ALBEDO not a literal: made by arithmetic, or by the host".into(),
+            (None, Brush::Solid(_)) if p.leaves.is_empty() => "ALBEDO made by the host, of no literal".into(),
+            (None, Brush::Solid(_)) => "ALBEDO made of the literals below".into(),
         };
         let c = (lab[1] * lab[1] + lab[2] * lab[2]).sqrt();
         let h = lab[2].atan2(lab[1]).to_degrees().rem_euclid(360.0);
@@ -312,10 +518,10 @@ impl Picker {
             let v = p.material.as_ref().expect("it has fields").0.fields[at].1;
             sliders.push(Slider {
                 label: f.label.to_string(),
-                unit: f.unit,
+                unit: f.unit.to_string(),
                 lo: f.lo,
                 hi: f.hi,
-                albedo: false,
+                literal: false,
                 at: ((v - f.lo) / (f.hi - f.lo)).clamp(0.0, 1.0),
             });
         }
@@ -330,6 +536,8 @@ impl Picker {
             emission,
             material,
             drafted,
+            made: p.made.clone(),
+            chosen,
             sliders,
         }
     }

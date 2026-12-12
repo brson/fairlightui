@@ -1418,7 +1418,11 @@ impl Document {
         // clean and the backdrop was quietly not what was asked for.
         pass.drain(&root_props);
 
-        let written = pass.write_down(0, scene.span, "scene", None, None, Vec::new(), 0);
+        let written = pass.said.sources.get().then(|| {
+            let fields = scene.props.iter().map(|p| pass.field(0, &p.name, &p.value, &env)).collect();
+            pass.write_down(0, scene.span, "scene", None, None, fields, 0)
+        });
+        let written = written.flatten();
         if let Some(i) = written {
             let fields = pass.scope_fields(0, &env);
             let mut outline = pass.said.outline.borrow_mut();

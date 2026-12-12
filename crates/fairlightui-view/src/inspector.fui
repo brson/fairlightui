@@ -80,8 +80,13 @@ model {
   f_emission: str = ""
   f_material: str = ""
   f_drafted: str = "nothing uncommitted"
-  f_params: [{ label: str, unit: str, lo: number, hi: number, albedo: bool }] = [{ label = "L*", unit = "", lo = 0, hi = 100, albedo = true }]
+  f_params: [{ label: str, unit: str, lo: number, hi: number, literal: bool }] = [{ label = "L*", unit = "", lo = 0, hi = 100, literal = true }]
   f_vals: [number] = [0.5]
+  // What the finish was made of, a line a part, indented by `depth`: as
+  // written, and what it came to. A literal's `leaf` is which, and -1 is
+  // none; `f_leaf` is the literal the first sliders rewrite.
+  f_made: [{ depth: number, written: str, note: str, leaf: int }] = [{ depth = 0, written = "", note = "", leaf = -1 }]
+  f_leaf: int = -1
 }
 
 let pad = 8.4px
@@ -89,6 +94,8 @@ let inner = 7px
 let gap = 7px
 let tight = 3.5px
 let row = 18.2px
+// A line of the tree of what a finish was made of.
+let line = 13px
 let label = 10px
 let tabs_h = 3 * row + 4 * tight
 let slider_h = 23px
@@ -145,7 +152,8 @@ scene {
         if model.mode == 1 {
           // The finish page: a click on the scene picks a surface, and each
           // slider rewrites a literal in the file it was made from: drafted,
-          // drawn at once, and written when committed.
+          // drawn at once, and written when committed. The first rewrite
+          // whichever literal of what the finish was made of is chosen.
           lib_panel {
             inset; clip; grow = 1
 
@@ -180,8 +188,32 @@ scene {
                   content = model.f_albedo; size = label * 0.95
                   finish = { albedo = theme.text_label.albedo }
                 }
+                // What it was made of, each literal a switch that chooses
+                // it for the sliders below.
+                for (i, m) in model.f_made {
+                  row {
+                    h = line; gap = tight; align = stretch
+
+                    stack { w = m.depth * 6px }
+                    if m.leaf >= 0 {
+                      lib_switch {
+                        id = (fleaf, i); w = 60px; h = line
+                        slot = model.f_leaf; value = m.leaf; label = m.written
+                      }
+                    } else {
+                      text {
+                        content = m.written; grow = 1; size = label * 0.85; valign = center; overflow = elide
+                        finish = { albedo = theme.text_label.albedo }
+                      }
+                    }
+                    text {
+                      content = m.note; grow = 1; size = label * 0.85; valign = center; align = right; overflow = elide
+                      finish = { albedo = theme.text_label.albedo }
+                    }
+                  }
+                }
                 for (i, p) in model.f_params {
-                  if p.albedo {
+                  if p.literal {
                     lib_stacked_slider {
                       id = (fparam, i); slot = model.f_vals[i]
                       label = p.label; unit = p.unit; range = { lo = p.lo, hi = p.hi }
@@ -201,7 +233,7 @@ scene {
                   finish = { albedo = theme.text_label.albedo }
                 }
                 for (i, p) in model.f_params {
-                  if not p.albedo {
+                  if not p.literal {
                     lib_stacked_slider {
                       id = (fparam, i); slot = model.f_vals[i]
                       label = p.label; unit = p.unit; range = { lo = p.lo, hi = p.hi }

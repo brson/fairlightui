@@ -50,10 +50,14 @@ const WINDOW: LogicalSize = LogicalSize::new(1000.0, 760.0);
 const UNIT: ScaleFactor = ScaleFactor::ONE;
 
 fn file(name: &str) -> PathBuf {
+    file_of(name, DOC)
+}
+
+fn file_of(name: &str, text: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("fairlightui-finish-page-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("doc.fui");
-    std::fs::write(&path, DOC).unwrap();
+    std::fs::write(&path, text).unwrap();
     path
 }
 
@@ -119,6 +123,7 @@ impl Host {
                             edits += 1;
                         }
                     }
+                    Intent::Literal(leaf) => self.picker.choose_literal(leaf),
                     Intent::Revise(revision) => {
                         self.picker.revised(&revision);
                         self.app.revise(revision);
@@ -345,4 +350,61 @@ fn undo_redo_and_revert_step_through_the_drafts() {
     assert_eq!((host.view().hex, host.roughness()), (lighter, rough));
     assert_eq!(host.view().drafted, "nothing uncommitted");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), committed);
+}
+
+/// A finish made by arithmetic: a palette colour times a gain.
+const MADE: &str = r#"let base = #335577
+let gain = 1.5
+
+materials {
+  paint = { roughness = 1, metallic = 0, specular = 0 }
+}
+
+scene {
+  size = (200px, 100px)
+  finish = { albedo = #000000, material = paint }
+  stack { pin = 20px; finish = { albedo = base * gain, material = paint } }
+}
+"#;
+
+/// A finish made of two literals by arithmetic shows both, under what
+/// made it; either is chosen, and the sliders rewrite the one chosen.
+#[test]
+fn every_literal_a_finish_was_made_of_can_be_chosen_and_rewritten() {
+    let path = file_of("made", MADE);
+    let mut host = Host::open(&path);
+    host.picker.pick(&host.scene, Point::new(40.0, 50.0));
+    let v = host.view();
+    assert_eq!(v.albedo, "ALBEDO made of the literals below");
+    let leaves: Vec<&str> = v.made.iter().filter(|m| m.leaf.is_some()).map(|m| m.written.as_str()).collect();
+    assert_eq!(leaves, ["#335577", "1.5"]);
+    assert!(v.made.iter().any(|m| m.written == "base * gain"), "{:?}", v.made);
+    // The first literal that can be is chosen until another is: the colour.
+    let labels = |v: &View| v.sliders.iter().map(|s| s.label.clone()).collect::<Vec<_>>();
+    assert_eq!(labels(&v)[..3], ["L*", "C*", "HUE"]);
+    let before = v.hex.clone();
+
+    host.press("1.5");
+    let v = host.view();
+    assert_eq!(labels(&v)[..2], ["VALUE", "ROUGHNESS"]);
+    assert_eq!((v.sliders[0].lo, v.sliders[0].hi), (0.0, 3.0));
+    host.drag("VALUE", -40.0);
+    let v = host.view();
+    assert_ne!(v.hex, before, "the gain moved and the colour did not");
+    let gain = |host: &Host| {
+        let lines = host.view().made;
+        lines.iter().find(|m| m.leaf == Some(1)).map(|m| m.written.clone()).unwrap()
+    };
+    let drafted = gain(&host);
+    assert!(drafted.parse::<f32>().unwrap() < 1.5, "{drafted}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), MADE, "drafted, not yet written");
+
+    // The colour, chosen again, keeps the gain.
+    host.press("#335577");
+    host.drag("L*", 40.0);
+    host.press("COMMIT");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains(&format!("let gain = {drafted}")), "{text}");
+    assert!(!text.contains("#335577"), "the colour was not rewritten:\n{text}");
+    shoot(&host);
 }

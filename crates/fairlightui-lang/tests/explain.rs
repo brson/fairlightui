@@ -138,7 +138,9 @@ fn a_literal_that_is_no_leaf_cannot_change_a_property() {
     assert!(literals.len() >= 8, "{literals:?}");
     let mut checked = 0;
     for (start, end, text) in &literals {
-        let now = if text.starts_with('#') { "#abcdef".to_string() } else { "7".to_string() };
+        // Another value of the same kind, its unit kept: `100px` is `7px`.
+        let unit = text.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-');
+        let now = if text.starts_with('#') { "#abcdef".to_string() } else { format!("7{unit}") };
         let edited = format!("{}{now}{}", &DOC[..*start as usize], &DOC[*end as usize..]);
         let after = outline(&edited, "complete-edited");
         if after.len() != written.len() {

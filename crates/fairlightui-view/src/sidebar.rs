@@ -55,6 +55,9 @@ pub enum Intent {
     /// Slider `slider` of the finish page, which the picker answers, moved
     /// to `normalized`.
     Finish { slider: usize, normalized: f32 },
+    /// The literal of the finish's tree the page's first sliders rewrite,
+    /// chosen.
+    Literal(usize),
     /// A revision of the viewed source that is not an edit: a finish
     /// slider's gesture beginning, ending or abandoned, or the finish page's
     /// undo, redo, revert and commit.
@@ -182,14 +185,27 @@ impl Sidebar {
         let params = f.sliders.iter().map(|s| {
             record(&[
                 ("label", text(&s.label)),
-                ("unit", text(s.unit)),
+                ("unit", text(&s.unit)),
                 ("lo", Value::num(s.lo)),
                 ("hi", Value::num(s.hi)),
-                ("albedo", Value::Bool(s.albedo)),
+                ("literal", Value::Bool(s.literal)),
             ])
         });
         m.set("f_params", Value::List(params.collect()));
         m.set("f_vals", Value::List(f.sliders.iter().map(|s| Value::num(s.at)).collect()));
+        let made = f.made.iter().map(|l| {
+            // A literal is labelled as it is written now, which a drag moves
+            // before the scene that shows the tree again arrives.
+            let leaf = l.leaf.map_or(-1, |i| i as i64);
+            record(&[
+                ("depth", Value::num(l.depth as f32)),
+                ("written", text(&l.written)),
+                ("note", text(&l.note)),
+                ("leaf", Value::int(leaf)),
+            ])
+        });
+        m.set("f_made", Value::List(made.collect()));
+        m.set("f_leaf", Value::int(f.chosen.map_or(-1, |i| i as i64)));
 
         m.set("tab", Value::int(s.tab.index() as i64));
         m.set("source", Value::int(if s.source == Source::Viewer { 1 } else { 0 }));
@@ -345,6 +361,7 @@ impl Sidebar {
                 let i = num()? as usize;
                 Command::Tab(*Tab::ALL.get(i).unwrap_or_else(|| panic!("`inspector.fui` has a tab {i}")))
             }
+            (_, "f_leaf", _) => return Some(Intent::Literal(num()? as usize)),
             (_, "mode", _) => Command::Mode(if num()? == 0.0 { Mode::Rig } else { Mode::Finish }),
             (_, "source", _) => Command::Source(if num()? == 0.0 { Source::Scene } else { Source::Viewer }),
             (_, "layers", Some(i)) => Command::Layer(i),
