@@ -386,10 +386,14 @@ the next to be useful.
   scene's own properties are now in the outline, so the backdrop's finish
   has a tree as well.
 
-  Rough edges: the page does not scroll, so a deep tree (at most 10 lines)
-  pushes the material sliders under the panel's edge; booleans, strings,
-  short and translucent colours are shown but not edited; nothing says a
-  literal is shared, or by what.
+  The page scrolls (a `scroll = vertical` box; the viewer's layers were not
+  drawn scrolled until this, see `Layers::drawings`). A literal that other
+  elements are made of too says how many (`doc.fui:1, in 2 more`), not
+  counting the elements the picked one is inside, since an instance that
+  passed it down as a prop is the same use.
+
+  Rough edges: booleans, strings, short and translucent colours are shown
+  but not edited; a shared literal says how many it feeds and not which.
 
 ## Risks and open questions
 

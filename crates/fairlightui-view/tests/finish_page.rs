@@ -352,6 +352,19 @@ fn undo_redo_and_revert_step_through_the_drafts() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), committed);
 }
 
+/// A literal shared with other elements says how many, since rewriting it
+/// changes them too: here, the grey both loops' patches and nothing else.
+#[test]
+fn a_shared_literal_says_how_many_more_it_feeds() {
+    let path = file_of("shared", &DOC.replace("[colors.gray, colors.red]", "[colors.gray, colors.red, colors.gray]"));
+    let mut host = Host::open(&path);
+    host.picker.pick(&host.scene, Point::new(40.0, 50.0));
+    let v = host.view();
+    let grey = v.made.iter().find(|m| m.leaf.is_some()).unwrap();
+    assert_eq!(grey.written, "#4b4b4b");
+    assert_eq!(grey.note, "doc.fui:2, in 1 more");
+}
+
 /// A finish made by arithmetic: a palette colour times a gain.
 const MADE: &str = r#"let base = #335577
 let gain = 1.5
@@ -379,6 +392,8 @@ fn every_literal_a_finish_was_made_of_can_be_chosen_and_rewritten() {
     let leaves: Vec<&str> = v.made.iter().filter(|m| m.leaf.is_some()).map(|m| m.written.as_str()).collect();
     assert_eq!(leaves, ["#335577", "1.5"]);
     assert!(v.made.iter().any(|m| m.written == "base * gain"), "{:?}", v.made);
+    let note = |v: &View, leaf: usize| v.made.iter().find(|m| m.leaf == Some(leaf)).unwrap().note.clone();
+    assert_eq!(note(&v, 0), "doc.fui:1", "used here alone");
     // The first literal that can be is chosen until another is: the colour.
     let labels = |v: &View| v.sliders.iter().map(|s| s.label.clone()).collect::<Vec<_>>();
     assert_eq!(labels(&v)[..3], ["L*", "C*", "HUE"]);
@@ -407,4 +422,25 @@ fn every_literal_a_finish_was_made_of_can_be_chosen_and_rewritten() {
     assert!(text.contains(&format!("let gain = {drafted}")), "{text}");
     assert!(!text.contains("#335577"), "the colour was not rewritten:\n{text}");
     shoot(&host);
+}
+
+/// The page scrolls, so a finish made of many parts does not push its
+/// material's sliders out of reach: a wheel over the tree moves them up.
+#[test]
+fn the_finish_page_scrolls() {
+    let path = file_of("scrolls", MADE);
+    let mut host = Host::open(&path);
+    host.picker.pick(&host.scene, Point::new(40.0, 50.0));
+    let rough = |host: &mut Host| {
+        let (chrome, _) = host.chrome();
+        let shown = host.ui.scrolled(&chrome.display).into_owned();
+        let e = shown.semantics.iter().find(|e| e.semantics.label.as_deref() == Some("ROUGHNESS")).expect("the slider");
+        e.rect.y
+    };
+    let before = rough(&mut host);
+    // Over the note beside a literal, which takes no wheel of its own.
+    let over = host.centre_of("1.5").offset(100.0, 0.0);
+    host.gesture([Event::scroll(over, 0.0, -3.0, 0.0)]);
+    let after = rough(&mut host);
+    assert!(after < before, "the sliders did not move up: {before} to {after}");
 }

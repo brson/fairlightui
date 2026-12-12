@@ -157,91 +157,95 @@ scene {
           lib_panel {
             inset; clip; grow = 1
 
-            column {
-              pin = inner; gap = tight
+            // Scrolled, since a finish made of many parts makes a long page.
+            stack {
+              pin = 0px; scroll = vertical
 
-              text {
-                content = model.f_title; size = label; weight = 700; tracking = 0.8px
-                finish = { albedo = theme.text_label.albedo }
-              }
-              if model.f_picked {
-                // The albedo as a light, since the sidebar is lit by a rig of
-                // its own and would shade it as paint.
-                row {
-                  h = row; gap = tight; align = stretch
+              column {
+                w = 100pct; padding = inner; gap = tight
 
-                  stack {
-                    w = 2 * row; radius = 3px; elevation = -0.5px; profile = groove(1px)
-                    finish = { albedo = #000000, emission = model.f_colour }
-                  }
-                  text {
-                    content = model.f_hex; size = label * 1.1; weight = 700; valign = center
-                    finish = { albedo = theme.text_label.albedo }
-                  }
-                  stack { grow = 1 }
-                  text {
-                    content = model.f_lch; size = label * 0.95; valign = center
-                    finish = { albedo = theme.text_label.albedo }
-                  }
-                }
                 text {
-                  content = model.f_albedo; size = label * 0.95
+                  content = model.f_title; size = label; weight = 700; tracking = 0.8px
                   finish = { albedo = theme.text_label.albedo }
                 }
-                // What it was made of, each literal a switch that chooses
-                // it for the sliders below.
-                for (i, m) in model.f_made {
+                if model.f_picked {
+                  // The albedo as a light, since the sidebar is lit by a rig of
+                  // its own and would shade it as paint.
                   row {
-                    h = line; gap = tight; align = stretch
+                    h = row; gap = tight; align = stretch
 
-                    stack { w = m.depth * 6px }
-                    if m.leaf >= 0 {
-                      lib_switch {
-                        id = (fleaf, i); w = 60px; h = line
-                        slot = model.f_leaf; value = m.leaf; label = m.written
-                      }
-                    } else {
-                      text {
-                        content = m.written; grow = 1; size = label * 0.85; valign = center; overflow = elide
-                        finish = { albedo = theme.text_label.albedo }
-                      }
+                    stack {
+                      w = 2 * row; radius = 3px; elevation = -0.5px; profile = groove(1px)
+                      finish = { albedo = #000000, emission = model.f_colour }
                     }
                     text {
-                      content = m.note; grow = 1; size = label * 0.85; valign = center; align = right; overflow = elide
+                      content = model.f_hex; size = label * 1.1; weight = 700; valign = center
+                      finish = { albedo = theme.text_label.albedo }
+                    }
+                    stack { grow = 1 }
+                    text {
+                      content = model.f_lch; size = label * 0.95; valign = center
                       finish = { albedo = theme.text_label.albedo }
                     }
                   }
-                }
-                for (i, p) in model.f_params {
-                  if p.literal {
-                    lib_stacked_slider {
-                      id = (fparam, i); slot = model.f_vals[i]
-                      label = p.label; unit = p.unit; range = { lo = p.lo, hi = p.hi }
+                  text {
+                    content = model.f_albedo; size = label * 0.95
+                    finish = { albedo = theme.text_label.albedo }
+                  }
+                  // What it was made of, each literal a switch that chooses
+                  // it for the sliders below.
+                  for (i, m) in model.f_made {
+                    row {
+                      h = line; gap = tight; align = stretch
+
+                      stack { w = m.depth * 6px }
+                      if m.leaf >= 0 {
+                        lib_switch {
+                          id = (fleaf, i); w = 60px; h = line
+                          slot = model.f_leaf; value = m.leaf; label = m.written
+                        }
+                      } else {
+                        text {
+                          content = m.written; grow = 1; size = label * 0.85; valign = center; overflow = elide
+                          finish = { albedo = theme.text_label.albedo }
+                        }
+                      }
+                      text {
+                        content = m.note; grow = 1; size = label * 0.85; valign = center; align = right; overflow = elide
+                        finish = { albedo = theme.text_label.albedo }
+                      }
                     }
                   }
-                }
-                text {
-                  content = model.f_readout; size = label * 0.95
-                  finish = { albedo = theme.text_label.albedo }
-                }
-                text {
-                  content = model.f_emission; size = label * 0.95
-                  finish = { albedo = theme.text_label.albedo }
-                }
-                text {
-                  content = model.f_material; size = label * 0.95
-                  finish = { albedo = theme.text_label.albedo }
-                }
-                for (i, p) in model.f_params {
-                  if not p.literal {
-                    lib_stacked_slider {
-                      id = (fparam, i); slot = model.f_vals[i]
-                      label = p.label; unit = p.unit; range = { lo = p.lo, hi = p.hi }
+                  for (i, p) in model.f_params {
+                    if p.literal {
+                      lib_stacked_slider {
+                        id = (fparam, i); slot = model.f_vals[i]
+                        label = p.label; unit = p.unit; range = { lo = p.lo, hi = p.hi }
+                      }
+                    }
+                  }
+                  text {
+                    content = model.f_readout; size = label * 0.95
+                    finish = { albedo = theme.text_label.albedo }
+                  }
+                  text {
+                    content = model.f_emission; size = label * 0.95
+                    finish = { albedo = theme.text_label.albedo }
+                  }
+                  text {
+                    content = model.f_material; size = label * 0.95
+                    finish = { albedo = theme.text_label.albedo }
+                  }
+                  for (i, p) in model.f_params {
+                    if not p.literal {
+                      lib_stacked_slider {
+                        id = (fparam, i); slot = model.f_vals[i]
+                        label = p.label; unit = p.unit; range = { lo = p.lo, hi = p.hi }
+                      }
                     }
                   }
                 }
               }
-              stack { grow = 1 }
             }
           }
           // The drafts, outside the panel so a long page cannot clip them.

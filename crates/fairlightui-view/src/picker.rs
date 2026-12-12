@@ -35,7 +35,7 @@ use fairlightui_core::material::Material;
 use fairlightui_core::node::Key;
 use fairlightui_core::paint_kind::Albedo;
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{Derived, Drafted, How, MaterialSource, Revision, Site, SourceEdit};
+use fairlightui_core::source::{Derived, Drafted, How, MaterialSource, Outline, Revision, Site, SourceEdit};
 
 /// A material field the page can move, as the `materials` block names it.
 pub struct Field {
@@ -256,10 +256,20 @@ fn leaves(d: &Derived) -> Vec<Site> {
     out
 }
 
-/// The tree of the parts of `d`, a line a part, the literals among them by their index
-/// in `leaves`, at most [`MADE`] lines. A part reached twice is shown once.
-fn made_of(d: &Arc<Derived>, leaves: &[Site]) -> Vec<Made> {
-    fn walk(out: &mut Vec<Made>, d: &Arc<Derived>, depth: u32, leaves: &[Site], seen: &mut Vec<*const Derived>, cut: &mut usize) {
+/// The tree of the parts of `d`, a line a part, the literals among them by
+/// their index in `leaves`, at most [`MADE`] lines. A part reached twice is
+/// shown once. A literal says where it is written, and how many other
+/// elements, `others`, it is a leaf of too, since rewriting it changes them.
+fn made_of(d: &Arc<Derived>, leaves: &[Site], others: &[usize]) -> Vec<Made> {
+    struct Walk<'a> {
+        out: Vec<Made>,
+        leaves: &'a [Site],
+        others: &'a [usize],
+        seen: Vec<*const Derived>,
+        cut: usize,
+    }
+    fn walk(w: &mut Walk<'_>, d: &Arc<Derived>, depth: u32) {
+        let Walk { out, leaves, others, seen, cut } = w;
         if out.len() == MADE {
             *cut += 1;
             return;
@@ -271,26 +281,55 @@ fn made_of(d: &Arc<Derived>, leaves: &[Site]) -> Vec<Made> {
         }
         seen.push(ptr);
         let (note, leaf) = match &d.how {
-            How::Literal(site) => (site.place(), leaves.iter().position(|l| same(l, site))),
+            How::Literal(site) => {
+                let leaf = leaves.iter().position(|l| same(l, site)).expect("every literal is a leaf");
+                let note = match others[leaf] {
+                    0 => site.place(),
+                    n => format!("{}, in {n} more", site.place()),
+                };
+                (note, Some(leaf))
+            }
             How::Input => ("input".into(), None),
             _ if d.value == d.written => (String::new(), None),
             _ => (d.value.to_string(), None),
         };
         out.push(Made { depth, written: d.written.to_string(), note, leaf });
         for p in &d.parts {
-            walk(out, p, depth + 1, leaves, seen, cut);
+            walk(w, p, depth + 1);
         }
     }
     // From its parts: the finish as written is the element's, which the
     // title says where to find, and what it came to is the swatch.
-    let (mut out, mut cut, mut seen) = (Vec::new(), 0, Vec::new());
+    let mut w = Walk { out: Vec::new(), leaves, others, seen: Vec::new(), cut: 0 };
     for p in &d.parts {
-        walk(&mut out, p, 0, leaves, &mut seen, &mut cut);
+        walk(&mut w, p, 0);
     }
-    if cut > 0 {
-        out.push(Made { depth: 0, written: "...".into(), note: format!("{cut} more parts"), leaf: None });
+    if w.cut > 0 {
+        w.out.push(Made { depth: 0, written: "...".into(), note: format!("{} more parts", w.cut), leaf: None });
     }
-    out
+    w.out
+}
+
+/// How many elements of `o` each of `leaves` is a leaf of a property of,
+/// besides element `but` and those it is inside: an instance that passed a
+/// literal down to it as a prop is the same use, seen from the caller.
+fn others(o: &Outline, but: Option<usize>, leaves: &[Site]) -> Vec<usize> {
+    let mut counts = vec![0; leaves.len()];
+    let inside: Vec<usize> = but.map(|b| o.ancestry(b).collect()).unwrap_or_default();
+    for (_, w) in o.written.iter().enumerate().filter(|(i, _)| !inside.contains(i)) {
+        let mut found = vec![false; leaves.len()];
+        for d in w.props.iter().filter_map(|f| f.derived.as_deref()) {
+            for site in d.literals() {
+                if let Some(at) = leaves.iter().position(|l| same(l, site)) {
+                    found[at] = true;
+                }
+            }
+        }
+        for (c, f) in counts.iter_mut().zip(found) {
+            *c += f as usize;
+        }
+    }
+    counts
 }
 
 #[derive(Default)]
@@ -380,12 +419,13 @@ impl Picker {
         let material = sources.material(finish.material).map(|m| (m.clone(), scene.materials.get(finish.material).clone()));
         // How the finish was made, from the element that wore it as written.
         let o = &sources.outline;
-        let derived = o
-            .find(key, &made.element)
+        let element = o.find(key, &made.element);
+        let derived = element
             .and_then(|w| o.written[w].props.iter().find(|f| &*f.name == "finish"))
             .and_then(|f| f.derived.clone());
         let leaves = derived.as_deref().map(leaves).unwrap_or_default();
-        let made_lines = derived.as_ref().map(|d| made_of(d, &leaves)).unwrap_or_default();
+        let others = others(o, element, &leaves);
+        let made_lines = derived.as_ref().map(|d| made_of(d, &leaves, &others)).unwrap_or_default();
         self.pick = Some(Pick {
             element: made.element.clone(),
             at: made.at.clone(),

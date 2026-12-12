@@ -203,8 +203,11 @@ impl Layers {
                 let fit = front.anchor().fit(window, unit, canvas);
                 let (scene, pane) = front.drawing();
                 let scene = scene?;
+                // On its way, and scrolled where its router scrolled it, as
+                // the viewed app's is.
+                let list = pane.shown(&scene.display, t);
                 Some(Drawing {
-                    list: pane.animator.present(&scene.display, t),
+                    list,
                     materials: &scene.materials,
                     lighting: scene.lighting,
                     fit,
