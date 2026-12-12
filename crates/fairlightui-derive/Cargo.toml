@@ -1,0 +1,17 @@
+[package]
+name = "fairlightui-derive"
+description = "A core calculus of fairlightui's expressions whose values carry how they were made"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish = false
+
+# The language is not a dependency: this is a model of a fragment of it, held
+# to it from outside, by tests that depend on both. See
+# botdocs/plan-derivations.md.
+[dependencies]
+fairlightui-core.workspace = true
+
+[dev-dependencies]
+rmx.workspace = true

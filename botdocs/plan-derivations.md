@@ -344,11 +344,11 @@ the next to be useful.
   found hard. The nearest editable leaf, with the user's choice remembered
   per property, is the starting point.
 
-## Decisions wanted
+## Decisions
 
-- Whether phase 8 is wanted at all, or the check pass's model stays as it
-  is.
-- Whether the browser's read-only trees (phase 5) ship before the editing
-  (phase 6), or the two go together.
-- The crate's name, and whether the core calculus lives in its own crate or
-  as a module of `fairlightui-lang` that the evaluator does not use.
+- **Phase 8** is undecided; nothing before it depends on it.
+- **The browser's read-only trees ship before the editing**: phase 5, then
+  phase 6.
+- **The core calculus is its own crate**, `fairlightui-derive`, depending on
+  `fairlightui-core` alone, so it can be tested and modelled apart from the
+  language.

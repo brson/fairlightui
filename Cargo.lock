@@ -1212,6 +1212,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fairlightui-derive"
+version = "0.1.0"
+dependencies = [
+ "fairlightui-core",
+ "rustmax",
+]
+
+[[package]]
 name = "fairlightui-formal-tests"
 version = "0.1.0"
 dependencies = [
