@@ -51,7 +51,9 @@
 //! scroll released while moving coasts, slowing over [`COAST`], and a
 //! press on the content stops it. A wheel notch goes to the first control
 //! under it that takes the wheel, and otherwise to the scrolled node it is
-//! in.
+//! in; but a notch that scrolls a node holds the wheel for it until the
+//! wheel has been still for [`WHEEL_LATCH`], so a control the content
+//! carries under the pointer is scrolled past rather than turned.
 //!
 //! # Everything here is testable without a window
 //!
@@ -118,6 +120,11 @@ pub enum Action {
     /// writes as it goes, and when it is let go of for one that does not.
     SetText { id: Id, text: Str },
 }
+
+/// How long a wheel that scrolled a node keeps scrolling it, in seconds,
+/// whatever control comes under the pointer: from each notch, so a wheel
+/// spun steadily keeps the node however long it spins.
+pub const WHEEL_LATCH: f64 = 0.4;
 
 /// Divisor applied while shift is held.
 pub const FINE_RATIO: f32 = 8.0;
@@ -327,6 +334,9 @@ pub struct Ui {
     /// a list built since may hold it to less.
     scrolls: FxHashMap<Key, f32>,
     coasts: Vec<Coast>,
+    /// The scrolled node the wheel last moved, and when: see
+    /// [`WHEEL_LATCH`].
+    wheel: Option<(Key, f64)>,
     /// Counts every change to a scroll, so a host can tell one happened.
     moves: u64,
     /// The text field that has the keyboard.
@@ -381,6 +391,7 @@ impl Default for Ui {
             alt_press: None,
             scrolls: FxHashMap::default(),
             coasts: Vec::new(),
+            wheel: None,
             moves: 0,
             focus: None,
             edits: 0,
@@ -1026,14 +1037,20 @@ impl Ui {
             return Vec::new();
         }
         let region = region_at(list, ev.pos);
+        let latched = self.wheel.is_some_and(|(key, at)| {
+            ev.time - at < WHEEL_LATCH && region.is_some_and(|r| list.scrolls[r].key == key)
+        });
         let taker = hit_test_all(list, ev.pos)
             .filter(|h| region.is_none_or(|r| within(list, h.entry, r)))
-            .find(|h| takes_wheel(h.entry));
+            .find(|h| takes_wheel(h.entry))
+            .filter(|_| !latched);
         if let Some(hit) = taker {
+            self.wheel = None;
             return self.notch(ev, dy, hit.id, hit.entry);
         }
         let Some(r) = region else { return Vec::new() };
         let region = &list.scrolls[r];
+        self.wheel = Some((region.key, ev.time));
         // A wheel that only turns moves a sideways list too.
         let notches = match region.axis {
             ScrollAxis::Vertical => dy,
@@ -1971,9 +1988,33 @@ mod tests {
         assert_eq!((out, scrolled_by(&ui, &l)), (vec![], 0.0), "and not back past the start");
 
         ui.event(Event::scroll(p(50.0, 50.0), 0.0, -3.0, 0.0), &l);
-        let out = ui.event(Event::scroll(p(50.0, 80.0), 0.0, 1.0, 0.0), &l);
+        // Once the wheel has been still long enough to let the list go.
+        let out = ui.event(Event::scroll(p(50.0, 80.0), 0.0, 1.0, 1.0), &l);
         assert_eq!(out[1], Action::SetValue { id: KNOB, normalized: 0.51 });
         assert_eq!(scrolled_by(&ui, &l), 140.0);
+    }
+
+    /// A wheel scrolling a list keeps it while it turns, so a control the
+    /// list carries under the pointer is scrolled past, not turned; still
+    /// for long enough, the wheel turns the control again.
+    #[test]
+    fn a_wheel_scrolling_a_list_keeps_it_while_it_turns() {
+        let l = scroller();
+        let mut ui = Ui::new();
+        let knob = p(50.0, 80.0);
+        // To the end, which brings the knob under `knob`.
+        ui.event(Event::scroll(p(50.0, 10.0), 0.0, -3.0, 0.0), &l);
+        let end = scrolled_by(&ui, &l);
+        // Over the knob, but the wheel is still the list's.
+        let out = ui.event(Event::scroll(knob, 0.0, 1.0, 0.1), &l);
+        assert_eq!((out, scrolled_by(&ui, &l)), (vec![], end - PIXELS_PER_NOTCH));
+        // Kept from each notch, not from the first.
+        let out = ui.event(Event::scroll(p(50.0, 10.0), 0.0, -3.0, 0.1 + 0.9 * WHEEL_LATCH), &l);
+        assert_eq!((out, scrolled_by(&ui, &l)), (vec![], end));
+        // Still past the latch, the knob takes it.
+        let out = ui.event(Event::scroll(knob, 0.0, 1.0, 2.0), &l);
+        assert_eq!(out[1], Action::SetValue { id: KNOB, normalized: 0.51 });
+        assert_eq!(scrolled_by(&ui, &l), end);
     }
 
     fn finger(n: u64, e: Event) -> Event {
