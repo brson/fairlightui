@@ -47,8 +47,10 @@ pub enum How {
     Record { at: Span, fields: Vec<(Arc<str>, Derivation)> },
     /// `record.key`: the field read, `from`, out of the record.
     Field { at: Span, key: Arc<str>, record: Derivation, from: Derivation },
-    /// `list[index]`: the element read, `from`, out of the list.
-    Index { at: Span, list: Derivation, index: Derivation, from: Derivation },
+    /// `list[index]`: element `i`, `from`, read out of the list. Which
+    /// element is a decision, as an `if`'s branch is: a replay whose index
+    /// names another diverges.
+    Index { at: Span, list: Derivation, index: Derivation, i: usize, from: Derivation },
     /// `if`: its test, and the branch taken.
     Cond { at: Span, test: Derivation, taken: bool, branch: Derivation },
     /// A loop, as the list of what its body made of each element.
@@ -224,15 +226,10 @@ impl Derivation {
                 Elements::List(_) => Err(Replay::Failed(format!("a list has no field `{key}`"))),
                 Elements::Whole(v) => ops::field(&v, key).map_err(Replay::Failed),
             },
-            How::Index { list, index, .. } => {
-                let elements = list.elements(edit)?;
-                let i = index.replay(edit)?;
-                match elements {
-                    Elements::List(items) => items[ops::element(&i, items.len()).map_err(Replay::Failed)?].replay(edit),
-                    Elements::Record(_) => Err(Replay::Failed("cannot index a record".into())),
-                    Elements::Whole(v) => ops::index(&v, &i).map_err(Replay::Failed),
-                }
-            }
+            How::Index { at, list, index, i, .. } => match self.select(*at, list, index, *i, edit)? {
+                Elements::Whole(v) => Ok(v),
+                Elements::List(_) | Elements::Record(_) => unreachable!("an element is selected whole"),
+            },
             How::Cond { at, test, taken, branch } => {
                 let t = test.replay(edit)?;
                 let t = t.as_bool().ok_or_else(|| Replay::Failed(format!("a condition is true or false, not {}", t.described())))?;
@@ -295,11 +292,15 @@ impl Derivation {
                 Elements::Whole(v) => ops::field(&v, key).map(Elements::Whole).map_err(Replay::Failed),
             },
             How::Use { body, .. } => body.elements(edit),
-            How::Index { list, index, .. } => {
+            How::Index { at, list, index, i, .. } => {
                 let elements = list.elements(edit)?;
-                let i = index.replay(edit)?;
+                let n = ops::element(&index.replay(edit)?, usize::MAX).map_err(Replay::Failed)?;
+                if n != *i {
+                    return Err(Replay::Diverged(*at));
+                }
                 match elements {
-                    Elements::List(items) => items[ops::element(&i, items.len()).map_err(Replay::Failed)?].elements(edit),
+                    Elements::List(items) if *i < items.len() => items[*i].elements(edit),
+                    Elements::List(_) => Err(Replay::Failed(format!("index {i} is past the end of a list"))),
                     _ => Ok(Elements::Whole(self.replay(edit)?)),
                 }
             }
@@ -311,6 +312,35 @@ impl Derivation {
             | How::Call { .. }
             | How::Position { .. } => Ok(Elements::Whole(self.replay(edit)?)),
         }
+    }
+
+    /// Element `i` of what `list` made, replayed whole, where `index` still
+    /// names it.
+    fn select(
+        &self,
+        at: Span,
+        list: &Derivation,
+        index: &Derivation,
+        i: usize,
+        edit: &dyn Fn(Span) -> Option<Lit>,
+    ) -> Result<Elements, Replay> {
+        let elements = list.elements(edit)?;
+        let index = index.replay(edit)?;
+        let len = match &elements {
+            Elements::List(items) => items.len(),
+            Elements::Whole(Value { data: Data::List(xs), .. }) => xs.len(),
+            Elements::Record(_) => return Err(Replay::Failed("cannot index a record".into())),
+            Elements::Whole(v) => return ops::index(v, &index).map(Elements::Whole).map_err(Replay::Failed),
+        };
+        if ops::element(&index, usize::MAX).map_err(Replay::Failed)? != i {
+            return Err(Replay::Diverged(at));
+        }
+        ops::element(&index, len).map_err(Replay::Failed)?;
+        Ok(Elements::Whole(match elements {
+            Elements::List(items) => items[i].replay(edit)?,
+            Elements::Whole(v) => ops::index(&v, &index).map_err(Replay::Failed)?,
+            Elements::Record(_) => unreachable!("refused above"),
+        }))
     }
 
     /// Every node reachable, this one first, each once.

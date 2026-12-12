@@ -131,3 +131,24 @@ fn the_innermost_binding_is_found() {
     let Kind::Let(_, _, body) = &p.main.kind else { unreachable!() };
     assert_eq!(resolve(&p)[&body.span], Binder::Local { at: p.main.span, index: false });
 }
+
+/// An element of a model list is an input, as the list is, and a loop over
+/// one traces each element.
+#[test]
+fn a_model_lists_elements_are_inputs() {
+    let p = Program::of(binary(Binary::Mul, index(field(name("model"), "ms"), int(1)), num(2.0))).numbered();
+    assert_eq!(leaves(&p), [Lit::Int(1), n(2.0)]);
+    let p = Program::of(for_in("x", None, field(name("model"), "ms"), binary(Binary::Add, name("x"), num(1.0)))).numbered();
+    assert_eq!(leaves(&p), [n(1.0)]);
+}
+
+/// Which element an index reads is a decision: a replay whose index names
+/// another diverges, as an `if` turned the other way does.
+#[test]
+fn an_edited_index_diverges() {
+    let p = Program::of(index(list(vec![num(1.0), num(2.0)]), int(0))).numbered();
+    let d = eval(&p, &common::inputs(), true).unwrap().value.why.unwrap();
+    let (zero, _) = p.literals().into_iter().find(|(_, l)| *l == Lit::Int(0)).unwrap();
+    assert_eq!(d.replay(&|s| (s == zero).then_some(Lit::Int(1))), Err(Replay::Diverged(p.main.span)));
+    assert!(matches!(d.replay(&|s| (s == zero).then_some(Lit::Int(5))), Err(Replay::Diverged(_))));
+}

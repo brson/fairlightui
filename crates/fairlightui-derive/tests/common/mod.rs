@@ -134,7 +134,14 @@ fn check_names(names: &[(Span, Binder)], resolved: &HashMap<Span, Binder>) -> Re
 
 /// The inputs every context runs on.
 pub fn inputs() -> Inputs {
-    Inputs { t: 1.5, model: vec![(Arc::from("m"), Data::Num(0.5, Unit::None))] }
+    let num = |v| Value::plain(Data::Num(v, Unit::None));
+    Inputs {
+        t: 1.5,
+        model: vec![
+            (Arc::from("m"), Data::Num(0.5, Unit::None)),
+            (Arc::from("ms"), Data::List(vec![num(0.25), num(0.75)].into())),
+        ],
+    }
 }
 
 /// The contexts an expression is checked in, each a program with a hole,
@@ -208,7 +215,7 @@ fn let_bound(body: Expr) -> Program {
 }
 
 pub fn contexts() -> Vec<Context> {
-    let common = || vec![name("x"), name("xs"), name("r"), name("accent"), name("t"), field(name("theme"), "knob"), field(name("model"), "m"), name("dome"), name("z"), name("e"), name("pick"), name("rr")];
+    let common = || vec![name("x"), name("xs"), name("r"), name("accent"), name("t"), field(name("theme"), "knob"), field(name("model"), "m"), field(name("model"), "ms"), name("dome"), name("z"), name("e"), name("pick"), name("rr")];
     vec![
         Context { name: "document", names: common(), fill: document },
         Context {

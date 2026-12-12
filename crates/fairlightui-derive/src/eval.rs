@@ -126,8 +126,19 @@ impl Cx<'_> {
         self.made(b.value.data.clone(), || How::Name { at, name: b.name.clone(), binder: b.binder.clone(), of: Self::why(&b.value) })
     }
 
+    /// A value from outside, and every value it holds, each made by it.
     fn input(&self, at: Span, input: Input, data: Data) -> Value {
-        let value = data.clone();
+        if !self.trace {
+            return Value::plain(data);
+        }
+        let data = match data {
+            Data::List(xs) => Data::List(xs.iter().map(|x| self.input(at, input.clone(), x.data.clone())).collect()),
+            Data::Record(fs) => {
+                Data::Record(fs.iter().map(|(k, x)| (k.clone(), self.input(at, input.clone(), x.data.clone()))).collect())
+            }
+            other => other,
+        };
+        let value = Value::plain(data.clone()).stripped().data;
         self.made(data, || How::Input { at, input, value })
     }
 
@@ -176,9 +187,10 @@ impl Cx<'_> {
                 let index = self.eval(i, env)?;
                 let list = self.eval(base, env)?;
                 let v = ops::index(&list, &index).map_err(Self::fail(at))?;
+                let i = index.as_int().expect("an index that names an element is whole") as usize;
                 Ok(Value {
                     data: v.data.clone(),
-                    why: self.how(|| How::Index { at, list: Self::why(&list), index: Self::why(&index), from: Self::why(&v) }),
+                    why: self.how(|| How::Index { at, list: Self::why(&list), index: Self::why(&index), i, from: Self::why(&v) }),
                 })
             }
             Kind::List(es) => {
