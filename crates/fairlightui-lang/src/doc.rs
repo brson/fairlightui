@@ -1,7 +1,7 @@
 //! A loaded document: evaluate to a scene, route intents back to the model.
 
 use std::any::Any;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::path::{Path, PathBuf};
@@ -123,11 +123,11 @@ struct Program {
     prelude_theme: [Rc<Vec<(String, Value)>>; 2],
     /// The prelude's palette, beneath every module's own names.
     prelude_palette: [Rc<Vec<(String, Value)>>; 2],
-    /// How each entry of the prelude's theme and palette was made, beside
-    /// them, for an editor to follow a role or a named colour into the
-    /// prelude. Made at load, as they are.
-    prelude_theme_explained: [Rc<Vec<Option<Arc<Derived>>>>; 2],
-    prelude_palette_explained: [Rc<Vec<Option<Arc<Derived>>>>; 2],
+    /// How each entry of the prelude's theme and palette was made, for an
+    /// editor to follow a role or a named colour into the prelude. Made the
+    /// first time a pass explains, so a document nothing inspects never pays
+    /// for it; see [`Program::prelude_explained`].
+    prelude_explained: [OnceCell<PreludeExplained>; 2],
     /// The prelude's rig, which the document's `lighting` block overrides.
     prelude_rig: [Lighting; 2],
     /// The prelude's table plus the document's own. Static, unlike the rig:
@@ -140,7 +140,54 @@ struct Program {
     material_defs: Vec<(MaterialId, usize, usize)>,
 }
 
+/// How each entry of the prelude's theme and palette was made, under one
+/// scheme, beside the values [`Program`] keeps.
+#[derive(Clone)]
+struct PreludeExplained {
+    theme: Rc<Vec<Option<Arc<Derived>>>>,
+    palette: Rc<Vec<Option<Arc<Derived>>>>,
+}
+
 impl Program {
+    /// How the prelude's theme and palette were made under `scheme`,
+    /// explained the first time anything asks.
+    ///
+    /// Each entry is explained in the scope it was evaluated in at load: the
+    /// prelude's materials, and the theme or palette above it, bound to the
+    /// values load made of them.
+    fn prelude_explained(&self, scheme: Scheme) -> &PreludeExplained {
+        self.prelude_explained[scheme.index()].get_or_init(|| {
+            let pm = self.prelude;
+            let at = scheme.index();
+            let empty = Model::new();
+            let mut env = Env::new(Inputs { scheme, ..Inputs::at(&empty, 0.0) });
+            env.instance = Rc::new(Instance { module: pm, ..Instance::default() });
+            env.set_materials(self.materials.clone());
+            let view = self.view(pm, scheme);
+            let palette = &self.prelude_palette[at];
+            let materials = palette.len() - view.palette.len();
+            for (name, v) in &palette[..materials] {
+                env.push(name, v.clone());
+            }
+            let theme = &self.prelude_theme[at];
+            let mut theme_explained = Vec::new();
+            for (i, p) in view.theme.iter().enumerate() {
+                env.set_theme(Rc::new(theme[..i].to_vec()));
+                theme_explained.push(Some(explain::explain(self, &p.value, &env)));
+                env.set_theme_explained(Rc::new(theme_explained.clone()));
+            }
+            env.set_theme(theme.clone());
+            let mut palette_explained = vec![None; materials];
+            for ((name, e), (bound, v)) in view.palette.iter().zip(&palette[materials..]) {
+                assert_eq!(name, bound, "the palette is kept in the order it is written");
+                let how = explain::explain(self, e, &env);
+                palette_explained.push(Some(how.clone()));
+                env.push_explained(name, v.clone(), Some(how));
+            }
+            PreludeExplained { theme: Rc::new(theme_explained), palette: Rc::new(palette_explained) }
+        })
+    }
+
     /// The `lighting`, `palette` and `theme` of `module` in `scheme`.
     fn view(&self, module: usize, scheme: Scheme) -> &ast::Blocks {
         &self.modules[module].views[scheme.index()]
@@ -413,8 +460,6 @@ struct Pass<'p> {
 struct PreludeScheme {
     theme: Vec<(String, Value)>,
     palette: Vec<(String, Value)>,
-    theme_explained: Vec<Option<Arc<Derived>>>,
-    palette_explained: Vec<Option<Arc<Derived>>>,
     fields: Vec<(Prop, RigValue)>,
     normalize: bool,
 }
@@ -572,8 +617,7 @@ impl Document {
                 prelude,
                 prelude_theme: Default::default(),
                 prelude_palette: Default::default(),
-                prelude_theme_explained: Default::default(),
-                prelude_palette_explained: Default::default(),
+                prelude_explained: Default::default(),
                 // Both rigs are set by `prepare` before anything reads them,
                 // from a prelude that must give every field.
                 prelude_rig: Default::default(),
@@ -1065,7 +1109,7 @@ impl Document {
 
         for scheme in Scheme::ALL {
             let (found, _) = self.pass(|pass| self.prelude_scheme(pass, scheme));
-            let PreludeScheme { theme, palette, theme_explained, palette_explained, fields, normalize } = found?;
+            let PreludeScheme { theme, palette, fields, normalize } = found?;
             let missing: Vec<&str> = schema::LIGHTING
                 .iter()
                 .filter(|s| s.name != Prop::Normalize && !fields.iter().any(|(p, _)| *p == s.name))
@@ -1085,8 +1129,7 @@ impl Document {
             self.prog.prelude_rig[at] = if normalize { rig.normalized() } else { rig };
             self.prog.prelude_theme[at] = Rc::new(theme);
             self.prog.prelude_palette[at] = Rc::new(palette);
-            self.prog.prelude_theme_explained[at] = Rc::new(theme_explained);
-            self.prog.prelude_palette_explained[at] = Rc::new(palette_explained);
+            self.prog.prelude_explained[at] = OnceCell::new();
         }
         Ok(())
     }
@@ -1110,7 +1153,6 @@ impl Document {
         }
 
         let mut theme = Vec::new();
-        let mut theme_explained = Vec::new();
         for p in &view.theme {
             let f = (|| {
                 let v = eval(&p.value, &env)?;
@@ -1121,11 +1163,8 @@ impl Document {
             })()
             .map_err(|d: Diag| self.render(pm, &d))?;
             theme.push((p.name.clone(), f));
-            theme_explained.push(Some(explain::explain(&self.prog, &p.value, &env)));
             env.set_theme(Rc::new(theme.clone()));
-            env.set_theme_explained(Rc::new(theme_explained.clone()));
         }
-        let mut palette_explained = Vec::new();
 
         for (name, e) in &view.palette {
             let f = (|| {
@@ -1137,14 +1176,12 @@ impl Document {
             })()
             .map_err(|d: Diag| self.render(pm, &d))?;
             palette.push((name.clone(), f.clone()));
-            let how = explain::explain(&self.prog, e, &env);
-            palette_explained.push(Some(how.clone()));
-            env.push_explained(name, f, Some(how));
+            env.push(name, f);
         }
 
         // Every field, so that no rig value comes from anywhere but a file.
         let (fields, normalize) = pass.rig_fields(pm, &env);
-        Ok(PreludeScheme { theme, palette, theme_explained, palette_explained, fields, normalize })
+        Ok(PreludeScheme { theme, palette, fields, normalize })
     }
 
     /// Check, from the next frame on, what each frame could have kept of the
@@ -1671,11 +1708,18 @@ impl<'p> Pass<'p> {
             let at = env.scheme().index();
             env.set_theme(self.prog.prelude_theme[at].clone());
             env.set_shared(self.prog.prelude_palette[at].clone());
-            env.set_theme_explained(self.prog.prelude_theme_explained[at].clone());
-            env.set_shared_explained(self.prog.prelude_palette_explained[at].clone());
+            let explaining = self.said.sources.get();
+            if explaining {
+                let prelude = self.prog.prelude_explained(env.scheme());
+                env.set_theme_explained(prelude.theme.clone());
+                env.set_shared_explained(prelude.palette.clone());
+            }
             env.set_materials(self.prog.materials.clone());
             let mut theme = (*self.prog.prelude_theme[at]).clone();
-            let mut theme_explained = (*self.prog.prelude_theme_explained[at]).clone();
+            let mut theme_explained = match explaining {
+                true => (*self.prog.prelude_explained(env.scheme()).theme).clone(),
+                false => Vec::new(),
+            };
             for p in &view.theme {
                 let Some(at) = theme.iter().position(|(k, _)| *k == p.name) else {
                     self.damaged(unknown_theme_entry(p, &self.prog.theme_names()), "leaving the theme as it was");
@@ -4217,6 +4261,21 @@ mod tests {
     /// Whatever a document refuses to load for.
     fn refused(src: &str) -> String {
         Document::parse("t.fui", src).err().unwrap_or_else(|| panic!("it loaded:\n{src}"))
+    }
+
+    /// The prelude is explained the first time a frame explains, and not at
+    /// load, so a document nothing inspects does not pay for it.
+    #[test]
+    fn the_prelude_is_explained_only_when_asked() {
+        let mut d = doc("scene { size = (10px,10px); stack { finish = theme.bg_panel } }");
+        drawn(&d);
+        assert!(d.prog.prelude_explained.iter().all(|c| c.get().is_none()), "explained without sources");
+        d.set_sources(true);
+        drawn(&d);
+        let at = d.scheme.index();
+        let explained = d.prog.prelude_explained[at].get().expect("explained for the frame that asked");
+        assert!(explained.theme.iter().all(Option::is_some));
+        assert!(d.prog.prelude_explained[1 - at].get().is_none(), "only the scheme drawn");
     }
 
     // -- how the blocks compose --------------------------------------------

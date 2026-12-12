@@ -357,8 +357,17 @@ the next to be useful.
   language itself by rewriting each literal of a document and checking what
   it is no leaf of (`crates/fairlightui-lang/tests/explain.rs`), a check
   shown to catch a broken derivation. Not yet: the three-way differential
-  tests against the core crate, a measure of the cost, and opting the
-  explained element out of reuse.
+  tests against the core crate.
+
+  Cost, measured on `crates/fairlightui-lang/examples/compressor.fui` in
+  release: a frame that does not explain is unchanged (about 0.2 ms); one
+  that does takes about 2 ms, ten times as long, since `explain`
+  re-evaluates at every node and so is quadratic in an expression's depth.
+  The prelude's theme and palette are explained the first time a frame
+  explains, per scheme (`Program::prelude_explained`), not at load; at load
+  they cost about 37 µs, under 2% of opening that document, so this is
+  tidiness more than speed. A document nothing inspects makes no derivation
+  at all.
 - **Phase 5, first cut done.** The browser shows, beneath each property not
   written as a literal, what it was made of, down to each literal and where
   it is written. Read-only, all of it open, bounded at 16 lines a property.
@@ -366,11 +375,11 @@ the next to be useful.
 ## Risks and open questions
 
 - **Reuse.** An element reused from the last frame is not built and makes no
-  derivation. The explained element, and the callers whose arguments it
-  reads, must be built afresh on editor frames. How far up that reaches, and
-  what it costs, is the first thing phase 4 measures; if it is most of the
-  frame, derivations are made on demand for one element instead, which is
-  harder to keep right.
+  derivation. Settled for now: a frame that says where things were written
+  builds every element afresh (`Document::set_sources` clears the memo, so
+  it costs what `Reuse::Off` does), and every derivation is complete. If
+  explaining every element grows too dear, derivations are made on demand
+  for the one element shown instead, which is harder to keep right.
 - **Animation.** A derivation that reads `t` or model state differs each
   frame. The tree is kept stable in shape and its values update, or it is
   snapshotted when picked.
