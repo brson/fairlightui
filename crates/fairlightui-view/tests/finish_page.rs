@@ -444,3 +444,25 @@ fn the_finish_page_scrolls() {
     let after = rough(&mut host);
     assert!(after < before, "the sliders did not move up: {before} to {after}");
 }
+
+/// A fraction dragged to an end is still a fraction: written `0.0`, not
+/// `0`, which reads back as a whole number and whose slider then only
+/// snaps between whole ones.
+#[test]
+fn a_fraction_dragged_to_its_end_can_be_dragged_back() {
+    let path = file_of("ends", &MADE.replace("let gain = 1.5", "let gain = 0.5"));
+    let mut host = Host::open(&path);
+    host.picker.pick(&host.scene, Point::new(40.0, 50.0));
+    host.press("0.5");
+    let gain = |host: &Host| host.view().made.iter().find(|m| m.leaf == Some(1)).unwrap().written.clone();
+    host.drag("VALUE", -400.0);
+    assert_eq!(gain(&host), "0.0", "the end, written as a fraction");
+    host.drag("VALUE", 60.0);
+    let now: f32 = gain(&host).parse().unwrap();
+    assert!(now > 0.0 && now < 1.0 && now.fract() != 0.0, "stuck at {now}");
+    host.drag("VALUE", 400.0);
+    assert_eq!(gain(&host), "1.0");
+    host.drag("VALUE", -60.0);
+    let now: f32 = gain(&host).parse().unwrap();
+    assert!(now > 0.0 && now < 1.0, "stuck at {now}");
+}

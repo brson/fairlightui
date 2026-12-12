@@ -467,7 +467,12 @@ impl Picker {
                     let (_, lo, hi) = self.range.expect("a number's range is set when it is chosen");
                     let v = lo + n * (hi - lo);
                     let v = if *whole { v.round() } else { (v * 1000.0).round() / 1000.0 };
-                    format!("{}{unit}", number(v))
+                    // A fraction stays one: `0`, written for one, reads back
+                    // as a whole number, and its slider then snaps between
+                    // whole ones, which at an end of 0 to 1 is not at all.
+                    let text = number(v);
+                    let text = if !*whole && unit.is_empty() && !text.contains('.') { format!("{text}.0") } else { text };
+                    format!("{text}{unit}")
                 }
                 Literal::Other => unreachable!("no sliders"),
             };
