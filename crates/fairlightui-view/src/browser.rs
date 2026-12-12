@@ -27,6 +27,7 @@ use fairlightui_core::geom::{Point, Rect};
 use fairlightui_core::hit::drawn_at;
 use fairlightui_core::node::{Id, Key};
 use fairlightui_core::scene::Scene;
+use fairlightui_core::source::{Derived, How};
 use fairlightui_core::source::{Outline, Sources, Written};
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
@@ -86,6 +87,54 @@ impl Line {
 
     fn field(name: impl Into<String>, value: impl Into<String>, note: impl Into<String>) -> Line {
         Line { heading: false, name: name.into(), value: value.into(), note: note.into() }
+    }
+}
+
+/// The most lines one property's derivation takes, past which the rest is
+/// counted rather than shown.
+const MADE_OF: usize = 16;
+
+/// What a property was made from, beneath it: each part as written,
+/// indented by how deep it is, with what it came to, and each literal with
+/// where it is written. A part reached twice is shown once.
+fn made_of(out: &mut Vec<Line>, d: &Derived) {
+    fn walk<'a>(out: &mut Vec<Line>, d: &'a Derived, depth: usize, seen: &mut Vec<*const Derived>, left: &mut usize, cut: &mut usize) {
+        for part in &d.parts {
+            if *left == 0 {
+                *cut += 1;
+                continue;
+            }
+            *left -= 1;
+            let indent = "  ".repeat(depth);
+            let kind = match &part.how {
+                How::Literal(_) => "literal",
+                How::Name => "name",
+                How::Made => "of",
+                How::List => "list",
+                How::Record(_) => "record",
+                How::Chosen => "element",
+                How::Decided => "if",
+                How::Input => "input",
+            };
+            let ptr = Arc::as_ptr(part);
+            if seen.contains(&ptr) {
+                out.push(Line::field(format!("{indent}{kind}"), &*part.written, "as above"));
+                continue;
+            }
+            seen.push(ptr);
+            let note = match &part.how {
+                How::Literal(site) => site.place(),
+                _ if part.value == part.written => String::new(),
+                _ => part.value.to_string(),
+            };
+            out.push(Line::field(format!("{indent}{kind}"), &*part.written, note));
+            walk(out, part, depth + 1, seen, left, cut);
+        }
+    }
+    let (mut left, mut cut) = (MADE_OF, 0);
+    walk(out, d, 1, &mut Vec::new(), &mut left, &mut cut);
+    if cut > 0 {
+        out.push(Line::field("  ...", "", format!("{cut} more parts")));
     }
 }
 
@@ -433,7 +482,15 @@ impl Browser {
             }
             out.push(Line::heading(name));
             for f in fields {
-                out.push(Line::field(&*f.name, &*f.written, &*f.value));
+                match f.derived.as_deref() {
+                    // Written as a literal: where.
+                    Some(Derived { how: How::Literal(site), .. }) => out.push(Line::field(&*f.name, &*f.written, site.place())),
+                    Some(d) => {
+                        out.push(Line::field(&*f.name, &*f.written, &*f.value));
+                        made_of(out, d);
+                    }
+                    None => out.push(Line::field(&*f.name, &*f.written, &*f.value)),
+                }
             }
         };
         group(&mut out, "PROPS", &w.props);
@@ -473,6 +530,11 @@ impl Browser {
             }
         }
         (w.name.to_string(), w.place(), out)
+    }
+
+    /// What the info panel says of the selected element, line by line.
+    pub fn info(&self) -> Vec<Line> {
+        self.lines().2
     }
 
     /// The browser for a `window` this big, at `unit` device pixels per

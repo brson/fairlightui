@@ -314,3 +314,35 @@ fn the_split_is_between_the_two_panels_and_moves_them() {
     let (tree2, info2) = (rect(&mut b, "TREE"), rect(&mut b, "INFO"));
     assert!(tree2.h < tree.h - 20.0 && info2.h > info.h + 20.0, "{tree:?} {tree2:?} / {info:?} {info2:?}");
 }
+
+/// A property not written as a literal is shown with what it was made of:
+/// each part as written, down to the literals, each with where it is.
+#[test]
+fn a_property_says_what_it_was_made_of() {
+    let dir = std::env::temp_dir().join(format!("fairlightui-browser-made-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("doc.fui");
+    std::fs::write(
+        &path,
+        "let base = #1d1d1d\nlet bright = 1.5\nscene {\n  size = (40px, 20px)\n  stack { size = (20px, 20px); finish = { albedo = base * bright } }\n}\n",
+    )
+    .unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap_or_else(|e| panic!("{e}")));
+    hosted.set_sources(true);
+    let scene = hosted.frame(0.0, &mut bundled::shaper());
+    let mut b = Browser::open().unwrap_or_else(|e| panic!("{e}"));
+    b.collapsed = false;
+    b.observe(&scene);
+    let o = &scene.sources.as_ref().unwrap().outline;
+    b.select(o.written.iter().position(|w| &*w.name == "stack").expect("the stack"));
+    let lines: Vec<(String, String, String)> = b.info().into_iter().map(|l| (l.name, l.value, l.note)).collect();
+    let has = |name: &str, value: &str, note: &str| {
+        lines.iter().any(|(n, v, t)| n.trim() == name && v == value && t.contains(note))
+    };
+    assert!(has("finish", "{ albedo = base * bright }", ""), "{lines:#?}");
+    assert!(has("literal", "#1d1d1d", "doc.fui:1"), "{lines:#?}");
+    assert!(has("literal", "1.5", "doc.fui:2"), "{lines:#?}");
+    assert!(has("name", "base", ""), "{lines:#?}");
+    // A size written as a literal says where, on its own line.
+    assert!(lines.iter().any(|(n, v, t)| n == "size" && v == "(20px, 20px)" && t.is_empty() || t.contains("doc.fui")));
+}
