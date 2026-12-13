@@ -340,12 +340,12 @@ the next to be useful.
   It also found a bug in itself: an index or loop over a model list panicked,
   its elements having no derivation.
 - **Phase 2, mostly done.** `formal/Fairlight/Derive/`: the calculus with
-  scalars, `let`, `if`, `and`/`or`, lists, indexing and loops, with the
-  operators as parameters, so the laws hold for any operator semantics. Proved,
-  on the standard axioms alone: erasure, replay, local edits, congruence of
-  replay on leaves and of `elements` on shape, and completeness. Not yet in the
-  model: records, components, the resolution law, and the oracle against the
-  Rust.
+  scalars, `let`, `if`, `and`/`or`, builtins, lists, records, indexing,
+  fields and loops, with the operators as parameters, so the laws hold for
+  any operator semantics. Proved, on the standard axioms alone: erasure,
+  replay, local edits, congruence of replay on leaves and of `elements` and
+  `keys` on shape, and completeness. Not in the model: components (a `let`
+  around a body, not modelled apart) and the resolution law.
 - **Phase 3**, solving, is left until the editing (phase 6) needs it.
 - **Phase 4, first cut done.** The language explains each property the
   browser is told of (`source::Field::derived`, a `source::Derived` tree),
@@ -374,12 +374,14 @@ the next to be useful.
 
   The core crate against the Lean model: the oracle's `derive` query (see
   `formal.md`) and `fairlightui-formal-tests/tests/derive_oracle.rs`, run
-  by `just test-formal`. 50,000 programs of whole numbers, booleans, lists,
-  `let`, `if`, `and`/`or`, indexing and loops agree in value and leaves. So
-  the chain is closed for that fragment: the laws are proved of the model,
-  the Rust core is the model where they meet, and the language's leaves
-  are the core's. Not in it: records and components (in Rust, not Lean),
-  and numbers with units, colours and calls (no concrete semantics in Lean).
+  by `just test-formal`. 20,000 programs of whole numbers, booleans, lists,
+  records, `let`, `if`, `and`/`or`, fields, indexing, loops and the
+  builtins of whole numbers agree in value and leaves. So the chain is
+  closed for that fragment: the laws are proved of the model, the Rust core
+  is the model where they meet, and the language's leaves are the core's.
+  Not in it: components (in Rust, not Lean), and numbers with units,
+  colours and the builtins that make fractions (no concrete semantics in
+  Lean).
 
   Cost, measured on `crates/fairlightui-lang/examples/compressor.fui` in
   release: a frame that does not explain is unchanged (about 0.2 ms); one

@@ -500,14 +500,31 @@ replay, local edits, completeness, and that a replay reads only its
 derivation's leaves; see `botdocs/plan-derivations.md` and the header of
 `Proofs.lean`. The Rust crate's own tests check the same laws exhaustively
 on small programs, and the oracle holds the Rust to the model: its `derive`
-query runs the model with a semantics of whole numbers, booleans and lists
+query runs the model with a semantics of whole numbers, booleans, lists and
+records, and the builtins of whole numbers (`clamp`, `min`, `max`, `abs`),
 that the Rust computes the same (`Derive/Concrete.lean`), and
 `crates/fairlightui-formal-tests/tests/derive_oracle.rs` requires the same
 value and the same leaves of generated programs with `let`, `if`, `and`,
-lists, indexing and loops. 50,000 agree. Records and components are in the
-Rust and not yet the model. The concrete `==` (`CVal.equals`) is a
-structural definition, not a `partial` one, so it can be reasoned about:
-`CVal.equals_iff` proves it is equality, `==` of lists included.
+lists, records, fields, builtins, indexing and loops, ten a seed; 20,000
+agree. A mutant that made a field's leaves the whole record's, and not its
+shape's, disagreed at the first seed.
+
+A record is modelled as the Rust traces it: a literal is its names and its
+values' chain (`Deriv.record`), so its names are part of its shape, as a
+list literal's length is; a field read (`Deriv.field`) keeps where its name
+was, and a replay reads it only where the record's names, found by `keys`
+reading only the shape, still put it there, as an index read keeps its
+element. `Ops` gains `entries` and `parts` (what a list or a record holds),
+`Made` and `Agrees` a clause for a record's names, and `keys_congr` joins
+`replay_congr` and `elements_congr`. A builtin is opaque, as an operator
+is. Components are a `let` of their props around their body, whose
+derivation is the body's, and are not modelled apart; materials are the
+language's explanation (`How::Material` in `fairlightui-lang`), not this
+crate's, and are not in it.
+
+The concrete `==` (`CVal.equals`) is a structural definition, not a
+`partial` one, so it can be reasoned about: `CVal.equals_iff` proves it is
+equality, `==` of lists and records included.
 
 The colour functions, `oklch`, `mix`, `lighten` and `darken`, are in the
 model as the Rust has them: `colourArgs` is `env::colour_function`'s

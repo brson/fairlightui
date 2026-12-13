@@ -4,22 +4,24 @@ import Fairlight.Derive.Core
 # Derivations: the laws
 
 Of the calculus in `Core.lean` -- scalars, `let`, `if`, `and` and `or`,
-lists, indexing and loops -- for every operator semantics:
+builtins, lists, records, indexing, fields and loops -- for every operator
+semantics:
 
 - `erasure`: a traced evaluation makes the values an untraced one does;
 - `replay_law`: a derivation makes its value again;
 - `local_edits`: replaying with literals edited makes what the edited
   program makes, where both make something;
 - `replay_congr`: a replay reads nothing but the leaves, and
-  `elements_congr`, finding a list's elements reads nothing but what decides
-  its shape;
+  `elements_congr` and `keys_congr`, finding a container's parts and a
+  record's names reads nothing but what decides its shape;
 - `completeness`: editing literals that are not leaves leaves the value as
   it was, whenever the edited program makes one.
 
 The replay and local-edit laws are proved of a stronger invariant, `Made`
-and `Agrees`, that holds element by element to any depth: a loop binds each
-element of a list with the derivation `elements` gives it, so what is true
-of a list must be true of what it holds. Completeness is the corollary of
+and `Agrees`, that holds part by part to any depth: a loop binds each
+element of a list with the derivation `elements` gives it, and a field is
+read with the one it gives the record, so what is true of a container must
+be true of what it holds, and of a record's names. Completeness is the corollary of
 the other three.
 -/
 
@@ -148,6 +150,28 @@ theorem erasure : (e : Expr L) → (ρ : List (String × (V × Deriv L V))) →
         rw [← h]
         cases loop (fun ρ' => evalT O inp ρ' body) item pos (fun i => (O.ofNat i, .position i)) ρ 0
           (xs.zipIdx.map fun (x, i) => (x, element O lv.2 i)) <;> rfl
+  | .record ks fields, ρ => by
+    simp only [evalT, eval, ← erasure fields ρ]
+    cases evalT O inp ρ fields with
+    | none => rfl
+    | some x => simp only [Option.map_some]; cases O.items x.1 <;> rfl
+  | .field r k, ρ => by
+    simp only [evalT, eval, ← erasure r ρ]
+    cases evalT O inp ρ r with
+    | none => rfl
+    | some x =>
+      simp only [Option.map_some]
+      rcases O.entries x.1 with _ | ⟨ks, vs⟩
+      · rfl
+      · simp only
+        cases findKey k ks with
+        | none => rfl
+        | some n => simp only [Option.bind_some]; cases vs[n]? <;> rfl
+  | .call f args, ρ => by
+    simp only [evalT, eval, ← erasure args ρ]
+    cases evalT O inp ρ args with
+    | none => rfl
+    | some x => simp only [Option.map_some]; cases (O.items x.1).bind (O.call f) <;> rfl
 
 /-! ## Congruence -/
 
@@ -178,6 +202,11 @@ theorem shape_sub : (d : Deriv L V) → ∀ s ∈ shape d, s ∈ leaves d
     exact hs.imp id (shape_sub b s)
   | .position _ => by simp [shape, leaves]
   | .elem _ _ => by simp [shape, leaves]
+  | .record _ f => by simpa [shape, leaves] using shape_sub f
+  | .field r _ _ f => by
+    intro s hs; simp only [shape, leaves, List.mem_append] at hs ⊢
+    exact hs.imp (shape_sub f s) id
+  | .call _ _ => by simp [shape, leaves]
 
 mutual
 
@@ -212,6 +241,12 @@ theorem replay_congr (σ τ : Edit L) : (d : Deriv L V) → (∀ s ∈ leaves d,
       elements_congr σ τ b (fun s hs => h s (.inr (shape_sub b s hs))), replay_congr σ τ b (fun s hs => h s (.inr hs))]
   | .position _, _ => by simp [replay]
   | .elem d _, h => by simp only [replay, replay_congr σ τ d (by simpa [leaves] using h)]
+  | .record _ f, h => by simp only [replay, replay_congr σ τ f (by simpa [leaves] using h)]
+  | .field r _ _ f, h => by
+    simp only [leaves, List.mem_append] at h
+    simp only [replay, keys_congr σ τ r (fun s hs => h s (.inr hs)),
+      elements_congr σ τ r (fun s hs => h s (.inr hs)), replay_congr σ τ f (fun s hs => h s (.inl hs))]
+  | .call _ a, h => by simp only [replay, replay_congr σ τ a (by simpa [leaves] using h)]
 termination_by d => (sizeOf d, 0)
 
 /-- What a list's elements are read as reads nothing but what decides its
@@ -239,24 +274,64 @@ theorem elements_congr (σ τ : Edit L) : (d : Deriv L V) → (∀ s ∈ shape d
   | .logic k a b, h => by simp only [elements, replay_congr σ τ (.logic k a b) (by simpa [shape] using h)]
   | .position n, h => by simp only [elements, replay_congr σ τ (.position n) (by simpa [shape] using h)]
   | .elem d n, h => by simp only [elements, replay_congr σ τ (.elem d n) (by simpa [shape] using h)]
+  | .record _ f, h => by simp only [elements]; exact elements_congr σ τ f (by simpa [shape] using h)
+  | .field r _ _ f, h => by
+    simp only [shape, List.mem_append] at h
+    simp only [elements, keys_congr σ τ r (fun s hs => h s (.inr hs)),
+      elements_congr σ τ r (fun s hs => h s (.inr hs)), elements_congr σ τ f (fun s hs => h s (.inl hs))]
+  | .call f a, h => by simp only [elements, replay_congr σ τ (.call f a) (by simpa [shape] using h)]
 termination_by d => (sizeOf d, 1)
+
+/-- What a record's names are read as reads nothing but what decides its
+shape. -/
+theorem keys_congr (σ τ : Edit L) : (d : Deriv L V) → (∀ s ∈ shape d, σ s = τ s) →
+    keys O σ d = keys O τ d
+  | .nil, _ | .cons _ _, _ | .each _ _, _ | .record _ _, _ => by simp [keys]
+  | .name d, h => by simp only [keys]; exact keys_congr σ τ d (by simpa [shape] using h)
+  | .cond t _ b, h => by
+    simp only [shape, List.mem_append] at h
+    simp only [keys, replay_congr σ τ t (fun s hs => h s (.inl hs)), keys_congr σ τ b (fun s hs => h s (.inr hs))]
+  | .index l i _ f, h => by
+    simp only [shape, List.mem_append] at h
+    simp only [keys, replay_congr σ τ i (fun s hs => h s (.inl (.inr hs))),
+      elements_congr σ τ l (fun s hs => h s (.inr hs)), keys_congr σ τ f (fun s hs => h s (.inl (.inl hs)))]
+  | .field r _ _ f, h => by
+    simp only [shape, List.mem_append] at h
+    simp only [keys, keys_congr σ τ r (fun s hs => h s (.inr hs)),
+      elements_congr σ τ r (fun s hs => h s (.inr hs)), keys_congr σ τ f (fun s hs => h s (.inl hs))]
+  | .lit s l, h => by simp only [keys, replay_congr σ τ (.lit s l) (by simpa [shape] using h)]
+  | .input v, h => by simp only [keys, replay_congr σ τ (.input v) (by simpa [shape] using h)]
+  | .un op a, h => by simp only [keys, replay_congr σ τ (.un op a) (by simpa [shape] using h)]
+  | .bin op a b, h => by simp only [keys, replay_congr σ τ (.bin op a b) (by simpa [shape] using h)]
+  | .decided k a, h => by simp only [keys, replay_congr σ τ (.decided k a) (by simpa [shape] using h)]
+  | .logic k a b, h => by simp only [keys, replay_congr σ τ (.logic k a b) (by simpa [shape] using h)]
+  | .position n, h => by simp only [keys, replay_congr σ τ (.position n) (by simpa [shape] using h)]
+  | .elem d n, h => by simp only [keys, replay_congr σ τ (.elem d n) (by simpa [shape] using h)]
+  | .call f a, h => by simp only [keys, replay_congr σ τ (.call f a) (by simpa [shape] using h)]
+termination_by d => (sizeOf d, 2)
 
 end
 
 /-! ## Replay -/
 
-/-- A derivation whose elements, if it made a list, are read off what it
-made: none of the forms that build or choose a list. -/
+/-- A derivation whose parts, if it made a container, are read off what it
+made: none of the forms that build or choose one. -/
 def Deriv.opaque : Deriv L V → Bool
-  | .lit .. | .input _ | .un .. | .bin .. | .decided .. | .logic .. | .position _ | .elem .. => true
+  | .lit .. | .input _ | .un .. | .bin .. | .decided .. | .logic .. | .position _ | .elem .. | .call .. => true
   | _ => false
 
 theorem elements_opaque (σ : Edit L) (d : Deriv L V) (h : d.opaque) :
-    elements O σ d = (replay O σ d).bind fun v => (O.items v).map fun xs => (List.range xs.length).map (.elem d) := by
+    elements O σ d = (replay O σ d).bind fun v => (O.parts v).map fun xs => (List.range xs.length).map (.elem d) := by
   cases d <;> simp_all [Deriv.opaque, elements] <;> split <;> simp_all
 
+theorem keys_opaque (σ : Edit L) (d : Deriv L V) (h : d.opaque) :
+    keys O σ d = (replay O σ d).bind fun v => (O.entries v).map Prod.fst := by
+  cases d <;> simp_all [Deriv.opaque, keys] <;> split <;> simp_all
+
+theorem Ops.parts_list (xs : List V) : O.parts (O.list xs) = some xs := O.parts_items _ _ (O.items_list xs)
+
 theorem replay_elem (σ : Edit L) (d : Deriv L V) (i : Nat) :
-    replay O σ (.elem d i) = (replay O σ d).bind fun v => (O.items v).bind (·[i]?) := by
+    replay O σ (.elem d i) = (replay O σ d).bind fun v => (O.parts v).bind (·[i]?) := by
   simp only [replay]; cases replay O σ d <;> rfl
 
 theorem replay_chain (σ : Edit L) : (bs : List (Deriv L V)) →
@@ -270,11 +345,13 @@ theorem elements_chain (σ : Edit L) : (bs : List (Deriv L V)) → elements O σ
   | [] => by simp [chain, elements]
   | b :: bs => by simp [chain, elements, elements_chain σ bs]
 
-/-- A derivation makes `v` again, and, to depth `n`, each element of `v`
-that is a list is made again by the derivation `elements` gives it. -/
+/-- A derivation makes `v` again, and, to depth `n`, a record's names are
+the ones `keys` gives, and each part of a container is made again by the
+derivation `elements` gives it. -/
 def Made : Nat → Deriv L V → V → Prop
   | 0, d, v => replay O Edit.none d = some v
-  | n + 1, d, v => replay O Edit.none d = some v ∧ ∀ xs, O.items v = some xs →
+  | n + 1, d, v => replay O Edit.none d = some v ∧
+    (∀ ks vs, O.entries v = some (ks, vs) → keys O Edit.none d = some ks) ∧ ∀ xs, O.parts v = some xs →
     ∃ ds, elements O Edit.none d = some ds ∧ ds.length = xs.length ∧
       ∀ i (h₁ : i < ds.length) (h₂ : i < xs.length), Made n ds[i] xs[i]
 
@@ -288,7 +365,8 @@ theorem made_opaque : (n : Nat) → (d : Deriv L V) → (v : V) → d.opaque →
     replay O Edit.none d = some v → Made O n d v
   | 0, _, _, _, h => h
   | n + 1, d, v, hd, h => by
-    refine ⟨h, fun xs hxs => ⟨(List.range xs.length).map (.elem d),
+    refine ⟨h, fun ks vs hkv => by rw [keys_opaque O _ d hd, h]; simp [hkv],
+      fun xs hxs => ⟨(List.range xs.length).map (.elem d),
       by rw [elements_opaque O _ d hd, h]; simp [hxs], by simp, ?_⟩⟩
     intro i h₁ h₂
     simp only [List.getElem_map, List.getElem_range]
@@ -297,10 +375,11 @@ theorem made_opaque : (n : Nat) → (d : Deriv L V) → (v : V) → d.opaque →
 /-- Two derivations that replay and give elements alike are made alike. -/
 theorem made_of_same {n : Nat} {d e : Deriv L V} {v : V}
     (hr : replay O Edit.none e = replay O Edit.none d) (he : elements O Edit.none e = elements O Edit.none d)
-    (h : Made O n d v) : Made O n e v := by
+    (hk : keys O Edit.none e = keys O Edit.none d) (h : Made O n d v) : Made O n e v := by
   cases n with
   | zero => exact hr.trans h
-  | succ n => exact ⟨hr.trans h.1, fun xs hxs => by rw [he]; exact h.2 xs hxs⟩
+  | succ n =>
+    exact ⟨hr.trans h.1, fun ks vs hkv => by rw [hk]; exact h.2.1 ks vs hkv, fun xs hxs => by rw [he]; exact h.2.2 xs hxs⟩
 
 /-- Every name holds a value its derivation makes, to any depth. -/
 def EnvMade (ρ : List (String × (V × Deriv L V))) : Prop :=
@@ -321,16 +400,17 @@ theorem EnvMade.bindLoop {ρ : List (String × (V × Deriv L V))} (hρ : EnvMade
   | none => exact hρ.cons O item x hx
   | some q => exact (hρ.cons O item x hx).cons O q p hp
 
-/-- The element `element` traces of a list a derivation made is made by it. -/
+/-- The part `element` traces of a container a derivation made is made by
+it. -/
 theorem made_element {d : Deriv L V} {v : V} {xs : List V} (h : ∀ n, Made O n d v)
-    (hxs : O.items v = some xs) (i : Nat) (hi : i < xs.length) :
+    (hxs : O.parts v = some xs) (i : Nat) (hi : i < xs.length) :
     (∀ n, Made O n (element O d i) xs[i]) ∧ ∃ ds, elements O Edit.none d = some ds ∧
       ds.length = xs.length ∧ ∃ h : i < ds.length, element O d i = ds[i] := by
-  obtain ⟨ds, hds, hlen, _⟩ := (h 1).2 xs hxs
+  obtain ⟨ds, hds, hlen, _⟩ := (h 1).2.2 xs hxs
   have hi' : i < ds.length := by omega
   have he : element O d i = ds[i] := by simp [element, hds, List.getElem?_eq_getElem hi']
   refine ⟨fun n => ?_, ds, hds, hlen, hi', he⟩
-  obtain ⟨ds', hds', _, hmade⟩ := (h (n + 1)).2 xs hxs
+  obtain ⟨ds', hds', _, hmade⟩ := (h (n + 1)).2.2 xs hxs
   rw [hds] at hds'; cases hds'
   rw [he]; exact hmade i (by omega) hi
 
@@ -384,7 +464,7 @@ theorem replay_made : (e : Expr L) → (ρ : List (String × (V × Deriv L V))) 
     | none => simp [hl] at h; obtain ⟨rfl, rfl⟩ := h; exact made_all_opaque O rfl (by simp [replay])
     | some x =>
       simp [hl] at h; obtain ⟨rfl, rfl⟩ := h
-      exact fun n => made_of_same O (by simp [replay]) (by simp [elements]) (hρ m x hl n)
+      exact fun n => made_of_same O (by simp [replay]) (by simp [elements]) (by simp [keys]) (hρ m x hl n)
   | .un op a, ρ, hρ, v, d, h => by
     simp only [evalT] at h
     cases ha : evalT O inp ρ a with
@@ -440,12 +520,12 @@ theorem replay_made : (e : Expr L) → (ρ : List (String × (V × Deriv L V))) 
           rename_i y
           obtain ⟨rfl, rfl⟩ := h
           exact fun n => made_of_same O (by simp [replay, ihc, hx]) (by simp [elements, ihc, hx])
-            (replay_made b ρ hρ y.1 y.2 hb n)
+            (by simp [keys, ihc, hx]) (replay_made b ρ hρ y.1 y.2 hb n)
         · cases ha : evalT O inp ρ a <;> simp [hc, hx, ha] at h
           rename_i y
           obtain ⟨rfl, rfl⟩ := h
           exact fun n => made_of_same O (by simp [replay, ihc, hx]) (by simp [elements, ihc, hx])
-            (replay_made a ρ hρ y.1 y.2 ha n)
+            (by simp [keys, ihc, hx]) (replay_made a ρ hρ y.1 y.2 ha n)
   | .letIn m v body, ρ, hρ, w, d, h => by
     simp only [evalT] at h
     cases hv : evalT O inp ρ v with
@@ -458,7 +538,8 @@ theorem replay_made : (e : Expr L) → (ρ : List (String × (V × Deriv L V))) 
     obtain ⟨rfl, rfl⟩ := h
     intro n; cases n with
     | zero => simp [Made, replay]
-    | succ n => exact ⟨by simp [replay], fun xs hxs => ⟨[], by simp [elements], by simp [O.items_list] at hxs; simp [hxs], by simp⟩⟩
+    | succ n => exact ⟨by simp [replay], fun ks vs h => by simp [O.entries_list] at h,
+        fun xs hxs => ⟨[], by simp [elements], by simp [O.parts_list] at hxs; simp [hxs], by simp⟩⟩
   | .cons a rest, ρ, hρ, v, d, h => by
     simp only [evalT] at h
     cases ha : evalT O inp ρ a <;> cases hr : evalT O inp ρ rest <;> simp [ha, hr] at h
@@ -473,9 +554,9 @@ theorem replay_made : (e : Expr L) → (ρ : List (String × (V × Deriv L V))) 
     intro n; cases n with
     | zero => exact hrep
     | succ n =>
-      refine ⟨hrep, fun xs hxs => ?_⟩
-      rw [O.items_list] at hxs; cases hxs
-      obtain ⟨ds, hds, hlen, hmade⟩ := (ihr (n + 1)).2 ts ht
+      refine ⟨hrep, fun ks vs h => by simp [O.entries_list] at h, fun xs hxs => ?_⟩
+      rw [O.parts_list] at hxs; cases hxs
+      obtain ⟨ds, hds, hlen, hmade⟩ := (ihr (n + 1)).2.2 ts (O.parts_items _ _ ht)
       refine ⟨x.2 :: ds, by simp [elements, hds], by simp [hlen], ?_⟩
       intro i h₁ h₂
       cases i with
@@ -494,11 +575,12 @@ theorem replay_made : (e : Expr L) → (ρ : List (String × (V × Deriv L V))) 
     subst hx'
     have ihl := replay_made l ρ hρ lv.1 lv.2 hl
     have ihi := Made.replay O (replay_made i ρ hρ iv.1 iv.2 hi 0)
-    obtain ⟨hmade, ds, hds, hlen, hnd, he⟩ := made_element O ihl hxs n hnx
+    obtain ⟨hmade, ds, hds, hlen, hnd, he⟩ := made_element O ihl (O.parts_items _ _ hxs) n hnx
     intro m
-    refine made_of_same O ?_ ?_ (hmade m)
+    refine made_of_same O ?_ ?_ ?_ (hmade m)
     · simp [replay, ihi, hds, hn, hnd]
     · simp [elements, ihi, hds, hn, hnd]
+    · simp [keys, ihi, hds, hn, hnd]
   | .each item pos l body, ρ, hρ, v, d, h => by
     simp only [evalT] at h
     cases hl : evalT O inp ρ l with
@@ -520,23 +602,78 @@ theorem replay_made : (e : Expr L) → (ρ : List (String × (V × Deriv L V))) 
           simp only at hj ⊢
           have ⟨hj', hy⟩ := List.getElem?_eq_some_iff.mp hj
           rw [← hy]
-          exact (made_element O ihl hxs j hj').1
+          exact (made_element O ihl (O.parts_items _ _ hxs) j hj').1
         have ⟨hmade, hlen⟩ := loop_made O inp body (fun ρ hρ v d h => replay_made body ρ hρ v d h) item pos ρ hρ
           0 _ traced made hm
         simp only [List.length_map, List.length_zipIdx] at hlen
-        obtain ⟨ds, hds, hdlen, _⟩ := (ihl 1).2 xs hxs
+        obtain ⟨ds, hds, hdlen, _⟩ := (ihl 1).2.2 xs (O.parts_items _ _ hxs)
         have hrep : replay O Edit.none (.each lv.2 (chain (made.map Prod.snd))) = some (O.list (made.map Prod.fst)) := by
           simp only [replay, hds, elements_chain, List.length_map, hdlen, hlen, ↓reduceIte, replay_chain]
           rw [mapM_replay O _ made (fun y hy => Made.replay O (hmade y hy 0))]; rfl
         intro n; cases n with
         | zero => exact hrep
         | succ n =>
-          refine ⟨hrep, fun ys hys => ?_⟩
-          rw [O.items_list] at hys; cases hys
+          refine ⟨hrep, fun ks vs h => by simp [O.entries_list] at h, fun ys hys => ?_⟩
+          rw [O.parts_list] at hys; cases hys
           refine ⟨made.map Prod.snd, by simp [elements, hds, elements_chain, hdlen, hlen], by simp, ?_⟩
           intro i h₁ h₂
           simp only [List.getElem_map]
           exact hmade _ (List.getElem_mem _) n
+  | .record ks fields, ρ, hρ, v, d, h => by
+    simp only [evalT] at h
+    cases hf : evalT O inp ρ fields with
+    | none => simp [hf] at h
+    | some t =>
+      cases ht : O.items t.1 <;> simp [hf, ht] at h
+      rename_i xs
+      obtain ⟨rfl, rfl⟩ := h
+      have ihf := replay_made fields ρ hρ t.1 t.2 hf
+      have hrep : replay O Edit.none (.record ks t.2) = some (O.record ks xs) := by
+        simp [replay, Made.replay O (ihf 0), ht]
+      intro n; cases n with
+      | zero => exact hrep
+      | succ n =>
+        refine ⟨hrep, fun ks' vs h => ?_, fun ys hys => ?_⟩
+        · rw [O.entries_record] at h; simp at h; obtain ⟨rfl, rfl⟩ := h; simp [keys]
+        · rw [O.parts_entries _ _ _ (O.entries_record ks xs)] at hys; cases hys
+          obtain ⟨ds, hds, hlen, hmade⟩ := (ihf (n + 1)).2.2 xs (O.parts_items _ _ ht)
+          exact ⟨ds, by simp [elements, hds], hlen, hmade⟩
+  | .field r k, ρ, hρ, v, d, h => by
+    simp only [evalT] at h
+    cases hr : evalT O inp ρ r with
+    | none => simp [hr] at h
+    | some rv =>
+      rcases he : O.entries rv.1 with _ | ⟨ks, vs⟩
+      · simp [hr, he] at h
+      cases hk : findKey k ks with
+      | none => simp [hr, he, hk] at h
+      | some n =>
+        cases hx : vs[n]? <;> simp [hr, he, hk, hx] at h
+        rename_i x
+        obtain ⟨rfl, rfl⟩ := h
+        have ⟨hnx, hx'⟩ := List.getElem?_eq_some_iff.mp hx
+        subst hx'
+        have ihr := replay_made r ρ hρ rv.1 rv.2 hr
+        have hks := (ihr 1).2.1 ks vs he
+        obtain ⟨hmade, ds, hds, hlen, hnd, heq⟩ := made_element O ihr (O.parts_entries _ _ _ he) n hnx
+        intro m
+        refine made_of_same O ?_ ?_ ?_ (hmade m)
+        · simp [replay, hks, hds, hk, hnd]
+        · simp [elements, hks, hds, hk, hnd]
+        · simp [keys, hks, hds, hk, hnd]
+  | .call f args, ρ, hρ, v, d, h => by
+    simp only [evalT] at h
+    cases ha : evalT O inp ρ args with
+    | none => simp [ha] at h
+    | some t =>
+      have iha := replay_made args ρ hρ t.1 t.2 ha 0
+      simp only [ha] at h
+      cases hc : (O.items t.1).bind (O.call f) with
+      | none => rw [hc] at h; simp at h
+      | some w =>
+        rw [hc] at h; simp at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact made_all_opaque O rfl (by simp only [replay, Made.replay O iha]; exact hc)
 
 /-! ## Local edits -/
 
@@ -565,12 +702,14 @@ theorem All2.iff {α β : Type} {R : α → β → Prop} : {as : List α} → {b
 variable (σ : Edit L)
 
 /-- What an edited program makes, `v'`, is what the derivation replays to
-under the edit, whenever that replays at all; and, to depth `n`, each element
-of `v'` is to the derivation `elements` gives it under the edit. -/
+under the edit, whenever that replays at all; and, to depth `n`, a record's
+names under the edit are `v'`'s, and each part of `v'` is to the derivation
+`elements` gives it under the edit. -/
 def Agrees : Nat → Deriv L V → V → Prop
   | 0, d, v' => ∀ w, replay O σ d = some w → w = v'
-  | n + 1, d, v' => (∀ w, replay O σ d = some w → w = v') ∧ ∀ ds, elements O σ d = some ds →
-    ∃ xs', O.items v' = some xs' ∧ ds.length = xs'.length ∧
+  | n + 1, d, v' => (∀ w, replay O σ d = some w → w = v') ∧
+    (∀ ks, keys O σ d = some ks → ∃ vs', O.entries v' = some (ks, vs')) ∧ ∀ ds, elements O σ d = some ds →
+    ∃ xs', O.parts v' = some xs' ∧ ds.length = xs'.length ∧
       ∀ i (h₁ : i < ds.length) (h₂ : i < xs'.length), Agrees n ds[i] xs'[i]
 
 theorem Agrees.replay : {n : Nat} → {d : Deriv L V} → {v' : V} → Agrees O σ n d v' →
@@ -582,13 +721,21 @@ theorem agrees_opaque : (n : Nat) → (d : Deriv L V) → (v' : V) → d.opaque 
     (∀ w, replay O σ d = some w → w = v') → Agrees O σ n d v'
   | 0, _, _, _, h => h
   | n + 1, d, v', hd, h => by
-    refine ⟨h, fun ds hds => ?_⟩
+    refine ⟨h, fun ks hks => ?_, fun ds hds => ?_⟩
+    · rw [keys_opaque O σ d hd] at hks
+      cases hr : replay O σ d with
+      | none => simp [hr] at hks
+      | some w =>
+        have := h w hr; subst this
+        rcases he : O.entries w with _ | ⟨ks', vs'⟩
+        · simp [hr, he] at hks
+        · simp [hr, he] at hks; subst hks; exact ⟨vs', rfl⟩
     rw [elements_opaque O σ d hd] at hds
     cases hr : replay O σ d with
     | none => simp [hr] at hds
     | some w =>
       have := h w hr; subst this
-      cases hxs : O.items w <;> simp [hr, hxs] at hds
+      cases hxs : O.parts w <;> simp [hr, hxs] at hds
       rename_i xs
       subst hds
       refine ⟨xs, rfl, by simp, fun i h₁ h₂ => ?_⟩
@@ -598,16 +745,16 @@ theorem agrees_opaque : (n : Nat) → (d : Deriv L V) → (v' : V) → d.opaque 
 
 theorem agrees_of_same {n : Nat} {d e : Deriv L V} {v' : V}
     (hr : replay O σ e = replay O σ d) (he : elements O σ e = elements O σ d)
-    (h : Agrees O σ n d v') : Agrees O σ n e v' := by
+    (hk : keys O σ e = keys O σ d) (h : Agrees O σ n d v') : Agrees O σ n e v' := by
   cases n with
   | zero => exact fun w hw => h w (hr ▸ hw)
-  | succ n => exact ⟨fun w hw => h.1 w (hr ▸ hw), fun ds hds => h.2 ds (he ▸ hds)⟩
+  | succ n => exact ⟨fun w hw => h.1 w (hr ▸ hw), fun ks hks => h.2.1 ks (hk ▸ hks), fun ds hds => h.2.2 ds (he ▸ hds)⟩
 
 theorem agrees_none {n : Nat} {d : Deriv L V} {v' : V}
-    (hr : replay O σ d = none) (he : elements O σ d = none) : Agrees O σ n d v' := by
+    (hr : replay O σ d = none) (he : elements O σ d = none) (hk : keys O σ d = none) : Agrees O σ n d v' := by
   cases n with
   | zero => intro w hw; simp [hr] at hw
-  | succ n => exact ⟨fun w hw => by simp [hr] at hw, fun ds hds => by simp [he] at hds⟩
+  | succ n => exact ⟨fun w hw => by simp [hr] at hw, fun ks hks => by simp [hk] at hks, fun ds hds => by simp [he] at hds⟩
 
 theorem elements_cond_some {t b : Deriv L V} {k : Bool} {ds : List (Deriv L V)}
     (h : elements O σ (.cond t k b) = some ds) : elements O σ b = some ds := by
@@ -629,15 +776,21 @@ theorem elements_each_some {l b : Deriv L V} {ds : List (Deriv L V)}
   cases hl : elements O σ l <;> cases hb : elements O σ b <;> simp [hl, hb] at h
   rw [h.2]
 
+theorem elements_field_some {r f : Deriv L V} {k : String} {n : Nat} {ds : List (Deriv L V)}
+    (h : elements O σ (.field r k n f) = some ds) : elements O σ f = some ds := by
+  simp only [elements] at h
+  cases hk : keys O σ r <;> cases hr : elements O σ r <;> simp [hk, hr] at h
+  exact h.2
+
 theorem elements_opaque_get {d : Deriv L V} (hd : d.opaque) {ds : List (Deriv L V)}
     (h : elements O σ d = some ds) (i : Nat) (hi : i < ds.length) : ds[i] = .elem d i := by
   rw [elements_opaque O σ d hd] at h
   cases hr : replay O σ d <;> simp [hr] at h
   rename_i v
-  cases hx : O.items v <;> simp [hx] at h
+  cases hx : O.parts v <;> simp [hx] at h
   subst h; simp
 
-/-- The elements an edited replay reads a list as are the ones evaluation
+/-- The parts an edited replay reads a list as are the ones evaluation
 traced it as, where both read it. -/
 theorem elements_stable (τ : Edit L) : (d : Deriv L V) → ∀ ds ds₀, elements O σ d = some ds →
     elements O τ d = some ds₀ → ∀ i (h₁ : i < ds.length) (h₂ : i < ds₀.length), ds[i] = ds₀[i]
@@ -657,10 +810,15 @@ theorem elements_stable (τ : Edit L) : (d : Deriv L V) → ∀ ds ds₀, elemen
     elements_stable τ f ds ds₀ (elements_index_some O σ h) (elements_index_some O τ h₀) i h₁ h₂
   | .each l b, ds, ds₀, h, h₀, i, h₁, h₂ =>
     elements_stable τ b ds ds₀ (elements_each_some O σ h) (elements_each_some O τ h₀) i h₁ h₂
+  | .record _ f, ds, ds₀, h, h₀, i, h₁, h₂ => by
+    simp only [elements] at h h₀; exact elements_stable τ f ds ds₀ h h₀ i h₁ h₂
+  | .field r k n f, ds, ds₀, h, h₀, i, h₁, h₂ =>
+    elements_stable τ f ds ds₀ (elements_field_some O σ h) (elements_field_some O τ h₀) i h₁ h₂
   | .lit .., ds, ds₀, h, h₀, i, h₁, h₂ | .input _, ds, ds₀, h, h₀, i, h₁, h₂
   | .un .., ds, ds₀, h, h₀, i, h₁, h₂ | .bin .., ds, ds₀, h, h₀, i, h₁, h₂
   | .decided .., ds, ds₀, h, h₀, i, h₁, h₂ | .logic .., ds, ds₀, h, h₀, i, h₁, h₂
-  | .position _, ds, ds₀, h, h₀, i, h₁, h₂ | .elem .., ds, ds₀, h, h₀, i, h₁, h₂ => by
+  | .position _, ds, ds₀, h, h₀, i, h₁, h₂ | .elem .., ds, ds₀, h, h₀, i, h₁, h₂
+  | .call .., ds, ds₀, h, h₀, i, h₁, h₂ => by
     rw [elements_opaque_get O σ rfl h i h₁, elements_opaque_get O τ rfl h₀ i h₂]
 
 /-- The names of a traced evaluation and of an edited one, pair by pair:
@@ -754,7 +912,7 @@ theorem local_agrees : (e : Expr L) → ∀ (ρ : List (String × (V × Deriv L 
       exact fun n => agrees_opaque O σ n _ _ rfl (fun w hw => by simp [replay] at hw; rw [← hw, ← h'])
     · simp [hl] at h; obtain ⟨rfl, rfl⟩ := h
       simp [hl'] at h'; subst h'
-      exact fun n => agrees_of_same O σ (by simp [replay]) (by simp [elements]) (hxy n)
+      exact fun n => agrees_of_same O σ (by simp [replay]) (by simp [elements]) (by simp [keys]) (hxy n)
   | .un op a, ρ, ρ', hρ, hρ', v, d, h, v', h' => by
     simp only [evalT] at h
     simp only [Expr.edit, eval] at h'
@@ -867,17 +1025,18 @@ theorem local_agrees : (e : Expr L) → ∀ (ρ : List (String × (V × Deriv L 
             intro e dv ih he hd hv' n
             subst hd
             cases hr : replay O σ x.2 with
-            | none => exact agrees_none O σ (by simp [replay, hr]) (by simp [elements, hr])
+            | none => exact agrees_none O σ (by simp [replay, hr]) (by simp [elements, hr]) (by simp [keys, hr])
             | some wx =>
               have := ihc wx hr; subst this
               cases hbt : O.bool wx with
-              | none => exact agrees_none O σ (by simp [replay, hr, hbt]) (by simp [elements, hr, hbt])
+              | none => exact agrees_none O σ (by simp [replay, hr, hbt]) (by simp [elements, hr, hbt]) (by simp [keys, hr, hbt])
               | some t' =>
                 by_cases ht : t' = t
                 · subst ht
                   exact agrees_of_same O σ (by simp [replay, hr, hbt]) (by simp [elements, hr, hbt])
-                    (ih ρ ρ' hρ hρ' v dv he v' (hv' hbt) n)
+                    (by simp [keys, hr, hbt]) (ih ρ ρ' hρ hρ' v dv he v' (hv' hbt) n)
                 · exact agrees_none O σ (by simp [replay, hr, hbt, ht]) (by simp [elements, hr, hbt, ht])
+                    (by simp [keys, hr, hbt, ht])
           cases t
           · cases hb : evalT O inp ρ b <;> simp [hc, hx, hb] at h
             rename_i y
@@ -907,9 +1066,9 @@ theorem local_agrees : (e : Expr L) → ∀ (ρ : List (String × (V × Deriv L 
     intro n; cases n with
     | zero => intro w hw; simp [replay] at hw; exact hw.symm
     | succ n =>
-      refine ⟨fun w hw => by simp [replay] at hw; exact hw.symm, fun ds hds => ?_⟩
+      refine ⟨fun w hw => by simp [replay] at hw; exact hw.symm, fun ks hks => by simp [keys] at hks, fun ds hds => ?_⟩
       simp [elements] at hds; subst hds
-      exact ⟨[], O.items_list [], rfl, fun i h₁ => absurd h₁ (by simp)⟩
+      exact ⟨[], O.parts_list [], rfl, fun i h₁ => absurd h₁ (by simp)⟩
   | .cons a rest, ρ, ρ', hρ, hρ', v, d, h, v', h' => by
     simp only [evalT] at h
     simp only [Expr.edit, eval] at h'
@@ -934,14 +1093,14 @@ theorem local_agrees : (e : Expr L) → ∀ (ρ : List (String × (V × Deriv L 
     intro n; cases n with
     | zero => exact h0
     | succ n =>
-      refine ⟨h0, fun ds hds => ?_⟩
+      refine ⟨h0, fun ks hks => by simp [keys] at hks, fun ds hds => ?_⟩
       simp only [elements] at hds
       cases hdt : elements O σ t.2 <;> simp [hdt] at hds
       subst hds
       rename_i dts
-      obtain ⟨xs', hxs', hlen, hag⟩ := (ihr (n + 1)).2 dts hdt
-      rw [ht'] at hxs'; cases hxs'
-      refine ⟨x' :: ts', O.items_list _, by simp [hlen], fun i h₁ h₂ => ?_⟩
+      obtain ⟨xs', hxs', hlen, hag⟩ := (ihr (n + 1)).2.2 dts hdt
+      rw [O.parts_items _ _ ht'] at hxs'; cases hxs'
+      refine ⟨x' :: ts', O.parts_list _, by simp [hlen], fun i h₁ h₂ => ?_⟩
       cases i with
       | zero => exact iha n
       | succ i => exact hag i (by simpa using h₁) (by simpa using h₂)
@@ -964,27 +1123,29 @@ theorem local_agrees : (e : Expr L) → ∀ (ρ : List (String × (V × Deriv L 
     have ihl := local_agrees l ρ ρ' hρ hρ' lv.1 lv.2 hl lv' hl'
     have ihi := local_agrees i ρ ρ' hρ hρ' iv.1 iv.2 hi iv' hi' 0
     have madel := replay_made O inp l ρ hρ lv.1 lv.2 hl
-    obtain ⟨_, ds₀, hds₀, hlen₀, hn₀, he⟩ := made_element O madel hxs n hnx
+    obtain ⟨_, ds₀, hds₀, hlen₀, hn₀, he⟩ := made_element O madel (O.parts_items _ _ hxs) n hnx
     intro m
     -- The replay reads the index the evaluation read, or makes nothing.
     cases hri : replay O σ iv.2 with
-    | none => exact agrees_none O σ (by simp [replay, hri]) (by simp [elements, hri])
+    | none => exact agrees_none O σ (by simp [replay, hri]) (by simp [elements, hri]) (by simp [keys, hri])
     | some wi =>
       have := ihi wi hri; subst this
       cases hdl : elements O σ lv.2 with
-      | none => exact agrees_none O σ (by simp [replay, hri, hdl]) (by simp [elements, hri, hdl])
+      | none => exact agrees_none O σ (by simp [replay, hri, hdl]) (by simp [elements, hri, hdl]) (by simp [keys, hri, hdl])
       | some ds =>
         by_cases hok : O.index wi = some n ∧ n < ds.length
         · rw [hn'] at hok
           obtain ⟨hnn, hnd⟩ := hok
           cases hnn
-          obtain ⟨ys', hys', hylen, hag⟩ := (ihl (m + 1)).2 ds hdl
-          rw [hxs'] at hys'; cases hys'
+          obtain ⟨ys', hys', hylen, hag⟩ := (ihl (m + 1)).2.2 ds hdl
+          rw [O.parts_items _ _ hxs'] at hys'; cases hys'
           have hsame : ds[n] = ds₀[n] := elements_stable O σ Edit.none lv.2 ds ds₀ hdl hds₀ n hnd hn₀
-          refine agrees_of_same O σ (d := element O lv.2 n) (by simp [replay, hri, hdl, hn', hnd]) (by simp [elements, hri, hdl, hn', hnd]) ?_
+          refine agrees_of_same O σ (d := element O lv.2 n) (by simp [replay, hri, hdl, hn', hnd])
+            (by simp [elements, hri, hdl, hn', hnd]) (by simp [keys, hri, hdl, hn', hnd]) ?_
           rw [he, ← hsame, ← hx']
           exact hag n hnd hnx'
         · exact agrees_none O σ (by simp [replay, hri, hdl, hok]) (by simp [elements, hri, hdl, hok])
+            (by simp [keys, hri, hdl, hok])
   | .each item pos l body, ρ, ρ', hρ, hρ', v, d, h, v', h' => by
     simp only [evalT] at h
     simp only [Expr.edit, eval] at h'
@@ -1018,27 +1179,27 @@ theorem local_agrees : (e : Expr L) → ∀ (ρ : List (String × (V × Deriv L 
               simp only at hj ⊢
               have ⟨hj', hy⟩ := List.getElem?_eq_some_iff.mp hj
               rw [← hy]
-              exact (made_element O madel hxs j hj').1
+              exact (made_element O madel (O.parts_items _ _ hxs) j hj').1
             have ⟨hmade, hlen⟩ := loop_made O inp body (fun ρ hρ v d h => replay_made O inp body ρ hρ v d h)
               item pos ρ hρ 0 _ traced made hm
             simp only [List.length_map, List.length_zipIdx] at hlen
-            obtain ⟨ds₀, hds₀, hlen₀, _⟩ := (madel 1).2 xs hxs
+            obtain ⟨ds₀, hds₀, hlen₀, _⟩ := (madel 1).2.2 xs (O.parts_items _ _ hxs)
             intro n
             cases hdl : elements O σ lv.2 with
-            | none => exact agrees_none O σ (by simp [replay, hdl]) (by simp [elements, hdl])
+            | none => exact agrees_none O σ (by simp [replay, hdl]) (by simp [elements, hdl]) (by simp [keys])
             | some ds =>
               by_cases hok : ds.length = made.length
-              · obtain ⟨ys', hys', hylen, hag⟩ := (ihl 1).2 ds hdl
-                rw [hxs'] at hys'; cases hys'
+              · obtain ⟨ys', hys', hylen, hag⟩ := (ihl 1).2.2 ds hdl
+                rw [O.parts_items _ _ hxs'] at hys'; cases hys'
                 have pairs : All2 (fun t x' => (∀ n, Made O n t.2 t.1) ∧ ∀ n, Agrees O σ n t.2 x')
                     (xs.zipIdx.map fun (x, i) => (x, element O lv.2 i)) xs' := by
                   refine All2.iff.mpr ⟨by simp; omega, fun k hk => ⟨traced _ (List.getElem_mem _), fun m => ?_⟩⟩
                   simp only [List.length_map, List.length_zipIdx] at hk
                   have hkd : k < ds.length := by omega
-                  obtain ⟨_, ds₁, hds₁, _, hk₁, he⟩ := made_element O madel hxs k hk
+                  obtain ⟨_, ds₁, hds₁, _, hk₁, he⟩ := made_element O madel (O.parts_items _ _ hxs) k hk
                   rw [hds₀] at hds₁; cases hds₁
-                  obtain ⟨zs', hzs', _, hagm⟩ := (ihl (m + 1)).2 ds hdl
-                  rw [hxs'] at hzs'; cases hzs'
+                  obtain ⟨zs', hzs', _, hagm⟩ := (ihl (m + 1)).2.2 ds hdl
+                  rw [O.parts_items _ _ hxs'] at hzs'; cases hzs'
                   simp only [List.getElem_map, List.getElem_zipIdx, Nat.zero_add]
                   rw [he, ← elements_stable O σ Edit.none lv.2 ds ds₀ hdl hds₀ k hkd hk₁]
                   exact hagm k hkd (by omega)
@@ -1056,14 +1217,123 @@ theorem local_agrees : (e : Expr L) → ∀ (ρ : List (String × (V × Deriv L 
                 cases n with
                 | zero => exact h0
                 | succ n =>
-                  refine ⟨h0, fun bs hbs => ?_⟩
+                  refine ⟨h0, fun ks hks => by simp [keys] at hks, fun bs hbs => ?_⟩
                   simp only [elements, hdl, elements_chain, List.length_map, hok, ↓reduceIte, Option.some.injEq] at hbs
                   subst hbs
-                  refine ⟨vs', O.items_list _, by simp [hvlen], fun k h₁ h₂ => ?_⟩
+                  refine ⟨vs', O.parts_list _, by simp [hvlen], fun k h₁ h₂ => ?_⟩
                   simp only [List.getElem_map]
                   exact hvag k (by simpa using h₁) n
               · exact agrees_none O σ (by simp [replay, hdl, elements_chain, hok])
-                  (by simp [elements, hdl, elements_chain, hok])
+                  (by simp [elements, hdl, elements_chain, hok]) (by simp [keys])
+
+  | .record ks fields, ρ, ρ', hρ, hρ', v, d, h, v', h' => by
+    simp only [evalT] at h
+    simp only [Expr.edit, eval] at h'
+    cases hf : evalT O inp ρ fields with
+    | none => simp [hf] at h
+    | some t =>
+      cases ht : O.items t.1 <;> simp [hf, ht] at h
+      obtain ⟨rfl, rfl⟩ := h
+      cases hf' : eval O inp ρ' (fields.edit σ) with
+      | none => simp [hf'] at h'
+      | some t' =>
+        cases ht' : O.items t' <;> simp [hf', ht'] at h'
+        rename_i xs'
+        subst h'
+        have ihf := local_agrees fields ρ ρ' hρ hρ' t.1 t.2 hf t' hf'
+        have h0 : ∀ w, replay O σ (.record ks t.2) = some w → w = O.record ks xs' := by
+          intro w hw
+          simp only [replay] at hw
+          cases hrt : replay O σ t.2 <;> simp [hrt] at hw
+          rename_i wt
+          rw [(ihf 0) wt hrt, ht'] at hw
+          simp at hw; exact hw.symm
+        intro n; cases n with
+        | zero => exact h0
+        | succ n =>
+          refine ⟨h0, fun ks' hks => ?_, fun ds hds => ?_⟩
+          · simp [keys] at hks; subst hks; exact ⟨xs', O.entries_record _ _⟩
+          · simp only [elements] at hds
+            obtain ⟨ys', hys', hlen, hag⟩ := (ihf (n + 1)).2.2 ds hds
+            rw [O.parts_items _ _ ht'] at hys'; cases hys'
+            exact ⟨xs', O.parts_entries _ _ _ (O.entries_record _ _), hlen, hag⟩
+  | .field r k, ρ, ρ', hρ, hρ', v, d, h, v', h' => by
+    simp only [evalT] at h
+    simp only [Expr.edit, eval] at h'
+    cases hr : evalT O inp ρ r with
+    | none => simp [hr] at h
+    | some rv =>
+      rcases he : O.entries rv.1 with _ | ⟨ks, vs⟩
+      · simp [hr, he] at h
+      cases hk : findKey k ks with
+      | none => simp [hr, he, hk] at h
+      | some n =>
+        cases hx : vs[n]? <;> simp [hr, he, hk, hx] at h
+        rename_i x
+        obtain ⟨rfl, rfl⟩ := h
+        have ⟨hnx, _⟩ := List.getElem?_eq_some_iff.mp hx
+        cases hr' : eval O inp ρ' (r.edit σ) with
+        | none => simp [hr'] at h'
+        | some rv' =>
+          rcases he' : O.entries rv' with _ | ⟨ks', vs'⟩
+          · simp [hr', he'] at h'
+          simp only [hr', he'] at h'
+          cases hk' : findKey k ks' with
+          | none => simp [hk'] at h'
+          | some n' =>
+          simp only [hk', Option.bind_some] at h'
+          have ⟨hnx', hx'⟩ := List.getElem?_eq_some_iff.mp h'
+          have ihr := local_agrees r ρ ρ' hρ hρ' rv.1 rv.2 hr rv' hr'
+          have madr := replay_made O inp r ρ hρ rv.1 rv.2 hr
+          obtain ⟨_, ds₀, hds₀, hlen₀, hn₀, heq⟩ := made_element O madr (O.parts_entries _ _ _ he) n hnx
+          intro m
+          -- The replay reads the field the evaluation read, or makes nothing.
+          cases hkr : keys O σ rv.2 with
+          | none => exact agrees_none O σ (by simp [replay, hkr]) (by simp [elements, hkr]) (by simp [keys, hkr])
+          | some kσ =>
+            cases hdr : elements O σ rv.2 with
+            | none => exact agrees_none O σ (by simp [replay, hkr, hdr]) (by simp [elements, hkr, hdr]) (by simp [keys, hkr, hdr])
+            | some ds =>
+              by_cases hok : findKey k kσ = some n ∧ n < ds.length
+              · obtain ⟨hkn, hnd⟩ := hok
+                obtain ⟨vs'', hvs''⟩ := (ihr (m + 1)).2.1 kσ hkr
+                rw [he'] at hvs''
+                simp only [Option.some.injEq, Prod.mk.injEq] at hvs''
+                obtain ⟨rfl, rfl⟩ := hvs''
+                rw [hkn] at hk'; cases hk'
+                obtain ⟨ys', hys', hylen, hag⟩ := (ihr (m + 1)).2.2 ds hdr
+                rw [O.parts_entries _ _ _ he'] at hys'; cases hys'
+                have hsame : ds[n] = ds₀[n] := elements_stable O σ Edit.none rv.2 ds ds₀ hdr hds₀ n hnd hn₀
+                refine agrees_of_same O σ (d := element O rv.2 n) (by simp [replay, hkr, hdr, hkn, hnd])
+                  (by simp [elements, hkr, hdr, hkn, hnd]) (by simp [keys, hkr, hdr, hkn, hnd]) ?_
+                rw [heq, ← hsame, ← hx']
+                exact hag n hnd hnx'
+              · exact agrees_none O σ (by simp [replay, hkr, hdr, hok]) (by simp [elements, hkr, hdr, hok])
+                  (by simp [keys, hkr, hdr, hok])
+  | .call f args, ρ, ρ', hρ, hρ', v, d, h, v', h' => by
+    simp only [evalT] at h
+    simp only [Expr.edit, eval] at h'
+    cases ha : evalT O inp ρ args with
+    | none => simp [ha] at h
+    | some x =>
+      simp only [ha] at h
+      cases hc : (O.items x.1).bind (O.call f) with
+      | none => rw [hc] at h; simp at h
+      | some w0 =>
+      rw [hc] at h; simp at h
+      obtain ⟨rfl, rfl⟩ := h
+      cases ha' : eval O inp ρ' (args.edit σ) with
+      | none => simp [ha'] at h'
+      | some x' =>
+        simp only [ha'] at h'
+        have ih := local_agrees args ρ ρ' hρ hρ' x.1 x.2 ha x' ha' 0
+        refine fun n => agrees_opaque O σ n _ _ rfl (fun w hw => ?_)
+        simp only [replay] at hw
+        cases hr : replay O σ x.2 with
+        | none => simp [hr] at hw
+        | some wx =>
+          simp only [hr] at hw
+          rw [ih wx hr] at hw; rw [hw] at h'; exact Option.some.inj h'
 
 /-! ## The laws, of closed programs -/
 

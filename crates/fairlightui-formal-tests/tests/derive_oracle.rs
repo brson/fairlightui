@@ -5,7 +5,8 @@
 //! same (`formal/Fairlight/Derive/Concrete.lean`). Generated programs of that
 //! fragment are evaluated both ways, and what each made and the leaves of
 //! its derivation must agree, which ties the Rust's derivations to the
-//! model's where the laws are proved.
+//! model's where the laws are proved. The programs have whole numbers,
+//! booleans, lists, records, fields and the builtins of whole numbers.
 //!
 //! Needs the oracle built (`just formal-build`), so it runs only when asked:
 //!
@@ -39,7 +40,7 @@ impl Gen {
             return self.pick(atoms);
         }
         let sub = |g: &mut Gen| g.expr(atoms, depth - 1);
-        match self.rng.random_range(0..11) {
+        match self.rng.random_range(0..15) {
             0 => unary(self.pick(&[Unary::Neg, Unary::Not]), sub(self)),
             1..=3 => {
                 let ops: Vec<Binary> = Binary::ALL.into_iter().filter(|op| *op != Binary::Div).collect();
@@ -51,6 +52,25 @@ impl Gen {
             6 | 7 => {
                 let n = self.rng.random_range(0..4);
                 list((0..n).map(|_| sub(self)).collect())
+            }
+            // A record of some of three names, each once.
+            11 => self.record(atoms, depth),
+            // A field, mostly of a record written out.
+            12 | 13 => {
+                let base = match self.rng.random_range(0..3) {
+                    0 => sub(self),
+                    _ => self.record(atoms, depth),
+                };
+                field(base, self.pick(&["a", "b", "c"]))
+            }
+            // A builtin of whole numbers, mostly given as many as it takes.
+            14 => {
+                let f = self.pick(&[Builtin::Clamp, Builtin::Min, Builtin::Max, Builtin::Abs]);
+                let n = match self.rng.random_range(0..4) {
+                    0 => self.rng.random_range(0..4),
+                    _ => f.arity(),
+                };
+                call(f, (0..n).map(|_| sub(self)).collect())
             }
             8 => {
                 let value = sub(self);
@@ -65,6 +85,19 @@ impl Gen {
             }
         }
     }
+}
+
+impl Gen {
+    fn record(&mut self, atoms: &[Expr], depth: u32) -> Expr {
+        let keys: Vec<&str> = ["a", "b", "c"].into_iter().filter(|_| self.rng.random_range(0..3) != 0).collect();
+        let fields = keys.into_iter().map(|k| (k, self.expr(atoms, depth.saturating_sub(1)))).collect();
+        record(fields)
+    }
+}
+
+/// A list literal of `es` as the oracle reads it: a chain of `cons`es.
+fn chain<'a>(es: impl DoubleEndedIterator<Item = &'a Expr>) -> Json {
+    es.rev().fold(json!("nil"), |rest, x| json!({"cons": [encode(x), rest]}))
 }
 
 /// `e` as the oracle reads it, each literal named by its place.
@@ -82,7 +115,13 @@ fn encode(e: &Expr) -> Json {
         Kind::Binary(b, x, y) => json!({"bin": [op(*b), encode(x), encode(y)]}),
         Kind::Cond(c, a, b) => json!({"cond": [encode(c), encode(a), encode(b)]}),
         Kind::Let(n, v, body) => json!({"let": [&**n, encode(v), encode(body)]}),
-        Kind::List(xs) => xs.iter().rev().fold(json!("nil"), |rest, x| json!({"cons": [encode(x), rest]})),
+        Kind::List(xs) => chain(xs.iter()),
+        Kind::Record(fs) => json!({"record": [fs.iter().map(|(k, _)| &**k).collect::<Vec<_>>(), chain(fs.iter().map(|(_, e)| e))]}),
+        Kind::Field(r, k) => json!({"field": [encode(r), &**k]}),
+        Kind::Call(f, args) => {
+            let f = Builtin::ALL.iter().position(|g| g == f).expect("every builtin is in ALL");
+            json!({"call": [f, chain(args.iter())]})
+        }
         Kind::Index(l, i) => json!({"index": [encode(l), encode(i)]}),
         Kind::For { item, index, list, body } => {
             json!({"each": [&**item, index.as_deref(), encode(list), encode(body)]})
@@ -98,6 +137,7 @@ fn value(v: &Value) -> Json {
         Data::Bool(b) => json!({"bool": b}),
         Data::Word(s) => json!({"word": &**s}),
         Data::List(xs) => json!({"list": xs.iter().map(value).collect::<Vec<_>>()}),
+        Data::Record(fs) => json!({"record": fs.iter().map(|(k, v)| json!([&**k, value(v)])).collect::<Vec<_>>()}),
         other => unreachable!("not in the fragment: {other:?}"),
     }
 }
@@ -113,18 +153,22 @@ fn the_rusts_derivations_are_the_models() {
     let mut queries = Vec::new();
     let mut rust = Vec::new();
     let mut programs = Vec::new();
+    // Ten programs a seed, so that a record's field, which a random program
+    // reads without failing one time in a hundred, is read often enough.
     for seed in env_seeds("FORMAL_ORACLE", 0, 2000) {
         let mut g = Gen { rng: Pcg64::seed_from_u64(seed) };
-        let p = Program::of(g.expr(&atoms, 5)).numbered();
-        queries.push(json!({"derive": encode(&p.main)}));
-        rust.push(match eval(&p, &inputs, true) {
-            Ok(e) => {
-                let leaves: Vec<u32> = e.value.why.as_ref().expect("traced").leaves().iter().map(|s| s.at).collect();
-                json!([value(&e.value), leaves])
-            }
-            Err(_) => Json::Null,
-        });
-        programs.push((seed, p));
+        for _ in 0..10 {
+            let p = Program::of(g.expr(&atoms, 5)).numbered();
+            queries.push(json!({"derive": encode(&p.main)}));
+            rust.push(match eval(&p, &inputs, true) {
+                Ok(e) => {
+                    let leaves: Vec<u32> = e.value.why.as_ref().expect("traced").leaves().iter().map(|s| s.at).collect();
+                    json!([value(&e.value), leaves])
+                }
+                Err(_) => Json::Null,
+            });
+            programs.push((seed, p));
+        }
     }
     let answers = ask_oracle(&queries);
     let mut valued = 0;

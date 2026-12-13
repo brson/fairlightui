@@ -11,15 +11,17 @@ The operators are parameters, `Ops`: the laws proved of this model hold of
 with the same functions. That is what lets the model leave floating point
 out entirely while the Rust works in `f32`.
 
-The calculus has literals, inputs, names and `let`, operators, `and` and
-`or`, `if`, lists, indexing and loops. A list literal is a chain of
-`cons`es, which keeps every inductive here unnested. Records are lists with
-names, and components a `let` of their props around a body; neither is
-modelled yet.
+The calculus has literals, inputs, names and `let`, operators, calls of
+builtins, `and` and `or`, `if`, lists, records, indexing, fields and loops.
+A list literal is a chain of `cons`es, and a record literal its names and a
+chain of its fields' values, as is a call's arguments, which keeps every
+inductive here unnested. A component is a `let` of its props around its
+body, whose derivation is its body's, and is not modelled apart.
 
-A container's elements are found by `elements`, which reads only what
-decides the container's shape, and a replay reads only the element it
-needs: so a replay reads nothing but its derivation's leaves.
+A container's parts -- a list's elements, a record's fields' values -- are
+found by `elements`, and a record's names by `keys`, both reading only what
+decides the container's shape; a replay reads only the part it needs: so a
+replay reads nothing but its derivation's leaves.
 
 An outcome is `Option`: `none` is a refusal or, for a replay, an `if` or a
 short circuit that would go another way. The laws are insensitive to it,
@@ -48,6 +50,19 @@ structure Ops (L V : Type) where
   index : V → Option Nat
   /-- A loop's index. -/
   ofNat : Nat → V
+  /-- A record of fields named `ks` holding `vs`. -/
+  record : List String → List V → V
+  /-- The names of a record's fields and their values. -/
+  entries : V → Option (List String × List V)
+  entries_record : ∀ ks vs, entries (record ks vs) = some (ks, vs)
+  entries_list : ∀ xs, entries (list xs) = none
+  /-- What a container holds: a list's elements, or a record's fields'
+  values. -/
+  parts : V → Option (List V)
+  parts_items : ∀ v xs, items v = some xs → parts v = some xs
+  parts_entries : ∀ v ks vs, entries v = some (ks, vs) → parts v = some vs
+  /-- A builtin function `f` of its arguments. -/
+  call : Nat → List V → Option V
 
 variable {L V : Type}
 
@@ -70,6 +85,13 @@ inductive Expr (L : Type) where
   | index (l i : Expr L)
   /-- `for (pos, item) in l { body }`: what the body makes of each element. -/
   | each (item : String) (pos : Option String) (l body : Expr L)
+  /-- A record literal: its fields' names, and their values as a list
+  literal. -/
+  | record (ks : List String) (fields : Expr L)
+  /-- `r.k`. -/
+  | field (r : Expr L) (k : String)
+  /-- The builtin `f` of its arguments, written as a list literal. -/
+  | call (f : Nat) (args : Expr L)
 
 /-- How a value was made. -/
 inductive Deriv (L V : Type) where
@@ -94,9 +116,16 @@ inductive Deriv (L V : Type) where
   | each (l bodies : Deriv L V)
   /-- A loop's index. -/
   | position (n : Nat)
-  /-- Element `n` of the list `d` made, where nothing traced its elements
-  one by one: a list from outside, or one an operator made. -/
+  /-- Part `n` of the container `d` made, where nothing traced its parts
+  one by one: a list or a record from outside, or one an operator made. -/
   | elem (d : Deriv L V) (n : Nat)
+  /-- A record written out: its names, and its fields' values' chain. -/
+  | record (ks : List String) (fields : Deriv L V)
+  /-- Field `k`, the record's part `n`, made as `from` says, of the record
+  `r` made. -/
+  | field (r : Deriv L V) (k : String) (n : Nat) (from_ : Deriv L V)
+  /-- The builtin `f` of the arguments' chain. -/
+  | call (f : Nat) (args : Deriv L V)
 
 /-- An edit: the literal each span is now, where it is changed. -/
 abbrev Edit (L : Type) := Nat → Option L
@@ -117,6 +146,14 @@ def Expr.edit (σ : Edit L) : Expr L → Expr L
   | .cons a rest => .cons (a.edit σ) (rest.edit σ)
   | .index l i => .index (l.edit σ) (i.edit σ)
   | .each item pos l body => .each item pos (l.edit σ) (body.edit σ)
+  | .record ks fields => .record ks (fields.edit σ)
+  | .field r k => .field (r.edit σ) k
+  | .call f args => .call f (args.edit σ)
+
+/-- Where the name `k` first is among `ks`. -/
+def findKey (k : String) : List String → Option Nat
+  | [] => none
+  | j :: js => if j = k then some 0 else (findKey k js).map (· + 1)
 
 variable (O : Ops L V) (inp : Nat → Option V)
 
@@ -176,6 +213,17 @@ def eval : List (String × V) → Expr L → Option V
       | some xs => (loop (fun ρ' => eval ρ' body) item pos O.ofNat ρ 0 xs).map O.list
       | none => none
     | none => none
+  | ρ, .record ks fields => match eval ρ fields with
+    | some t => (O.items t).map (O.record ks)
+    | none => none
+  | ρ, .field r k => match eval ρ r with
+    | some rv => match O.entries rv with
+      | some (ks, vs) => (findKey k ks).bind (vs[·]?)
+      | none => none
+    | none => none
+  | ρ, .call f args => match eval ρ args with
+    | some t => (O.items t).bind (O.call f)
+    | none => none
 
 mutual
 
@@ -219,12 +267,21 @@ def replay (σ : Edit L) : Deriv L V → Option V
     | _, _ => none
   | .position n => some (O.ofNat n)
   | .elem d n => match replay σ d with
-    | some v => (O.items v).bind (·[n]?)
+    | some v => (O.parts v).bind (·[n]?)
+    | none => none
+  | .record ks fields => match replay σ fields with
+    | some t => (O.items t).map (O.record ks)
+    | none => none
+  | .field r k n from_ => match keys σ r, elements σ r with
+    | some ks, some ds => if findKey k ks = some n ∧ n < ds.length then replay σ from_ else none
+    | _, _ => none
+  | .call f args => match replay σ args with
+    | some t => (O.items t).bind (O.call f)
     | none => none
 termination_by d => (sizeOf d, 0)
 
-/-- The derivations of the elements of the list a derivation made, reading
-only what decides its shape. -/
+/-- The derivations of the parts of the container a derivation made,
+reading only what decides its shape. -/
 def elements (σ : Edit L) : Deriv L V → Option (List (Deriv L V))
   | .nil => some []
   | .cons h t => (elements σ t).map (h :: ·)
@@ -240,10 +297,36 @@ def elements (σ : Edit L) : Deriv L V → Option (List (Deriv L V))
   | .each l bodies => match elements σ l, elements σ bodies with
     | some ds, some bs => if ds.length = bs.length then some bs else none
     | _, _ => none
+  | .record _ fields => elements σ fields
+  | .field r k n from_ => match keys σ r, elements σ r with
+    | some ks, some ds => if findKey k ks = some n ∧ n < ds.length then elements σ from_ else none
+    | _, _ => none
   | d => match replay σ d with
-    | some v => (O.items v).map fun xs => (List.range xs.length).map (.elem d)
+    | some v => (O.parts v).map fun xs => (List.range xs.length).map (.elem d)
     | none => none
 termination_by d => (sizeOf d, 1)
+
+/-- The names of the fields of the record a derivation made, reading only
+what decides its shape; none of a list. -/
+def keys (σ : Edit L) : Deriv L V → Option (List String)
+  | .nil | .cons .. | .each .. => none
+  | .record ks _ => some ks
+  | .name d => keys σ d
+  | .cond test t branch => match replay σ test with
+    | some x => match O.bool x with
+      | some b => if b = t then keys σ branch else none
+      | none => none
+    | none => none
+  | .index l i n from_ => match replay σ i, elements σ l with
+    | some iv, some ds => if O.index iv = some n ∧ n < ds.length then keys σ from_ else none
+    | _, _ => none
+  | .field r k n from_ => match keys σ r, elements σ r with
+    | some ks, some ds => if findKey k ks = some n ∧ n < ds.length then keys σ from_ else none
+    | _, _ => none
+  | d => match replay σ d with
+    | some v => (O.entries v).map Prod.fst
+    | none => none
+termination_by d => (sizeOf d, 2)
 
 end
 
@@ -304,6 +387,19 @@ def evalT : List (String × (V × Deriv L V)) → Expr L → Option (V × Deriv 
           fun made => (O.list (made.map Prod.fst), .each dl (chain (made.map Prod.snd)))
       | none => none
     | none => none
+  | ρ, .record ks fields => match evalT ρ fields with
+    | some (t, dt) => (O.items t).map fun xs => (O.record ks xs, .record ks dt)
+    | none => none
+  | ρ, .field r k => match evalT ρ r with
+    | some (rv, dr) => match O.entries rv with
+      | some (ks, vs) => match findKey k ks with
+        | some n => vs[n]?.map fun x => (x, .field dr k n (element O dr n))
+        | none => none
+      | none => none
+    | none => none
+  | ρ, .call f args => match evalT ρ args with
+    | some (t, dt) => ((O.items t).bind (O.call f)).map fun v => (v, .call f dt)
+    | none => none
 
 mutual
 
@@ -323,9 +419,13 @@ def leaves : Deriv L V → List Nat
   | .each l bodies => shape l ++ leaves bodies
   | .position _ => []
   | .elem d _ => leaves d
+  | .record _ fields => leaves fields
+  | .field r _ _ from_ => leaves from_ ++ shape r
+  | .call _ args => leaves args
 
-/-- The literals that can change the shape of the list a derivation made:
-which list it is, and how long, and not what it holds. -/
+/-- The literals that can change the shape of the container a derivation
+made: which list or record it is, how long, with which names, and not what
+it holds. -/
 def shape : Deriv L V → List Nat
   | .nil => []
   | .cons _ t => shape t
@@ -333,6 +433,8 @@ def shape : Deriv L V → List Nat
   | .cond t _ b => leaves t ++ shape b
   | .index l i _ from_ => shape from_ ++ leaves i ++ shape l
   | .each l bodies => shape l ++ shape bodies
+  | .record _ fields => shape fields
+  | .field r _ _ from_ => shape from_ ++ shape r
   | d => leaves d
 
 end

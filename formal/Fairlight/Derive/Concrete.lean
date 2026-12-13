@@ -3,20 +3,22 @@ import Fairlight.Derive.Core
 import Fairlight.Json
 
 /-!
-# Derivations, run: the calculus of whole numbers, booleans and lists
+# Derivations, run: the calculus of whole numbers, booleans, lists and records
 
 `Core.lean` leaves the operators abstract, which is what makes its laws
 hold of any semantics. To hold the Rust crate `crates/fairlightui-derive`
 to the model, the oracle needs a semantics both compute the same: this one,
-of whole numbers, booleans and lists, with the Rust's rules for them in
-`ops.rs`. The oracle's `derive` query evaluates an expression with it and
+of whole numbers, booleans, lists and records, with the Rust's rules for
+them in `ops.rs`, and of the builtins those of whole numbers: `clamp`,
+`min`, `max` and `abs`. The oracle's `derive` query evaluates an expression with it and
 says what it made and its leaves, and
 `crates/fairlightui-formal-tests/tests/derive_oracle.rs` asks the Rust the
 same.
 
 An operator is its place in the Rust's `Binary::ALL`, or for a unary one
-`0` for `-` and `1` for `not`. Division is not here: the Rust divides whole
-numbers into a fraction, which this calculus has not.
+`0` for `-` and `1` for `not`; a builtin its place in `Builtin::ALL`.
+Division is not here, nor `lerp`, `sqrt`, `sin` and `cos`: the Rust makes a
+fraction of whole numbers with them, which this calculus has not.
 -/
 
 namespace Fairlight.Derive
@@ -34,6 +36,8 @@ inductive CVal where
   | bool (b : Bool)
   | word (s : String)
   | list (xs : List CVal)
+  /-- A record: its fields' names, and their values. -/
+  | record (ks : List String) (vs : List CVal)
   deriving Inhabited
 
 mutual
@@ -45,6 +49,7 @@ def CVal.equals : CVal → CVal → Bool
   | .bool a, .bool b => a == b
   | .word a, .word b => a == b
   | .list a, .list b => CVal.equalsAll a b
+  | .record ks a, .record ks' b => ks == ks' && CVal.equalsAll a b
   | _, _ => false
 
 /-- Two lists `==`: as long, and each element `==` the other's. -/
@@ -61,10 +66,13 @@ mutual
 theorem CVal.equals_iff : (x y : CVal) → (x.equals y = true ↔ x = y)
   | .int a, .int b | .bool a, .bool b | .word a, .word b => by simp [CVal.equals]
   | .list a, .list b => by simp [CVal.equals, CVal.equalsAll_iff a b]
-  | .int _, .bool _ | .int _, .word _ | .int _, .list _
-  | .bool _, .int _ | .bool _, .word _ | .bool _, .list _
-  | .word _, .int _ | .word _, .bool _ | .word _, .list _
-  | .list _, .int _ | .list _, .bool _ | .list _, .word _ => by simp [CVal.equals]
+  | .record ks a, .record ks' b => by simp [CVal.equals, CVal.equalsAll_iff a b]
+  | .int _, .bool _ | .int _, .word _ | .int _, .list _ | .int _, .record _ _
+  | .bool _, .int _ | .bool _, .word _ | .bool _, .list _ | .bool _, .record _ _
+  | .word _, .int _ | .word _, .bool _ | .word _, .list _ | .word _, .record _ _
+  | .list _, .int _ | .list _, .bool _ | .list _, .word _ | .list _, .record _ _
+  | .record _ _, .int _ | .record _ _, .bool _ | .record _ _, .word _
+  | .record _ _, .list _ => by simp [CVal.equals]
 
 theorem CVal.equalsAll_iff : (xs ys : List CVal) → (CVal.equalsAll xs ys = true ↔ xs = ys)
   | [], [] => by simp [CVal.equalsAll]
@@ -101,6 +109,15 @@ def CVal.bin : Nat → CVal → CVal → Option CVal
   | 9, x, y => some (.bool !(x.equals y))
   | _, _, _ => none
 
+/-- `Builtin::ALL`'s order: `lerp clamp min max abs sqrt sin cos`, of whole
+numbers; `clamp` is to the lesser and the greater of its bounds. -/
+def CVal.call : Nat → List CVal → Option CVal
+  | 1, [.int x, .int lo, .int hi] => some (.int (max (min lo hi) (min x (max hi lo))))
+  | 2, [.int x, .int y] => some (.int (min x y))
+  | 3, [.int x, .int y] => some (.int (max x y))
+  | 4, [.int x] => some (.int (if x < 0 then -x else x))
+  | _, _ => none
+
 def concrete : Ops CLit CVal where
   lit
     | .int n => .int n
@@ -121,12 +138,27 @@ def concrete : Ops CLit CVal where
     | .int n => if 0 ≤ n then some n.toNat else none
     | _ => none
   ofNat n := .int n
+  record := .record
+  entries
+    | .record ks vs => some (ks, vs)
+    | _ => none
+  entries_record _ _ := rfl
+  entries_list _ := rfl
+  parts
+    | .list xs => some xs
+    | .record _ vs => some vs
+    | _ => none
+  parts_items v _ h := by cases v <;> simp_all
+  parts_entries v _ _ h := by cases v <;> simp_all
+  call := CVal.call
 
 def CVal.toJson : CVal → Json
   | .int n => Json.mkObj [("int", n)]
   | .bool b => Json.mkObj [("bool", b)]
   | .word s => Json.mkObj [("word", s)]
   | .list xs => Json.mkObj [("list", Json.arr (xs.map CVal.toJson).toArray)]
+  | .record ks vs => Json.mkObj [("record", Json.arr ((ks.zip (vs.map CVal.toJson)).map fun (k, v) =>
+      Json.arr #[Json.str k, v]).toArray)]
 
 def CLit.fromJson (j : Json) : Except String CLit := do
   let (k, v) ← single j
@@ -138,8 +170,10 @@ def CLit.fromJson (j : Json) : Except String CLit := do
 /-- An expression: `"nil"`, or one of `{"lit": [span, L]}`, `{"name": n}`,
 `{"un": [op, E]}`, `{"bin": [op, E, E]}`, `{"logic": [k, E, E]}` (decided
 when the left side is `k`), `{"cond": [E, E, E]}`, `{"let": [n, E, E]}`,
-`{"cons": [E, E]}`, `{"index": [E, E]}` and
-`{"each": [item, index or null, E, E]}`. -/
+`{"cons": [E, E]}`, `{"index": [E, E]}`,
+`{"each": [item, index or null, E, E]}`, `{"record": [[k, ...], E]}` (its
+fields' values a list literal), `{"field": [E, k]}` and `{"call": [f, E]}`
+(its arguments a list literal). -/
 partial def cexpr (j : Json) : Except String (Expr CLit) := do
   if let .ok s := j.getStr? then
     return ← match s with
@@ -178,6 +212,15 @@ partial def cexpr (j : Json) : Except String (Expr CLit) := do
       let pos ← if pos.isNull then pure none else some <$> pos.getStr?
       return .each (← item.getStr?) pos (← cexpr l) (← cexpr body)
     | _ => throw s!"expected [item, index, list, body]: {v.compress}"
+  | "record" =>
+    let (ks, fs) ← pair v
+    return .record (← (← ks.getArr?).toList.mapM (·.getStr?)) (← cexpr fs)
+  | "field" =>
+    let (r, k) ← pair v
+    return .field (← cexpr r) (← k.getStr?)
+  | "call" =>
+    let (f, args) ← pair v
+    return .call (← f.getNat?) (← cexpr args)
   | k => throw s!"no expression `{k}`"
 
 /-- What `e` makes, with nothing bound and no inputs, and its leaves, each
