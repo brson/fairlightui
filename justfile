@@ -12,6 +12,20 @@ default:
 test:
     cargo test --all
     FAIRLIGHTUI_RESOURCES=embedded cargo test -p fairlightui-lang -p fairlightui-host -p fairlightui-view -p fairlightui-gen
+    just test-formal-short
+
+# A short run of `test-formal`, where Lean is installed, so that a change to
+# a rule the model has is held to it before CI says so; where it is not,
+# says so and passes. Fifty seeds take some seconds once the model is built,
+# and the first build some minutes.
+test-formal-short:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v lake >/dev/null; then
+        echo "Lean is not installed, so the formal model's tests are skipped: see botdocs/formal.md"
+        exit 0
+    fi
+    just test-formal 0 50
 
 # Build the Lean model of the check pass in formal/, which checks its proofs,
 # and the oracle the Rust is tested against. Any warning fails it, a `sorry`
@@ -22,8 +36,10 @@ formal-build:
 
 # The check pass's types and the readers' rules, the core calculus's
 # derivations, and the places the finish page edits a literal as, held to the
-# Lean model's oracle, over COUNT seeds from SEED. Not in `just test`, which has no Lean;
-# the laws the model proves are in `law_tests`, which `just test` runs.
+# Lean model's oracle, over COUNT seeds from SEED. `just test` runs fifty
+# where Lean is installed, CI a thousand on each push, and the nightly
+# `formal-long` workflow many more from a seed it moves on each night; the
+# laws the model proves are in `law_tests`, which `just test` runs too.
 test-formal SEED='0' COUNT='200':
     just formal-build
     FORMAL_ORACLE_TEST=1 FORMAL_ORACLE_SEED={{SEED}} FORMAL_ORACLE_COUNT={{COUNT}} cargo test -p fairlightui-formal-tests --test oracle_tests -- --nocapture

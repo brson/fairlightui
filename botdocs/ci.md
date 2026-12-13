@@ -7,6 +7,7 @@ master, on pull requests, and by hand from the Actions tab.
 |-----|--------|------|
 | `test` | Linux, macOS, Windows | `cargo test --all`, which is `just test` |
 | `formal` | Linux | `just test-formal 0 1000`: the Lean proofs and the oracle |
+| `formal (long)` | Linux | nightly, its own workflow: ten thousand more oracle seeds |
 | `web` | Linux | the web host built for `wasm32-unknown-unknown` |
 | `cross-windows` | Linux | `just cross`: everything built for `x86_64-pc-windows-gnu` |
 | `emacs mode` | Linux | `just test-mode` |
@@ -40,5 +41,21 @@ otherwise use (see [Cross-compiling to Windows](windows-cross.md)); the
 Elan is installed by its script and fetches the version `formal/lean-toolchain`
 pins. The toolchain and `formal/.lake` are cached on the toolchain, the
 lakefile and the Lean sources, so a change to a proof rebuilds only what it
-touches. A thousand oracle seeds take about ten seconds; the build is most of
-the job.
+touches. A thousand oracle seeds take some minutes, and a build that the
+cache does not hold most of the rest.
+
+`just test` ends with the same tests at fifty seeds where Lean is installed
+(`just test-formal-short`), and says it skipped them where it is not. CI's
+`test` job runs `cargo test` itself, not `just test`, so it does not ask them
+twice.
+
+## The long Lean job
+
+`.github/workflows/formal-long.yml` runs at 05:17 UTC each night and by hand
+from the Actions tab, where its first seed and count can be given. It asks
+ten thousand seeds by default, from `1000 + run number × count`, so each night
+starts past the per-push job's thousand and past every earlier night's, a
+thousand at a time, since the oracle tests hold every question of a run at
+once. Each chunk is a group in the log, titled with the `just test-formal
+SEED COUNT` that asks it again. It shares the per-push job's Lean cache,
+and stops at 180 minutes.

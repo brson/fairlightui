@@ -844,7 +844,15 @@ elan fetches on first use.
 just formal-build              # check the proofs, build the oracle
 just test-formal               # and hold the Rust to it, 200 seeds
 just test-formal 1000 5000     # 5000 seeds from 1000
+just test-formal-short         # 50 seeds, or a notice where Lean is not installed
 ```
+
+Where it runs: `just test` ends with `test-formal-short`, so a change to a
+modelled rule is held to the model before it is pushed, where Lean is
+installed; CI's `formal` job asks the first thousand seeds on each push;
+and the nightly `formal (long)` workflow asks ten thousand more, from a
+seed each run moves on, so that the nights cover seeds no push asks. See
+[Continuous integration](ci.md).
 
 `test-formal` asks 1,830 questions a seed, of nine kinds: `binary` and
 `eval` for every operator, `fits`, `satisfies`, `accepts`, `conforms`,
@@ -945,11 +953,12 @@ the model too:
 The Rust side reaches what is private through `fairlightui_lang::formal`,
 behind the `formal` feature, which only the test crate turns on.
 
-`test-formal` is not in `just test`, so the model can drift unnoticed:
-66dcfc0 made the Rust refuse a colour or a finish scaled by a number with a
-unit, and the model went on taking one until the oracle tests next ran,
-111 of 370,000 answers later. Run `just test-formal` after a change to a
-rule the table under [What is modelled](#what-is-modelled) names.
+`test-formal` was once only in CI and by hand, and the model drifted
+unnoticed: 66dcfc0 made the Rust refuse a colour or a finish scaled by a
+number with a unit, and the model went on taking one until the oracle tests
+next ran, 111 of 370,000 answers later. `just test` now runs fifty seeds of
+it where Lean is installed; run more, `just test-formal`, after a change to
+a rule the table under [What is modelled](#what-is-modelled) names.
 
 ## What is not covered
 

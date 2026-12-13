@@ -1,0 +1,67 @@
+# The Lean model's oracle tests at length, from a seed that moves on each
+# run, so that the nights between them cover seeds no push has asked. The
+# per-push `formal` job in ci.yml asks the first thousand. See botdocs/ci.md.
+name: formal (long)
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "The first seed; empty for one past every earlier run's"
+        required: false
+        default: ""
+      count:
+        description: "How many seeds"
+        required: false
+        default: "10000"
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  formal-long:
+    name: formal (long)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@just
+      # Elan fetches the version formal/lean-toolchain pins on first use.
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      # The cache the per-push job fills, so the model is seldom rebuilt here.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan/toolchains
+            formal/.lake
+          key: lean-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml') }}-${{ hashFiles('formal/**/*.lean') }}
+          restore-keys: |
+            lean-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml') }}-
+      # Each run starts past the seeds the per-push job asks, at a place the
+      # run's number moves on. The seeds are asked a thousand at a time, the
+      # per-push job's size, since the oracle tests hold every question of a
+      # run at once; each chunk says how to ask it again.
+      - name: Hold the Rust to the oracle at length
+        env:
+          SEED: ${{ inputs.seed }}
+          COUNT: ${{ inputs.count || '10000' }}
+        run: |
+          if [ -z "$SEED" ]; then
+            SEED=$(( 1000 + GITHUB_RUN_NUMBER * COUNT ))
+          fi
+          CHUNK=1000
+          for (( s = SEED; s < SEED + COUNT; s += CHUNK )); do
+            n=$(( SEED + COUNT - s < CHUNK ? SEED + COUNT - s : CHUNK ))
+            echo "::group::Seeds $s to $(( s + n - 1 )), asked again with \`just test-formal $s $n\`"
+            just test-formal "$s" "$n"
+            echo "::endgroup::"
+          done
