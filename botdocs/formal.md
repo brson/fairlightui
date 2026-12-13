@@ -505,7 +505,9 @@ that the Rust computes the same (`Derive/Concrete.lean`), and
 `crates/fairlightui-formal-tests/tests/derive_oracle.rs` requires the same
 value and the same leaves of generated programs with `let`, `if`, `and`,
 lists, indexing and loops. 50,000 agree. Records and components are in the
-Rust and not yet the model.
+Rust and not yet the model. The concrete `==` (`CVal.equals`) is a
+structural definition, not a `partial` one, so it can be reasoned about:
+`CVal.equals_iff` proves it is equality, `==` of lists included.
 
 The colour functions, `oklch`, `mix`, `lighten` and `darken`, are in the
 model as the Rust has them: `colourArgs` is `env::colour_function`'s

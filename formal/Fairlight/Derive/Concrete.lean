@@ -36,14 +36,51 @@ inductive CVal where
   | list (xs : List CVal)
   deriving Inhabited
 
+mutual
+
 /-- The language's `==`: of the same kind and equal, a list element by
 element; of different kinds, unequal. -/
-partial def CVal.equals : CVal → CVal → Bool
+def CVal.equals : CVal → CVal → Bool
   | .int a, .int b => a == b
   | .bool a, .bool b => a == b
   | .word a, .word b => a == b
-  | .list a, .list b => a.length == b.length && (a.zip b).all fun (x, y) => x.equals y
+  | .list a, .list b => CVal.equalsAll a b
   | _, _ => false
+
+/-- Two lists `==`: as long, and each element `==` the other's. -/
+def CVal.equalsAll : List CVal → List CVal → Bool
+  | [], [] => true
+  | x :: xs, y :: ys => x.equals y && CVal.equalsAll xs ys
+  | _, _ => false
+
+end
+
+mutual
+
+/-- `==` is equality: two values are `==` just where they are the same. -/
+theorem CVal.equals_iff : (x y : CVal) → (x.equals y = true ↔ x = y)
+  | .int a, .int b | .bool a, .bool b | .word a, .word b => by simp [CVal.equals]
+  | .list a, .list b => by simp [CVal.equals, CVal.equalsAll_iff a b]
+  | .int _, .bool _ | .int _, .word _ | .int _, .list _
+  | .bool _, .int _ | .bool _, .word _ | .bool _, .list _
+  | .word _, .int _ | .word _, .bool _ | .word _, .list _
+  | .list _, .int _ | .list _, .bool _ | .list _, .word _ => by simp [CVal.equals]
+
+theorem CVal.equalsAll_iff : (xs ys : List CVal) → (CVal.equalsAll xs ys = true ↔ xs = ys)
+  | [], [] => by simp [CVal.equalsAll]
+  | x :: xs, y :: ys => by simp [CVal.equalsAll, CVal.equals_iff x y, CVal.equalsAll_iff xs ys]
+  | [], _ :: _ | _ :: _, [] => by simp [CVal.equalsAll]
+
+end
+
+theorem CVal.equals_refl (x : CVal) : x.equals x = true := (CVal.equals_iff x x).2 rfl
+
+theorem CVal.equals_comm (x y : CVal) : x.equals y = y.equals x := by
+  cases h : y.equals x
+  · cases h' : x.equals y
+    · rfl
+    · exact absurd ((CVal.equals_iff y x).2 ((CVal.equals_iff x y).1 h').symm) (by simp [h])
+  · exact (CVal.equals_iff x y).2 ((CVal.equals_iff y x).1 h).symm
 
 def CVal.un : Nat → CVal → Option CVal
   | 0, .int n => some (.int (-n))
@@ -85,7 +122,7 @@ def concrete : Ops CLit CVal where
     | _ => none
   ofNat n := .int n
 
-partial def CVal.toJson : CVal → Json
+def CVal.toJson : CVal → Json
   | .int n => Json.mkObj [("int", n)]
   | .bool b => Json.mkObj [("bool", b)]
   | .word s => Json.mkObj [("word", s)]
