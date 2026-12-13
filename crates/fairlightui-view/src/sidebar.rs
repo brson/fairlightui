@@ -58,6 +58,8 @@ pub enum Intent {
     /// The literal of the finish's tree the page's first sliders rewrite,
     /// chosen.
     Literal(usize),
+    /// The chosen literal, a boolean, set.
+    Flag(bool),
     /// A revision of the viewed source that is not an edit: a finish
     /// slider's gesture beginning, ending or abandoned, or the finish page's
     /// undo, redo, revert and commit.
@@ -206,6 +208,7 @@ impl Sidebar {
         });
         m.set("f_made", Value::List(made.collect()));
         m.set("f_leaf", Value::int(f.chosen.map_or(-1, |i| i as i64)));
+        m.set("f_flag", Value::int(f.flag.map_or(-1, i64::from)));
 
         m.set("tab", Value::int(s.tab.index() as i64));
         m.set("source", Value::int(if s.source == Source::Viewer { 1 } else { 0 }));
@@ -362,6 +365,7 @@ impl Sidebar {
                 Command::Tab(*Tab::ALL.get(i).unwrap_or_else(|| panic!("`inspector.fui` has a tab {i}")))
             }
             (_, "f_leaf", _) => return Some(Intent::Literal(num()? as usize)),
+            (_, "f_flag", _) => return Some(Intent::Flag(num()? == 1.0)),
             (_, "mode", _) => Command::Mode(if num()? == 0.0 { Mode::Rig } else { Mode::Finish }),
             (_, "source", _) => Command::Source(if num()? == 0.0 { Source::Scene } else { Source::Viewer }),
             (_, "layers", Some(i)) => Command::Layer(i),

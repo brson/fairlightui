@@ -106,21 +106,21 @@ pub(super) fn explain(prog: &Program, e: &Expr, env: &Env<'_>) -> Arc<Derived> {
             How::Record(fs.iter().map(|(k, _)| Arc::from(k.as_str())).collect()),
             fs.iter().map(|(_, x)| sub(x)).collect(),
         ),
-        ExprKind::Unary(_, x) => node(How::Made, vec![sub(x)]),
+        ExprKind::Unary(op, x) => node(How::Op(Arc::from(*op)), vec![sub(x)]),
         ExprKind::Binary(op, l, r) if *op == "and" || *op == "or" => {
             let left = eval(l, env).ok().and_then(|v| v.as_bool());
             let decided = matches!((*op, left), ("and", Some(false)) | ("or", Some(true)));
             match decided {
                 true => node(How::Decided, vec![sub(l)]),
-                false => node(How::Made, vec![sub(l), sub(r)]),
+                false => node(How::Op(Arc::from(*op)), vec![sub(l), sub(r)]),
             }
         }
-        ExprKind::Binary(_, l, r) => node(How::Made, vec![sub(l), sub(r)]),
+        ExprKind::Binary(op, l, r) => node(How::Op(Arc::from(*op)), vec![sub(l), sub(r)]),
         ExprKind::Cond(c, a, b) => match eval(c, env).ok().and_then(|v| v.as_bool()) {
             Some(taken) => node(How::Decided, vec![sub(c), sub(if taken { a } else { b })]),
             None => node(How::Decided, vec![sub(c)]),
         },
-        ExprKind::Call(_, args) => node(How::Made, args.iter().map(sub).collect()),
+        ExprKind::Call(f, args) => node(How::Call(Arc::from(f.as_str())), args.iter().map(sub).collect()),
     }
 }
 
@@ -163,7 +163,7 @@ fn deciders(d: &Arc<Derived>) -> Vec<Arc<Derived>> {
             out
         }
         // Made some other way, all of it might decide.
-        How::Made => vec![d.clone()],
+        How::Op(_) | How::Call(_) | How::Made => vec![d.clone()],
     }
 }
 

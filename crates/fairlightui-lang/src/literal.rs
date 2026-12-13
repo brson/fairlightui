@@ -7,8 +7,13 @@
 //! [`Literal::write`] writes one so that `read` gives it back exactly, which
 //! the tests hold of every kind.
 
+use fairlightui_core::source::{Derived, How, Site};
+
 use crate::ast::ExprKind;
+use crate::check::form_wants;
+use crate::env::{colour_function, measured_args};
 use crate::parse::parse_expr;
+use crate::schema::{self, Want};
 use crate::unit::Unit;
 
 /// A literal, of each kind the language writes one in.
@@ -92,6 +97,144 @@ impl Literal {
             Some((_, f)) => f.chars().take_while(char::is_ascii_digit).count(),
             None => 0,
         }
+    }
+}
+
+/// What the place a literal is written in takes, as far as an editor of it
+/// needs to know: what to write there, and across what.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Place {
+    /// A bare number from 0 to 1: a lightness, how much of a mix.
+    Fraction,
+    /// A number in this unit, of any size: a factor, a length, an angle.
+    Number(Unit),
+    /// A whole number: a count, a seed.
+    Whole,
+    Colour,
+    Bool,
+    /// Nothing says: the literal takes what it was written as.
+    Open,
+}
+
+/// What each literal `d` was made of is written for, where `d` is made for
+/// a place wanting `want`, followed through every name to where the
+/// literal is written: the place of the first use a walk down `d` reaches,
+/// in the order [`Derived::literals`]'s walk would show them.
+///
+/// The checker holds a value to its position where it is written; this
+/// reads the same positions off what the value was made of, so a literal
+/// bound to a name and used where a fraction goes is a fraction too.
+pub fn places(d: &Derived, want: &Want) -> Vec<(Site, Place)> {
+    let mut out = Vec::new();
+    walk(d, At::Want(*want), &mut out);
+    out
+}
+
+/// What a part is made for, on the way down.
+#[derive(Clone, Copy)]
+enum At {
+    Want(Want),
+    Fraction,
+    Nothing,
+}
+
+fn walk(d: &Derived, at: At, out: &mut Vec<(Site, Place)>) {
+    let parts = |out: &mut Vec<(Site, Place)>, each: &dyn Fn(usize) -> At| {
+        for (i, p) in d.parts.iter().enumerate() {
+            walk(p, each(i), out);
+        }
+    };
+    match &d.how {
+        How::Literal(site) => {
+            if !out.iter().any(|(s, _)| s.file == site.file && s.start == site.start) {
+                out.push((site.clone(), place(at)));
+            }
+        }
+        How::Name => parts(out, &|_| at),
+        How::Chosen => parts(out, &|i| if i == 0 { at } else { At::Nothing }),
+        How::Decided => parts(out, &|i| if i == 0 { At::Want(Want::Bool) } else { at }),
+        How::List => {
+            let each = match at {
+                At::Want(Want::Edges | Want::Corners) => At::Want(Want::Length),
+                At::Want(Want::Pair) => At::Want(Want::Dim),
+                _ => At::Nothing,
+            };
+            match at {
+                At::Want(Want::Outline) => parts(out, &|i| At::Want(if i == 0 { Want::Length } else { Want::Finish })),
+                _ => parts(out, &|_| each),
+            }
+        }
+        How::Record(keys) => {
+            let field = |i: usize| match at {
+                At::Want(Want::Finish) => {
+                    schema::FINISH.iter().find(|p| p.name.name() == &*keys[i]).map_or(At::Nothing, |p| At::Want(p.want))
+                }
+                _ => At::Nothing,
+            };
+            parts(out, &field)
+        }
+        How::Call(name) => {
+            if let Some(args) = colour_function(name) {
+                parts(out, &|i| match args.get(i) {
+                    Some(a) if a.fraction => At::Fraction,
+                    Some(a) => At::Want(a.want),
+                    None => At::Nothing,
+                });
+            } else if let (At::Want(Want::Albedo), "linear") = (at, &**name) {
+                parts(out, &|i| At::Want(if i == 0 { Want::Angle } else { Want::Colour }));
+            } else if let Some(wants) = match at {
+                At::Want(w) => form_wants(&w, name),
+                _ => None,
+            } {
+                parts(out, &|i| wants.get(i).map_or(At::Nothing, |(w, _)| At::Want(*w)));
+            } else {
+                // `min`, `max` and `clamp` are of what they give, and `lerp`
+                // between two of it by a fraction.
+                let (measured, fraction) = measured_args(name);
+                parts(out, &|i| match () {
+                    _ if Some(i) == fraction => At::Fraction,
+                    _ if i < measured => at,
+                    _ => At::Nothing,
+                });
+            }
+        }
+        How::Op(op) => {
+            let bare = |i: usize| d.parts[i].value.parse::<f64>().is_ok();
+            match (&**op, d.parts.len()) {
+                ("-", 1) => parts(out, &|_| at),
+                ("not" | "and" | "or", _) => parts(out, &|_| At::Want(Want::Bool)),
+                ("+" | "-", _) => parts(out, &|_| at),
+                // A product is of a quantity and a factor: whichever is a
+                // bare number scales, and the other is what is made. Of two
+                // bare numbers, neither is held to what their product is.
+                ("*", _) => parts(out, &|i| match (bare(i), bare(1 - i)) {
+                    (true, _) => At::Want(Want::Ratio),
+                    (false, true) => at,
+                    (false, false) => At::Nothing,
+                }),
+                ("/", _) => parts(out, &|i| if i == 0 { at } else { At::Want(Want::Ratio) }),
+                _ => parts(out, &|_| At::Nothing),
+            }
+        }
+        How::Made | How::Input => parts(out, &|_| At::Nothing),
+    }
+}
+
+/// What a literal in a place made for `at` takes.
+fn place(at: At) -> Place {
+    match at {
+        At::Fraction => Place::Fraction,
+        At::Nothing => Place::Open,
+        At::Want(w) => match w {
+            Want::Ratio => Place::Number(Unit::None),
+            Want::Int => Place::Whole,
+            Want::Length => Place::Number(Unit::Px),
+            Want::Angle => Place::Number(Unit::Deg),
+            Want::Duration => Place::Number(Unit::Ms),
+            Want::Colour | Want::Albedo => Place::Colour,
+            Want::Bool => Place::Bool,
+            _ => Place::Open,
+        },
     }
 }
 

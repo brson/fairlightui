@@ -124,6 +124,14 @@ impl Host {
                         }
                     }
                     Intent::Literal(leaf) => self.picker.choose_literal(leaf),
+                    Intent::Flag(on) => {
+                        if let Some(edit) = self.picker.flag(on) {
+                            self.app.revise(Revision::Edit(edit));
+                            self.picker.revised(&Revision::Close);
+                            self.app.revise(Revision::Close);
+                            edits += 1;
+                        }
+                    }
                     Intent::Revise(revision) => {
                         self.picker.revised(&revision);
                         self.app.revise(revision);
@@ -508,4 +516,51 @@ fn a_number_is_not_rewritten_by_a_slider_that_did_not_move() {
     assert_eq!(host.picker.set(0, at), None, "rewritten where it stood");
     let edit = host.picker.set(0, 0.5).expect("moved");
     assert_eq!(edit.now, "0.5");
+}
+
+/// A finish of a fraction written whole and a boolean, through names.
+const PLACED: &str = r#"let amount = 1
+let warm = true
+
+materials {
+  paint = { roughness = 1, metallic = 0, specular = 0 }
+}
+
+scene {
+  size = (200px, 100px)
+  finish = { albedo = #000000, material = paint }
+  stack { pin = 20px; finish = { albedo = if warm { darken(#aa5522, amount) } else { #335577 }, material = paint } }
+}
+"#;
+
+/// A literal is edited as what its place takes, not as what it happens to
+/// be written as: `1` where `darken` takes a fraction slides from 0 to 1
+/// and is written as one, and a boolean is set by its switches.
+#[test]
+fn a_literal_is_edited_as_its_place_takes() {
+    let path = file_of("placed", PLACED);
+    let mut host = Host::open(&path);
+    host.picker.pick(&host.scene, Point::new(40.0, 50.0));
+
+    host.press("1");
+    let v = host.view();
+    assert_eq!((v.sliders[0].label.as_str(), v.sliders[0].lo, v.sliders[0].hi), ("VALUE", 0.0, 1.0), "a fraction");
+    host.drag("VALUE", -60.0);
+    let amount = host.view().made.into_iter().find(|m| m.leaf == host.view().chosen).unwrap().written;
+    let now: f32 = amount.parse().unwrap();
+    assert!(now > 0.0 && now < 1.0, "written {amount}, not snapped to a whole one");
+
+    host.press("true");
+    let v = host.view();
+    assert_eq!(v.flag, Some(true));
+    assert!(v.sliders.iter().all(|s| !s.literal), "a boolean has no slider");
+    let before = v.hex.clone();
+    host.press("FALSE");
+    let v = host.view();
+    assert_eq!(v.flag, Some(false));
+    assert_eq!(v.hex, "#335577", "the other branch");
+    assert!(v.made.iter().any(|m| m.leaf.is_some() && m.written == "false"), "{:?}", v.made);
+    host.press("UNDO");
+    assert_eq!(host.view().hex, before);
+    assert_eq!(host.view().flag, Some(true));
 }

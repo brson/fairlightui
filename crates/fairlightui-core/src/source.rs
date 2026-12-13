@@ -217,7 +217,12 @@ pub enum How {
     Literal(Site),
     /// A name, and `parts[0]` what it is bound to.
     Name,
-    /// An operator or a function of its parts, or a string with holes.
+    /// An operator of its parts, as written: `*`, or `-` of one part.
+    Op(Arc<str>),
+    /// A function or a form of its parts, by its name: `darken`, `linear`.
+    Call(Arc<str>),
+    /// Made of its parts some other way: a string with holes, or a loop's
+    /// index.
     Made,
     /// A list of its parts.
     List,

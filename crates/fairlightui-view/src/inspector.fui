@@ -87,6 +87,9 @@ model {
   // none; `f_leaf` is the literal the first sliders rewrite.
   f_made: [{ depth: number, written: str, note: str, leaf: int }] = [{ depth = 0, written = "", note = "", leaf = -1 }]
   f_leaf: int = -1
+  // The chosen literal, when it is a boolean: 0 for false, 1 for true, and
+  // -1 when it is not one.
+  f_flag: int = -1
 }
 
 let pad = 8.4px
@@ -214,6 +217,15 @@ scene {
                         content = m.note; grow = 1; size = label * 0.85; valign = center; align = right; overflow = elide
                         finish = { albedo = theme.text_label.albedo }
                       }
+                    }
+                  }
+                  // A boolean chosen is set by a pair of switches.
+                  if model.f_flag >= 0 {
+                    row {
+                      h = row; gap = tight; align = stretch
+
+                      lib_switch { id = f_true; grow = 1; h = row; slot = model.f_flag; value = 1; label = "TRUE" }
+                      lib_switch { id = f_false; grow = 1; h = row; slot = model.f_flag; value = 0; label = "FALSE" }
                     }
                   }
                   for (i, p) in model.f_params {

@@ -17,6 +17,7 @@ use fairlightui_core::text::Str;
 use crate::ast::{Expr, ExprKind};
 use crate::check::{Ty, conforms};
 use crate::diag::{Diag, Span};
+use crate::schema::Want;
 use crate::unit::Unit;
 use crate::value::{FinishLits, Lit, Value, format_num};
 
@@ -1398,11 +1399,30 @@ pub const FUNCTIONS: &[&str] = &[
     "signed", "oklch", "mix", "lighten", "darken",
 ];
 
-/// The functions that make a colour, and how many arguments each takes.
-pub fn colour_function(name: &str) -> Option<usize> {
+/// One argument of a colour function.
+pub struct ColourArg {
+    pub want: Want,
+    /// What it is called, in what is said of it.
+    pub what: &'static str,
+    /// Whether it is a fraction, from 0 to 1: a lightness, how much of a
+    /// mix, or how far to lighten, past which is white.
+    pub fraction: bool,
+}
+
+const fn arg(want: Want, what: &'static str, fraction: bool) -> ColourArg {
+    ColourArg { want, what, fraction }
+}
+
+/// The functions that make a colour, and the arguments each takes.
+pub fn colour_function(name: &str) -> Option<&'static [ColourArg]> {
+    const OKLCH: &[ColourArg] = &[arg(Want::Ratio, "lightness", true), arg(Want::Ratio, "chroma", false), arg(Want::Angle, "hue", false)];
+    const MIX: &[ColourArg] =
+        &[arg(Want::Colour, "first colour", false), arg(Want::Colour, "second colour", false), arg(Want::Ratio, "fraction", true)];
+    const SHIFT: &[ColourArg] = &[arg(Want::Colour, "colour", false), arg(Want::Ratio, "amount", true)];
     match name {
-        "oklch" | "mix" => Some(3),
-        "lighten" | "darken" => Some(2),
+        "oklch" => Some(OKLCH),
+        "mix" => Some(MIX),
+        "lighten" | "darken" => Some(SHIFT),
         _ => None,
     }
 }
@@ -1692,7 +1712,7 @@ pub fn not_whole(what: &str, this: &str) -> String {
 /// A colour given is one the display shows, no brighter than white: a light
 /// is made by scaling a colour after, `lighten(c, 0.1) * 6`.
 fn colour_call(name: &str, vs: &[Value], args: &[Expr], span: Span) -> Result<Color, Diag> {
-    let arity = colour_function(name).expect("a colour function");
+    let arity = colour_function(name).expect("a colour function").len();
     if vs.len() != arity {
         return Err(Diag::new(span, format!("`{name}` takes {arity} arguments, given {}", vs.len())));
     }

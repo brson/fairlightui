@@ -36,7 +36,8 @@ use fairlightui_core::node::Key;
 use fairlightui_core::paint_kind::Albedo;
 use fairlightui_core::scene::Scene;
 use fairlightui_core::source::{Derived, Drafted, How, MaterialSource, Outline, Revision, Site, SourceEdit};
-use fairlightui_lang::literal::Literal;
+use fairlightui_lang::literal::{Literal, Place, places};
+use fairlightui_lang::schema::Want;
 use fairlightui_lang::unit::Unit;
 
 /// A material field the page can move, as the `materials` block names it.
@@ -107,6 +108,8 @@ pub struct View {
     pub chosen: Option<usize>,
     /// The chosen literal's sliders, then the material's.
     pub sliders: Vec<Slider>,
+    /// The chosen literal, when it is a boolean: what it is.
+    pub flag: Option<bool>,
 }
 
 /// One line of the tree of what a finish was made of.
@@ -147,6 +150,8 @@ struct Pick {
     /// Every literal the finish was made of, each once, in the order the
     /// tree first shows them.
     leaves: Vec<Site>,
+    /// What each of `leaves` was written for, which an edit of it keeps.
+    places: Vec<Place>,
     /// The tree, as the page draws it.
     made: Vec<Made>,
 }
@@ -182,9 +187,15 @@ impl Pick {
     /// first that can be.
     fn chosen(&self, asked: Option<&Site>) -> Option<usize> {
         let at = |s: &Site| self.leaves.iter().position(|l| same(l, s));
-        asked.and_then(at)
+        asked
+            .and_then(at)
             .or_else(|| self.albedo.as_ref().and_then(at))
-            .or_else(|| self.leaves.iter().position(|l| sliders(&Literal::read(&l.text)) > 0))
+            .or_else(|| (0..self.leaves.len()).find(|i| !matches!(self.editor(*i), Editor::None)))
+    }
+
+    /// How leaf `i` is edited.
+    fn editor(&self, i: usize) -> Editor {
+        editor(&Literal::read(&self.leaves[i].text), self.places[i])
     }
 }
 
@@ -193,21 +204,56 @@ fn same(a: &Site, b: &Site) -> bool {
     a.file == b.file && a.start == b.start
 }
 
-/// How many sliders rewrite a literal: a colour's lightness, chroma and
-/// hue, a number's value, and nothing of a boolean or a string.
-fn sliders(l: &Literal) -> usize {
-    match l {
-        Literal::Colour(_) => LCH.len(),
-        Literal::Int(_) | Literal::Num(..) => 1,
-        Literal::Bool(_) | Literal::Str(_) => 0,
+/// How the page edits a literal.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Editor {
+    /// By its lightness, chroma and hue.
+    Colour(u32),
+    /// By a slider across its range: of whole numbers, or from 0 to 1 for
+    /// a fraction.
+    Number { value: f32, unit: Unit, whole: bool, fraction: bool },
+    /// By a switch.
+    Flag(bool),
+    None,
+}
+
+impl Editor {
+    /// How many sliders it has.
+    fn sliders(self) -> usize {
+        match self {
+            Editor::Colour(_) => LCH.len(),
+            Editor::Number { .. } => 1,
+            Editor::Flag(_) | Editor::None => 0,
+        }
+    }
+}
+
+/// How a literal written for `place` is edited. A number written whole
+/// where a fraction or a factor goes is not held to whole ones: the place
+/// takes any, and `1` where a fraction goes is the end of one.
+fn editor(l: &Literal, place: Place) -> Editor {
+    let fraction = place == Place::Fraction;
+    match *l {
+        Literal::Colour(v) => Editor::Colour(v),
+        Literal::Int(n) => {
+            let whole = !matches!(place, Place::Fraction | Place::Number(Unit::None));
+            Editor::Number { value: n as f32, unit: Unit::None, whole, fraction }
+        }
+        Literal::Num(value, unit) => Editor::Number { value, unit, whole: false, fraction },
+        Literal::Bool(b) => Editor::Flag(b),
+        Literal::Str(_) => Editor::None,
     }
 }
 
 /// The range a number's slider spans: an angle once round, a fraction
 /// from nothing to one, as a lightness or a mix is; and otherwise from
 /// nothing to twice it, or either side of nothing for a negative one, and
-/// at least a whole one. A whole number's is whole numbers.
-fn range(value: f32, unit: Unit, whole: bool) -> (f32, f32) {
+/// at least a whole one. A whole number's is whole numbers. A fraction's,
+/// where one is wanted, is 0 to 1 whatever it is now.
+fn range(value: f32, unit: Unit, whole: bool, fraction: bool) -> (f32, f32) {
+    if fraction {
+        return (0.0, 1.0);
+    }
     if unit == Unit::Deg && (0.0..=360.0).contains(&value) {
         return (0.0, 360.0);
     }
@@ -361,20 +407,19 @@ impl Picker {
         let Some(pick) = &self.pick else { return };
         let Some(i) = pick.chosen(self.asked.as_ref()) else { return };
         let site = &pick.leaves[i];
-        let (value, unit, whole) = match Literal::read(&site.text) {
-            Literal::Colour(v) => {
+        let (value, unit, whole, fraction) = match pick.editor(i) {
+            Editor::Colour(v) => {
                 if v != lch_hex(self.lch) {
                     self.lch = lch_of(Color::hex(v));
                 }
                 return;
             }
-            Literal::Int(n) => (n as f32, Unit::None, true),
-            Literal::Num(v, u) => (v, u, false),
-            Literal::Bool(_) | Literal::Str(_) => return,
+            Editor::Number { value, unit, whole, fraction } => (value, unit, whole, fraction),
+            Editor::Flag(_) | Editor::None => return,
         };
         let keep = self.range.as_ref().is_some_and(|(at, lo, hi)| same(at, site) && (*lo..=*hi).contains(&value));
         if !keep {
-            let (lo, hi) = range(value, unit, whole);
+            let (lo, hi) = range(value, unit, whole, fraction);
             self.range = Some((site.clone(), lo, hi));
         }
     }
@@ -382,7 +427,7 @@ impl Picker {
     /// A revision other than an edit was sent: what is picked is read
     /// again from the scene built after it.
     pub fn revised(&mut self, revision: &Revision) {
-        assert!(!matches!(revision, Revision::Edit(_)), "edits are made by `set`");
+        assert!(!matches!(revision, Revision::Edit(_)), "edits are made by `set` and `flag`");
         self.sent += 1;
     }
 
@@ -412,6 +457,11 @@ impl Picker {
             .and_then(|w| o.written[w].props.iter().find(|f| &*f.name == "finish"))
             .and_then(|f| f.derived.clone());
         let leaves = derived.as_deref().map(leaves).unwrap_or_default();
+        let placed = derived.as_deref().map(|d| places(d, &Want::Finish)).unwrap_or_default();
+        let places = leaves
+            .iter()
+            .map(|l| placed.iter().find(|(s, _)| same(s, l)).expect("the same walk reaches every leaf").1)
+            .collect();
         let others = others(o, element, &leaves);
         let made_lines = derived.as_ref().map(|d| made_of(d, &leaves, &others)).unwrap_or_default();
         self.pick = Some(Pick {
@@ -422,6 +472,7 @@ impl Picker {
             emission: made.emission.clone(),
             material,
             leaves,
+            places,
             made: made_lines,
         });
         self.follow();
@@ -433,23 +484,23 @@ impl Picker {
         let pick = self.pick.as_mut()?;
         let n = normalized.clamp(0.0, 1.0);
         let chosen = pick.chosen(self.asked.as_ref());
-        let literal = chosen.map(|c| Literal::read(&pick.leaves[c].text));
-        let edit = if i < literal.as_ref().map_or(0, sliders) {
+        let editor = chosen.map_or(Editor::None, |c| pick.editor(c));
+        let edit = if i < editor.sliders() {
             let site = &pick.leaves[chosen.expect("a literal has sliders only when chosen")];
-            let new = match literal.as_ref().expect("chosen") {
-                Literal::Colour(_) => {
+            let new = match editor {
+                Editor::Colour(_) => {
                     self.lch[i] = n * LCH[i].2;
                     Literal::Colour(lch_hex(self.lch))
                 }
-                Literal::Int(_) => {
+                Editor::Number { unit, whole, .. } => {
                     let (_, lo, hi) = self.range.as_ref().expect("a number's range is set when it is chosen");
-                    Literal::Int((lo + n * (hi - lo)).round() as i64)
+                    let v = lo + n * (hi - lo);
+                    match whole {
+                        true => Literal::Int(v.round() as i64),
+                        false => Literal::Num(step(v, &site.text), unit),
+                    }
                 }
-                Literal::Num(_, unit) => {
-                    let (_, lo, hi) = self.range.as_ref().expect("a number's range is set when it is chosen");
-                    Literal::Num(step(lo + n * (hi - lo), &site.text), *unit)
-                }
-                Literal::Bool(_) | Literal::Str(_) => unreachable!("no sliders"),
+                Editor::Flag(_) | Editor::None => unreachable!("no sliders"),
             };
             let text = new.write(&site.text);
             if text == *site.text {
@@ -463,7 +514,7 @@ impl Picker {
             }
             site.edit(text)
         } else {
-            let i = i - literal.as_ref().map_or(0, sliders);
+            let i = i - editor.sliders();
             let (at, f) = *pick.fields().get(i)?;
             let (m, _) = pick.material.as_mut().expect("it has fields");
             let site = &m.fields[at].2;
@@ -489,15 +540,35 @@ impl Picker {
             };
             edit
         };
+        self.after(&edit);
+        Some(edit)
+    }
+
+    /// The chosen literal, a boolean, set to `on`: the edit, if it changes
+    /// what is written, for the app to draft.
+    pub fn flag(&mut self, on: bool) -> Option<SourceEdit> {
+        let pick = self.pick.as_ref()?;
+        let i = pick.chosen(self.asked.as_ref())?;
+        let Editor::Flag(was) = pick.editor(i) else { panic!("the page sets a flag only of a boolean") };
+        if was == on {
+            return None;
+        }
+        let site = &pick.leaves[i];
+        let edit = site.edit(Literal::Bool(on).write(&site.text));
+        self.after(&edit);
+        Some(edit)
+    }
+
+    /// Everything held, moved by an edit the page sent.
+    fn after(&mut self, edit: &SourceEdit) {
         if let Some(asked) = &mut self.asked {
-            *asked = asked.after(&edit);
+            *asked = asked.after(edit);
         }
         if let Some((at, ..)) = &mut self.range {
-            *at = at.after(&edit);
+            *at = at.after(edit);
         }
-        pick.after(&edit);
+        self.pick.as_mut().expect("an edit is of a pick").after(edit);
         self.sent += 1;
-        Some(edit)
     }
 
     /// What the page shows.
@@ -516,31 +587,25 @@ impl Picker {
         };
         let mut sliders = Vec::new();
         let chosen = p.chosen(self.asked.as_ref());
-        let number = |l: Literal| match l {
-            Literal::Int(n) => Some((n as f32, Unit::None)),
-            Literal::Num(v, u) => Some((v, u)),
-            Literal::Colour(_) | Literal::Bool(_) | Literal::Str(_) => None,
-        };
-        match chosen.map(|i| Literal::read(&p.leaves[i].text)) {
-            Some(Literal::Colour(_)) => {
+        let mut flag = None;
+        match chosen.map(|i| (i, p.editor(i))) {
+            Some((_, Editor::Colour(_))) => {
                 for (i, (label, unit, hi)) in LCH.iter().enumerate() {
                     let unit = unit.to_string();
                     sliders.push(Slider { label: label.to_string(), unit, lo: 0.0, hi: *hi, literal: true, at: self.lch[i] / hi });
                 }
             }
-            Some(l) => {
-                if let Some((value, unit)) = number(l) {
-                    let site = &p.leaves[chosen.expect("read from it")];
-                    let (_, lo, hi) = self
-                        .range
-                        .clone()
-                        .filter(|(at, ..)| same(at, site))
-                        .expect("a number's range is set when it is chosen");
-                    let at = ((value - lo) / (hi - lo)).clamp(0.0, 1.0);
-                    sliders.push(Slider { label: "VALUE".into(), unit: unit.as_str().into(), lo, hi, literal: true, at });
-                }
+            Some((i, Editor::Number { value, unit, .. })) => {
+                let (_, lo, hi) = self
+                    .range
+                    .clone()
+                    .filter(|(at, ..)| same(at, &p.leaves[i]))
+                    .expect("a number's range is set when it is chosen");
+                let at = ((value - lo) / (hi - lo)).clamp(0.0, 1.0);
+                sliders.push(Slider { label: "VALUE".into(), unit: unit.as_str().into(), lo, hi, literal: true, at });
             }
-            None => {}
+            Some((_, Editor::Flag(on))) => flag = Some(on),
+            Some((_, Editor::None)) | None => {}
         }
         let colour = p.finish.solid();
         let [r, g, b, _] = colour.to_srgb8();
@@ -596,6 +661,7 @@ impl Picker {
             made: p.made.clone(),
             chosen,
             sliders,
+            flag,
         }
     }
 }
@@ -698,13 +764,15 @@ mod tests {
 
     #[test]
     fn a_numbers_slider_spans_what_the_number_is_for() {
-        assert_eq!(range(0.66, Unit::None, false), (0.0, 1.0), "a fraction stays one");
-        assert_eq!(range(0.0, Unit::None, false), (0.0, 1.0));
-        assert_eq!(range(23.0, Unit::Deg, false), (0.0, 360.0), "a hue goes round");
-        assert_eq!(range(1.5, Unit::None, false), (0.0, 3.0));
-        assert_eq!(range(1.0, Unit::None, true), (0.0, 2.0), "a whole one is no fraction");
-        assert_eq!(range(20.0, Unit::Px, false), (0.0, 40.0));
-        assert_eq!(range(-2.0, Unit::None, false), (-4.0, 4.0));
+        assert_eq!(range(0.66, Unit::None, false, false), (0.0, 1.0), "a fraction stays one");
+        assert_eq!(range(0.0, Unit::None, false, false), (0.0, 1.0));
+        assert_eq!(range(23.0, Unit::Deg, false, false), (0.0, 360.0), "a hue goes round");
+        assert_eq!(range(1.5, Unit::None, false, false), (0.0, 3.0));
+        assert_eq!(range(1.0, Unit::None, true, false), (0.0, 2.0), "a whole one is no fraction");
+        assert_eq!(range(1.0, Unit::None, true, true), (0.0, 1.0), "unless one is wanted");
+        assert_eq!(range(1.5, Unit::None, false, true), (0.0, 1.0));
+        assert_eq!(range(20.0, Unit::Px, false, false), (0.0, 40.0));
+        assert_eq!(range(-2.0, Unit::None, false, false), (-4.0, 4.0));
     }
 
     #[test]

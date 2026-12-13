@@ -109,7 +109,7 @@ fn made_of(out: &mut Vec<Line>, d: &Derived) {
             let kind = match &part.how {
                 How::Literal(_) => "literal",
                 How::Name => "name",
-                How::Made => "of",
+                How::Op(_) | How::Call(_) | How::Made => "of",
                 How::List => "list",
                 How::Record(_) => "record",
                 How::Chosen => "element",

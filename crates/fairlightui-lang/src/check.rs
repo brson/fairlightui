@@ -783,20 +783,16 @@ fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<
 
     let tys: Vec<Ty> = args.iter().map(|a| synth(scope, a, out)).collect();
     // A colour function: `env::colour_call` says what each argument is.
-    if let Some(arity) = crate::env::colour_function(name) {
+    if let Some(wants) = crate::env::colour_function(name) {
+        let arity = wants.len();
         if tys.len() != arity {
             out.push(
                 Diag::new(span, format!("`{name}` takes {arity} arguments, given {}", tys.len()))
                     .about("the wrong number of arguments"),
             );
         }
-        let wants: &[(Want, &str)] = match name {
-            "oklch" => &[(Want::Ratio, "lightness"), (Want::Ratio, "chroma"), (Want::Angle, "hue")],
-            "mix" => &[(Want::Colour, "first colour"), (Want::Colour, "second colour"), (Want::Ratio, "fraction")],
-            _ => &[(Want::Colour, "colour"), (Want::Ratio, "amount")],
-        };
-        for ((a, t), (want, what)) in args.iter().zip(&tys).zip(wants) {
-            if let Err(d) = satisfies(want, t, &format!("`{name}`'s {what}"), a.span) {
+        for ((a, t), w) in args.iter().zip(&tys).zip(wants) {
+            if let Err(d) = satisfies(&w.want, t, &format!("`{name}`'s {}", w.what), a.span) {
                 out.push(d);
             }
         }
@@ -1563,7 +1559,7 @@ const TRAVEL_FORMS: Forms = &[
 
 /// The wants of form `tag`'s arguments where `want` is wanted, if `want`
 /// has forms and `tag` is one.
-fn form_wants(want: &Want, tag: &str) -> Option<&'static [(Want, &'static str)]> {
+pub(crate) fn form_wants(want: &Want, tag: &str) -> Option<&'static [(Want, &'static str)]> {
     let forms = match want {
         Want::Profile => PROFILE_FORMS,
         Want::Motion => MOTION_FORMS,

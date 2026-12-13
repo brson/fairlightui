@@ -162,3 +162,54 @@ fn a_literal_that_is_no_leaf_cannot_change_a_property() {
     }
     assert!(checked > 50, "only {checked} checked");
 }
+
+/// Each literal a finish was made of has the place it was written for,
+/// followed through names: a fraction where a colour function reads one,
+/// a factor where it scales, a colour where it is the albedo.
+#[test]
+fn each_literal_has_the_place_it_was_written_for() {
+    use fairlightui_lang::literal::{Place, places};
+    use fairlightui_lang::schema::Want;
+    use fairlightui_lang::unit::Unit;
+
+    let text = r#"let amount = 1
+let gain = 1.5
+let warm = true
+let hue = 30deg
+
+scene {
+  size = (100px, 40px)
+  row {
+    pin = 0px
+    stack { size = (20px, 20px); finish = { albedo = darken(#335577, amount) * gain } }
+    stack { size = (20px, 20px); finish = { albedo = oklch(0.5, 0.1, hue) } }
+    stack { size = (20px, 20px); finish = { albedo = if warm { #aa5522 } else { mix(#000000, #ffffff, 0.25) } } }
+    stack { size = (20px, 20px); finish = { albedo = linear(90deg, #000000, #ffffff * 0.5) } }
+  }
+}
+"#;
+    let written = outline(text, "places");
+    let of = |n: usize| -> Vec<(String, Place)> {
+        places(&stack_prop(&written, n, "finish"), &Want::Finish).into_iter().map(|(s, p)| (s.text.to_string(), p)).collect()
+    };
+    let own = |s: &str, p: Place| (s.to_string(), p);
+    assert_eq!(
+        of(0),
+        [own("#335577", Place::Colour), own("1", Place::Fraction), own("1.5", Place::Number(Unit::None))],
+        "the amount is a fraction though written whole, through its name"
+    );
+    assert_eq!(
+        of(1),
+        [own("0.5", Place::Fraction), own("0.1", Place::Number(Unit::None)), own("30deg", Place::Number(Unit::Deg))]
+    );
+    assert_eq!(of(2), [own("true", Place::Bool), own("#aa5522", Place::Colour)], "the branch taken");
+    assert_eq!(
+        of(3),
+        [
+            own("90deg", Place::Number(Unit::Deg)),
+            own("#000000", Place::Colour),
+            own("#ffffff", Place::Colour),
+            own("0.5", Place::Number(Unit::None)),
+        ]
+    );
+}
