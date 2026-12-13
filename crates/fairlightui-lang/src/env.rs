@@ -1762,6 +1762,10 @@ fn colour_call(name: &str, vs: &[Value], args: &[Expr], span: Span) -> Result<Co
             if c < 0.0 {
                 return Err(Diag::new(args[1].span, format!("`oklch`'s chroma is not less than 0, found {c}")));
             }
+            // A division by nothing makes one, which no colour has.
+            if !c.is_finite() {
+                return Err(Diag::new(args[1].span, format!("`oklch`'s chroma is a finite number, found {c}")));
+            }
             let h = match vs[2] {
                 Value::Num(h, Unit::Deg) => h,
                 _ => {
@@ -2174,6 +2178,16 @@ mod tests {
         assert!(matches!(ev("0.5 * #ff0000"), Value::Colour(..)));
         assert!(!err("#ff0000 * 2px").message.is_empty());
         assert!(!err("2deg * #ff0000").message.is_empty());
+    }
+
+    /// A chroma is finite: an endless one, which a division by nothing makes, is
+    /// refused, where it sent the gamut mapping looking for the edge of an
+    /// endless range and the frame never came.
+    #[test]
+    fn an_endless_chroma_is_refused() {
+        assert!(err("oklch(0.5, 1 / 0, 250deg)").message.contains("chroma is a finite number, found inf"));
+        assert!(err("oklch(0.5, -1 / 0, 250deg)").message.contains("chroma is not less than 0"));
+        assert!(matches!(ev("oklch(0.5, 1000000, 250deg)"), Value::Colour(..)));
     }
 
     /// Digits alone are a whole number, worked out whole; a point, an

@@ -184,7 +184,11 @@ impl Color {
     /// mapping does. Rounding to eight bits is what makes a colour written
     /// this way exactly the hex literal it rounds to, so that one at the
     /// albedo ceiling, `#f3dc30`, is not a hair over it.
+    ///
+    /// Panics on a chroma that is infinite or not a number, which gives up
+    /// chroma forever: the language refuses one before it gets here.
     pub fn oklch(l: f32, c: f32, h: f32) -> Color {
+        assert!(c.is_finite(), "an OKLCH chroma is finite, not {c}");
         let v = gamut_mapped(l.clamp(0.0, 1.0), c.max(0.0), h);
         let [r, g, b, _] = Color::linear(v[0], v[1], v[2], 1.0).to_srgb8();
         Color::hex(((r as u32) << 16) | ((g as u32) << 8) | b as u32)
