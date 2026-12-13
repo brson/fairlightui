@@ -541,6 +541,11 @@ fn a_literal_is_edited_as_its_place_takes() {
     let path = file_of("placed", PLACED);
     let mut host = Host::open(&path);
     host.picker.pick(&host.scene, Point::new(40.0, 50.0));
+    // Chosen before anything is asked: the first with sliders, the colour,
+    // and not the condition before it.
+    let v = host.view();
+    assert_eq!(v.made.iter().find(|m| m.leaf == v.chosen).unwrap().written, "#aa5522");
+    assert_eq!(v.flag, None);
 
     host.press("1");
     let v = host.view();

@@ -184,12 +184,15 @@ impl Pick {
 
     /// The literal the first sliders rewrite, by its index in the leaves:
     /// `asked`, while it is one of them, or else the albedo's, or else the
-    /// first that can be.
+    /// first with sliders, or else the first that can be edited at all. A
+    /// boolean comes after any slider, since a finish's condition is less
+    /// often what is being tuned than what it chose.
     fn chosen(&self, asked: Option<&Site>) -> Option<usize> {
         let at = |s: &Site| self.leaves.iter().position(|l| same(l, s));
         asked
             .and_then(at)
             .or_else(|| self.albedo.as_ref().and_then(at))
+            .or_else(|| (0..self.leaves.len()).find(|i| self.editor(*i).sliders() > 0))
             .or_else(|| (0..self.leaves.len()).find(|i| !matches!(self.editor(*i), Editor::None)))
     }
 
@@ -489,6 +492,9 @@ impl Picker {
         let editor = chosen.map_or(Editor::None, |c| pick.editor(c));
         let edit = if i < editor.sliders() {
             let site = &pick.leaves[chosen.expect("a literal has sliders only when chosen")];
+            // What is moved stays chosen, though the edit makes another the
+            // albedo's or reorders the tree.
+            self.asked = Some(site.clone());
             let new = match editor {
                 Editor::Colour(_) => {
                     self.lch[i] = n * LCH[i].2;
@@ -556,6 +562,7 @@ impl Picker {
             return None;
         }
         let site = &pick.leaves[i];
+        self.asked = Some(site.clone());
         let edit = site.edit(Literal::Bool(on).write(&site.text));
         self.after(&edit);
         Some(edit)
