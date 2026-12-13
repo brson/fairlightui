@@ -86,8 +86,9 @@ end
 /-- What an operand of `and` or `or` may be without a complaint. -/
 def Ty.boolish (t : Ty) : Bool := t matches .bool | .unknown | .either _
 
-/-- What may scale a light or an albedo: a number, or what may be one. -/
-def Ty.scalar (t : Ty) : Bool := t matches .num _ | .int | .unknown
+/-- `check::factor`: what may scale a light or an albedo, a number with no
+unit, or what may be one. A colour times a length is nothing. -/
+def Ty.scalar (t : Ty) : Bool := t matches .num (.known .none) | .num .unknown | .int | .unknown
 
 /-- `Ty::is_gradient`: a `linear(…)` of a gradient's arguments. -/
 def Ty.isGradient (t : Ty) : Bool := (t matches .tagged "linear" _) && fits t .gradient
@@ -148,6 +149,10 @@ def Value.quantity : Value → Option Unit
   | .int => some .none
   | _ => none
 
+/-- `env::factor`, whether it is some: a number with no unit, what scales a
+light. -/
+def Value.isFactor (v : Value) : Bool := v.quantity == some .none
+
 mutual
 
 /-- `Value::mismatch`: whether two numbers in the same place in each value
@@ -181,15 +186,15 @@ def evalBin (op : String) (a b : Value) : Option Value :=
     if (a matches .bool) && (b matches .bool) then some .bool else none
   else if op == "==" || op == "!=" then
     if a.mismatched b then none else some .bool
-  else if op == "*" && (a matches .finish) && b.quantity.isSome then some .finish
-  else if op == "*" && a.quantity.isSome && (b matches .finish) then some .finish
-  else if op == "*" && (a matches .colour) && b.quantity.isSome then some .colour
-  else if op == "*" && a.quantity.isSome && (b matches .colour) then some .colour
+  else if op == "*" && (a matches .finish) && b.isFactor then some .finish
+  else if op == "*" && a.isFactor && (b matches .finish) then some .finish
+  else if op == "*" && (a matches .colour) && b.isFactor then some .colour
+  else if op == "*" && a.isFactor && (b matches .colour) then some .colour
   else match op, a, b with
   | "*", .call "linear" [.num u, .colour, .colour], k =>
-      if u == .deg && k.quantity.isSome then some (.call "linear" [.num u, .colour, .colour]) else numericVal op a b
+      if u == .deg && k.isFactor then some (.call "linear" [.num u, .colour, .colour]) else numericVal op a b
   | "*", k, .call "linear" [.num u, .colour, .colour] => if (k matches .call ..) then numericVal op a b
-      else if u == .deg && k.quantity.isSome then some (.call "linear" [.num u, .colour, .colour]) else numericVal op a b
+      else if u == .deg && k.isFactor then some (.call "linear" [.num u, .colour, .colour]) else numericVal op a b
   | "+", .str s, .str t => some (.str (s ++ t))
   | "-", .name "own", .num .px => some (.call "own" [b])
   | _, _, _ => numericVal op a b
