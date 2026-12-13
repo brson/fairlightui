@@ -229,7 +229,9 @@ fn an_edit_as_a_place_takes_it_says_nothing_new() {
     use fairlightui_lang::unit::Unit;
     use fairlightui_lang::Mode;
 
-    let text = r#"let amount = 1
+    let text = r#"use "swatch.fui" as swatch
+
+let amount = 1
 let gain = 2
 let warm = true
 
@@ -247,9 +249,13 @@ scene {
     stack { size = (10px, 10px); finish = { albedo = if warm { mix(#000000, #404040, 1) } else { #aa5522 } } }
     stack { size = (10px, 10px); finish = { albedo = linear(90deg, #000000, #404040 * 1), emission = #010101 * (3 - 2) } }
     stack { size = (10px * 2, 10px); seed = 2 * gain; grow = 1; aspect = 2 / 1 }
+    swatch { tint = #101010; by = 1; count = 3 }
   }
 }
 "#;
+    for d in ["quiet", "quiet-outline"] {
+        std::fs::write(dir(d).join("swatch.fui"), SWATCH).unwrap();
+    }
     let said = |text: &str| -> Vec<String> {
         let path = dir("quiet").join("doc.fui");
         std::fs::write(&path, text).unwrap();
@@ -301,4 +307,46 @@ scene {
         let edited = format!("{}{now}{}", &text[..*start as usize], &text[*end as usize..]);
         assert_eq!(said(&edited), Vec::<String>::new(), "`{was}` rewritten as `{now}`");
     }
+}
+
+/// A component whose props are declared a colour, a number and a whole
+/// one, used inside it as an albedo, a fraction and a factor.
+const SWATCH: &str = r#"props {
+  tint: colour = #808080
+  by: number = 0.5
+  count: int = 2
+}
+scene {
+  size = (10px, 10px)
+  stack { finish = { albedo = darken(tint, by) * count } }
+}
+"#;
+
+/// A prop given to an instance is placed by the type its component
+/// declares and by its uses inside: a number the component reads as a
+/// fraction is one, and a whole one stays whole though it scales.
+#[test]
+fn an_instances_props_are_placed_by_their_declared_types() {
+    use fairlightui_lang::literal::{Place, placed};
+    use fairlightui_lang::unit::Unit;
+
+    let dir = dir("declared");
+    std::fs::write(dir.join("swatch.fui"), SWATCH).unwrap();
+    let doc = "use \"swatch.fui\" as swatch\nscene {\n  size = (40px, 10px)\n  row { swatch { tint = #102030; by = 1; count = 3; grow = 2 } }\n}\n";
+    std::fs::write(dir.join("doc.fui"), doc).unwrap();
+    let mut hosted = Hosted::new(Document::open(dir.join("doc.fui")).unwrap());
+    hosted.set_sources(true);
+    let sources = frame(&mut hosted).sources.expect("asked for");
+    let mut places: Vec<(String, Place)> = placed(&sources.outline)
+        .into_iter()
+        .filter(|(s, _)| s.file.ends_with("doc.fui") && !s.text.ends_with("px"))
+        .map(|(s, p)| (s.text.to_string(), p))
+        .collect();
+    places.sort_by(|a, b| a.0.cmp(&b.0));
+    let own = |s: &str, p: Place| (s.to_string(), p);
+    assert_eq!(
+        places,
+        [own("#102030", Place::Colour), own("1", Place::Fraction), own("2", Place::Number(Unit::None)), own("3", Place::Open)],
+        "the fraction a number, the whole one held whole, and the box's own `grow` as the schema says"
+    );
 }

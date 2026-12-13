@@ -449,11 +449,15 @@ the next to be useful.
   follows from `binTy` treating `int` and `num none` alike. A theorem would
   need the model to know whole numbers from fractions first.
 
+  A prop given to an instance is placed by the type its component declares
+  it, which the outline's `Field::declared` carries as written and
+  `parse::parse_type` reads back; one it is not declared, `pin` or `grow`,
+  is its box's and takes the schema's common want. Which side of a product
+  scales is read from `Derived::bare`, set from the value, not its text.
+
   Gaps: uses outside properties (a `for`'s list, an element-level `if`) are
-  not seen by `placed`; a prop given to an instance is `Open`, since the
-  component declares its type and this does not read it; bare words such
-  as `vertical` are inputs to the explanation, not literals, so they get no
-  editor.
+  not seen by `placed`; bare words such as `vertical` are inputs to the
+  explanation, not literals, so they get no editor.
 
   Rough edges: strings are shown but not edited; a shared literal says how
   many it feeds and not which.

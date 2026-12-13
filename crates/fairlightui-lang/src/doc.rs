@@ -1827,13 +1827,20 @@ impl<'p> Pass<'p> {
                 .iter()
                 .map(|(n, v)| {
                     inner.explained(n).unwrap_or_else(|| {
-                        Arc::new(Derived { written: Arc::from(n.as_str()), value: Arc::from(shown(v)), how: How::Name, parts: Vec::new() })
+                        Arc::new(Derived {
+                            written: Arc::from(n.as_str()),
+                            value: Arc::from(shown(v)),
+                            bare: v.is_bare(),
+                            how: How::Name,
+                            parts: Vec::new(),
+                        })
                     })
                 })
                 .collect();
             Arc::new(Derived {
                 written: Arc::from(self.prog.modules[m].path.as_str()),
                 value: Arc::from(""),
+                bare: false,
                 how: How::Record(fields.iter().map(|(n, _)| Arc::from(n.as_str())).collect()),
                 parts,
             })
@@ -2647,7 +2654,7 @@ impl<'p> Pass<'p> {
                 .props
                 .iter()
                 .filter(|p| p.name != "id" && !ast.model.iter().any(|(n, ..)| *n == p.name))
-                .map(|p| self.field(caller, &p.name, &p.value, env))
+                .map(|p| Field { declared: self.declared(m, &ast.props, &p.name), ..self.field(caller, &p.name, &p.value, env) })
                 .collect();
             self.write_down(caller, e.span, &e.name, Some(m), id, fields, first)
         } else {
@@ -2669,6 +2676,7 @@ impl<'p> Pass<'p> {
                                 value: Arc::from(same_or(&written, v)),
                                 written: Arc::from(written),
                                 derived: inner.explained(name),
+                                declared: self.declared(m, &ast.props, name),
                             });
                         }
                     }
@@ -2849,6 +2857,12 @@ impl<'p> Pass<'p> {
         self.prog.modules[m].src.get(span.start..span.end).unwrap_or_default().to_string()
     }
 
+    /// The type component `m` declares its prop `name`, as written there.
+    fn declared(&self, m: usize, props: &[(String, ast::Expr, Span, ast::TypeExpr)], name: &str) -> Option<Arc<str>> {
+        let (.., t) = props.iter().find(|(n, ..)| n == name)?;
+        Some(Arc::from(self.written(m, t.span)))
+    }
+
     /// A property as written in module `m`, and what it came to in `env`.
     fn field(&self, m: usize, name: &str, e: &ast::Expr, env: &Env<'_>) -> Field {
         let written = self.written(m, e.span);
@@ -2858,6 +2872,7 @@ impl<'p> Pass<'p> {
             value: Arc::from(same_or(&written, value)),
             written: Arc::from(written),
             derived: self.explain(e, env),
+            declared: None,
         }
     }
 
@@ -2877,6 +2892,7 @@ impl<'p> Pass<'p> {
                     written: Arc::from(stored.unwrap_or_default()),
                     value: Arc::from(env.slot(name).map(|v| shown(&v)).unwrap_or_default()),
                     derived: None,
+                    declared: None,
                 }
             })
             .collect();
@@ -2892,6 +2908,7 @@ impl<'p> Pass<'p> {
                     value: Arc::from(same_or(&written, value)),
                     written: Arc::from(written),
                     derived: env.explained(name),
+                    declared: None,
                 }
             })
             .collect();

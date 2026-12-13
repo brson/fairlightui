@@ -77,6 +77,18 @@ pub fn parse_expr(src: &str) -> Result<Expr, Diag> {
     Ok(e)
 }
 
+/// Parse one type, as a component's `props` block writes one.
+pub fn parse_type(src: &str) -> Result<TypeExpr, Diag> {
+    let db = bct::Database::default();
+    let source = Source::new(&db, src.to_string());
+    let brace = bracer::bracer(&db, lexer::lex(&db, source));
+    let span = Span::new(0, src.len());
+    let mut s = Stream::new(&db, brace.iter(&db), source, span);
+    let t = type_expr(&mut s)?;
+    s.expect_end("a type")?;
+    Ok(t)
+}
+
 fn unbalanced(span: Span, sigil: Sigil) -> Diag {
     match sigil {
         Sigil::BraceOpen | Sigil::ParenOpen | Sigil::BracketOpen => {

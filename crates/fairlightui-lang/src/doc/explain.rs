@@ -65,7 +65,8 @@ pub(super) fn explain(prog: &Program, e: &Expr, env: &Env<'_>) -> Arc<Derived> {
         Ok(v) => described(v),
         Err(d) => format!("will not read: {}", d.message),
     });
-    let node = |how: How, parts: Vec<Arc<Derived>>| Arc::new(Derived { written: written.clone(), value: value.clone(), how, parts });
+    let bare = made.as_ref().is_ok_and(Value::is_bare);
+    let node = |how: How, parts: Vec<Arc<Derived>>| Arc::new(Derived { written: written.clone(), value: value.clone(), bare, how, parts });
     let sub = |x: &Expr| explain(prog, x, env);
     match &e.kind {
         ExprKind::Num(..) | ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Hex(_) => {
@@ -195,6 +196,7 @@ pub(super) fn element(list: &Arc<Derived>, n: usize, value: &crate::value::Value
         Arc::new(Derived {
             written: Arc::from(format!("{}[{n}]", list.written)),
             value: Arc::from(described(value)),
+            bare: value.is_bare(),
             how: How::Chosen,
             parts: std::iter::once(list.clone()).chain(deciders(list)).collect(),
         })
@@ -204,5 +206,5 @@ pub(super) fn element(list: &Arc<Derived>, n: usize, value: &crate::value::Value
 /// How a loop's index was made: by the element's place, which nothing
 /// written decides.
 pub(super) fn place(name: &str, i: usize) -> Arc<Derived> {
-    Arc::new(Derived { written: Arc::from(name), value: Arc::from(i.to_string()), how: How::Made, parts: Vec::new() })
+    Arc::new(Derived { written: Arc::from(name), value: Arc::from(i.to_string()), bare: true, how: How::Made, parts: Vec::new() })
 }

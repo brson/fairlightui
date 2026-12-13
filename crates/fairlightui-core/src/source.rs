@@ -193,6 +193,9 @@ pub struct Field {
     pub value: Arc<str>,
     /// How the value was made, where the producer explains it.
     pub derived: Option<Arc<Derived>>,
+    /// For a prop given to an instance, or left at its default, the type
+    /// its component declares it, as written there: `number`, `colour`.
+    pub declared: Option<Arc<str>>,
 }
 
 /// How a value was made, as an editor shows it: the expression as written,
@@ -206,6 +209,9 @@ pub struct Field {
 pub struct Derived {
     pub written: Arc<str>,
     pub value: Arc<str>,
+    /// Whether it came to a number with no unit, whole or not: what scales
+    /// a quantity rather than being one.
+    pub bare: bool,
     pub how: How,
     pub parts: Vec<Arc<Derived>>,
 }

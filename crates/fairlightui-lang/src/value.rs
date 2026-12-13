@@ -157,6 +157,11 @@ impl Value {
         }
     }
 
+    /// Whether it is a number with no unit, whole or not.
+    pub fn is_bare(&self) -> bool {
+        self.quantity().is_some_and(|(_, u)| u == Unit::None)
+    }
+
     /// A short name for the kind, for "expected a number, found a list".
     /// What this is, in the words a diagnostic uses.
     ///

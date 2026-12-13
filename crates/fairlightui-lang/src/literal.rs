@@ -12,7 +12,8 @@ use fairlightui_core::source::{Derived, How, Outline, Site};
 use crate::ast::ExprKind;
 use crate::check::form_wants;
 use crate::env::{colour_function, measured_args};
-use crate::parse::parse_expr;
+use crate::check::{Ty, UnitOf};
+use crate::parse::{parse_expr, parse_type};
 use crate::schema::{self, Want};
 use crate::unit::Unit;
 
@@ -121,9 +122,9 @@ pub enum Place {
 /// each place the name is used, and an edit of it must suit them all.
 ///
 /// Two uses agree on what both take: a fraction and a factor on a
-/// fraction. Any other two leave the literal [`Place::Open`], as does a
-/// prop given to an instance, which its component declares the type of,
-/// and which this does not read.
+/// fraction. Any other two leave the literal [`Place::Open`]. A prop given
+/// to an instance is held to the type its component declares it, and
+/// inside the component to each place it is used.
 ///
 /// A use outside a property, as the list a `for` walks, is not seen: an
 /// edit there is the checker's to refuse when the document is read again.
@@ -136,9 +137,20 @@ pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
         };
         for f in &w.props {
             let Some(d) = &f.derived else { continue };
-            let want = spec.and_then(|s| s.props().into_iter().find(|p| p.name.name() == &*f.name)).map(|p| p.want);
+            let at = match (spec, &f.declared) {
+                (Some(s), _) => {
+                    let want = s.props().into_iter().find(|p| p.name.name() == &*f.name).map(|p| p.want);
+                    want.map_or(At::Nothing, At::Want)
+                }
+                (None, Some(t)) => declared(t),
+                // A property of the instance's own box, `pin` or `w`.
+                (None, None) => {
+                    let common = schema::COMMON.iter().find(|p| p.name.name() == &*f.name);
+                    At::Want(common.unwrap_or_else(|| panic!("`{}`'s prop `{}` is neither declared nor common", w.name, f.name)).want)
+                }
+            };
             let mut each = Vec::new();
-            walk(d, want.map_or(At::Nothing, At::Want), &mut each);
+            walk(d, at, &mut each);
             for (site, place) in each {
                 match out.iter_mut().find(|(s, _)| same(s, &site)) {
                     Some((_, was)) => *was = meet(*was, place),
@@ -148,6 +160,25 @@ pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
         }
     }
     out
+}
+
+/// What a prop of the type a component declares, as written there, takes.
+fn declared(text: &str) -> At {
+    let t = parse_type(text).unwrap_or_else(|d| panic!("`{text}` is not a type: {}", d.message));
+    match crate::check::declared(&t) {
+        Ty::Int => At::Want(Want::Int),
+        Ty::Num(UnitOf::Known(u)) => match u {
+            Unit::None => At::Want(Want::Ratio),
+            Unit::Px => At::Want(Want::Length),
+            Unit::Deg => At::Want(Want::Angle),
+            Unit::Ms => At::Want(Want::Duration),
+            Unit::Pct | Unit::Db => At::Nothing,
+        },
+        Ty::Colour => At::Want(Want::Colour),
+        Ty::Bool => At::Want(Want::Bool),
+        Ty::Finish => At::Want(Want::Finish),
+        _ => At::Nothing,
+    }
 }
 
 fn same(a: &Site, b: &Site) -> bool {
@@ -247,7 +278,7 @@ fn walk(d: &Derived, at: At, out: &mut Vec<(Site, Place)>) {
             }
         }
         How::Op(op) => {
-            let bare = |i: usize| d.parts[i].value.parse::<f64>().is_ok();
+            let bare = |i: usize| d.parts[i].bare;
             match (&**op, d.parts.len()) {
                 ("-", 1) => parts(out, &|_| at),
                 ("not" | "and" | "or", _) => parts(out, &|_| At::Want(Want::Bool)),
