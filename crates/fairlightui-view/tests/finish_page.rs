@@ -466,3 +466,46 @@ fn a_fraction_dragged_to_its_end_can_be_dragged_back() {
     let now: f32 = gain(&host).parse().unwrap();
     assert!(now > 0.0 && now < 1.0, "stuck at {now}");
 }
+
+/// The literal chosen is held where it is written, not by its place in the
+/// tree: an edit made in an editor that puts another literal before it in
+/// the tree leaves it chosen.
+#[test]
+fn a_chosen_literal_stays_chosen_when_the_tree_reorders() {
+    let path = file_of("reorder", MADE);
+    let mut host = Host::open(&path);
+    host.picker.pick(&host.scene, Point::new(40.0, 50.0));
+    host.press("1.5");
+    let chosen = |v: &View| v.made.iter().find(|m| m.leaf == v.chosen).unwrap().written.clone();
+    assert_eq!(chosen(&host.view()), "1.5");
+
+    // Written in an editor: a literal before the gain, which the gain's own
+    // line does not move.
+    let edited = MADE.replace("albedo = base * gain", "albedo = base * 0.5 * gain");
+    std::fs::write(&path, &edited).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+        .unwrap();
+    host.rebuild();
+    let v = host.view();
+    let leaves: Vec<&str> = v.made.iter().filter(|m| m.leaf.is_some()).map(|m| m.written.as_str()).collect();
+    assert_eq!(leaves, ["#335577", "0.5", "1.5"]);
+    assert_eq!(chosen(&v), "1.5", "the gain, not what is now in its place");
+}
+
+/// A slider set where it already stands writes nothing: a number written
+/// more finely than the slider's steps is not rounded by being touched.
+#[test]
+fn a_number_is_not_rewritten_by_a_slider_that_did_not_move() {
+    let path = file_of("fine", &MADE.replace("let gain = 1.5", "let gain = 0.8869"));
+    let mut host = Host::open(&path);
+    host.picker.pick(&host.scene, Point::new(40.0, 50.0));
+    host.press("0.8869");
+    let at = host.view().sliders[0].at;
+    assert_eq!(host.picker.set(0, at), None, "rewritten where it stood");
+    let edit = host.picker.set(0, 0.5).expect("moved");
+    assert_eq!(edit.now, "0.5");
+}

@@ -13,6 +13,7 @@ pub mod files;
 pub mod formal;
 pub mod highlight;
 pub mod history;
+pub mod literal;
 pub mod parse;
 pub mod check;
 pub mod props;

@@ -402,8 +402,8 @@ the next to be useful.
   and held while it is dragged. The albedo's literal is chosen until
   another is. Every edit is a drafted literal edit, so undo, redo, revert
   and commit work as before, and a literal shared with other places
-  changes them too. A choice is held by the literal's place in the tree, so
-  it survives edits and undo while the tree keeps its shape.
+  changes them too. A choice is held by the literal's site, moved by the
+  page's own edits, so it survives a tree that reorders under it.
   `tests/finish_page.rs` drives `albedo = base * gain` end to end. The
   scene's own properties are now in the outline, so the backdrop's finish
   has a tree as well.
@@ -414,8 +414,19 @@ the next to be useful.
   counting the elements the picked one is inside, since an instance that
   passed it down as a prop is the same use.
 
-  Rough edges: booleans, strings, short and translucent colours are shown
-  but not edited; a shared literal says how many it feeds and not which.
+  Literals are read and written by the language, not the page
+  (`fairlightui_lang::literal`): `Literal::read` parses a site's text with
+  the real parser, and `Literal::write` writes one that reads back as the
+  same kind, unit and value, which its tests hold of every kind over random
+  values. The page matches on the kinds with no catch-all. A number is
+  written as finely as the slider's steps (thousandths) or as it was
+  written, whichever is finer, so a slider that did not move writes
+  nothing. An `Int` gets a whole slider even where a fraction is wanted
+  (`darken(c, 1)`): what the place wants is the checker's, which the
+  derivation does not carry yet.
+
+  Rough edges: booleans and strings are shown but not edited; a shared
+  literal says how many it feeds and not which.
 
 ## Risks and open questions
 
