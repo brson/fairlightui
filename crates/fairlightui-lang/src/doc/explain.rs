@@ -14,13 +14,15 @@
 //! from whatever chose it: the index, and whatever decided which container it
 //! was. Its neighbours are not among its parts.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
+use fairlightui_core::material::MaterialId;
 use fairlightui_core::source::{Derived, How, Site};
 
 use crate::ast::{Expr, ExprKind};
 use crate::diag::Span;
-use crate::env::{Env, eval};
+use crate::env::{Env, Inputs, Instance, Model, eval};
 
 use crate::value::Value;
 
@@ -80,10 +82,12 @@ pub(super) fn explain(prog: &Program, e: &Expr, env: &Env<'_>) -> Arc<Derived> {
         ExprKind::Str { holes, .. } if holes.is_empty() => node(How::Literal(site(prog, m, e.span)), Vec::new()),
         ExprKind::Str { holes, .. } => node(How::Made, holes.iter().map(sub).collect()),
         ExprKind::Name(n) => match env.get(n) {
-            // A material by its name, which the materials in scope could be.
-            Some(Value::Material(_)) if env.explained(n).is_none() => {
-                node(How::Material { at: site(prog, m, e.span), names: env.materials_named() }, Vec::new())
-            }
+            // A material by its name, which the materials in scope could be,
+            // made of its definition.
+            Some(Value::Material(id)) if env.explained(n).is_none() => node(
+                How::Material { at: site(prog, m, e.span), names: env.materials_named() },
+                vec![definition(prog, id)],
+            ),
             // A binding nothing explained has no parts: one bound where the
             // pass was not explaining.
             Some(_) => node(How::Name, env.explained(n).into_iter().collect()),
@@ -133,6 +137,26 @@ pub(super) fn explain(prog: &Program, e: &Expr, env: &Env<'_>) -> Arc<Derived> {
         },
         ExprKind::Call(f, args) => node(How::Call(Arc::from(f.as_str())), args.iter().map(sub).collect()),
     }
+}
+
+/// How the material `id` was defined: a record of the fields its entry in a
+/// `materials` block writes, each explained in the scope load evaluated it
+/// in, which binds nothing.
+fn definition(prog: &Program, id: MaterialId) -> Arc<Derived> {
+    let &(_, mi, entry) =
+        prog.material_defs.iter().find(|(m, ..)| *m == id).expect("every material is made by a definition");
+    let (name, props, span) = &prog.modules[mi].ast.materials[entry];
+    let empty = Model::new();
+    let mut env = Env::new(Inputs::at(&empty, 0.0));
+    env.instance = Rc::new(Instance { module: mi, ..Instance::default() });
+    Arc::new(Derived {
+        written: site(prog, mi, *span).text,
+        value: Arc::from(name.as_str()),
+        bare: false,
+        how: How::Record(props.iter().map(|p| Arc::from(p.name.as_str())).collect()),
+        parts: props.iter().map(|p| explain(prog, &p.value, &env)).collect(),
+        untaken: Vec::new(),
+    })
 }
 
 /// Whether `base` indexed is a model slot read by a computed name, or an

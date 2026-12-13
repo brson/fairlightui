@@ -10,7 +10,6 @@
 use std::sync::Arc;
 
 use crate::geom::Rect;
-use crate::material::MaterialId;
 use crate::node::Key;
 
 /// One literal, where it is written: its file, its byte range, and what is
@@ -142,8 +141,8 @@ pub struct Drafted {
     pub uncommitted: usize,
 }
 
-/// A material's definition: its name where it is written, and each number
-/// written as a literal in it.
+/// A material a finish was made with, as its tree says: its name where the
+/// finish names it, and each number its definition writes as a literal.
 #[derive(Clone, PartialEq, Debug)]
 pub struct MaterialSource {
     pub name: Arc<str>,
@@ -177,8 +176,6 @@ pub struct Sources {
     /// Where the producer's drafted edits stood when it built the scene.
     pub drafted: Drafted,
     pub picked: Vec<(Key, Picked)>,
-    /// Every material defined in a file, by its id in the scene's table.
-    pub materials: Vec<(MaterialId, MaterialSource)>,
     /// The elements the scene was built from, as written.
     pub outline: Outline,
 }
@@ -229,6 +226,7 @@ pub enum How {
     Literal(Site),
     /// A material named where it is written, and every name of a material
     /// that could be written there instead: an editor changes which.
+    /// `parts[0]` is its definition, a record of its fields.
     Material { at: Site, names: Vec<Arc<str>> },
     /// A name, and `parts[0]` what it is bound to.
     Name,
@@ -349,10 +347,6 @@ impl Outline {
 impl Sources {
     pub fn get(&self, key: Key) -> Option<&Picked> {
         self.picked.iter().find(|(k, _)| *k == key).map(|(_, p)| p)
-    }
-
-    pub fn material(&self, id: MaterialId) -> Option<&MaterialSource> {
-        self.materials.iter().find(|(m, _)| *m == id).map(|(_, s)| s)
     }
 }
 

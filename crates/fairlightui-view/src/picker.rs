@@ -36,7 +36,7 @@ use fairlightui_core::node::Key;
 use fairlightui_core::paint_kind::Albedo;
 use fairlightui_core::scene::Scene;
 use fairlightui_core::source::{Derived, Drafted, How, MaterialSource, Outline, Revision, Site, SourceEdit};
-use fairlightui_lang::literal::{Literal, Place, placed};
+use fairlightui_lang::literal::{self, Literal, Place, placed};
 use fairlightui_lang::unit::Unit;
 
 /// A material field the page can move, as the `materials` block names it.
@@ -304,13 +304,17 @@ fn materials_named(d: &Derived) -> Vec<(Site, Vec<Arc<str>>)> {
 }
 
 /// Every literal `d` was made of, and every material named, each once, in
-/// the order a walk down it first reaches them.
+/// the order a walk down it first reaches them; not the numbers a
+/// material's definition writes, which are the material's sliders.
 fn leaves(d: &Derived) -> Vec<Site> {
     fn walk(d: &Derived, out: &mut Vec<Site>) {
         if let How::Literal(site) | How::Material { at: site, .. } = &d.how
             && !out.iter().any(|l| same(l, site))
         {
             out.push(site.clone());
+        }
+        if matches!(d.how, How::Material { .. }) {
+            return;
         }
         for p in &d.parts {
             walk(p, out);
@@ -359,6 +363,10 @@ fn made_of(d: &Arc<Derived>, leaves: &[Site], others: &[usize]) -> Vec<Made> {
             _ => (d.value.to_string(), None),
         };
         out.push(Made { depth, written: d.written.to_string(), note, leaf });
+        // A material's definition is its sliders', below the tree.
+        if matches!(d.how, How::Material { .. }) {
+            return;
+        }
         for p in &d.parts {
             walk(w, p, depth + 1);
         }
@@ -488,13 +496,15 @@ impl Picker {
             self.pick = None;
             return;
         };
-        let material = sources.material(finish.material).map(|m| (m.clone(), scene.materials.get(finish.material).clone()));
-        // How the finish was made, from the element that wore it as written.
+        // How the finish was made, from the element that wore it as written,
+        // and the material it names, read off that.
         let o = &sources.outline;
         let element = o.find(key, &made.element);
         let derived = element
             .and_then(|w| o.written[w].props.iter().find(|f| &*f.name == "finish"))
             .and_then(|f| f.derived.clone());
+        let table = scene.materials.get(finish.material);
+        let material = derived.as_deref().and_then(|d| literal::material(d, &table.name)).map(|m| (m, table.clone()));
         let leaves = derived.as_deref().map(leaves).unwrap_or_default();
         // What each is written for, of every use the document shows: a
         // literal named elsewhere too is held to those places as well.

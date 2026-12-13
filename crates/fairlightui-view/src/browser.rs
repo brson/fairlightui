@@ -29,9 +29,10 @@ use fairlightui_core::node::{Id, Key};
 use fairlightui_core::scene::Scene;
 use fairlightui_core::source::{Derived, How};
 use fairlightui_core::source::{Outline, Sources, Written};
-use fairlightui_core::text::TextMeasure;
+use fairlightui_core::text::{Str, TextMeasure};
 use fairlightui_core::ui::Action;
 use fairlightui_core::window::{LogicalSize, ScaleFactor};
+use fairlightui_lang::literal;
 use fairlightui_lang::{Model, Scheme, Value};
 
 use crate::layout::{Dock, Edge};
@@ -189,8 +190,9 @@ pub struct Browser {
     pub picking: bool,
 
     sources: Option<Arc<Sources>>,
-    /// The finish each node of the scene drew its surface or its glyphs in.
-    drawn: HashMap<Key, Finish>,
+    /// The finish each node of the scene drew its surface or its glyphs in,
+    /// and the name of its material.
+    drawn: HashMap<Key, (Finish, Str)>,
     /// Each element's children, by index into the outline.
     children: Vec<Vec<u32>>,
     /// Whether each element is open until it is toggled: all are but the
@@ -320,7 +322,7 @@ impl Browser {
         self.drawn.clear();
         for c in &scene.display.cmds {
             if let Cmd::Rect { key, finish, .. } | Cmd::Text { key, finish, .. } = c {
-                self.drawn.entry(*key).or_insert(*finish);
+                self.drawn.entry(*key).or_insert_with(|| (*finish, scene.materials.get(finish.material).name.clone()));
             }
         }
         self.sources = Some(sources.clone());
@@ -515,13 +517,15 @@ impl Browser {
                     out.push(Line::field("emission", e.text.to_string(), e.place()));
                 }
             }
-            if let Some(f) = self.drawn.get(&key) {
+            if let Some((f, material)) = self.drawn.get(&key) {
                 if !out.iter().any(|l| l.heading && l.name == "FINISH") {
                     out.push(Line::heading("FINISH"));
                 }
                 let [r, g, b, _] = f.solid().to_srgb8();
                 out.push(Line::field("drawn", format!("#{r:02x}{g:02x}{b:02x}"), ""));
-                if let Some(m) = sources.material(f.material) {
+                // The material as the element's finish names it.
+                let finish = w.props.iter().find(|f| &*f.name == "finish").and_then(|f| f.derived.as_deref());
+                if let Some(m) = finish.and_then(|d| literal::material(d, material)) {
                     out.push(Line::heading("MATERIAL"));
                     out.push(Line::field("name", m.name.to_string(), m.at.place()));
                     for (name, v, _) in &m.fields {

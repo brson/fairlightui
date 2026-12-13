@@ -7,7 +7,7 @@
 //! [`Literal::write`] writes one so that `read` gives it back exactly, which
 //! the tests hold of every kind.
 
-use fairlightui_core::source::{Derived, How, Outline, Site};
+use fairlightui_core::source::{Derived, How, MaterialSource, Outline, Site};
 
 use crate::ast::ExprKind;
 use crate::check::form_wants;
@@ -194,6 +194,36 @@ fn meet(a: Place, b: Place) -> Place {
     }
 }
 
+/// The material named `name` that `d` was made with, read off the tree:
+/// where the name is written, and each field its definition writes as a
+/// number, with the number and where it is written.
+pub fn material(d: &Derived, name: &str) -> Option<MaterialSource> {
+    let mut stack = vec![d];
+    while let Some(d) = stack.pop() {
+        if let How::Material { at, .. } = &d.how
+            && *at.text == *name
+        {
+            let def = &d.parts[0];
+            let How::Record(keys) = &def.how else { unreachable!("a material is defined by a record") };
+            let fields = keys
+                .iter()
+                .zip(&def.parts)
+                .filter_map(|(k, p)| match &p.how {
+                    How::Literal(site) => match Literal::read(&site.text) {
+                        Literal::Int(n) => Some((k.clone(), n as f32, site.clone())),
+                        Literal::Num(v, _) => Some((k.clone(), v, site.clone())),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            return Some(MaterialSource { name: at.text.clone(), at: at.clone(), fields });
+        }
+        stack.extend(d.parts.iter().map(|p| &**p));
+    }
+    None
+}
+
 /// What each literal `d` was made of is written for, where `d` is made for
 /// a place wanting `want`, followed through every name to where the
 /// literal is written: each use a walk down `d` reaches met with the
@@ -258,6 +288,11 @@ fn walk(d: &Derived, at: At, out: &mut Vec<(Site, Place)>) {
                 At::Want(Want::Finish) => {
                     schema::FINISH.iter().find(|p| p.name.name() == &*keys[i]).map_or(At::Nothing, |p| At::Want(p.want))
                 }
+                At::Want(Want::Material) => match schema::MATERIAL.iter().find(|p| p.name.name() == &*keys[i]) {
+                    Some(p) if schema::MATERIAL_FRACTIONS.contains(&p.name) => At::Fraction,
+                    Some(p) => At::Want(p.want),
+                    None => At::Nothing,
+                },
                 _ => At::Nothing,
             };
             parts(out, &field)
@@ -308,7 +343,10 @@ fn walk(d: &Derived, at: At, out: &mut Vec<(Site, Place)>) {
                 _ => parts(out, &|_| At::Nothing),
             }
         }
-        How::Made | How::Material { .. } | How::Input => parts(out, &|_| At::Nothing),
+        // A material is made of its definition, whose fields are what a
+        // material wants of each, wherever its name is used.
+        How::Material { .. } => parts(out, &|_| At::Want(Want::Material)),
+        How::Made | How::Input => parts(out, &|_| At::Nothing),
     }
 }
 

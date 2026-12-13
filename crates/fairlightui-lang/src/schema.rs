@@ -629,6 +629,24 @@ pub const MATERIAL: &[PropSpec] = &[
     prop(Prop::TextureSeed, Want::Int, Default_::Ratio(0.0)),
 ];
 
+/// The material fields that are fractions, from 0 to 1, which a slider
+/// moves across.
+///
+/// Their want, a ratio, does not say so: like a colour function's fraction
+/// (`env::colour_function`), it is a bound the checker does not hold, and
+/// one past it is drawn as written. `literal::places` reads it.
+pub const MATERIAL_FRACTIONS: &[Prop] = &[
+    Prop::Roughness,
+    Prop::Metallic,
+    Prop::Specular,
+    Prop::Anisotropy,
+    Prop::Clearcoat,
+    Prop::ClearcoatRoughness,
+    Prop::Sheen,
+    Prop::SheenRoughness,
+    Prop::TextureDetail,
+];
+
 /// A finish's three fields.
 ///
 /// `props::finish_record` matches these by hand, and `Value::field` answers to

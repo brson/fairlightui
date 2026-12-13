@@ -17,7 +17,7 @@ use fairlightui_core::lighting::Lighting;
 use fairlightui_core::node::{Dim, Edges, Id, Node, NodeId, Paint, Tree};
 use fairlightui_core::semantics::Stop;
 use fairlightui_core::material::{Grain, Material, MaterialId, MaterialTable};
-use fairlightui_core::source::{Derived, Drafted, Field, How, MaterialSource, Outline, Picked, Revision, Site, SourceEdit, Sources};
+use fairlightui_core::source::{Derived, Drafted, Field, How, Outline, Picked, Revision, Site, SourceEdit, Sources};
 use fairlightui_core::source::Written as WrittenDown;
 use fairlightui_core::texture::{Pattern, SEED_MASK};
 use fairlightui_core::text::{Available, Str, TextMeasure, TextSpec};
@@ -1269,7 +1269,7 @@ impl Document {
     }
 
     /// What the pass `said` noted of each finish, by the key of the node
-    /// wearing it, and every material defined in a file.
+    /// wearing it.
     fn sources_of(&self, said: &Said) -> Sources {
         let builder = self.builder.borrow();
         let tree = builder.tree();
@@ -1292,30 +1292,8 @@ impl Document {
                 ))
             })
             .collect();
-        let materials = self
-            .prog
-            .material_defs
-            .iter()
-            .filter_map(|&(id, mi, entry)| {
-                let (name, props, span) = &self.prog.modules[mi].ast.materials[entry];
-                let fields = props
-                    .iter()
-                    .filter_map(|p| match p.value.kind {
-                        ast::ExprKind::Num(v, _) => {
-                            Some((Arc::from(p.name.as_str()), v, self.site(Lit::at(mi, p.value.span))?))
-                        }
-                        ast::ExprKind::Int(n) => {
-                            Some((Arc::from(p.name.as_str()), n as f32, self.site(Lit::at(mi, p.value.span))?))
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                let at = self.site(Lit::at(mi, *span))?;
-                Some((id, MaterialSource { name: Arc::from(name.as_str()), at, fields }))
-            })
-            .collect();
         let outline = Outline { written: said.outline.take(), keys: (0..tree.len()).map(|i| tree.node(NodeId(i as u32)).key.unwrap_or(fairlightui_core::node::Key::ROOT)).collect() };
-        Sources { edits: 0, drafted: Drafted::default(), picked, materials, outline }
+        Sources { edits: 0, drafted: Drafted::default(), picked, outline }
     }
 
     /// Where `lit` is, in its module's file.

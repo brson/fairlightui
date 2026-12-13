@@ -86,8 +86,13 @@ fn a_product_has_both_its_literals() {
 #[test]
 fn a_loop_element_leads_through_the_list_to_a_defs_alias() {
     let w = outline(DOC, "loop");
-    assert_eq!(leaves(&stack_prop(&w, 0, "finish")), ["#1d1d1d"], "through `rows`, `c` and `colors.alias`");
-    assert_eq!(leaves(&stack_prop(&w, 1, "finish")), ["#335577"]);
+    // Its material's numbers too, as `paint`'s definition writes them.
+    assert_eq!(
+        leaves(&stack_prop(&w, 0, "finish")),
+        ["#1d1d1d", "0", "0.25", "1"],
+        "through `rows`, `c` and `colors.alias`"
+    );
+    assert_eq!(leaves(&stack_prop(&w, 1, "finish")), ["#335577", "0", "0.25", "1"]);
 }
 
 #[test]

@@ -479,6 +479,20 @@ the next to be useful.
   step to undo. The calculus has no materials, so the differential tests
   are unchanged; the edit test holds every name offered to a complete load.
 
+  A material is made of its definition: the name's one part is its entry
+  in a `materials` block, explained as a record of its fields in the scope
+  load evaluated it in (`explain::definition`). So a material's numbers
+  are leaves of every finish that names it, placed by `schema::MATERIAL`'s
+  wants and, for the fields from 0 to 1, as fractions
+  (`schema::MATERIAL_FRACTIONS`, a bound the checker does not hold, as a
+  colour function's fraction is). There is no second route: the page's
+  and the browser's material sliders and lines read the definition off the
+  finish's tree (`literal::material`), and `Sources::materials` is gone.
+  The page shows a material's numbers as its labelled sliders and its
+  tree stops at the name. A finish that names no material has no material
+  sliders, where it had the prelude's `default`'s, an edit of which
+  changed every surface that names none.
+
   Gaps: uses outside properties (a `for`'s list, an element-level `if`) are
   not seen by `placed`, nor is the `lighting` block; nor are the elements
   of a list a run did not choose, and the Lean rules give a container's

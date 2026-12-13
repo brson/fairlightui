@@ -7,9 +7,9 @@ use fairlightui_core::display::Cmd;
 use fairlightui_core::material::MaterialId;
 use fairlightui_core::node::Key;
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{Drafted, Revision, Sources};
+use fairlightui_core::source::{Drafted, MaterialSource, Revision, Sources};
 use fairlightui_core::text::FixedMetrics;
-use fairlightui_lang::{Document, Hosted};
+use fairlightui_lang::{Document, Hosted, literal};
 
 const DOC: &str = r#"defs colors {
   let base = #1d1d1d
@@ -95,7 +95,7 @@ fn a_colour_is_traced_through_names_to_its_literal() {
     assert_eq!(s.get(fills[3].0).unwrap().albedo, None);
 
     // The material, and its numbers.
-    let m = s.material(material(&scene, fills[0].0)).expect("defined in the file");
+    let m = defined(&scene, fills[0].0);
     assert_eq!(&*m.name, "paint");
     let fields: Vec<(&str, f32, &str)> = m.fields.iter().map(|(n, v, site)| (&**n, *v, &*site.text)).collect();
     assert_eq!(fields, [("roughness", 1.0, "1"), ("metallic", 0.0, "0"), ("specular", 0.25, "0.25")]);
@@ -127,12 +127,12 @@ fn an_edit_is_drawn_at_once_and_written_when_committed() {
 
     // A number of another length moves what follows it.
     hosted.revise(Revision::Close).unwrap();
-    let m = sources(&scene).material(material(&scene, key)).unwrap().clone();
+    let m = defined(&scene, key);
     hosted.revise(Revision::Edit(m.fields[0].2.edit("0.375"))).unwrap();
     hosted.revise(Revision::Close).unwrap();
     let scene = frame(&mut hosted);
     let id = material(&scene, key);
-    let m = sources(&scene).material(id).unwrap();
+    let m = defined(&scene, key);
     assert_eq!(m.fields[0].1, 0.375);
     assert_eq!(&*m.fields[2].2.text, "0.25");
     assert_eq!(scene.materials.get(id).roughness, 0.375);
@@ -185,6 +185,16 @@ fn a_drafted_file_saved_elsewhere_drops_the_drafts() {
 }
 
 /// The material of the fill drawn by `key`.
+/// The material the finish of the node `key` names, as its tree says.
+fn defined(scene: &Scene, key: Key) -> MaterialSource {
+    let s = sources(scene);
+    let o = &s.outline;
+    let w = o.find(key, &s.get(key).expect("a finish of that key").element).expect("an element of that key");
+    let finish = o.written[w].props.iter().find(|f| &*f.name == "finish").and_then(|f| f.derived.as_deref());
+    let name = &scene.materials.get(material(scene, key)).name;
+    literal::material(finish.expect("an explained finish"), name).expect("named in the file")
+}
+
 fn material(scene: &Scene, key: Key) -> MaterialId {
     scene
         .display
