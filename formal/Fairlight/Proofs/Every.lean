@@ -275,7 +275,7 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
     have hok := hp.2.resolve_left (by simpa using hr.1)
     obtain ⟨rfl, x, hx, rfl, hxq⟩ := funTy_via h
     have ha : args.length = 2 := by
-      have := (funTy_said hr.2).2
+      have := (funTy_said (by simp [colourArgs]) hr.2).2
       simpa [arityWrong] using this
     match hargs : args, hp, hr, hok, hx, ha with
     | [e0, e1], hp, hr, hok, hx, _ =>
@@ -286,7 +286,7 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
       obtain ⟨x0, hx0, hxb⟩ := expr_reaches_every tys vals henv htys hfull hun e0 (hp.1 e0 (by simp)) hr0 q b hxq
       obtain ⟨x1, hx1, _⟩ := expr_some tys vals henv htys hfull e1 (hp.1 e1 (by simp)) hr1
       have hc1 := good_ok (expr_sound tys vals henv htys e1 (hp.1 e1 (by simp)) hr1 _ hx1)
-      have hw := (funTy_said hr.2).1
+      have hw := (funTy_said (by simp [colourArgs]) hr.2).1
       simp only [List.map_cons, List.map_nil, argsWrong, numericArg, wholeArg] at hw
       simp only [List.map_cons, List.map_nil] at hok
       have hs1 : (synth tys e1).1.settled = true := by simp_all
@@ -295,7 +295,7 @@ theorem expr_reaches_every (tys : List (String × Ty)) (vals : List (String × V
       have hm : Made (.list [x0]) (.elem :: q) b := ⟨[x0], rfl, x0, by simp, hxb⟩
       refine ⟨_, ?_, hm⟩
       rw [evalAll_call, ite_eq_right (by simp [refusedUnseen])]
-      refine (List.mem_flatMap.2 ⟨.ok [x0, .int], ?_, by simp [funVal]⟩)
+      refine (List.mem_flatMap.2 ⟨.ok [x0, .int], ?_, by simp [funVal, colourArgs]⟩)
       simp only [List.map_cons, List.map_nil, outcomesOfList, List.mem_flatMap]
       refine ⟨_, hx0, ?_⟩
       rw [Outcome.bind_ok]

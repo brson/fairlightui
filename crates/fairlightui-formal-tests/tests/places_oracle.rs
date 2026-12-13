@@ -36,6 +36,7 @@ enum Kind {
     Length,
     Duration,
     Bool,
+    Colour,
 }
 
 /// An expression of the fragment, as written and as the model reads it.
@@ -50,6 +51,7 @@ enum G {
     Cond(Box<G>, Box<G>, Box<G>),
     Call(&'static str, Vec<G>),
     Tag(&'static str, Vec<G>),
+    Record(Vec<(&'static str, G)>),
 }
 
 /// The names the document binds, what each is bound to, and the model's
@@ -108,6 +110,14 @@ impl Gen {
             },
             Kind::Duration if leaf => G::Atom("150ms", json!({"num": "ms"})),
             Kind::Duration => G::Binary("*", b(self, Kind::Duration), b(self, Kind::Bare)),
+            Kind::Colour if leaf => G::Atom("#102030", json!("hex")),
+            Kind::Colour => match self.rng.random_range(0..5) {
+                0 => G::Call("oklch", vec![self.expr(Kind::Bare, depth - 1), self.expr(Kind::Bare, depth - 1), G::Atom("250deg", json!({"num": "deg"}))]),
+                1 => G::Call("mix", vec![self.expr(Kind::Colour, depth - 1), self.expr(Kind::Colour, depth - 1), self.expr(Kind::Bare, depth - 1)]),
+                2 => G::Call(self.pick(&["lighten", "darken"]), vec![self.expr(Kind::Colour, depth - 1), self.expr(Kind::Bare, depth - 1)]),
+                3 => G::Cond(b(self, Kind::Bool), b(self, Kind::Colour), b(self, Kind::Colour)),
+                _ => self.expr(Kind::Colour, 0),
+            },
             Kind::Bool if leaf => match self.rng.random_range(0..3) {
                 0 => G::Atom("true", json!("bool")),
                 1 => G::Var("f"),
@@ -166,6 +176,17 @@ fn write(g: &G, out: &mut String, ints: &mut Vec<usize>) {
             }
             out.push(')');
         }
+        G::Record(fs) => {
+            out.push_str("{ ");
+            for (i, (k, v)) in fs.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(&fmt!("{k} = "));
+                write(v, out, ints);
+            }
+            out.push_str(" }");
+        }
     }
 }
 
@@ -192,6 +213,7 @@ fn encode(g: &G, bare: &[bool], next: &mut usize) -> Json {
         }
         G::Call(f, args) => json!({"call": [f, args.iter().map(|a| encode(a, bare, next)).collect::<Vec<_>>()]}),
         G::Tag(f, args) => json!({"tag": [f, args.iter().map(|a| encode(a, bare, next)).collect::<Vec<_>>()]}),
+        G::Record(fs) => json!({"record": fs.iter().map(|(k, v)| json!([k, encode(v, bare, next)])).collect::<Vec<_>>()}),
     }
 }
 
@@ -226,6 +248,7 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
             (Want::Int, Kind::Bare),
             (Want::Length, Kind::Length),
             (Want::Motion, Kind::Bare),
+            (Want::Colour, Kind::Colour),
         ]);
         let mut text = String::new();
         let mut lets = Vec::new();
@@ -234,19 +257,26 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
             lets.push((*n, text.len()));
             text.push_str(&fmt!("{lit}\n"));
         }
-        text.push_str("let f = true\n\nscene {\n  size = (100px, 40px)\n  row {\n");
+        text.push_str("let f = true\n\n");
         let expr = match want {
             Want::Motion => G::Tag("spring", vec![g.expr(Kind::Duration, 2), g.expr(kind, 3)]),
             _ => g.expr(kind, 4),
         };
+        // A colour is wanted of a finish's emission, and of no property.
+        let (want, expr) = match want {
+            Want::Colour => (Want::Finish, G::Record(vec![("albedo", G::Atom("#000000", json!("hex"))), ("emission", expr)])),
+            w => (w, expr),
+        };
+        let mut ints = Vec::new();
+        text.push_str("scene {\n  size = (100px, 40px)\n  row {\n");
         let prop = match want {
             Want::Ratio => "    stack { size = (10px, 10px); grow = ",
             Want::Int => "    stack { size = (10px, 10px); seed = ",
             Want::Length => "    gap = ",
+            Want::Finish => "    stack { size = (10px, 10px); finish = ",
             _ => "    stack { size = (10px, 10px); transition = ",
         };
         text.push_str(prop);
-        let mut ints = Vec::new();
         write(&expr, &mut text, &mut ints);
         text.push_str(if want == Want::Length { "\n    stack { size = (10px, 10px) }\n" } else { " }\n" });
         text.push_str("  }\n}\n");

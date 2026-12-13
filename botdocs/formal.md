@@ -81,8 +81,8 @@ Each Lean definition names the Rust it transcribes.
 | `Ty.of` | `Ty::of` | `Fairlight/Ty.lean` |
 | `fits` | `check::fits` of a complete check | `Fairlight/Fits.lean` |
 | `binTy`, `Ty.mismatch` | `check::binary_ty`, `Ty::mismatch` | `Fairlight/Binary.lean` |
-| `Expr`, `synth`, `unaryTy`, `fieldTy`, `indexTy`, `funTy` | `ast::Expr`'s literals, names, lists, tuples, records, fields, indexes, tagged values, calls of functions, `-`, `not`, operators and `if`; `check::synth` and `check::call` of them | `Fairlight/Expr.lean` |
-| `evalAll`, `Outcome`, `fieldVal`, `indexVal`, `funVal`, `unaryVal` | `env::eval` of them, every outcome a run could have, `Value::field`, `Value::index` and `env::call` | `Fairlight/Expr.lean` |
+| `Expr`, `synth`, `unaryTy`, `fieldTy`, `indexTy`, `funTy`, `colourArgs` | `ast::Expr`'s literals, names, lists, tuples, records, fields, indexes, tagged values, calls of functions, `-`, `not`, operators and `if`; `check::synth` and `check::call` of them | `Fairlight/Expr.lean` |
+| `evalAll`, `Outcome`, `fieldVal`, `indexVal`, `funVal`, `colourVal`, `unaryVal` | `env::eval` of them, every outcome a run could have, `Value::field`, `Value::index`, `env::call` and `env::colour_call` | `Fairlight/Expr.lean` |
 | `evalBin`, `Value.mismatched` | `env::binary_values` and `env::binary`'s `and` and `or`, `Value::mismatch` | `Fairlight/Binary.lean` |
 | `conforms` | `check::conforms`, what a binding holds and a run makes | `Fairlight/Ty.lean` |
 | `Want` | `schema::Want`, the wants below | `Fairlight/Want.lean` |
@@ -281,7 +281,7 @@ count: the model's list is empty, of one, or too long. That is the one exception
 model has it rather than leaving it out.
 
 The expressions are literals, names, lists, tuples, records, fields, indexes,
-tagged values, calls of the thirteen functions, `-`, `not`, the
+tagged values, calls of the seventeen functions, `-`, `not`, the
 operators, `if`, strings with holes, and `theme.x`, `model.x` and
 `model[i]`. A name no binding has is one the evaluator binds itself, `t`,
 `window`, `pressed` or `hovered`, or else a bare word. The theme's entries
@@ -507,10 +507,19 @@ value and the same leaves of generated programs with `let`, `if`, `and`,
 lists, indexing and loops. 50,000 agree. Records and components are in the
 Rust and not yet the model.
 
-The model of the check pass does not have the colour functions, `oklch`,
-`mix`, `lighten` and `darken` (`env::colour_function`): its `functions`
-list in `Expr.lean` is the language's as it was before them, and a call of
-one is a tagged value to it. Nothing the oracle tests generate calls one.
+The colour functions, `oklch`, `mix`, `lighten` and `darken`, are in the
+model as the Rust has them: `colourArgs` is `env::colour_function`'s
+wants, which `funTy` holds each argument to with `satisfies`, as
+`check::call` does, and `colourVal` is `env::colour_call` in the order it
+reads its arguments. A lightness or a fraction outside 0 to 1, a chroma
+below 0 and a light brighter than white given as a colour are magnitudes,
+so each is `past` where the run reaches it. `colourVal_args` proves both
+halves: of settled types, a call the check pass says nothing of makes a
+colour or is past a bound, and one it says something of is refused. The
+expression test writes colour calls at random and, per seed, eight whose
+arguments are mostly what each wants; a mutant `colour_call` that took a
+number as a colour disagreed on 224 of them, and a `check::call` that let
+any hue through on 64.
 
 ### Edits as their places take them
 
@@ -537,8 +546,15 @@ every run (`nonBare`). `tests/places_oracle.rs` generates documents of one
 property over names bound to literals, makes bare in the model's expression
 every whole number the Rust would, and asks the oracle's `widens`; 3,000 agree.
 A container's elements get no place in `widens`, where the walk gives a
-chosen element the container's, so the generator writes no index or field;
-and the colour functions are not in the model.
+chosen element the container's, so the generator writes no index or field.
+A finish's record is the exception: its fields are made for what the finish
+wants of each (`fieldAt`), as the walk makes them, which is where the
+colour functions are written; a colour function's arguments are made for
+its wants (`argAt`), and since it reads of a number only whether it has a
+unit, a whole number made bare makes it the same (`colourVal_wid`). The
+generator writes colour calls in a finish's `emission`; the `lighting`
+block's `key_color` would be the other place, but `placed` does not walk
+the rig.
 
 ## What it found
 

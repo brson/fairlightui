@@ -236,6 +236,43 @@ fn expressions_agree() {
             asked.push((fmt!("seed {seed}: `{src}` with {}", Json::Array(env.clone())), json!({ "expr": [env, ast] }), rust, false));
         }
     }
+    // Colour functions whose arguments are mostly what each wants, which
+    // random expressions seldom write: a colour, a fraction in range, an
+    // angle, or now and then a number of some unit or one of the names.
+    for seed in env_seeds("FORMAL_ORACLE", 0, 200) {
+        let mut g = Gen::new(seed);
+        let names: Vec<String> = (0..3).map(|i| fmt!("v{i}")).collect();
+        let types: Vec<Ty> = names.iter().map(|_| g.operand(1)).collect();
+        let values: Vec<Value> = types.iter().map(|t| g.value_of(t, 1)).collect();
+        let vars: Vec<(String, Ty)> = names.iter().cloned().zip(types.iter().cloned()).collect();
+        let vals: Vec<(String, Value)> = names.iter().cloned().zip(values.iter().cloned()).collect();
+        let env: Vec<Json> = names.iter().zip(&types).zip(&values).map(|((n, t), v)| json!([n, ty_to_json(t), value_to_json(v)])).collect();
+        for _ in 0..8 {
+            let (f, wants): (&str, &[&str]) = g.pick(&[
+                ("oklch", &["ratio", "ratio", "angle"][..]),
+                ("mix", &["colour", "colour", "ratio"][..]),
+                ("lighten", &["colour", "ratio"][..]),
+                ("darken", &["colour", "ratio"][..]),
+            ]);
+            let (srcs, asts): (Vec<String>, Vec<Json>) = wants
+                .iter()
+                .map(|w| match (g.rng.random_range(0..5), *w) {
+                    (0, _) => g.number(),
+                    (1, _) => {
+                        let n = g.pick(&names);
+                        (n.clone(), json!({ "var": n }))
+                    }
+                    (_, "colour") => ("#102030".to_string(), json!("hex")),
+                    (_, "ratio") => g.pick(&[("0.5".to_string(), json!({ "num": "none" })), ("1".to_string(), json!("int"))]),
+                    _ => ("250deg".to_string(), json!({ "num": "deg" })),
+                })
+                .unzip();
+            let src = fmt!("{f}({})", srcs.join(", "));
+            let rust = formal::expr(&src, &vars, &vals, &formal::Globals::default());
+            let ast = json!({ "call": [f, asts] });
+            asked.push((fmt!("seed {seed}: `{src}` with {}", Json::Array(env.clone())), json!({ "expr": [env.clone(), ast] }), rust, false));
+        }
+    }
     let answers = ask_oracle(&asked.iter().map(|(_, q, _, _)| q.clone()).collect::<Vec<_>>());
     let mut failures = Vec::new();
     for ((what, _, (t, refused, outcome), textual), model) in asked.iter().zip(&answers) {

@@ -402,11 +402,11 @@ theorem funVal_wid {f : String} (hf : measured4 f) {xs xs' : List Value} (h : Wi
   have hh := head_quantity_wid xs xs' h
   by_cases ha : xs'.all Value.isInt = true
   · rw [all_int_wid xs xs' h ha]; exact Sim.refl (fun _ => .inl rfl) _
-  · rcases hf with rfl | rfl | rfl | rfl <;> simp only [funVal] <;> simp only [hh, hm, hq, hl, ha] <;>
+  · rcases hf with rfl | rfl | rfl | rfl <;> simp only [funVal, colourArgs] <;> simp only [hh, hm, hq, hl, ha] <;>
       simp [arity] <;> (repeat' split) <;> simp_all [Sim, ORel, Value.wid, head_int]
 
 theorem funVal_lerp (xs : List Value) : ∀ o ∈ funVal "lerp" xs, o ≠ .ok .int := by
-  simp only [funVal]; simp [arity]; (repeat' split) <;> simp
+  simp only [funVal]; simp [arity, colourArgs]; (repeat' split) <;> simp
 
 theorem Sim.imp {R R' : α → α → Prop} {os os' : List (Outcome α)} (h : Sim R os os')
     (hr : ∀ v v', .ok v ∈ os → R v v' → R' v v') : Sim R' os os' := by
@@ -422,18 +422,60 @@ theorem RelN.wids {R : Nat → Value → Value → Prop} (hR : ∀ j x x', R j x
   | _, [], _ :: _, h => absurd h (by simp [RelN])
   | _, _ :: _, [], h => absurd h (by simp [RelN])
 
+/-- A record's field is made for what holds no form and is no fraction. -/
+theorem fieldAt_plain (a : At) (k : String) : (fieldAt a k).formed = false ∧ (fieldAt a k).ratioish = false := by
+  unfold fieldAt; split
+  · rename_i w hw
+    unfold finishWant at hw
+    repeat' split at hw
+    all_goals simp at hw
+    all_goals subst hw; exact ⟨rfl, rfl⟩
+  · exact ⟨rfl, rfl⟩
+
 theorem argAt_formed (a : At) (f : String) (j : Nat) : (argAt a f j).formed = false := by
   unfold argAt; split
-  · rfl
-  · split
-    · exact operand_formed a
+  · rename_i ws hc
+    unfold wantAt; split
+    · rename_i wi hwi
+      rcases colourArgs_cases hc with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;>
+        have := List.mem_of_getElem? hwi <;> simp at this <;> rcases this with rfl | rfl | rfl <;> rfl
     · rfl
+  · split
+    · rfl
+    · split
+      · exact operand_formed a
+      · rfl
+
+theorem wid_preds {x x' : Value} (h : x.wid x') :
+    x'.isFactor = x.isFactor ∧ x'.isColour = x.isColour ∧ x'.isDeg = x.isDeg := by
+  rcases h with rfl | ⟨rfl, rfl⟩ <;> simp [Value.isFactor, Value.isColour, Value.isDeg, Value.quantity]
+
+/-- A colour function reads of a number only whether it has a unit, so
+some whole numbers made bare make it the same. -/
+theorem colourVal_wid (f : String) (xs xs' : List Value) (h : Wids xs xs') : colourVal f xs' = colourVal f xs := by
+  rcases xs with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, rest⟩⟩⟩⟩ <;>
+    rcases xs' with _ | ⟨a', _ | ⟨b', _ | ⟨c', _ | ⟨d', rest'⟩⟩⟩⟩ <;>
+    simp only [Wids, and_true, and_false] at h
+  all_goals first
+    | rfl
+    | (simp [colourVal]; done)
+    | (obtain ⟨ha, hb, hc⟩ := h
+       have := wid_preds ha; have := wid_preds hb; have := wid_preds hc
+       simp_all [colourVal, colourGiven])
+    | (obtain ⟨ha, hb⟩ := h
+       have := wid_preds ha; have := wid_preds hb
+       simp_all [colourVal, colourGiven])
 
 /-- A function's arguments, each related as what it is made for, make what
 the call is made for. -/
 theorem fun_sim (a : At) (f : String) (xs xs' : List Value)
     (h : RelN (fun j => VRel (argAt a f j)) 0 xs xs') : Sim (VRel a) (funVal f xs) (funVal f xs') := by
   have hw := RelN.wids (fun j x x' r => VRel.wid (argAt_formed a f j) r) 0 xs xs' h
+  cases hc : colourArgs f with
+  | some ws =>
+    rw [funVal_colour hc, funVal_colour hc, colourVal_wid f xs xs' hw]
+    exact Sim.vrefl _ _
+  | none =>
   have heq : (∀ j, (argAt a f j).ratioish = false) → xs' = xs := fun hn =>
     RelN.eq (fun j x x' r => by
       rcases VRel.plain (argAt_formed a f j) r with r | ⟨r, -⟩
@@ -451,11 +493,11 @@ theorem fun_sim (a : At) (f : String) (xs xs' : List Value)
       · apply refl; apply heq; intro j
         simp only [Bool.not_eq_true] at ha
         rcases hm with rfl | rfl | rfl | rfl <;> (try exact absurd rfl hl) <;>
-          simp only [argAt, measuredArgs] <;> simp <;> split <;> (try rw [operand_ratioish]) <;>
+          simp only [argAt, measuredArgs, hc] <;> simp <;> split <;> (try rw [operand_ratioish]) <;>
           simp_all [At.ratioish]
   · apply refl; apply heq; intro j
     simp only [measured4, not_or] at hm
-    simp [argAt, measuredArgs, hm, At.ratioish]
+    simp [argAt, measuredArgs, hc, hm, At.ratioish]
 
 /-! ## Forms -/
 
@@ -703,7 +745,7 @@ theorem widens_sim {env env' : List (String × Value)} {S : List String} (hS : E
     cases e' <;> simp [widens] at h
     rename_i fs'
     rw [evalAll_record, evalAll_record]
-    refine Sim.map (outcomesOfList_sim 0 _ _ (widensFields_sim hS 0 fs fs' h)) fun xs xs' r => ?_
+    refine Sim.map (outcomesOfList_sim 0 _ _ (widensFields_sim hS a 0 fs fs' h)) fun xs xs' r => ?_
     rw [RelN.eq (fun _ _ _ r => r) 0 xs xs' r]; exact VRel.rfl'
   | .tag g args, e', h => by
     cases e' <;> simp [widens] at h
@@ -848,15 +890,19 @@ theorem widensAll_sim {env env' : List (String × Value)} {S : List String} (hS 
   | _, _ :: _, [], h => by simp [widensAll] at h
 termination_by _ es => sizeOf es
 
-theorem widensFields_sim {env env' : List (String × Value)} {S : List String} (hS : EnvW env env' S) :
-    (i : Nat) → (fs fs' : List (String × Expr)) → widensFields env S fs fs' = true →
+theorem widensFields_sim {env env' : List (String × Value)} {S : List String} (hS : EnvW env env' S)
+    (a : At) : (i : Nat) → (fs fs' : List (String × Expr)) → widensFields env S (fieldAt a) fs fs' = true →
     SimN (fun _ (p q : String × Value) => q = p) i (fs.map (fieldRun env)) (fs'.map (fieldRun env'))
   | _, [], [], _ => trivial
   | i, (k, e) :: fs, (k', e') :: fs', h => by
     simp only [widensFields, Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨⟨rfl, he⟩, hs⟩ := h
-    refine ⟨?_, widensFields_sim hS (i + 1) fs fs' hs⟩
-    exact Sim.map (widens_sim hS .nothing e e' he) fun v v' r => by rw [VRel.nothing r]
+    refine ⟨?_, widensFields_sim hS a (i + 1) fs fs' hs⟩
+    obtain ⟨hf, hr⟩ := fieldAt_plain a k
+    exact Sim.map (widens_sim hS (fieldAt a k) e e' he) fun v v' r => by
+      rcases VRel.plain hf r with r | ⟨h, -⟩
+      · rw [r]
+      · simp [hr] at h
   | _, [], _ :: _, h => by simp [widensFields] at h
   | _, _ :: _, [], h => by simp [widensFields] at h
 termination_by _ fs => sizeOf fs

@@ -34,8 +34,9 @@ The walk reads a run, and what the run did not take, and this reads the
 expression, so where the walk asks whether a factor's value is bare, this
 asks it of every run (`nonBare`). A container's elements are made for
 nothing here, where the walk gives an element a run chose what the
-container is made for, so an edit there is not covered; nor are the colour
-functions, which the model has not.
+container is made for, so an edit there is not covered. A record's fields
+are made for nothing but a finish's, which are made for what the finish
+wants of each, as the walk makes them.
 -/
 
 namespace Fairlight
@@ -81,20 +82,27 @@ def nonBare (env : List (String × Value)) (x : Expr) : Bool :=
     | .ok v => !v.bare
     | _ => true
 
-/-- What argument `i` of the function `f` is made for, where the call is
-made for `a`: a measured one what the call is, and `lerp`'s third a
-fraction. -/
-def argAt (a : At) (f : String) (i : Nat) : At :=
-  if (measuredArgs f).2 == some i then .fraction
-  else if i < (measuredArgs f).1 then a.operand
-  else .nothing
-
-/-- What the argument numbered `i` of a form whose arguments want `ws` is
-made for. -/
+/-- What the argument numbered `i` of a form or a colour function whose
+arguments want `ws` is made for. -/
 def wantAt (ws : List Want) (i : Nat) : At :=
   match ws[i]? with
   | some wi => .want wi
   | none => .nothing
+
+/-- What argument `i` of the function `f` is made for, where the call is
+made for `a`: a colour function's what it wants, a measured one what the
+call is, and `lerp`'s third a fraction.
+
+The walk makes a colour function's lightness, fraction and amount
+fractions, and its chroma a ratio, where this makes each a ratio: both
+take any number with no unit, and a factor of either is a ratio. -/
+def argAt (a : At) (f : String) (i : Nat) : At :=
+  match colourArgs f with
+  | some ws => wantAt ws i
+  | none =>
+    if (measuredArgs f).2 == some i then .fraction
+    else if i < (measuredArgs f).1 then a.operand
+    else .nothing
 
 /-- What argument `i` of the form `g` is made for, where the form is made
 for `a`. -/
@@ -102,6 +110,13 @@ def tagAt (a : At) (g : String) (i : Nat) : At :=
   match a with
   | .want w => if a.formed then wantAt ((tagWants w g).getD []) i else .nothing
   | _ => .nothing
+
+/-- What field `k` of a record made for `a` is made for: a finish's field
+what the finish wants of it, and any other nothing. -/
+def fieldAt (a : At) (k : String) : At :=
+  match a, finishWant k with
+  | .want .finish, some w => .want w
+  | _, _ => .nothing
 
 mutual
 
@@ -119,7 +134,7 @@ def widens (env : List (String × Value)) (S : List String) (a : At) : Expr → 
   | .entry r k, .entry r' k' => r == r' && k == k'
   | .list es, .list es' => widensAll env S (fun _ => .nothing) 0 es es'
   | .tuple es, .tuple es' => widensAll env S (fun _ => .nothing) 0 es es'
-  | .record fs, .record fs' => widensFields env S fs fs'
+  | .record fs, .record fs' => widensFields env S (fieldAt a) fs fs'
   | .field e k, .field e' k' => k == k' && widens env S .nothing e e'
   | .index e i, .index e' i' => widens env S .nothing e e' && widens env S .nothing i i'
   | .tag g args, .tag g' args' => g == g' && widensAll env S (tagAt a g) 0 args args'
@@ -148,11 +163,12 @@ def widensAll (env : List (String × Value)) (S : List String) (at_ : Nat → At
   | _, _ => false
 termination_by es => sizeOf es
 
-/-- `widens` of each field, made for nothing, its name kept. -/
-def widensFields (env : List (String × Value)) (S : List String) :
+/-- `widens` of each field, the one named `k` made for `at_ k`, its name
+kept. -/
+def widensFields (env : List (String × Value)) (S : List String) (at_ : String → At) :
     List (String × Expr) → List (String × Expr) → Bool
   | [], [] => true
-  | (k, e) :: fs, (k', e') :: fs' => k == k' && widens env S .nothing e e' && widensFields env S fs fs'
+  | (k, e) :: fs, (k', e') :: fs' => k == k' && widens env S (at_ k) e e' && widensFields env S at_ fs fs'
   | _, _ => false
 termination_by fs => sizeOf fs
 

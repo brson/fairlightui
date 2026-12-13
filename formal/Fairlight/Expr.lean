@@ -39,7 +39,16 @@ namespace Fairlight
 /-- `env::FUNCTIONS`: a call of one of these is the function, and of any
 other name a tagged value. -/
 def functions : List String :=
-  ["lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "fill", "fixed", "signed"]
+  ["lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "fill", "fixed", "signed",
+    "oklch", "mix", "lighten", "darken"]
+
+/-- `env::colour_function`: the wants of the arguments of a function that
+makes a colour, if `f` is one. -/
+def colourArgs (f : String) : Option (List Want) :=
+  if f == "oklch" then some [.ratio, .ratio, .angle]
+  else if f == "mix" then some [.colour, .colour, .ratio]
+  else if f == "lighten" || f == "darken" then some [.colour, .ratio]
+  else none
 
 inductive Expr where
   | int
@@ -223,11 +232,17 @@ def Ty.isNum : Ty → Bool
   | .num _ => true
   | _ => false
 
+/-- `check::call` of a colour function whose arguments want `ws`, of its
+arguments' types: whether it says anything is wrong. -/
+def colourSaid (ws : List Want) (tys : List Ty) : Bool :=
+  tys.length != ws.length || (tys.zip ws).any fun p => !satisfies p.2 p.1
+
 /-- `check::call` of a function, of its arguments' types: the type, and
 whether it says anything is wrong. -/
 def funTy (f : String) (tys : List Ty) : Ty × Bool :=
   let said := argsWrong f 0 tys || arityWrong f tys.length
-  if f == "fixed" || f == "signed" then (.str, said)
+  if let some ws := colourArgs f then (.colour, colourSaid ws tys)
+  else if f == "fixed" || f == "signed" then (.str, said)
   else if f == "fill" then ((tys.head?.map Ty.list).getD .unknown, said)
   else if f == "sin" || f == "cos" then
     (.num (.known .none), said || (tys.head?.map (!satisfies .angle ·)).getD false)
@@ -410,9 +425,43 @@ special cases. -/
 def arity (f : String) : Nat :=
   if f == "lerp" || f == "clamp" then 3 else if f == "min" || f == "max" then 2 else 1
 
+/-- A colour, or a light. -/
+def Value.isColour : Value → Bool
+  | .colour => true
+  | _ => false
+
+/-- An angle, which is in degrees. -/
+def Value.isDeg : Value → Bool
+  | .num .deg => true
+  | _ => false
+
+/-- `colour_call`'s colour argument `v`, and what follows it: refused if it
+is no colour, and past if it is a light brighter than white, which the
+model does not tell from a colour. -/
+def colourGiven (v : Value) (k : List (Outcome Value)) : List (Outcome Value) :=
+  if v.isColour then .past :: k else [.refused]
+
+/-- `env::colour_call`, of the arguments' values, in the order it reads
+them: a lightness or a fraction past 0 to 1, and a chroma below 0, are past
+a bound. -/
+def colourVal (f : String) (vs : List Value) : List (Outcome Value) :=
+  if f == "oklch" then match vs with
+    | [l, c, h] =>
+      if !l.isFactor then [.refused]
+      else .past :: if !c.isFactor then [.refused]
+      else .past :: if h.isDeg then [.ok .colour] else [.refused]
+    | _ => [.refused]
+  else if f == "mix" then match vs with
+    | [a, b, t] => if !t.isFactor then [.refused] else .past :: colourGiven a (colourGiven b [.ok .colour])
+    | _ => [.refused]
+  else match vs with
+    | [c, by_] => colourGiven c (if by_.isFactor then [.ok .colour] else [.refused])
+    | _ => [.refused]
+
 /-- `env::call` of a function, of its arguments' values. -/
 def funVal (f : String) (vs : List Value) : List (Outcome Value) :=
-  if f == "fixed" || f == "signed" then match vs with
+  if (colourArgs f).isSome then colourVal f vs
+  else if f == "fixed" || f == "signed" then match vs with
     | v :: rest => if v.quantity.isSome then (wholes rest).map (·.map fun _ => .str "") else [.refused]
     | [] => [.refused]
   else if f == "fill" then match vs with

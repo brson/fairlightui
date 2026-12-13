@@ -342,7 +342,7 @@ impl Gen {
     pub fn expr(&mut self, depth: u32, vars: &[String]) -> (String, Json) {
         let which = match depth == 0 {
             true => self.pick(&[0, 1, 2, 3, 4, 5, 18, 19]),
-            false => self.rng.random_range(0..22),
+            false => self.rng.random_range(0..23),
         };
         match which {
             0 => ("1".into(), json!("int")),
@@ -489,6 +489,24 @@ impl Gen {
                     }
                 };
                 (fmt!("model[{i}]"), json!({ "slotAt": ia }))
+            }
+            // A colour function, mostly of as many arguments as it takes,
+            // each a colour, a number of some unit, or any expression.
+            22 => {
+                let f = self.pick(&["oklch", "mix", "lighten", "darken"]);
+                let n = match self.rng.random_range(0..4) {
+                    0 => self.rng.random_range(0..=4),
+                    _ if f == "oklch" || f == "mix" => 3,
+                    _ => 2,
+                };
+                let (srcs, asts): (Vec<String>, Vec<Json>) = (0..n)
+                    .map(|_| match self.rng.random_range(0..3) {
+                        0 => ("#102030".to_string(), json!("hex")),
+                        1 => self.number(),
+                        _ => self.expr(depth - 1, vars),
+                    })
+                    .unzip();
+                (fmt!("{f}({})", srcs.join(", ")), json!({ "call": [f, asts] }))
             }
             _ => {
                 let n = self.rng.random_range(1..=2);
@@ -653,7 +671,7 @@ impl Gen {
     }
 
     /// A number written: whole, or of some unit.
-    fn number(&mut self) -> (String, Json) {
+    pub fn number(&mut self) -> (String, Json) {
         match self.rng.random_range(0..UNITS.len() + 1) {
             0 => ("1".into(), json!("int")),
             i => {
