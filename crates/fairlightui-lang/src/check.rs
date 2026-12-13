@@ -425,7 +425,7 @@ pub struct Component<'a> {
     /// Each model slot, typed as it says.
     pub slots: Vec<(String, Ty)>,
     /// The props and slots that are generic, in the groups that share a
-    /// type; see [`generics`].
+    /// type; see `generics`.
     pub generic: Vec<Vec<Param>>,
 }
 

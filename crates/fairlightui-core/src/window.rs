@@ -2,7 +2,8 @@
 //!
 //! Three kinds of pixel meet in a host, and each has its own types:
 //!
-//! - **Scene pixels**, [`Point`], [`Size`] and [`Rect`] in [`crate::geom`]:
+//! - **Scene pixels**, [`Point`](crate::geom::Point), [`Size`] and
+//!   [`Rect`](crate::geom::Rect) in [`crate::geom`]:
 //!   what a document's `px` means, what layout solves in, and what a display
 //!   list, its semantics and the router's hit tests are in. Everything in
 //!   core that is not this module.

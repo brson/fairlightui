@@ -1,4 +1,4 @@
-//! Source text to [`ast::Document`], over bcts.
+//! Source text to [`ast::Document`](crate::ast::Document), over bcts.
 //!
 //! # The shape
 //!

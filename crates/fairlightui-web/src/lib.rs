@@ -25,7 +25,8 @@
 //! The files are a [`Bundle`]: paths are relative to each other, and the
 //! prelude and uilib, which a document names as `use uilib/button`, are
 //! built into the module. An application with an `App` of
-//! its own builds its own module and calls [`start`].
+//! its own builds its own module and calls `start`, which only a build for
+//! the web has.
 //!
 //! # When it draws
 //!
@@ -39,7 +40,7 @@
 //!
 //! A browser hands out devices only through promises, and a device's work
 //! completes only when the page yields, so nothing here waits on the GPU.
-//! [`Renderer::measure`](fairlightui_gpu::Renderer::measure) and the
+//! `fairlightui_gpu::Renderer::measure` and the
 //! readback behind `render_to_image` both do, and are not for the web.
 
 pub mod input;

@@ -305,7 +305,7 @@ pub struct Env<'a> {
 /// An element's subtree is a function of what it reads that was not made
 /// inside it -- the names bound before it began, the prelude's palette, and
 /// the frame's inputs -- and of where it is. Each element open on the build
-/// is a [`Frame`] here. A read goes to the innermost, if it is from outside
+/// is a `Frame` here. A read goes to the innermost, if it is from outside
 /// that; when an element closes, what it read goes on to the element around
 /// it, if from outside that too. A later frame can ask the same questions of
 /// the scope the element begins in, by [`Env::still`], and an element whose

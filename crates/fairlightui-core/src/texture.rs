@@ -164,7 +164,7 @@ impl Texture {
     /// `unit` is device pixels per logical pixel. `centre` is where a radial
     /// grain turns about and is not read otherwise. The first two differ only
     /// in which octaves they keep; see [`RELIEF_FINEST`]. The third is
-    /// applied by [`fold`].
+    /// applied by [`fold`](Self::fold).
     ///
     /// Must match `texture_field` in `fairlightui-gpu`'s shaders.
     pub fn field(&self, grain: Grain, p: [f32; 2], centre: [f32; 2], unit: f32) -> [f32; 3] {

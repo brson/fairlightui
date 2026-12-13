@@ -15,6 +15,9 @@ fairlightui-lang.workspace = true
 fairlightui-text.workspace = true
 megaspace-pipeliner = "0.7.1"
 
+# Not documented: rustdoc writes a binary's page where the `fairlightui`
+# library's is, and the library's is the one wanted.
 [[bin]]
 name = "fairlightui"
 path = "src/main.rs"
+doc = false

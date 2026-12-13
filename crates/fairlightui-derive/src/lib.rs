@@ -18,7 +18,7 @@
 //! 4. **Local edits**: replaying with a leaf edited makes what the edited
 //!    program makes, wherever the replay does not diverge.
 //! 5. **Equality ignores derivations.**
-//! 6. **Resolution**: every name is bound where [`resolve`] says.
+//! 6. **Resolution**: every name is bound where [`resolve()`] says.
 //!
 //! The operators' rules are `fairlightui_lang::env`'s, and the language's
 //! evaluator is held to this one, on what they share, by tests outside both.

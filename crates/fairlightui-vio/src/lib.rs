@@ -685,8 +685,9 @@ impl Fs for DraftFs {
 
 /// Embedding a directory's files in a crate, for its build script.
 ///
-/// The build script calls [`write_table`]; the crate includes what it wrote
-/// as a [`Table`] and reads it through a [`StaticFs`]:
+/// The build script calls [`write_table`](embed::write_table); the crate
+/// includes what it wrote as a [`Table`] and reads it through a
+/// [`StaticFs`]:
 ///
 /// ```ignore
 /// pub static FILES: fairlightui_vio::Table = include!(concat!(env!("OUT_DIR"), "/files.rs"));

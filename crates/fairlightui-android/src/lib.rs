@@ -8,7 +8,7 @@
 //! [`Front`](fairlightui_host::Front), which builds the app's scenes on a
 //! thread of its own.
 //!
-//! An application is a `cdylib` whose `android_main` hands [`run`] what
+//! An application is a `cdylib` whose `android_main` hands `run` what
 //! makes its app, which is made on the thread it is built on:
 //!
 //! ```ignore
