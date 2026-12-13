@@ -36,8 +36,7 @@ use fairlightui_core::node::Key;
 use fairlightui_core::paint_kind::Albedo;
 use fairlightui_core::scene::Scene;
 use fairlightui_core::source::{Derived, Drafted, How, MaterialSource, Outline, Revision, Site, SourceEdit};
-use fairlightui_lang::literal::{Literal, Place, places};
-use fairlightui_lang::schema::Want;
+use fairlightui_lang::literal::{Literal, Place, placed};
 use fairlightui_lang::unit::Unit;
 
 /// A material field the page can move, as the `materials` block names it.
@@ -150,7 +149,8 @@ struct Pick {
     /// Every literal the finish was made of, each once, in the order the
     /// tree first shows them.
     leaves: Vec<Site>,
-    /// What each of `leaves` was written for, which an edit of it keeps.
+    /// What each of `leaves` was written for, by every use of it, which an
+    /// edit of it keeps.
     places: Vec<Place>,
     /// The tree, as the page draws it.
     made: Vec<Made>,
@@ -457,10 +457,12 @@ impl Picker {
             .and_then(|w| o.written[w].props.iter().find(|f| &*f.name == "finish"))
             .and_then(|f| f.derived.clone());
         let leaves = derived.as_deref().map(leaves).unwrap_or_default();
-        let placed = derived.as_deref().map(|d| places(d, &Want::Finish)).unwrap_or_default();
+        // What each is written for, of every use the document shows: a
+        // literal named elsewhere too is held to those places as well.
+        let placed = placed(o);
         let places = leaves
             .iter()
-            .map(|l| placed.iter().find(|(s, _)| same(s, l)).expect("the same walk reaches every leaf").1)
+            .map(|l| placed.iter().find(|(s, _)| same(s, l)).expect("every leaf of a property is placed").1)
             .collect();
         let others = others(o, element, &leaves);
         let made_lines = derived.as_ref().map(|d| made_of(d, &leaves, &others)).unwrap_or_default();

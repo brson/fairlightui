@@ -213,3 +213,92 @@ scene {
         ]
     );
 }
+
+/// Every edit of a literal as its place takes it leaves the document
+/// saying nothing it did not, held to the checker at a complete load and
+/// to a frame in each scheme: a whole number made a fraction where one
+/// goes, through a name or not, a factor made any number, a whole number
+/// where one goes another, and each of the rest another of its kind. Of
+/// every literal of every property, each held to all its uses: `gain` is
+/// both a factor and a seed's, which is whole. Every colour is dark, so
+/// nothing is said of how much light one returns, which is a magnitude's
+/// and no type's.
+#[test]
+fn an_edit_as_a_place_takes_it_says_nothing_new() {
+    use fairlightui_lang::literal::{Literal, Place, placed};
+    use fairlightui_lang::unit::Unit;
+    use fairlightui_lang::Mode;
+
+    let text = r#"let amount = 1
+let gain = 2
+let warm = true
+
+materials {
+  paint = { roughness = 1, metallic = 0, specular = 0 }
+}
+
+scene {
+  size = (100px, 40px)
+  row {
+    pin = 0px
+    stack { size = (10px, 10px); finish = { albedo = darken(#335577, amount) * gain, material = paint } }
+    stack { size = (10px, 10px); finish = { albedo = lighten(#101010, 0) * (2 * 3) } }
+    stack { size = (10px, 10px); finish = { albedo = 2 * oklch(0, 0, 30deg) } }
+    stack { size = (10px, 10px); finish = { albedo = if warm { mix(#000000, #404040, 1) } else { #aa5522 } } }
+    stack { size = (10px, 10px); finish = { albedo = linear(90deg, #000000, #404040 * 1), emission = #010101 * (3 - 2) } }
+    stack { size = (10px * 2, 10px); seed = 2 * gain; grow = 1; aspect = 2 / 1 }
+  }
+}
+"#;
+    let said = |text: &str| -> Vec<String> {
+        let path = dir("quiet").join("doc.fui");
+        std::fs::write(&path, text).unwrap();
+        let doc = match Document::open_with(fairlightui_lang::files::standard().unwrap(), &path, Mode::Complete) {
+            Ok(doc) => doc,
+            Err(e) => return vec![e],
+        };
+        let mut said = doc.take_warnings();
+        let mut hosted = Hosted::new(doc);
+        for scheme in fairlightui_core::ui::Scheme::ALL {
+            hosted.doc.set_scheme(scheme).unwrap();
+            frame(&mut hosted);
+            said.extend(hosted.doc.take_warnings());
+            said.extend(hosted.error());
+        }
+        said
+    };
+    assert_eq!(said(text), Vec::<String>::new(), "the document as written");
+    let path = dir("quiet-outline").join("doc.fui");
+    std::fs::write(&path, text).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    hosted.set_sources(true);
+    let sources = frame(&mut hosted).sources.expect("asked for");
+    let mut edits: Vec<(u32, u32, String, String)> = Vec::new();
+    {
+        for (site, place) in placed(&sources.outline) {
+            if !site.file.ends_with("doc.fui") {
+                continue;
+            }
+            let lit = Literal::read(&site.text);
+            let now = match (&lit, place) {
+                (Literal::Int(_), Place::Fraction) => Literal::Num(0.05, Unit::None),
+                (Literal::Int(_), Place::Number(Unit::None)) => Literal::Num(2.5, Unit::None),
+                (Literal::Int(n), _) => Literal::Int(n + 1),
+                (Literal::Num(..), Place::Fraction) => Literal::Num(0.04, Unit::None),
+                (Literal::Num(v, u), _) => Literal::Num(v + 0.5, *u),
+                (Literal::Colour(_), _) => Literal::Colour(0x0a0b0c),
+                (Literal::Bool(b), _) => Literal::Bool(!b),
+                (Literal::Str(_), _) => continue,
+            };
+            edits.push((site.start, site.end, site.text.to_string(), now.write(&site.text)));
+        }
+    }
+    edits.sort();
+    edits.dedup();
+    let widened = edits.iter().filter(|(_, _, was, now)| !was.contains('.') && now.contains('.')).count();
+    assert!(widened >= 6, "{edits:?}");
+    for (start, end, was, now) in &edits {
+        let edited = format!("{}{now}{}", &text[..*start as usize], &text[*end as usize..]);
+        assert_eq!(said(&edited), Vec::<String>::new(), "`{was}` rewritten as `{now}`");
+    }
+}

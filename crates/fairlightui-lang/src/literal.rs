@@ -7,7 +7,7 @@
 //! [`Literal::write`] writes one so that `read` gives it back exactly, which
 //! the tests hold of every kind.
 
-use fairlightui_core::source::{Derived, How, Site};
+use fairlightui_core::source::{Derived, How, Outline, Site};
 
 use crate::ast::ExprKind;
 use crate::check::form_wants;
@@ -116,10 +116,58 @@ pub enum Place {
     Open,
 }
 
+/// What every literal the properties of `o` were made of is written for,
+/// of every use of it they show: a literal bound to a name is written for
+/// each place the name is used, and an edit of it must suit them all.
+///
+/// Two uses agree on what both take: a fraction and a factor on a
+/// fraction. Any other two leave the literal [`Place::Open`], as does a
+/// prop given to an instance, which its component declares the type of,
+/// and which this does not read.
+///
+/// A use outside a property, as the list a `for` walks, is not seen: an
+/// edit there is the checker's to refuse when the document is read again.
+pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
+    let mut out: Vec<(Site, Place)> = Vec::new();
+    for w in &o.written {
+        let spec = match w.component {
+            Some(_) => None,
+            None => Some(schema::element_spec(&w.name).unwrap_or_else(|| panic!("`{}` is a built-in element", w.name))),
+        };
+        for f in &w.props {
+            let Some(d) = &f.derived else { continue };
+            let want = spec.and_then(|s| s.props().into_iter().find(|p| p.name.name() == &*f.name)).map(|p| p.want);
+            let mut each = Vec::new();
+            walk(d, want.map_or(At::Nothing, At::Want), &mut each);
+            for (site, place) in each {
+                match out.iter_mut().find(|(s, _)| same(s, &site)) {
+                    Some((_, was)) => *was = meet(*was, place),
+                    None => out.push((site, place)),
+                }
+            }
+        }
+    }
+    out
+}
+
+fn same(a: &Site, b: &Site) -> bool {
+    a.file == b.file && a.start == b.start
+}
+
+/// What a literal written for both `a` and `b` takes.
+fn meet(a: Place, b: Place) -> Place {
+    match (a, b) {
+        _ if a == b => a,
+        (Place::Fraction, Place::Number(Unit::None)) | (Place::Number(Unit::None), Place::Fraction) => Place::Fraction,
+        _ => Place::Open,
+    }
+}
+
 /// What each literal `d` was made of is written for, where `d` is made for
 /// a place wanting `want`, followed through every name to where the
 /// literal is written: the place of the first use a walk down `d` reaches,
-/// in the order [`Derived::literals`]'s walk would show them.
+/// in the order [`Derived::literals`]'s walk would show them. Of this use
+/// alone: [`placed`] meets every use a document shows.
 ///
 /// The checker holds a value to its position where it is written; this
 /// reads the same positions off what the value was made of, so a literal
@@ -146,7 +194,7 @@ fn walk(d: &Derived, at: At, out: &mut Vec<(Site, Place)>) {
     };
     match &d.how {
         How::Literal(site) => {
-            if !out.iter().any(|(s, _)| s.file == site.file && s.start == site.start) {
+            if !out.iter().any(|(s, _)| same(s, site)) {
                 out.push((site.clone(), place(at)));
             }
         }
@@ -204,13 +252,16 @@ fn walk(d: &Derived, at: At, out: &mut Vec<(Site, Place)>) {
                 ("-", 1) => parts(out, &|_| at),
                 ("not" | "and" | "or", _) => parts(out, &|_| At::Want(Want::Bool)),
                 ("+" | "-", _) => parts(out, &|_| at),
-                // A product is of a quantity and a factor: whichever is a
-                // bare number scales, and the other is what is made. Of two
-                // bare numbers, neither is held to what their product is.
-                ("*", _) => parts(out, &|i| match (bare(i), bare(1 - i)) {
-                    (true, _) => At::Want(Want::Ratio),
-                    (false, true) => at,
-                    (false, false) => At::Nothing,
+                // A product of a quantity and a factor: the bare number
+                // scales, and the other is what is made. Of two bare
+                // numbers, each is what the product is, a whole one where a
+                // whole one goes, except that neither need be a fraction
+                // for their product to be one.
+                ("*", _) => parts(out, &|i| match (bare(i), bare(1 - i), at) {
+                    (true, false, _) => At::Want(Want::Ratio),
+                    (true, true, At::Fraction) => At::Want(Want::Ratio),
+                    (true, true, _) | (false, true, _) => at,
+                    (false, false, _) => At::Nothing,
                 }),
                 ("/", _) => parts(out, &|i| if i == 0 { at } else { At::Want(Want::Ratio) }),
                 _ => parts(out, &|_| At::Nothing),
