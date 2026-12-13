@@ -28,6 +28,9 @@ use fairlightui_formal_tests::*;
 
 struct Gen {
     rng: Pcg64,
+    /// Whether to write only what the model of the checker has too: no
+    /// `let` and no loop.
+    shared: bool,
 }
 
 impl Gen {
@@ -74,6 +77,9 @@ impl Gen {
                 };
                 call(f, (0..n).map(|_| sub(self)).collect())
             }
+            // No `let` and no loop where the checker's model is asked too:
+            // another of what it has, a comparison of a name.
+            8..=10 if self.shared => binary(Binary::Eq, sub(self), self.pick(atoms)),
             8 => {
                 let value = sub(self);
                 let inner: Vec<Expr> = atoms.iter().cloned().chain([name("z")]).collect();
@@ -169,7 +175,7 @@ fn the_rusts_derivations_are_the_models() {
     // Ten programs a seed, so that a record's field, which a random program
     // reads without failing one time in a hundred, is read often enough.
     for seed in env_seeds("FORMAL_ORACLE", 0, 2000) {
-        let mut g = Gen { rng: Pcg64::seed_from_u64(seed) };
+        let mut g = Gen { rng: Pcg64::seed_from_u64(seed), shared: false };
         for _ in 0..10 {
             let mut p = Program::of(g.expr(&atoms, 5));
             p.materials = vec![binding("paint", record(vec![("roughness", int(1)), ("metallic", int(0))]))];
@@ -193,4 +199,48 @@ fn the_rusts_derivations_are_the_models() {
     }
     println!("{} programs, {valued} of which made a value", programs.len());
     assert!(valued * 5 > programs.len(), "only {valued} of {} made a value", programs.len());
+}
+
+/// The model of the checker and the derivation calculus, each held to its
+/// own Rust by the tests above, held to each other on what both have:
+/// expressions of whole numbers, booleans, lists and records over names
+/// bound to values of each, run both ways by the oracle's `agree`, which
+/// says whether what the calculus makes, of its kind, is among the outcomes
+/// the checker's evaluator says a run could have, and a failure where it
+/// makes nothing. See `formal/Fairlight/Bridge.lean`.
+#[test]
+fn the_two_models_agree() {
+    if std::env::var("FORMAL_ORACLE_TEST").is_err() {
+        println!("Skipping the oracle tests (set FORMAL_ORACLE_TEST=1 to run)");
+        return;
+    }
+    let env = json!([
+        ["x", {"int": 2}],
+        ["y", {"bool": true}],
+        ["zs", {"list": [{"int": 1}, {"int": -1}]}],
+        ["r", {"record": [["a", {"int": 0}], ["b", {"bool": false}]]}],
+    ]);
+    let atoms = [int(0), int(1), int(-1), boolean(true), boolean(false), name("x"), name("y"), name("zs"), name("r")];
+    let mut queries = Vec::new();
+    let mut written = Vec::new();
+    for seed in env_seeds("FORMAL_ORACLE", 0, 2000) {
+        let mut g = Gen { rng: Pcg64::seed_from_u64(seed), shared: true };
+        for _ in 0..10 {
+            let e = Program::of(g.expr(&atoms, 3)).numbered().main;
+            queries.push(json!({"agree": [env, encode(&e)]}));
+            written.push((seed, e));
+        }
+    }
+    let answers = ask_oracle(&queries);
+    let (mut valued, mut failures) = (0, Vec::new());
+    for (a, (seed, e)) in answers.iter().zip(&written) {
+        assert!(!a.is_null(), "seed {seed}: outside what both models have: {e:?}");
+        valued += !a[1].is_null() as usize;
+        if a[0] != json!(true) {
+            failures.push(format!("seed {seed}: {e:?}\n  calculus: {}\n  checker:  {}", a[1], a[2]));
+        }
+    }
+    println!("{} expressions, {valued} of which made a value", written.len());
+    assert!(failures.is_empty(), "{} of {} disagree:\n{}", failures.len(), written.len(), failures.iter().take(10).join("\n"));
+    assert!(valued * 5 > written.len(), "only {valued} of {} made a value", written.len());
 }

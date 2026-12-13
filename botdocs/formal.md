@@ -548,6 +548,29 @@ arguments are mostly what each wants; a mutant `colour_call` that took a
 number as a colour disagreed on 224 of them, and a `check::call` that let
 any hue through on 64.
 
+### The two models, held to each other
+
+The model of the check pass and the evaluator, and the derivation calculus
+run concretely, are two models of one language, each with its own
+expressions and each held to its own Rust by its own oracle test; nothing
+held them to each other. `Fairlight/Bridge.lean` translates an expression
+of the calculus into the checker's where both have it -- whole numbers and
+booleans written, names bound to values, `-` and `not`, the operators but
+`/`, `and` and `or`, `if`, lists and records written out, a field, an
+index, and `clamp`, `min`, `max` and `abs` -- and a concrete value into the
+kind of value the checker's evaluator makes. The oracle's `agree` runs an
+expression both ways, of names bound to a whole number, a boolean, a list
+and a record, and asks that what the calculus makes, of its kind, is among
+the outcomes `evalAll` says a run could have, and that where the calculus
+makes nothing `evalAll` has a refusal or a value past a bound. `evalAll`
+has every magnitude's outcome and so may have more; that it has no fewer
+is what is asked. `derive_oracle.rs`'s `the_two_models_agree` generates
+expressions of the shared part, ten a seed and three deep, so that most
+make something before they fail: 20,000 agree, 8,544 of them with a value.
+A mutant concrete `<` that made a whole number rather than true or false
+disagreed on 12. A theorem in place of the test would relate the two value
+types and go by induction over the shared constructors; it is not written.
+
 ### Edits as their places take them
 
 `formal/Fairlight/Places.lean` and `Proofs/Places.lean` are of the finish
@@ -875,6 +898,11 @@ The oracle can be asked by hand, one JSON query a line, as
 echo '{"satisfies": ["length", {"num": "pct"}]}' > /tmp/q.jsonl
 formal/.lake/build/bin/fairlight-oracle /tmp/q.jsonl
 ```
+
+To try a change to the model against the tests without the whole build,
+rebuild the executable, `lake build fairlight-oracle`: `lake build Oracle`
+builds the module and leaves the binary the tests run as it was, so a
+mutant built that way is never asked anything.
 
 ## Keeping it true
 

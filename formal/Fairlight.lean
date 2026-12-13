@@ -25,3 +25,4 @@ import Fairlight.Proofs.Places
 import Fairlight.Derive.Core
 import Fairlight.Derive.Proofs
 import Fairlight.Derive.Concrete
+import Fairlight.Bridge

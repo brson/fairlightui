@@ -38,6 +38,13 @@ line, and writes one answer per line to stdout, in order:
 {"derive": E}          →  [V, [span, …]] | null
                           (evalT of the concrete calculus, and the leaves of
                            its derivation; see `Fairlight/Derive/Concrete.lean`)
+{"agree": [[[N, CV], …], E]}  →  [bool, CV | null, [V | null, …]] | null
+                          (E of the calculus, with the names holding the
+                           concrete values, run both ways: whether the
+                           checker's evalAll has what the calculus made, of
+                           its kind, or a failure where it made nothing;
+                           null outside what both have; see
+                           `Fairlight/Bridge.lean`)
 ```
 
 Terms are encoded as `Fairlight/Json.lean` says.
@@ -123,6 +130,12 @@ def answer (q : Json) : Except String Json := do
       return Json.bool (widens env changed (.want (← Want.fromJson w)) (← Expr.fromJson e) (← Expr.fromJson e'))
     | _ => throw s!"expected [names, changed, want, E, E']: {v.compress}"
   | "derive" => return Derive.deriveAnswer (← Derive.cexpr v)
+  | "agree" =>
+    let (vars, e) ← pair v
+    let env ← (← vars.getArr?).toList.mapM fun x => do
+      let (n, cv) ← pair x
+      return ((← n.getStr?), (← Bridge.cvalFromJson cv))
+    return Bridge.answer env (← Derive.cexpr e)
   | "fits" =>
     let (a, b) ← pair v
     return Json.bool (fits (← Ty.fromJson a) (← Ty.fromJson b))
