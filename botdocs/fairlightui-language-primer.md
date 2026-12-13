@@ -1350,7 +1350,9 @@ there has nothing else to say so.
 
 `Document::parse_strict` and `open_strict` refuse everything the above
 repairs, and are what the document tests use; `--check` is their equivalent
-from the command line.
+from the command line. [Types, and how strictly a document is
+checked](types.md) lists every type and says what strict and complete
+loading each promise.
 
 ---
 

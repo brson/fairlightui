@@ -1888,7 +1888,9 @@ viewer does not. **Complete loading** -- `parse_complete` and `open_complete`,
 `Mode::Complete` -- is strict loading with a complete check. **`--check`**
 loads the document, builds one frame at `t = 0`, prints every warning and
 error and exits non-zero if there was any, or prints `fine`; with
-`--complete` it loads completely. It needs no window and no GPU.
+`--complete` it loads completely. It needs no window and no GPU. What each
+mode promises, and every type the checker has, is said plainly in [Types,
+and how strictly a document is checked](types.md).
 
 ### The shape of a diagnostic
 

@@ -17,6 +17,7 @@ Read in this order:
 ## Reference
 
 - [The `.fui` language](fairlightui-language.md) -- the reference, and why the language is shaped as it is
+- [Types, and how strictly a document is checked](types.md) -- every type, what the checker does with them, and the lenient, strict and complete modes, in plain terms
 - [Design](fairlightui-design.md) -- the toolkit's architecture and the reasoning behind it
 - [Progress](fairlightui-progress.md) -- what works, what does not, and what is next
 - [Issues](issues.md) -- warts found in the toolkit and the language, why they happened, and what was done
