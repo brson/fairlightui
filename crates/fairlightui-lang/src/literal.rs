@@ -263,7 +263,15 @@ fn walk(d: &Derived, at: At, out: &mut Vec<(Site, Place)>) {
             }
         }
         How::Name => parts(out, &|_| at),
-        How::Chosen => parts(out, &|i| if i == 0 { at } else { At::Nothing }),
+        How::Chosen => {
+            parts(out, &|i| if i == 0 { at } else { At::Nothing });
+            // What the read could choose instead is made for the same, and an
+            // edit of the index, or of what decided the container, can
+            // change which it chooses.
+            for u in &d.untaken {
+                walk(u, at, out);
+            }
+        }
         How::Decided => {
             parts(out, &|i| if i == 0 { At::Want(Want::Bool) } else { at });
             // What the run did not take is made for the same, and a test can

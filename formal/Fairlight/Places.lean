@@ -32,11 +32,13 @@ as written did not.
 
 The walk reads a run, and what the run did not take, and this reads the
 expression, so where the walk asks whether a factor's value is bare, this
-asks it of every run (`nonBare`). A container's elements are made for
-nothing here, where the walk gives an element a run chose what the
-container is made for, so an edit there is not covered. A record's fields
-are made for nothing but a finish's, which are made for what the finish
-wants of each, as the walk makes them.
+asks it of every run (`nonBare`). A list's elements are made for what
+`xs[i]` is, every one of them, and a record's field `k` for what `r.k` is
+(`At.elems`, `At.field`), through an `if` too, as the walk makes the
+element a run chose and every one it could choose instead; a finish's
+fields are made for what the finish wants of each. A container bound to a
+name is not covered: the names' values here are not expressions, and only
+a whole number held by one is edited.
 -/
 
 namespace Fairlight
@@ -46,6 +48,12 @@ inductive At where
   | want (w : Want)
   | fraction
   | nothing
+  /-- A list, each of whose elements is made for `a`: what `xs[i]` reads,
+  if `xs[i]` is made for `a`, since `i` may name any of them. -/
+  | elems (a : At)
+  /-- A record whose field `k` is made for `a`, and the rest for nothing:
+  what `r.k` reads, if `r.k` is made for `a`. -/
+  | field (k : String) (a : At)
   deriving DecidableEq, Repr
 
 /-- Whether a whole number made for this may be any number with no unit: a
@@ -54,14 +62,16 @@ def At.ratioish : At → Bool
   | .want .ratio | .fraction => true
   | _ => false
 
-/-- Whether this is held to forms, each of whose arguments is held to a
-want of its own. -/
+/-- Whether this is made of parts, each made for something of its own: a
+form's arguments, each held to a want of its own, or a container's
+elements. An operator's operand is made for none of that. -/
 def At.formed : At → Bool
   | .want .motion | .want .profile | .want .travel => true
+  | .elems _ | .field .. => true
   | _ => false
 
 /-- What an operand of `+` or `-`, or a measured argument, is made for: what
-the whole is, but no form. -/
+the whole is, but no form and no container. -/
 def At.operand (a : At) : At := if a.formed then .nothing else a
 
 /-- What each of two bare factors is made for: what the product is, but a
@@ -112,10 +122,17 @@ def tagAt (a : At) (g : String) (i : Nat) : At :=
   | _ => .nothing
 
 /-- What field `k` of a record made for `a` is made for: a finish's field
-what the finish wants of it, and any other nothing. -/
+what the finish wants of it, the field a read is of what the read is made
+for, and any other nothing. -/
 def fieldAt (a : At) (k : String) : At :=
   match a, finishWant k with
   | .want .finish, some w => .want w
+  | .field j b, _ => if k == j then b else .nothing
+  | _, _ => .nothing
+
+/-- What each element of a list made for `a` is made for. -/
+def elemAt : At → Nat → At
+  | .elems b, _ => b
   | _, _ => .nothing
 
 mutual
@@ -132,11 +149,11 @@ def widens (env : List (String × Value)) (S : List String) (a : At) : Expr → 
   | .hex, .hex => true
   | .var n, .var m => n == m && (a.ratioish || !S.contains n)
   | .entry r k, .entry r' k' => r == r' && k == k'
-  | .list es, .list es' => widensAll env S (fun _ => .nothing) 0 es es'
+  | .list es, .list es' => widensAll env S (elemAt a) 0 es es'
   | .tuple es, .tuple es' => widensAll env S (fun _ => .nothing) 0 es es'
   | .record fs, .record fs' => widensFields env S (fieldAt a) fs fs'
-  | .field e k, .field e' k' => k == k' && widens env S .nothing e e'
-  | .index e i, .index e' i' => widens env S .nothing e e' && widens env S .nothing i i'
+  | .field e k, .field e' k' => k == k' && widens env S (.field k a) e e'
+  | .index e i, .index e' i' => widens env S (.elems a) e e' && widens env S .nothing i i'
   | .tag g args, .tag g' args' => g == g' && widensAll env S (tagAt a g) 0 args args'
   | .call f args, .call f' args' => f == f' && widensAll env S (argAt a f) 0 args args'
   | .unary op e, .unary op' e' =>

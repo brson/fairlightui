@@ -433,3 +433,35 @@ fn a_literal_is_held_to_the_branch_not_taken() {
     let text = "let c = 2\nscene {\n  size = (40px, 10px)\n  stack { seed = if pressed { c } else { 2 }; grow = c }\n}\n";
     assert_eq!(placed_lets(text, "untaken"), [("c".to_string(), Place::Open)]);
 }
+
+/// An element a read did not choose is held to the place the read is made
+/// for too: which one it chooses can change, as an `if`'s branch can. Here
+/// the `seed` reads `b` while nothing is pressed, and `a` the moment
+/// something is, so `a`, a fraction for `grow`, must stay whole.
+#[test]
+fn a_literal_is_held_to_the_element_not_chosen() {
+    use fairlightui_lang::literal::Place;
+
+    let text = "let a = 1\nlet b = 2\nscene {\n  size = (40px, 10px)\n  stack { seed = [a, b][if pressed { 0 } else { 1 }]; grow = a }\n}\n";
+    assert_eq!(placed_lets(text, "unchosen"), [("a".to_string(), Place::Open), ("b".to_string(), Place::Whole)]);
+}
+
+/// A field a read does not read is made all the same, and a record whose
+/// field will not evaluate will not either: `a`, a fraction where `q` is
+/// read, is an index where `p` is made, so must stay whole.
+#[test]
+fn a_literal_is_held_to_the_field_not_read_but_made() {
+    use fairlightui_lang::literal::Place;
+
+    let text = "let a = 1\nscene {\n  size = (40px, 10px)\n  stack { size = (10px, 10px); grow = ({ p = [1, 2][a], q = a }).q }\n}\n";
+    assert_eq!(placed_lets(text, "unread-made"), [("a".to_string(), Place::Open)]);
+}
+
+/// The same of a field read out of whichever record an `if` makes.
+#[test]
+fn a_literal_is_held_to_the_field_not_read() {
+    use fairlightui_lang::literal::Place;
+
+    let text = "let a = 1\nlet b = 2\nscene {\n  size = (40px, 10px)\n  stack { seed = (if pressed { { k = a } } else { { k = b } }).k; grow = a }\n}\n";
+    assert_eq!(placed_lets(text, "unread"), [("a".to_string(), Place::Open), ("b".to_string(), Place::Whole)]);
+}

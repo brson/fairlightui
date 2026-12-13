@@ -52,6 +52,9 @@ enum G {
     Call(&'static str, Vec<G>),
     Tag(&'static str, Vec<G>),
     Record(Vec<(&'static str, G)>),
+    List(Vec<G>),
+    Index(Box<G>, Box<G>),
+    Field(Box<G>, &'static str),
 }
 
 /// The names the document binds, what each is bound to, and the model's
@@ -77,7 +80,7 @@ impl Gen {
                 3 => G::Var(self.pick(&["a", "c"])),
                 _ => G::Var("b"),
             },
-            Kind::Bare => match self.rng.random_range(0..14) {
+            Kind::Bare => match self.rng.random_range(0..16) {
                 0 => G::Unary("-", b(self, Kind::Bare)),
                 1 | 2 => G::Binary(self.pick(&["+", "-"]), b(self, Kind::Bare), b(self, Kind::Bare)),
                 3 | 4 => G::Binary("*", b(self, Kind::Bare), b(self, Kind::Bare)),
@@ -88,13 +91,15 @@ impl Gen {
                 9 => G::Call("clamp", (0..3).map(|_| self.expr(Kind::Bare, depth - 1)).collect()),
                 10 => G::Call("lerp", (0..3).map(|_| self.expr(Kind::Bare, depth - 1)).collect()),
                 11 => G::Call(self.pick(&["floor", "round", "abs"]), vec![self.expr(Kind::Bare, depth - 1)]),
+                12 => self.element(Kind::Bare, depth),
+                13 => self.field(Kind::Bare, depth),
                 _ => self.expr(Kind::Bare, 0),
             },
             Kind::Length if leaf => match self.rng.random_range(0..2) {
                 0 => G::Atom("4px", json!({"num": "px"})),
                 _ => G::Var("l"),
             },
-            Kind::Length => match self.rng.random_range(0..10) {
+            Kind::Length => match self.rng.random_range(0..12) {
                 0 => G::Unary("-", b(self, Kind::Length)),
                 1 => G::Binary(self.pick(&["+", "-"]), b(self, Kind::Length), b(self, Kind::Length)),
                 2 | 3 => G::Binary("*", b(self, Kind::Length), b(self, Kind::Bare)),
@@ -106,6 +111,8 @@ impl Gen {
                     "lerp",
                     vec![self.expr(Kind::Length, depth - 1), self.expr(Kind::Length, depth - 1), self.expr(Kind::Bare, depth - 1)],
                 ),
+                9 => self.element(Kind::Length, depth),
+                10 => self.field(Kind::Length, depth),
                 _ => self.expr(Kind::Length, 0),
             },
             Kind::Duration if leaf => G::Atom("150ms", json!({"num": "ms"})),
@@ -130,6 +137,39 @@ impl Gen {
                 _ => G::Binary("<", b(self, Kind::Length), b(self, Kind::Length)),
             },
         }
+    }
+}
+
+impl Gen {
+    /// An element read out of a list written out, or out of whichever of two
+    /// an `if` makes, by an index written as a whole number in range: each
+    /// element of each list is made for what the read is.
+    fn element(&mut self, kind: Kind, depth: u32) -> G {
+        let list = |g: &mut Gen, n: usize| G::List((0..n).map(|_| g.expr(kind, depth - 1)).collect());
+        let n = self.rng.random_range(1..=3);
+        let xs = match self.rng.random_range(0..3) {
+            0 => {
+                let other = list(self, n);
+                G::Cond(Box::new(self.expr(Kind::Bool, 0)), Box::new(list(self, n)), Box::new(other))
+            }
+            _ => list(self, n),
+        };
+        // An index is a whole number, and none of the walk's to make bare.
+        G::Index(Box::new(xs), Box::new(G::Atom(["0", "1", "2"][self.rng.random_range(0..n)], json!("int"))))
+    }
+
+    /// A field read out of a record written out, or out of whichever of two
+    /// an `if` makes: the field read is made for what the read is.
+    fn field(&mut self, kind: Kind, depth: u32) -> G {
+        let record = |g: &mut Gen| G::Record(vec![("p", g.expr(kind, depth - 1)), ("q", g.expr(kind, depth - 1))]);
+        let r = match self.rng.random_range(0..3) {
+            0 => {
+                let other = record(self);
+                G::Cond(Box::new(self.expr(Kind::Bool, 0)), Box::new(record(self)), Box::new(other))
+            }
+            _ => record(self),
+        };
+        G::Field(Box::new(r), self.pick(&["p", "q"]))
     }
 }
 
@@ -176,6 +216,28 @@ fn write(g: &G, out: &mut String, ints: &mut Vec<usize>) {
             }
             out.push(')');
         }
+        G::List(xs) => {
+            out.push('[');
+            for (i, x) in xs.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                write(x, out, ints);
+            }
+            out.push(']');
+        }
+        G::Index(xs, i) => {
+            out.push('(');
+            write(xs, out, ints);
+            out.push_str(")[");
+            write(i, out, ints);
+            out.push(']');
+        }
+        G::Field(r, k) => {
+            out.push('(');
+            write(r, out, ints);
+            out.push_str(&fmt!(").{k}"));
+        }
         G::Record(fs) => {
             out.push_str("{ ");
             for (i, (k, v)) in fs.iter().enumerate() {
@@ -214,6 +276,12 @@ fn encode(g: &G, bare: &[bool], next: &mut usize) -> Json {
         G::Call(f, args) => json!({"call": [f, args.iter().map(|a| encode(a, bare, next)).collect::<Vec<_>>()]}),
         G::Tag(f, args) => json!({"tag": [f, args.iter().map(|a| encode(a, bare, next)).collect::<Vec<_>>()]}),
         G::Record(fs) => json!({"record": fs.iter().map(|(k, v)| json!([k, encode(v, bare, next)])).collect::<Vec<_>>()}),
+        G::List(xs) => json!({"list": xs.iter().map(|x| encode(x, bare, next)).collect::<Vec<_>>()}),
+        G::Index(xs, i) => {
+            let xs = encode(xs, bare, next);
+            json!({"index": [xs, encode(i, bare, next)]})
+        }
+        G::Field(r, k) => json!({"field": [encode(r, bare, next), k]}),
     }
 }
 

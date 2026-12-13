@@ -105,7 +105,32 @@ pub(super) fn explain(prog: &Program, e: &Expr, env: &Env<'_>) -> Arc<Derived> {
         }
         ExprKind::Field(base, name) => {
             let container = sub(base);
-            chosen(node, &container, element_named(&container, name), Vec::new())
+            let element = element_named(&container, name);
+            let alternatives = alternatives(&container);
+            let mut others: Vec<Arc<Derived>> = alternatives.iter().filter_map(|c| element_named(c, name)).collect();
+            // The fields a read does not read are made all the same, and an
+            // edit that makes one refuse refuses the record: each is made
+            // for nothing in particular, which keeps it what it was written
+            // as. They make nothing of the value, so are no part of it.
+            let unread: Vec<Arc<Derived>> = alternatives
+                .iter()
+                .filter_map(|c| match &c.how {
+                    How::Record(keys) => Some(keys.iter().zip(&c.parts).filter(|(k, _)| ***k != **name).map(|(_, p)| p.clone())),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            if !unread.is_empty() {
+                others.push(Arc::new(Derived {
+                    written: container.written.clone(),
+                    value: container.value.clone(),
+                    bare: false,
+                    how: How::Made,
+                    parts: unread,
+                    untaken: Vec::new(),
+                }));
+            }
+            chosen(&node, &container, element, Vec::new(), others)
         }
         ExprKind::Index(base, _) if reads_model(base, env) => node(How::Input, Vec::new()),
         ExprKind::Index(base, i) => {
@@ -113,7 +138,12 @@ pub(super) fn explain(prog: &Program, e: &Expr, env: &Env<'_>) -> Arc<Derived> {
             let container = sub(base);
             let n = eval(i, env).ok().and_then(|v| crate::env::element_number(&v).ok());
             let element = n.and_then(|n| element_at(&container, n));
-            chosen(node, &container, element, vec![index])
+            let others = alternatives(&container)
+                .iter()
+                .filter(|c| matches!(c.how, How::List))
+                .flat_map(|c| c.parts.iter().cloned())
+                .collect();
+            chosen(&node, &container, element, vec![index], others)
         }
         ExprKind::List(xs) | ExprKind::Tuple(xs) => node(How::List, xs.iter().map(sub).collect()),
         ExprKind::Record(fs) => node(
@@ -169,16 +199,38 @@ fn reads_model(base: &Expr, env: &Env<'_>) -> bool {
 /// One element of `container`: made from `element`, where the container
 /// was traced element by element, or else from the whole of it; and from
 /// whatever chose it, `by`, and whatever decided which container it was.
+///
+/// What the read could choose instead, `others` less the one it chose, is
+/// what it did not take: an edit that changes the index, or which
+/// container an `if` makes, reads one of those, so the place a read is made
+/// for holds each of them too.
 fn chosen(
-    node: impl Fn(How, Vec<Arc<Derived>>) -> Arc<Derived>,
+    node: &impl Fn(How, Vec<Arc<Derived>>) -> Arc<Derived>,
     container: &Arc<Derived>,
     element: Option<Arc<Derived>>,
     by: Vec<Arc<Derived>>,
+    others: Vec<Arc<Derived>>,
 ) -> Arc<Derived> {
+    let untaken = others.into_iter().filter(|o| !element.as_ref().is_some_and(|e| Arc::ptr_eq(e, o))).collect();
     let mut parts = vec![element.unwrap_or_else(|| container.clone())];
     parts.extend(by);
     parts.extend(deciders(container));
-    node(How::Chosen, parts)
+    let made = node(How::Chosen, parts);
+    Arc::new(Derived { untaken, ..(*made).clone() })
+}
+
+/// Every container written out that `d` could have made: itself, if it is
+/// one; what a name is bound to; both arms of an `if`, the one taken and
+/// the one not; and of an element chosen out of another container, each
+/// it could have chosen.
+fn alternatives(d: &Arc<Derived>) -> Vec<Arc<Derived>> {
+    match &d.how {
+        How::List | How::Record(_) => vec![d.clone()],
+        How::Name => d.parts.first().map(alternatives).unwrap_or_default(),
+        How::Decided => d.parts.get(1).into_iter().chain(&d.untaken).flat_map(alternatives).collect(),
+        How::Chosen => d.parts.first().into_iter().chain(&d.untaken).flat_map(alternatives).collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// What decided which container `d` made, and its shape, and not what it

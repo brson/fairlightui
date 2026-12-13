@@ -211,11 +211,14 @@ pub struct Derived {
     pub bare: bool,
     pub how: How,
     pub parts: Vec<Arc<Derived>>,
-    /// What the run did not take, of a [`How::Decided`]: an `if`'s other
+    /// What the run did not take. Of a [`How::Decided`]: an `if`'s other
     /// branch, or both where its test did not come to true or false, and
-    /// the right side of an `and` or `or` its left side decided. No part of
-    /// the value, so none of its literals is a leaf; but a literal used
-    /// here is used, and an edit of it must suit this use too.
+    /// the right side of an `and` or `or` its left side decided. Of a
+    /// [`How::Chosen`]: every element the read could choose instead, and,
+    /// of a field read, the record's other fields, made all the same, as
+    /// the parts of one [`How::Made`]. No part of the value, so none of its
+    /// literals is a leaf; but a literal used here is used, and an edit of
+    /// it must suit this use too.
     pub untaken: Vec<Arc<Derived>>,
 }
 

@@ -37,12 +37,36 @@ def ArgsRel : List Want → List Value → List Value → Prop
   | _ :: _, [], [] => True
   | _, _, _ => False
 
-/-- What a value made for `a` may become: itself; a bare number, where it is
-a whole one made for a fraction or a factor; or a form of such arguments. -/
-def VRel (a : At) (v v' : Value) : Prop :=
+/-- Two lists, place by place related by `R`. -/
+def ListRel (R : Value → Value → Prop) : List Value → List Value → Prop
+  | x :: xs, x' :: xs' => R x x' ∧ ListRel R xs xs'
+  | [], [] => True
+  | _, _ => False
+
+/-- Two records' fields, named the same in the same order, those named `k`
+related by `R` and the rest the same. -/
+def FieldRel (k : String) (R : Value → Value → Prop) : List (String × Value) → List (String × Value) → Prop
+  | (j, x) :: fs, (j', x') :: fs' => j' = j ∧ (if j = k then R x x' else x' = x) ∧ FieldRel k R fs fs'
+  | [], [] => True
+  | _, _ => False
+
+/-- What a value made for `a` may become, but as a container's parts: itself;
+a bare number, where it is a whole one made for a fraction or a factor; or a
+form of such arguments. -/
+def VBase (a : At) (v v' : Value) : Prop :=
   v' = v ∨ (a.ratioish = true ∧ v = .int ∧ v' = .num .none) ∨
     ∃ w g xs xs', a = .want w ∧ a.formed = true ∧ v = .call g xs ∧ v' = .call g xs' ∧
       ArgsRel ((tagWants w g).getD []) xs xs'
+
+/-- What a value made for `a` may become: as `VBase` says, or a container
+whose elements, or whose field read, are related as they are made for. -/
+def VRel : At → Value → Value → Prop
+  | .want w, v, v' => VBase (.want w) v v'
+  | .fraction, v, v' => VBase .fraction v v'
+  | .nothing, v, v' => VBase .nothing v v'
+  | .elems b, v, v' => VBase (.elems b) v v' ∨ ∃ xs xs', v = .list xs ∧ v' = .list xs' ∧ ListRel (VRel b) xs xs'
+  | .field k b, v, v' =>
+    VBase (.field k b) v v' ∨ ∃ fs fs', v = .record fs ∧ v' = .record fs' ∧ FieldRel k (VRel b) fs fs'
 
 /-- Two outcomes alike: both refused, both past, or values related. -/
 def ORel (R : α → α → Prop) : Outcome α → Outcome α → Prop
@@ -162,17 +186,64 @@ theorem RelN.length {R : Nat → α → α → Prop} :
 
 /-! ## What a value made for something may become -/
 
-theorem VRel.rfl' {a : At} {v : Value} : VRel a v v := .inl rfl
+/-- `VRel`, of any `a`, as the cases it is. -/
+theorem VRel.out {a : At} {v v' : Value} (h : VRel a v v') :
+    v' = v ∨ (a.ratioish = true ∧ v = .int ∧ v' = .num .none) ∨
+      (∃ w g xs xs', a = .want w ∧ a.formed = true ∧ v = .call g xs ∧ v' = .call g xs' ∧
+        ArgsRel ((tagWants w g).getD []) xs xs') ∨
+      (∃ b xs xs', a = .elems b ∧ v = .list xs ∧ v' = .list xs' ∧ ListRel (VRel b) xs xs') ∨
+      (∃ k b fs fs', a = .field k b ∧ v = .record fs ∧ v' = .record fs' ∧ FieldRel k (VRel b) fs fs') := by
+  cases a with
+  | want _ | fraction | nothing =>
+    simp only [VRel, VBase] at h
+    rcases h with h | h | h
+    · exact .inl h
+    · exact .inr (.inl h)
+    · exact .inr (.inr (.inl h))
+  | elems b =>
+    simp only [VRel, VBase] at h
+    rcases h with (h | h | h) | ⟨xs, xs', h1, h2, h3⟩
+    · exact .inl h
+    · exact .inr (.inl h)
+    · exact .inr (.inr (.inl h))
+    · exact .inr (.inr (.inr (.inl ⟨b, xs, xs', rfl, h1, h2, h3⟩)))
+  | field k b =>
+    simp only [VRel, VBase] at h
+    rcases h with (h | h | h) | ⟨fs, fs', h1, h2, h3⟩
+    · exact .inl h
+    · exact .inr (.inl h)
+    · exact .inr (.inr (.inl h))
+    · exact .inr (.inr (.inr (.inr ⟨k, b, fs, fs', rfl, h1, h2, h3⟩)))
+
+theorem VRel.of {a : At} {v v' : Value}
+    (h : v' = v ∨ (a.ratioish = true ∧ v = .int ∧ v' = .num .none) ∨
+      (∃ w g xs xs', a = .want w ∧ a.formed = true ∧ v = .call g xs ∧ v' = .call g xs' ∧
+        ArgsRel ((tagWants w g).getD []) xs xs') ∨
+      (∃ b xs xs', a = .elems b ∧ v = .list xs ∧ v' = .list xs' ∧ ListRel (VRel b) xs xs') ∨
+      (∃ k b fs fs', a = .field k b ∧ v = .record fs ∧ v' = .record fs' ∧ FieldRel k (VRel b) fs fs')) :
+    VRel a v v' := by
+  have base : VBase a v v' → VRel a v v' := fun hb => by
+    cases a <;> simp only [VRel] <;> first | exact hb | exact .inl hb
+  rcases h with h | h | h | ⟨b, xs, xs', rfl, h1, h2, h3⟩ | ⟨k, b, fs, fs', rfl, h1, h2, h3⟩
+  · exact base (.inl h)
+  · exact base (.inr (.inl h))
+  · exact base (.inr (.inr h))
+  · simp only [VRel]; exact .inr ⟨xs, xs', h1, h2, h3⟩
+  · simp only [VRel]; exact .inr ⟨fs, fs', h1, h2, h3⟩
+
+theorem VRel.rfl' {a : At} {v : Value} : VRel a v v := VRel.of (.inl rfl)
 
 theorem Sim.vrefl (a : At) (os : List (Outcome Value)) : Sim (VRel a) os os := Sim.refl (fun _ => VRel.rfl') os
 
 /-- Made for what holds no form, a value becomes itself or a bare number. -/
 theorem VRel.plain {a : At} {v v' : Value} (ha : a.formed = false) (h : VRel a v v') :
     v' = v ∨ (a.ratioish = true ∧ v = .int ∧ v' = .num .none) := by
-  rcases h with h | h | ⟨w, g, xs, xs', rfl, hf, -⟩
+  rcases h.out with h | h | ⟨w, g, xs, xs', rfl, hf, -⟩ | ⟨b, -, -, rfl, -⟩ | ⟨k, b, -, -, rfl, -⟩
   · exact .inl h
   · exact .inr h
   · simp [hf] at ha
+  · simp [At.formed] at ha
+  · simp [At.formed] at ha
 
 theorem VRel.nothing {v v' : Value} (h : VRel .nothing v v') : v' = v := by
   rcases VRel.plain rfl h with h | ⟨h, -⟩
@@ -181,8 +252,8 @@ theorem VRel.nothing {v v' : Value} (h : VRel .nothing v v') : v' = v := by
 
 theorem VRel.of_wid {a : At} {v v' : Value} (ha : a.ratioish = true) (h : v.wid v') : VRel a v v' := by
   rcases h with h | h
-  · exact .inl h
-  · exact .inr (.inl ⟨ha, h⟩)
+  · exact VRel.of (.inl h)
+  · exact VRel.of (.inr (.inl ⟨ha, h⟩))
 
 theorem VRel.wid {a : At} {v v' : Value} (ha : a.formed = false) (h : VRel a v v') : v.wid v' := by
   rcases VRel.plain ha h with h | ⟨-, h⟩
@@ -212,7 +283,7 @@ theorem operand_ratioish (a : At) : a.operand.ratioish = a.ratioish := by
   unfold At.operand; split
   · rename_i h; cases a with
     | want w => cases w <;> simp_all [At.formed, At.ratioish]
-    | _ => simp_all [At.formed]
+    | _ => simp_all [At.formed, At.ratioish]
   · rfl
 
 theorem factor_formed (a : At) : a.factor.formed = false := by
@@ -422,14 +493,17 @@ theorem RelN.wids {R : Nat → Value → Value → Prop} (hR : ∀ j x x', R j x
   | _, [], _ :: _, h => absurd h (by simp [RelN])
   | _, _ :: _, [], h => absurd h (by simp [RelN])
 
-/-- A record's field is made for what holds no form and is no fraction. -/
-theorem fieldAt_plain (a : At) (k : String) : (fieldAt a k).formed = false ∧ (fieldAt a k).ratioish = false := by
+/-- A record's field, but the one a read is of, is made for what holds no
+form and is no fraction. -/
+theorem fieldAt_plain {a : At} (ha : ∀ j b, a ≠ .field j b) (k : String) :
+    (fieldAt a k).formed = false ∧ (fieldAt a k).ratioish = false := by
   unfold fieldAt; split
   · rename_i w hw
     unfold finishWant at hw
     repeat' split at hw
     all_goals simp at hw
     all_goals subst hw; exact ⟨rfl, rfl⟩
+  · exact absurd rfl (ha _ _)
   · exact ⟨rfl, rfl⟩
 
 theorem argAt_formed (a : At) (f : String) (j : Nat) : (argAt a f j).formed = false := by
@@ -488,7 +562,7 @@ theorem fun_sim (a : At) (f : String) (xs xs' : List Value)
     · exact Sim.imp (funVal_wid hm hw) fun v v' _ r => VRel.of_wid ha r
     · by_cases hl : f = "lerp"
       · subst hl
-        refine Sim.imp (funVal_wid hm hw) fun v v' hv r => .inl (r.of_ne fun e => ?_)
+        refine Sim.imp (funVal_wid hm hw) fun v v' hv r => VRel.of (.inl (r.of_ne fun e => ?_))
         exact funVal_lerp xs _ hv (e ▸ rfl)
       · apply refl; apply heq; intro j
         simp only [Bool.not_eq_true] at ha
@@ -548,7 +622,7 @@ theorem tag_rel (a : At) (g : String) (xs xs' : List Value)
   cases a with
   | want w =>
     by_cases hf : (At.want w).formed = true
-    · refine .inr (.inr ⟨w, g, xs, xs', rfl, hf, rfl, rfl, ?_⟩)
+    · refine VRel.of (.inr (.inr (.inl ⟨w, g, xs, xs', rfl, hf, rfl, rfl, ?_⟩)))
       have hp : ∀ wi ∈ (tagWants w g).getD [], (At.want wi).formed = false := by
         cases ht : tagWants w g with
         | none => simp
@@ -558,9 +632,9 @@ theorem tag_rel (a : At) (g : String) (xs xs' : List Value)
       simpa using this
     · simp only [Bool.not_eq_true] at hf
       have := RelN.eq (fun j x x' r => VRel.nothing (by simpa [tagAt, hf] using r)) 0 xs xs' h
-      exact .inl (by rw [this])
-  | fraction => exact .inl (by rw [RelN.eq (fun j x x' r => VRel.nothing (by simpa [tagAt] using r)) 0 xs xs' h])
-  | nothing => exact .inl (by rw [RelN.eq (fun j x x' r => VRel.nothing (by simpa [tagAt] using r)) 0 xs xs' h])
+      exact VRel.of (.inl (by rw [this]))
+  | fraction | nothing | elems _ | field _ _ =>
+    exact VRel.of (.inl (by rw [RelN.eq (fun j x x' r => VRel.nothing (by simpa [tagAt] using r)) 0 xs xs' h]))
 
 /-! ## Runs -/
 
@@ -679,6 +753,114 @@ theorem lookup_entry {env env' : List (String × Value)} {S : List String} (hS :
     (r k : String) : env'.lookup (entryName r k) = env.lookup (entryName r k) :=
   hS.same _ (hS.entries r k)
 
+/-! ## Containers -/
+
+theorem RelN.listRel {R : Value → Value → Prop} :
+    (i : Nat) → (xs xs' : List Value) → RelN (fun _ => R) i xs xs' → ListRel R xs xs'
+  | _, [], [], _ => trivial
+  | i, _ :: xs, _ :: xs', ⟨h, hs⟩ => ⟨h, RelN.listRel (i + 1) xs xs' hs⟩
+  | _, [], _ :: _, h => absurd h (by simp [RelN])
+  | _, _ :: _, [], h => absurd h (by simp [RelN])
+
+/-- A list's elements, each related as what `xs[i]` is made for, make a
+list related as what it is made for. -/
+theorem list_rel (a : At) (xs xs' : List Value) (h : RelN (fun j => VRel (elemAt a j)) 0 xs xs') :
+    VRel a (.list xs) (.list xs') := by
+  cases a with
+  | elems b => exact VRel.of (.inr (.inr (.inr (.inl ⟨b, xs, xs', rfl, rfl, rfl, RelN.listRel 0 xs xs' (by simpa [elemAt] using h)⟩))))
+  | _ => exact VRel.of (.inl (by rw [RelN.eq (fun j x x' r => VRel.nothing (by simpa [elemAt] using r)) 0 xs xs' h]))
+
+/-- The fields of a record, each related as what its field of a record made
+for `a` is made for. -/
+def FieldsRel (a : At) : Nat → (String × Value) → (String × Value) → Prop :=
+  fun _ p q => q.1 = p.1 ∧ VRel (fieldAt a p.1) p.2 q.2
+
+theorem RelN.fieldRel {k : String} {b : At} :
+    (i : Nat) → (fs fs' : List (String × Value)) → RelN (FieldsRel (.field k b)) i fs fs' → FieldRel k (VRel b) fs fs'
+  | _, [], [], _ => trivial
+  | i, (j, x) :: fs, (j', x') :: fs', ⟨⟨hj, h⟩, hs⟩ => by
+    simp only at hj
+    refine ⟨hj, ?_, RelN.fieldRel (i + 1) fs fs' hs⟩
+    simp only [fieldAt] at h
+    by_cases hk : j = k
+    · subst hk; simpa using h
+    · simp only [hk, ite_false]
+      have : (j == k) = false := by simpa using hk
+      simp only [this] at h
+      exact VRel.nothing h
+  | _, [], _ :: _, h => absurd h (by simp [RelN])
+  | _, _ :: _, [], h => absurd h (by simp [RelN])
+
+/-- A record's fields, each related as what its field is made for, make a
+record related as what it is made for. -/
+theorem record_rel (a : At) (fs fs' : List (String × Value)) (h : RelN (FieldsRel a) 0 fs fs') :
+    VRel a (.record fs) (.record fs') := by
+  by_cases ha : ∃ k b, a = .field k b
+  · obtain ⟨k, b, rfl⟩ := ha
+    exact VRel.of (.inr (.inr (.inr (.inr ⟨k, b, fs, fs', rfl, rfl, rfl, RelN.fieldRel 0 fs fs' h⟩))))
+  · simp only [not_exists] at ha
+    refine VRel.of (.inl (congrArg _ (RelN.eq (fun j p q r => ?_) 0 fs fs' h)))
+    obtain ⟨hf, hr⟩ := fieldAt_plain (fun k b e => ha k b e) p.1
+    obtain ⟨h1, h2⟩ := r
+    rcases VRel.plain hf h2 with e | ⟨e, -⟩
+    · exact Prod.ext h1 e
+    · simp [hr] at e
+
+theorem FieldRel.lookup {k : String} {R : Value → Value → Prop} :
+    (fs fs' : List (String × Value)) → FieldRel k R fs fs' → OptRel R (fs.lookup k) (fs'.lookup k)
+  | [], [], _ => trivial
+  | (j, x) :: fs, (j', x') :: fs', ⟨hj, h, hs⟩ => by
+    rw [hj]
+    by_cases hk : j = k
+    · subst hk
+      simp only [ite_true] at h
+      simp only [List.lookup, beq_self_eq_true, OptRel]
+      exact h
+    · have hb : (k == j) = false := by simp only [beq_eq_false_iff_ne]; exact fun e => hk e.symm
+      simp only [List.lookup, hb]
+      exact FieldRel.lookup fs fs' hs
+  | [], _ :: _, h => absurd h (by simp [FieldRel])
+  | _ :: _, [], h => absurd h (by simp [FieldRel])
+
+/-- A field of records related as what a read of it is made for. -/
+theorem fieldVal_sim (a : At) (k : String) {v v' : Value} (h : VRel (.field k a) v v') :
+    Sim (VRel a) (fieldVal v k) (fieldVal v' k) := by
+  rcases h.out with rfl | ⟨h, -⟩ | ⟨w, -, -, -, h, -⟩ | ⟨b, -, -, h, -⟩ | ⟨k', b, fs, fs', he, rfl, rfl, hf⟩
+  · exact Sim.vrefl _ _
+  · simp [At.ratioish] at h
+  · cases h
+  · cases h
+  · injection he with h1 h2
+    subst h1 h2
+    simp only [fieldVal]
+    have h := hf
+    have := FieldRel.lookup fs fs' h
+    intro o' ho'
+    simp only [List.mem_singleton] at ho'
+    subst ho'
+    refine ⟨.ofOption (fs.lookup k), by simp, ?_⟩
+    revert this
+    cases fs.lookup k <;> cases fs'.lookup k <;> simp [OptRel, ORel, Outcome.ofOption]
+
+theorem ListRel.sim {R : Value → Value → Prop} :
+    (xs xs' : List Value) → ListRel R xs xs' → Sim R (xs.map .ok ++ [.past]) (xs'.map .ok ++ [.past])
+  | [], [], _ => fun o' ho' => ⟨o', ho', by simp at ho'; subst ho'; trivial⟩
+  | x :: xs, x' :: xs', ⟨h, hs⟩ => Sim.cons h (ListRel.sim xs xs' hs)
+  | [], _ :: _, h => absurd h (by simp [ListRel])
+  | _ :: _, [], h => absurd h (by simp [ListRel])
+
+/-- An element of lists related as what a read of one is made for. -/
+theorem indexVal_sim (a : At) {v v' : Value} (h : VRel (.elems a) v v') :
+    Sim (VRel a) (indexVal v) (indexVal v') := by
+  rcases h.out with rfl | ⟨h, -⟩ | ⟨w, -, -, -, h, -⟩ | ⟨b, xs, xs', he, rfl, rfl, hl⟩ | ⟨k, b, -, -, h, -⟩
+  · exact Sim.vrefl _ _
+  · simp [At.ratioish] at h
+  · cases h
+  · injection he with he
+    subst he
+    simp only [indexVal]; exact ListRel.sim xs xs' hl
+  · cases h
+
 mutual
 
 /-- An edit `widens` holds of is like the expression as written, as what it
@@ -695,7 +877,7 @@ theorem widens_sim {env env' : List (String × Value)} {S : List String} (hS : E
       intro o' ho'
       simp only [evalAll, List.mem_singleton] at ho'
       subst ho'
-      exact ⟨.ok .int, by simp [evalAll], .inr (.inl ⟨hr, rfl, rfl⟩)⟩
+      exact ⟨.ok .int, by simp [evalAll], VRel.of (.inr (.inl ⟨hr, rfl, rfl⟩))⟩
   | .num u, e', h => by
     cases e' <;> simp [widens] at h
     subst h; simp only [evalAll]; exact Sim.vrefl _ _
@@ -718,7 +900,7 @@ theorem widens_sim {env env' : List (String × Value)} {S : List String} (hS : E
       intro o' ho'
       simp only [h2, List.mem_singleton, Option.getD_some] at ho'
       subst ho'
-      exact ⟨_, List.mem_singleton_self _, by simp only [h1, Option.getD_some, ORel]; exact .inr (.inl ⟨hr, rfl, rfl⟩)⟩
+      exact ⟨_, List.mem_singleton_self _, by simp only [h1, Option.getD_some, ORel]; exact VRel.of (.inr (.inl ⟨hr, rfl, rfl⟩))⟩
     · rw [hS.same n hn]; exact Sim.vrefl _ _
   | .entry r k, e', h => by
     cases e' <;> simp [widens] at h
@@ -728,8 +910,7 @@ theorem widens_sim {env env' : List (String × Value)} {S : List String} (hS : E
     cases e' <;> simp [widens] at h
     rename_i es'
     rw [evalAll_list, evalAll_list]
-    refine Sim.map (outcomesOfList_sim 0 _ _ (widensAll_sim hS _ 0 es es' h)) fun xs xs' r => ?_
-    rw [RelN.eq (fun _ _ _ r => VRel.nothing r) 0 xs xs' r]; exact VRel.rfl'
+    exact Sim.map (outcomesOfList_sim 0 _ _ (widensAll_sim hS _ 0 es es' h)) fun xs xs' r => list_rel a xs xs' r
   | .tuple es, e', h => by
     cases e' <;> simp [widens] at h
     rename_i es'
@@ -745,8 +926,7 @@ theorem widens_sim {env env' : List (String × Value)} {S : List String} (hS : E
     cases e' <;> simp [widens] at h
     rename_i fs'
     rw [evalAll_record, evalAll_record]
-    refine Sim.map (outcomesOfList_sim 0 _ _ (widensFields_sim hS a 0 fs fs' h)) fun xs xs' r => ?_
-    rw [RelN.eq (fun _ _ _ r => r) 0 xs xs' r]; exact VRel.rfl'
+    exact Sim.map (outcomesOfList_sim 0 _ _ (widensFields_sim hS a 0 fs fs' h)) fun xs xs' r => record_rel a xs xs' r
   | .tag g args, e', h => by
     cases e' <;> simp [widens] at h
     rename_i g' args'
@@ -767,8 +947,7 @@ theorem widens_sim {env env' : List (String × Value)} {S : List String} (hS : E
     rename_i e' k'
     obtain ⟨rfl, h⟩ := h
     simp only [evalAll]
-    exact Sim.bind (widens_sim hS .nothing e e' h) fun v v' _ r => by
-      rw [VRel.nothing r]; exact Sim.vrefl _ _
+    exact Sim.bind (widens_sim hS (.field k a) e e' h) fun v v' _ r => fieldVal_sim a k r
   | .index e i, e', h => by
     cases e' <;> simp [widens] at h
     rename_i e' i'
@@ -776,8 +955,7 @@ theorem widens_sim {env env' : List (String × Value)} {S : List String} (hS : E
     refine Sim.bind (widens_sim hS .nothing i i' h.2) fun v v' _ r => ?_
     rw [VRel.nothing r]
     split
-    · refine Sim.cons trivial (Sim.bind (widens_sim hS .nothing e e' h.1) fun w w' _ r => ?_)
-      rw [VRel.nothing r]; exact Sim.vrefl _ _
+    · exact Sim.cons trivial (Sim.bind (widens_sim hS (.elems a) e e' h.1) fun w w' _ r => indexVal_sim a r)
     · exact Sim.vrefl _ _
   | .slotAt i, e', h => by
     cases e' <;> simp [widens] at h
@@ -806,7 +984,7 @@ theorem widens_sim {env env' : List (String × Value)} {S : List String} (hS : E
         intro o' ho'
         simp [unaryVal] at ho'
         subst ho'
-        exact ⟨.ok .int, by simp [unaryVal], .inr (.inl ⟨hr, rfl, rfl⟩)⟩
+        exact ⟨.ok .int, by simp [unaryVal], VRel.of (.inr (.inl ⟨hr, rfl, rfl⟩))⟩
       · simp [hop, At.ratioish] at hr
   | .cond c x y, e', h => by
     cases e' <;> simp [widens] at h
@@ -892,17 +1070,13 @@ termination_by _ es => sizeOf es
 
 theorem widensFields_sim {env env' : List (String × Value)} {S : List String} (hS : EnvW env env' S)
     (a : At) : (i : Nat) → (fs fs' : List (String × Expr)) → widensFields env S (fieldAt a) fs fs' = true →
-    SimN (fun _ (p q : String × Value) => q = p) i (fs.map (fieldRun env)) (fs'.map (fieldRun env'))
+    SimN (FieldsRel a) i (fs.map (fieldRun env)) (fs'.map (fieldRun env'))
   | _, [], [], _ => trivial
   | i, (k, e) :: fs, (k', e') :: fs', h => by
     simp only [widensFields, Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨⟨rfl, he⟩, hs⟩ := h
     refine ⟨?_, widensFields_sim hS a (i + 1) fs fs' hs⟩
-    obtain ⟨hf, hr⟩ := fieldAt_plain a k
-    exact Sim.map (widens_sim hS (fieldAt a k) e e' he) fun v v' r => by
-      rcases VRel.plain hf r with r | ⟨h, -⟩
-      · rw [r]
-      · simp [hr] at h
+    exact Sim.map (widens_sim hS (fieldAt a k) e e' he) fun v v' r => ⟨rfl, r⟩
   | _, [], _ :: _, h => by simp [widensFields] at h
   | _, _ :: _, [], h => by simp [widensFields] at h
 termination_by _ fs => sizeOf fs
@@ -951,12 +1125,14 @@ theorem form_reads_rel {w : Want} {g : String} {xs xs' : List Value}
 /-- What the property took as written it takes as edited. -/
 theorem reads_vrel {w : Want} {v v' : Value} (h : VRel (.want w) v v') (hr : reads w v = true) :
     reads w v' = true := by
-  rcases h with rfl | ⟨ha, rfl, rfl⟩ | ⟨w', g, xs, xs', he, hf, rfl, rfl, h⟩
+  rcases h.out with rfl | ⟨ha, rfl, rfl⟩ | ⟨w', g, xs, xs', he, hf, rfl, rfl, h⟩ | ⟨b, -, -, h, -⟩ | ⟨k, b, -, -, h, -⟩
   · exact hr
   · cases w <;> simp_all [At.ratioish, reads]
   · cases he
     cases w <;> simp only [At.formed, Bool.false_eq_true] at hf <;> simp only [reads] at hr ⊢ <;>
       exact form_reads_rel h hr
+  · cases h
+  · cases h
 
 /-- **An edit as the walk allows it.** Where `widens` holds of `e'`, made
 for the property's want `w`, of `e`, every run of `e'` is refused only where

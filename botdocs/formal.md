@@ -595,11 +595,18 @@ where the walk asks whether a factor's value is bare, `widens` asks it of
 every run (`nonBare`). `tests/places_oracle.rs` generates documents of one
 property over names bound to literals, makes bare in the model's expression
 every whole number the Rust would, and asks the oracle's `widens`; 3,000 agree.
-A container's elements get no place in `widens`, where the walk gives a
-chosen element the container's, so the generator writes no index or field.
-A finish's record is the exception: its fields are made for what the finish
-wants of each (`fieldAt`), as the walk makes them, which is where the
-colour functions are written; a colour function's arguments are made for
+A list's elements are made for what an index read of it is, every one of
+them (`At.elems`), and a record's field `k` for what `r.k` is, its other
+fields for nothing (`At.field`), through an `if` too: `VRel` relates two
+lists element by element and two records at the field read, and the proof
+goes through `index` and `field` with them (`indexVal_sim`,
+`fieldVal_sim`). The generator writes reads of lists and records written
+out, and of whichever of two an `if` makes. A container bound to a name is
+not covered: the model's names hold values, not expressions, and only a
+whole number one holds is edited, so the generator binds no container. A
+finish's record is made for what the finish wants of each field
+(`fieldAt`), as the walk makes it, which is where the colour functions are
+written; a colour function's arguments are made for
 its wants (`argAt`), and since it reads of a number only whether it has a
 unit, a whole number made bare makes it the same (`colourVal_wid`). The
 generator writes colour calls in a finish's `emission`; the `lighting`
@@ -811,6 +818,22 @@ not seen: `seed = if pressed { c } else { 2 }; grow = c` let `c` be made a
 fraction, which the seed reads when pressed. The walk now meets every use,
 and a derivation keeps what its run did not take (`Derived::untaken`),
 which the walk reads and the leaves do not; `tests/explain.rs` holds both.
+
+Giving containers a place in `widens` found three more of the kind. An
+element an index read did not choose was not seen: in `seed =
+[a, b][if pressed { 0 } else { 1 }]; grow = a`, `a` could be made a
+fraction, which the seed reads when pressed. Nor was the same field of the
+other record an `if` could make. And the fields a read does not read were
+not seen, though a record written out makes every field: in `grow = ({ p =
+[1, 2][a], q = a }).q`, `a` could be made bare where it is an index, and
+the record refused. Each element a read could choose is now kept as what
+it did not take (`Derived::untaken`) and made for what the read is, and
+the fields it does not read for nothing in particular, which keeps each
+what it was written as; `tests/explain.rs` holds all three. Generating
+those documents also found the evaluator hanging, before any of this ran:
+`oklch` of a chroma a division by nothing made, `l / (l * 0)`, sent the
+gamut mapping halving an endless range for ever. Such a chroma is refused
+now, and `Color::oklch` panics on one rather than hang.
 
 ## Running it
 

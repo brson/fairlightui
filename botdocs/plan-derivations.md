@@ -500,10 +500,10 @@ the next to be useful.
   changed every surface that names none.
 
   Gaps: uses outside properties (a `for`'s list, an element-level `if`) are
-  not seen by `placed`, nor is the `lighting` block; nor are the elements
-  of a list a run did not choose, and the Lean rules give a container's
-  elements no place at all, a finish's fields aside, so the oracle test
-  writes no index or field; bare words such as `vertical` are inputs to the
+  not seen by `placed`, nor is the `lighting` block; a container bound to
+  a name is not covered by the Lean rules, which cover lists and records
+  written out and read where they are, so the oracle test binds none; bare
+  words such as `vertical` are inputs to the
   explanation, not literals, so they get no editor, which matters only once
   an editor shows properties other than a finish.
 
