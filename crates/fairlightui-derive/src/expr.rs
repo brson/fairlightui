@@ -201,6 +201,9 @@ pub struct Program {
     /// The prelude's theme, `theme.x`, which sees the palette.
     pub theme: Vec<Binding>,
     pub components: Vec<Component>,
+    /// The document's `materials` block: each a record of its fields, made
+    /// in a scope that binds nothing, and bound by name before the `let`s.
+    pub materials: Vec<Binding>,
     /// The document's `let`s, each seeing those before it.
     pub lets: Vec<Binding>,
     pub main: Expr,
@@ -209,7 +212,7 @@ pub struct Program {
 impl Program {
     /// A program of `main` alone.
     pub fn of(main: Expr) -> Program {
-        Program { palette: Vec::new(), theme: Vec::new(), components: Vec::new(), lets: Vec::new(), main }
+        Program { palette: Vec::new(), theme: Vec::new(), components: Vec::new(), materials: Vec::new(), lets: Vec::new(), main }
     }
 
     /// The program with every expression given a span of its own.
@@ -232,7 +235,7 @@ impl Program {
             walk(&mut c.body, file, &mut n);
         }
         let mut n = 0;
-        for b in &mut self.lets {
+        for b in self.materials.iter_mut().chain(&mut self.lets) {
             walk(&mut b.value, File::Main, &mut n);
         }
         walk(&mut self.main, File::Main, &mut n);
@@ -246,7 +249,7 @@ impl Program {
             e.children().for_each(|c| walk(c, out));
         }
         let mut out = Vec::new();
-        let files = self.palette.iter().chain(&self.theme).chain(&self.lets);
+        let files = self.palette.iter().chain(&self.theme).chain(&self.materials).chain(&self.lets);
         let components = self.components.iter().flat_map(|c| c.props.iter().chain(&c.lets));
         for b in files.chain(components) {
             walk(&b.value, &mut out);
@@ -281,8 +284,8 @@ impl Program {
         }
         let mut p = self.clone();
         let found = {
-            let Program { palette, theme, components, lets, main } = &mut p;
-            let mut all = palette.iter_mut().chain(theme).chain(lets).map(|b| &mut b.value).collect::<Vec<_>>();
+            let Program { palette, theme, components, materials, lets, main } = &mut p;
+            let mut all = palette.iter_mut().chain(theme).chain(materials).chain(lets).map(|b| &mut b.value).collect::<Vec<_>>();
             for c in components.iter_mut() {
                 all.extend(c.props.iter_mut().chain(&mut c.lets).map(|b| &mut b.value));
                 all.push(&mut c.body);

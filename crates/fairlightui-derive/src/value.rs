@@ -35,6 +35,10 @@ pub enum Data {
     Record(Rc<[(Arc<str>, Value)]>),
     /// A bare name that named no binding.
     Word(Arc<str>),
+    /// The document's material `index`, and its fields as its definition
+    /// made them: the language holds a material by its entry in a table,
+    /// whose fields the definition gives.
+    Material(u32, Rc<[(Arc<str>, Value)]>),
 }
 
 /// Values are the same when what they are is, however they were made, and
@@ -57,6 +61,7 @@ impl PartialEq for Data {
             (Data::Colour(a), Data::Colour(b)) => colour(a) == colour(b),
             (Data::List(a), Data::List(b)) => a == b,
             (Data::Record(a), Data::Record(b)) => a == b,
+            (Data::Material(i, a), Data::Material(j, b)) => i == j && a == b,
             _ => false,
         }
     }
@@ -72,6 +77,7 @@ impl Value {
         let data = match &self.data {
             Data::List(xs) => Data::List(xs.iter().map(Value::stripped).collect()),
             Data::Record(fs) => Data::Record(fs.iter().map(|(k, v)| (k.clone(), v.stripped())).collect()),
+            Data::Material(i, fs) => Data::Material(*i, fs.iter().map(|(k, v)| (k.clone(), v.stripped())).collect()),
             other => other.clone(),
         };
         Value::plain(data)
@@ -82,7 +88,7 @@ impl Value {
         self.why.is_some()
             || match &self.data {
                 Data::List(xs) => xs.iter().any(Value::traced),
-                Data::Record(fs) => fs.iter().any(|(_, v)| v.traced()),
+                Data::Record(fs) | Data::Material(_, fs) => fs.iter().any(|(_, v)| v.traced()),
                 _ => false,
             }
     }
@@ -126,6 +132,11 @@ impl Value {
             (Data::Record(a), Data::Record(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|((j, x), (k, y))| j == k && x.equals(y))
             }
+            // The language compares a material's entry in its table, and one
+            // entry is always one definition's fields.
+            (Data::Material(i, a), Data::Material(j, b)) => {
+                i == j && a.len() == b.len() && a.iter().zip(b.iter()).all(|((j, x), (k, y))| j == k && x.equals(y))
+            }
             _ => false,
         }
     }
@@ -158,6 +169,7 @@ impl Value {
             Data::Colour(_) => "a colour",
             Data::List(_) => "a list",
             Data::Record(_) => "a record",
+            Data::Material(..) => "a material",
             Data::Word(_) => "a name",
         }
     }

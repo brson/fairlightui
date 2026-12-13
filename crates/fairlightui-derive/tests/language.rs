@@ -9,9 +9,9 @@
 //! does not -- one an editor would show and that does nothing -- is caught
 //! too.
 //!
-//! The fragment is a document's top-level `let`s and expressions without
-//! the calculus's `let`, `for` and components, which the language writes
-//! as blocks rather than expressions. `DERIVE_SEED` and `DERIVE_COUNT`
+//! The fragment is a document's materials, its top-level `let`s, and
+//! expressions without the calculus's `let`, `for` and components, which
+//! the language writes as blocks rather than expressions. `DERIVE_SEED` and `DERIVE_COUNT`
 //! choose the programs.
 
 use std::collections::BTreeSet;
@@ -37,8 +37,13 @@ fn lets() -> Vec<Binding> {
     ]
 }
 
+/// The document's material, as its `materials` block writes it.
+fn materials() -> Vec<Binding> {
+    vec![binding("paint", record(vec![("roughness", num(0.5)), ("metallic", int(0))]))]
+}
+
 fn atoms() -> Vec<Expr> {
-    let names = ["a", "c", "xs", "r", "f", "k"].map(name);
+    let names = ["a", "c", "xs", "r", "f", "k", "paint"].map(name);
     let literals = [num(1.5), num(0.0), int(0), int(1), int(2), boolean(true), boolean(false), hex(0x804020), px(4.0), string("s")];
     names.into_iter().chain(literals).collect()
 }
@@ -189,9 +194,17 @@ impl Written {
         }
     }
 
-    /// `p`'s `let`s, then its main expression as `let out`, and a scene.
+    /// `p`'s materials, its `let`s, then its main expression as `let out`,
+    /// and a scene.
     fn of(p: &Program) -> Written {
         let mut w = Written { text: String::new(), at: Vec::new() };
+        w.text.push_str("materials {\n");
+        for b in &p.materials {
+            w.text.push_str(&format!("  {} = ", b.name));
+            w.expr(&b.value);
+            w.text.push('\n');
+        }
+        w.text.push_str("}\n\n");
         for b in &p.lets {
             w.text.push_str(&format!("let {} = ", b.name));
             w.expr(&b.value);
@@ -246,6 +259,7 @@ fn the_language_has_the_leaves_the_calculus_has() {
     for seed in seed..seed + count {
         let mut g = Gen { rng: Pcg64::seed_from_u64(seed) };
         let mut p = Program::of(g.expr(&atoms, 4));
+        p.materials = materials();
         p.lets = lets();
         let p = p.numbered();
         let w = Written::of(&p);

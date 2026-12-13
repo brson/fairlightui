@@ -90,6 +90,17 @@ pub fn eval(p: &Program, inputs: &Inputs, trace: bool) -> Result<Evaluated, Erro
     }
     cx.palette = palette;
     let mut env = Env { locals: Vec::new(), file: Rc::default(), shared: cx.palette.clone() };
+    // The materials first, each made in a scope that binds nothing.
+    for (i, b) in p.materials.iter().enumerate() {
+        let nothing = Env { locals: Vec::new(), file: Rc::default(), shared: Rc::default() };
+        let record = cx.eval(&b.value, &nothing)?;
+        let Data::Record(fields) = &record.data else {
+            return Err(Error { at: b.value.span, what: format!("a material is a record of its fields, not {}", record.described()) });
+        };
+        let at = b.value.span;
+        let value = cx.made(Data::Material(i as u32, fields.clone()), || How::Material { at, index: i as u32, record: Cx::why(&record) });
+        Rc::make_mut(&mut env.file).push(Bound { name: b.name.clone(), value, binder: Binder::Material(i as u32) });
+    }
     for (i, b) in p.lets.iter().enumerate() {
         let value = cx.eval(&b.value, &env)?;
         Rc::make_mut(&mut env.file).push(Bound {

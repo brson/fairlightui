@@ -3,7 +3,7 @@ import Fairlight.Derive.Core
 import Fairlight.Json
 
 /-!
-# Derivations, run: the calculus of whole numbers, booleans, lists and records
+# Derivations, run: the calculus of whole numbers, booleans, lists, records and materials
 
 `Core.lean` leaves the operators abstract, which is what makes its laws
 hold of any semantics. To hold the Rust crate `crates/fairlightui-derive`
@@ -38,6 +38,9 @@ inductive CVal where
   | list (xs : List CVal)
   /-- A record: its fields' names, and their values. -/
   | record (ks : List String) (vs : List CVal)
+  /-- The document's material `i`, and its fields as its definition made
+  them. -/
+  | material (i : Nat) (ks : List String) (vs : List CVal)
   deriving Inhabited
 
 mutual
@@ -50,6 +53,7 @@ def CVal.equals : CVal → CVal → Bool
   | .word a, .word b => a == b
   | .list a, .list b => CVal.equalsAll a b
   | .record ks a, .record ks' b => ks == ks' && CVal.equalsAll a b
+  | .material i ks a, .material j ks' b => i == j && ks == ks' && CVal.equalsAll a b
   | _, _ => false
 
 /-- Two lists `==`: as long, and each element `==` the other's. -/
@@ -67,12 +71,15 @@ theorem CVal.equals_iff : (x y : CVal) → (x.equals y = true ↔ x = y)
   | .int a, .int b | .bool a, .bool b | .word a, .word b => by simp [CVal.equals]
   | .list a, .list b => by simp [CVal.equals, CVal.equalsAll_iff a b]
   | .record ks a, .record ks' b => by simp [CVal.equals, CVal.equalsAll_iff a b]
+  | .material i ks a, .material j ks' b => by simp [CVal.equals, CVal.equalsAll_iff a b, and_assoc]
   | .int _, .bool _ | .int _, .word _ | .int _, .list _ | .int _, .record _ _
-  | .bool _, .int _ | .bool _, .word _ | .bool _, .list _ | .bool _, .record _ _
-  | .word _, .int _ | .word _, .bool _ | .word _, .list _ | .word _, .record _ _
-  | .list _, .int _ | .list _, .bool _ | .list _, .word _ | .list _, .record _ _
-  | .record _ _, .int _ | .record _ _, .bool _ | .record _ _, .word _
-  | .record _ _, .list _ => by simp [CVal.equals]
+  | .int _, .material _ _ _ | .bool _, .int _ | .bool _, .word _ | .bool _, .list _
+  | .bool _, .record _ _ | .bool _, .material _ _ _ | .word _, .int _ | .word _, .bool _
+  | .word _, .list _ | .word _, .record _ _ | .word _, .material _ _ _ | .list _, .int _
+  | .list _, .bool _ | .list _, .word _ | .list _, .record _ _ | .list _, .material _ _ _
+  | .record _ _, .int _ | .record _ _, .bool _ | .record _ _, .word _ | .record _ _, .list _
+  | .record _ _, .material _ _ _ | .material _ _ _, .int _ | .material _ _ _, .bool _ | .material _ _ _, .word _
+  | .material _ _ _, .list _ | .material _ _ _, .record _ _ => by simp [CVal.equals]
 
 theorem CVal.equalsAll_iff : (xs ys : List CVal) → (CVal.equalsAll xs ys = true ↔ xs = ys)
   | [], [] => by simp [CVal.equalsAll]
@@ -110,12 +117,15 @@ def CVal.bin : Nat → CVal → CVal → Option CVal
   | _, _, _ => none
 
 /-- `Builtin::ALL`'s order: `lerp clamp min max abs sqrt sin cos`, of whole
-numbers; `clamp` is to the lesser and the greater of its bounds. -/
+numbers; `clamp` is to the lesser and the greater of its bounds. Past
+them, `8 + i` makes the document's material `i` of its definition's record:
+a material is a record through an opaque call. -/
 def CVal.call : Nat → List CVal → Option CVal
   | 1, [.int x, .int lo, .int hi] => some (.int (max (min lo hi) (min x (max hi lo))))
   | 2, [.int x, .int y] => some (.int (min x y))
   | 3, [.int x, .int y] => some (.int (max x y))
   | 4, [.int x] => some (.int (if x < 0 then -x else x))
+  | f, [.record ks vs] => if 8 ≤ f then some (.material (f - 8) ks vs) else none
   | _, _ => none
 
 def concrete : Ops CLit CVal where
@@ -159,6 +169,8 @@ def CVal.toJson : CVal → Json
   | .list xs => Json.mkObj [("list", Json.arr (xs.map CVal.toJson).toArray)]
   | .record ks vs => Json.mkObj [("record", Json.arr ((ks.zip (vs.map CVal.toJson)).map fun (k, v) =>
       Json.arr #[Json.str k, v]).toArray)]
+  | .material i ks vs => Json.mkObj [("material", Json.arr #[Json.num (Lean.JsonNumber.fromNat i),
+      Json.arr ((ks.zip (vs.map CVal.toJson)).map fun (k, v) => Json.arr #[Json.str k, v]).toArray])]
 
 def CLit.fromJson (j : Json) : Except String CLit := do
   let (k, v) ← single j

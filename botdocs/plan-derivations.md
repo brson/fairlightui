@@ -379,7 +379,8 @@ the next to be useful.
   builtins of whole numbers agree in value and leaves. So the chain is
   closed for that fragment: the laws are proved of the model, the Rust core
   is the model where they meet, and the language's leaves are the core's.
-  Not in it: components (in Rust, not Lean), and numbers with units,
+  Materials are in it, as a record through an opaque call. Not in it:
+  components (in Rust, not Lean), and numbers with units,
   colours and the builtins that make fractions (no concrete semantics in
   Lean).
 
@@ -478,6 +479,11 @@ the next to be useful.
   where the sliders go, and writes the one chosen where the name is, one
   step to undo. The calculus has no materials, so the differential tests
   are unchanged; the edit test holds every name offered to a complete load.
+
+  The core calculus has materials too (`Program::materials`,
+  `Data::Material`, `How::Material`), so the language's leaves of a
+  material are held to the core's (`tests/language.rs`) and the core's to
+  the Lean model's (`derive_oracle.rs`); see `formal.md`.
 
   A material is made of its definition: the name's one part is its entry
   in a `materials` block, explained as a record of its fields in the scope

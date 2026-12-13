@@ -60,6 +60,9 @@ pub enum How {
     Position { at: Span, list: Derivation, i: usize },
     /// An instance of a component, as what its body made.
     Use { at: Span, component: u32, body: Derivation },
+    /// The document's material `index`, made of its definition's record:
+    /// opaque, as a call is, so every field's literal is a leaf.
+    Material { at: Span, index: u32, record: Derivation },
 }
 
 /// What a value from outside the program is.
@@ -148,6 +151,7 @@ impl Derivation {
             // own value, the only way out of it, depends on the list's shape.
             How::Position { .. } => {}
             How::Use { body, .. } => body.leaves_into(out),
+            How::Material { record, .. } => record.leaves_into(out),
         }
     }
 
@@ -176,7 +180,12 @@ impl Derivation {
             How::Use { body, .. } => body.shape_into(out),
             // None of these makes a container; all of what made it is the
             // safe answer should one ever be indexed.
-            How::Unary { .. } | How::Binary { .. } | How::Decided { .. } | How::Call { .. } | How::Position { .. } => {
+            How::Unary { .. }
+            | How::Binary { .. }
+            | How::Decided { .. }
+            | How::Call { .. }
+            | How::Position { .. }
+            | How::Material { .. } => {
                 self.leaves_into(out)
             }
         }
@@ -253,6 +262,10 @@ impl Derivation {
             }
             How::Position { i, .. } => Ok(Value::plain(Data::Int(*i as i64))),
             How::Use { body, .. } => body.replay(edit),
+            How::Material { index, record, .. } => match record.replay(edit)?.data {
+                Data::Record(fields) => Ok(Value::plain(Data::Material(*index, fields))),
+                _ => unreachable!("a material's definition is a record written out"),
+            },
         }
     }
 
@@ -310,7 +323,8 @@ impl Derivation {
             | How::Binary { .. }
             | How::Decided { .. }
             | How::Call { .. }
-            | How::Position { .. } => Ok(Elements::Whole(self.replay(edit)?)),
+            | How::Position { .. }
+            | How::Material { .. } => Ok(Elements::Whole(self.replay(edit)?)),
         }
     }
 
@@ -374,6 +388,7 @@ impl Derivation {
             How::For { list, bodies, .. } => std::iter::once(list.clone()).chain(bodies.iter().cloned()).collect(),
             How::Position { list, .. } => vec![list.clone()],
             How::Use { body, .. } => vec![body.clone()],
+            How::Material { record, .. } => vec![record.clone()],
         }
     }
 }

@@ -2,8 +2,8 @@
 //! were made.
 //!
 //! A fragment of the language -- numbers with units, whole numbers, colours,
-//! text, lists, records, `let`, `if`, loops, components, the prelude's
-//! palette and theme, the model and the clock -- with one evaluator that,
+//! text, lists, records, materials, `let`, `if`, loops, components, the
+//! prelude's palette and theme, the model and the clock -- with one evaluator that,
 //! traced, gives each value a [`Derivation`]: the expression that made it,
 //! down to every literal that fed it. An editor shows a value's derivation
 //! and edits its leaves.

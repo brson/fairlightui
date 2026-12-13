@@ -6,7 +6,9 @@
 //! fragment are evaluated both ways, and what each made and the leaves of
 //! its derivation must agree, which ties the Rust's derivations to the
 //! model's where the laws are proved. The programs have whole numbers,
-//! booleans, lists, records, fields and the builtins of whole numbers.
+//! booleans, lists, records, fields, the builtins of whole numbers and a
+//! material, which the model has as a `let` of the builtin that makes it
+//! of its definition's record.
 //!
 //! Needs the oracle built (`just formal-build`), so it runs only when asked:
 //!
@@ -100,6 +102,16 @@ fn chain<'a>(es: impl DoubleEndedIterator<Item = &'a Expr>) -> Json {
     es.rev().fold(json!("nil"), |rest, x| json!({"cons": [encode(x), rest]}))
 }
 
+/// `p` as the oracle reads it: its materials as `let`s around its main
+/// expression, each the builtin numbered past `Builtin::ALL` by the
+/// material's place, of its definition's record.
+fn program(p: &Program) -> Json {
+    p.materials.iter().enumerate().rev().fold(encode(&p.main), |body, (i, b)| {
+        let made = json!({"call": [Builtin::ALL.len() + i, {"cons": [encode(&b.value), "nil"]}]});
+        json!({"let": [&*b.name, made, body]})
+    })
+}
+
 /// `e` as the oracle reads it, each literal named by its place.
 fn encode(e: &Expr) -> Json {
     let op = |b: Binary| Binary::ALL.iter().position(|o| *o == b).expect("every operator is in ALL");
@@ -138,6 +150,7 @@ fn value(v: &Value) -> Json {
         Data::Word(s) => json!({"word": &**s}),
         Data::List(xs) => json!({"list": xs.iter().map(value).collect::<Vec<_>>()}),
         Data::Record(fs) => json!({"record": fs.iter().map(|(k, v)| json!([&**k, value(v)])).collect::<Vec<_>>()}),
+        Data::Material(i, fs) => json!({"material": [i, fs.iter().map(|(k, v)| json!([&**k, value(v)])).collect::<Vec<_>>()]}),
         other => unreachable!("not in the fragment: {other:?}"),
     }
 }
@@ -148,7 +161,7 @@ fn the_rusts_derivations_are_the_models() {
         println!("Skipping the oracle tests (set FORMAL_ORACLE_TEST=1 to run)");
         return;
     }
-    let atoms = [int(0), int(1), int(2), int(-1), boolean(true), boolean(false)];
+    let atoms = [int(0), int(1), int(2), int(-1), boolean(true), boolean(false), name("paint")];
     let inputs = Inputs { t: 0.0, model: Vec::new() };
     let mut queries = Vec::new();
     let mut rust = Vec::new();
@@ -158,8 +171,10 @@ fn the_rusts_derivations_are_the_models() {
     for seed in env_seeds("FORMAL_ORACLE", 0, 2000) {
         let mut g = Gen { rng: Pcg64::seed_from_u64(seed) };
         for _ in 0..10 {
-            let p = Program::of(g.expr(&atoms, 5)).numbered();
-            queries.push(json!({"derive": encode(&p.main)}));
+            let mut p = Program::of(g.expr(&atoms, 5));
+            p.materials = vec![binding("paint", record(vec![("roughness", int(1)), ("metallic", int(0))]))];
+            let p = p.numbered();
+            queries.push(json!({"derive": program(&p)}));
             rust.push(match eval(&p, &inputs, true) {
                 Ok(e) => {
                     let leaves: Vec<u32> = e.value.why.as_ref().expect("traced").leaves().iter().map(|s| s.at).collect();

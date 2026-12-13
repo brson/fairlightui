@@ -153,13 +153,18 @@ pub struct Context {
 }
 
 /// A prelude with a palette entry made from another and a theme entry made
-/// from the palette, and a document with `let`s, a list and a record, and a
-/// list and a record whose shapes a literal decides.
+/// from the palette, and a document with two materials, `let`s, a list and
+/// a record, a list and a record whose shapes a literal decides, and a
+/// material a literal chooses.
 fn document(main: Expr) -> Program {
     Program {
         palette: vec![binding("accent", hex(0x336699)), binding("dim", binary(Binary::Mul, name("accent"), num(0.5)))],
         theme: vec![binding("knob", name("dim"))],
         components: Vec::new(),
+        materials: vec![
+            binding("plastic", record(vec![("roughness", num(0.5)), ("metallic", int(0))])),
+            binding("metal", record(vec![("roughness", num(0.25)), ("metallic", int(1))])),
+        ],
         lets: vec![
             binding("x", num(3.0)),
             binding("xs", list(vec![int(1), name("x"), px(2.0)])),
@@ -170,6 +175,7 @@ fn document(main: Expr) -> Program {
             binding("ys", list(vec![name("x")])),
             binding("pick", cond(name("flag"), name("xs"), name("ys"))),
             binding("rr", cond(name("flag"), name("r"), record(vec![("a", num(7.0)), ("b", name("x"))]))),
+            binding("shiny", cond(name("flag"), name("metal"), name("plastic"))),
         ],
         main,
     }
@@ -217,7 +223,9 @@ fn let_bound(body: Expr) -> Program {
 pub fn contexts() -> Vec<Context> {
     let common = || vec![name("x"), name("xs"), name("r"), name("accent"), name("t"), field(name("theme"), "knob"), field(name("model"), "m"), field(name("model"), "ms"), name("dome"), name("z"), name("e"), name("pick"), name("rr")];
     vec![
-        Context { name: "document", names: common(), fill: document },
+        // A material is the document's, which a component does not see; one
+        // context of the document's three is enough to reach it.
+        Context { name: "document", names: [common(), vec![name("shiny")]].concat(), fill: document },
         Context {
             name: "component",
             names: [common(), vec![name("k"), name("j"), name("w"), name("ks")]].concat(),

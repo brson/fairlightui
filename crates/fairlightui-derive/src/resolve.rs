@@ -2,7 +2,8 @@
 //!
 //! The rules are `fairlightui_lang::env::Env::lookup`'s: what a block bound,
 //! innermost first; then what the file bound, the latest first, of those
-//! bound before the use; then the prelude's palette; then `t`; and a name
+//! bound before the use, its materials before its `let`s; then the
+//! prelude's palette; then `t`; and a name
 //! none of these has is a bare word. `theme.x` and `model.x` are the theme's
 //! entry and the model's slot where nothing binds `theme` or `model`.
 //!
@@ -26,6 +27,8 @@ pub enum Binder {
     File { file: File, index: u32 },
     /// The prelude theme's entry `index`.
     Theme(u32),
+    /// The document's material `index`.
+    Material(u32),
     Model(Arc<str>),
     Time,
     /// Nothing: a bare word.
@@ -81,7 +84,16 @@ pub fn resolve(p: &Program) -> HashMap<Span, Binder> {
         let s = file(&mut c.props.iter().chain(&c.lets), File::Component(i as u32), &mut out);
         walk(&c.body, &s, p, &mut out);
     }
-    let s = file(&mut p.lets.iter(), File::Main, &mut out);
+    // A material's definition sees nothing.
+    for b in &p.materials {
+        walk(&b.value, &Scope::default(), p, &mut out);
+    }
+    let mut s = file(&mut std::iter::empty(), File::Main, &mut out);
+    s.file.extend(p.materials.iter().enumerate().map(|(i, b)| (b.name.clone(), Binder::Material(i as u32))));
+    for (i, b) in p.lets.iter().enumerate() {
+        walk(&b.value, &s, p, &mut out);
+        s.file.push((b.name.clone(), Binder::File { file: File::Main, index: i as u32 }));
+    }
     walk(&p.main, &s, p, &mut out);
     out
 }

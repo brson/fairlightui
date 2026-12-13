@@ -518,11 +518,17 @@ element. `Ops` gains `entries` and `parts` (what a list or a record holds),
 `Made` and `Agrees` a clause for a record's names, and `keys_congr` joins
 `replay_congr` and `elements_congr`. A builtin is opaque, as an operator
 is. Components are a `let` of their props around their body, whose
-derivation is the body's, and are not modelled apart. A material is, in
-the language's explanation, its name made of its definition's record
-(`How::Material` in `fairlightui-lang`); in this calculus that is a record
-through an opaque call, which the model has, but the derivation crate has
-no materials, so the oracle does not reach them.
+derivation is the body's, and are not modelled apart. A material is its
+definition's record through an opaque call: the derivation crate binds a
+document's materials before its `let`s (`Program::materials`), each made in
+a scope that binds nothing as `How::Material` of the record, whose leaves
+are the record's; the language explains a material's name the same way
+(`How::Material` with its definition as its part). The model needs nothing
+new: the concrete semantics makes material `i` with the builtin `8 + i`,
+past `Builtin::ALL`, and the oracle writes each material as a `let` of
+that call. 768 of the 20,000 programs make a value holding one, and agree;
+a mutant that gave a material no leaves disagreed at the second seed, and
+the crate's test against the language caught it too.
 
 The concrete `==` (`CVal.equals`) is a structural definition, not a
 `partial` one, so it can be reasoned about: `CVal.equals_iff` proves it is
