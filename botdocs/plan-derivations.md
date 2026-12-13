@@ -421,12 +421,42 @@ the next to be useful.
   values. The page matches on the kinds with no catch-all. A number is
   written as finely as the slider's steps (thousandths) or as it was
   written, whichever is finer, so a slider that did not move writes
-  nothing. An `Int` gets a whole slider even where a fraction is wanted
-  (`darken(c, 1)`): what the place wants is the checker's, which the
-  derivation does not carry yet.
+  nothing.
 
-  Rough edges: booleans and strings are shown but not edited; a shared
-  literal says how many it feeds and not which.
+  Each literal is edited as its place takes it (`literal::placed`). A
+  derivation's made nodes say their operator or function (`How::Op`,
+  `How::Call`), and the walk goes down from each property's schema want:
+  a colour function's fraction arguments (the table in
+  `env::colour_function`, which the checker reads too), `lerp`'s third, a
+  factor of a product, a finish's fields, forms' arguments, both arms of an
+  `if` and its test as a boolean. Every property of the outline is walked
+  and a literal's places are met over all its uses, so a name used as a
+  factor and as a seed stays whole. The page then gives `1` where `darken`
+  takes a fraction a 0-to-1 slider and writes it as `0.75`; a boolean gets
+  TRUE and FALSE switches, one undo step. The checker's wants carry no
+  bounds, which is why `Place::Fraction` comes from the colour-function
+  table and not from `Want`.
+
+  `tests/explain.rs` `an_edit_as_a_place_takes_it_says_nothing_new`
+  rewrites every literal of a document as its place takes it and holds
+  each to a complete load and a frame per scheme. It caught a product of
+  two bare numbers placed as factors under `seed`, and the name used two
+  ways.
+
+  Not proved in Lean, on purpose: the check model's `satisfies .int`
+  accepts a bare number, since wholeness is a magnitude and the model has
+  none, so the failure the test caught is invisible to it, and the rest
+  follows from `binTy` treating `int` and `num none` alike. A theorem would
+  need the model to know whole numbers from fractions first.
+
+  Gaps: uses outside properties (a `for`'s list, an element-level `if`) are
+  not seen by `placed`; a prop given to an instance is `Open`, since the
+  component declares its type and this does not read it; bare words such
+  as `vertical` are inputs to the explanation, not literals, so they get no
+  editor.
+
+  Rough edges: strings are shown but not edited; a shared literal says how
+  many it feeds and not which.
 
 ## Risks and open questions
 
