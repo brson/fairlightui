@@ -90,6 +90,10 @@ model {
   // The chosen literal, when it is a boolean: 0 for false, 1 for true, and
   // -1 when it is not one.
   f_flag: int = -1
+  // The chosen part, when it is a material named in a file: the names it
+  // could be, and which it is; -1 when it is not one.
+  f_mats: [str] = [""]
+  f_mat: int = -1
 }
 
 let pad = 8.4px
@@ -217,6 +221,12 @@ scene {
                         content = m.note; grow = 1; size = label * 0.85; valign = center; align = right; overflow = elide
                         finish = { albedo = theme.text_label.albedo }
                       }
+                    }
+                  }
+                  // A material's name chosen is set to another in scope.
+                  if model.f_mat >= 0 {
+                    for (i, n) in model.f_mats {
+                      lib_switch { id = (f_named, i); w = 100pct; h = row; slot = model.f_mat; value = i; label = n }
                     }
                   }
                   // A boolean chosen is set by a pair of switches.

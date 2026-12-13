@@ -220,7 +220,8 @@ scene {
 /// goes, through a name or not, a factor made any number, a whole number
 /// where one goes another, and each of the rest another of its kind. Of
 /// every literal of every property, each held to all its uses: `gain` is
-/// both a factor and a seed's, which is whole. Every colour is dark, so
+/// both a factor and a seed's, which is whole. And each material named, as
+/// each name of a material in scope there. Every colour is dark, so
 /// nothing is said of how much light one returns, which is a magnitude's
 /// and no type's.
 #[test]
@@ -299,6 +300,21 @@ scene {
             edits.push((site.start, site.end, site.text.to_string(), now.write(&site.text)));
         }
     }
+    // Each material named, as each other name in scope where it is named.
+    let mut stack: Vec<Arc<Derived>> = sources.outline.written.iter().flat_map(|w| w.props.iter().filter_map(|f| f.derived.clone())).collect();
+    let mut named = 0;
+    while let Some(d) = stack.pop() {
+        if let fairlightui_core::source::How::Material { at, names } = &d.how
+            && at.file.ends_with("doc.fui")
+        {
+            named += 1;
+            for n in names {
+                edits.push((at.start, at.end, at.text.to_string(), n.to_string()));
+            }
+        }
+        stack.extend(d.parts.iter().cloned());
+    }
+    assert!(named > 0, "a material named in the document");
     edits.sort();
     edits.dedup();
     let widened = edits.iter().filter(|(_, _, was, now)| !was.contains('.') && now.contains('.')).count();

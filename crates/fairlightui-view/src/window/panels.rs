@@ -200,6 +200,13 @@ impl App for Overlay {
                 }
                 Some(Intent::Literal(leaf)) => self.picker.choose_literal(leaf),
                 // A switch is a gesture of its own, one step to undo.
+                Some(Intent::Material(i)) => {
+                    if let Some(edit) = self.picker.name_material(i) {
+                        self.rewriter.revise(Revision::Edit(edit));
+                        self.picker.revised(&Revision::Close);
+                        self.rewriter.revise(Revision::Close);
+                    }
+                }
                 Some(Intent::Flag(on)) => {
                     if let Some(edit) = self.picker.flag(on) {
                         self.rewriter.revise(Revision::Edit(edit));

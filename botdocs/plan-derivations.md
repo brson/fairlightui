@@ -455,9 +455,17 @@ the next to be useful.
   is its box's and takes the schema's common want. Which side of a product
   scales is read from `Derived::bare`, set from the value, not its text.
 
+  A material named in a file is a part of the tree like a literal
+  (`How::Material`, with the names of the materials in scope there, from
+  `Env::materials_named`): chosen, the page lists those names as switches
+  where the sliders go, and writes the one chosen where the name is, one
+  step to undo. The calculus has no materials, so the differential tests
+  are unchanged; the edit test holds every name offered to a complete load.
+
   Gaps: uses outside properties (a `for`'s list, an element-level `if`) are
   not seen by `placed`; bare words such as `vertical` are inputs to the
-  explanation, not literals, so they get no editor.
+  explanation, not literals, so they get no editor, which matters only once
+  an editor shows properties other than a finish.
 
   Rough edges: strings are shown but not edited; a shared literal says how
   many it feeds and not which.

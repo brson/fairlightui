@@ -124,6 +124,14 @@ impl Host {
                         }
                     }
                     Intent::Literal(leaf) => self.picker.choose_literal(leaf),
+                    Intent::Material(i) => {
+                        if let Some(edit) = self.picker.name_material(i) {
+                            self.app.revise(Revision::Edit(edit));
+                            self.picker.revised(&Revision::Close);
+                            self.app.revise(Revision::Close);
+                            edits += 1;
+                        }
+                    }
                     Intent::Flag(on) => {
                         if let Some(edit) = self.picker.flag(on) {
                             self.app.revise(Revision::Edit(edit));
@@ -398,7 +406,7 @@ fn every_literal_a_finish_was_made_of_can_be_chosen_and_rewritten() {
     let v = host.view();
     assert_eq!(v.albedo, "ALBEDO made of the literals below");
     let leaves: Vec<&str> = v.made.iter().filter(|m| m.leaf.is_some()).map(|m| m.written.as_str()).collect();
-    assert_eq!(leaves, ["#335577", "1.5"]);
+    assert_eq!(leaves, ["#335577", "1.5", "paint"], "the literals, and the material named");
     assert!(v.made.iter().any(|m| m.written == "base * gain"), "{:?}", v.made);
     let note = |v: &View, leaf: usize| v.made.iter().find(|m| m.leaf == Some(leaf)).unwrap().note.clone();
     assert_eq!(note(&v, 0), "doc.fui:1", "used here alone");
@@ -500,7 +508,7 @@ fn a_chosen_literal_stays_chosen_when_the_tree_reorders() {
     host.rebuild();
     let v = host.view();
     let leaves: Vec<&str> = v.made.iter().filter(|m| m.leaf.is_some()).map(|m| m.written.as_str()).collect();
-    assert_eq!(leaves, ["#335577", "0.5", "1.5"]);
+    assert_eq!(leaves, ["#335577", "0.5", "1.5", "paint"]);
     assert_eq!(chosen(&v), "1.5", "the gain, not what is now in its place");
 }
 
@@ -568,4 +576,37 @@ fn a_literal_is_edited_as_its_place_takes() {
     host.press("UNDO");
     assert_eq!(host.view().hex, before);
     assert_eq!(host.view().flag, Some(true));
+}
+
+/// The finish's material is a part of its tree like a literal: chosen,
+/// it is named among the materials in scope where it is named, the
+/// document's and the prelude's, and the choice is written there, one step
+/// to undo.
+#[test]
+fn a_finishs_material_is_chosen_by_name() {
+    let path = file("material");
+    let mut host = Host::open(&path);
+    host.picker.pick(&host.scene, Point::new(40.0, 50.0));
+    // The patch's own roughness, as its material slider says it.
+    let roughness = |host: &Host| host.view().sliders.iter().find(|s| s.label == "ROUGHNESS").unwrap().at;
+    assert_eq!(roughness(&host), 1.0);
+    assert!(host.view().names.is_empty(), "the colour is chosen first");
+
+    host.press("paint");
+    let v = host.view();
+    assert_eq!(v.names.first().map(String::as_str), Some("paint"), "the document's own first");
+    assert!(v.names.iter().any(|n| n == "lens"), "{:?}", v.names);
+    assert_eq!(v.named, Some(0));
+    assert!(v.sliders.iter().all(|s| !s.literal), "a name has no slider");
+
+    host.press("lens");
+    let v = host.view();
+    assert_eq!(v.names[v.named.unwrap()], "lens");
+    assert!(v.material.starts_with("MATERIAL lens"), "{}", v.material);
+    assert!((roughness(&host) - 0.15).abs() < 1e-6, "drawn with the prelude's lens");
+    assert!(std::fs::read_to_string(&path).unwrap().contains("material = paint"), "drafted, not written");
+
+    host.press("UNDO");
+    assert_eq!(host.view().named, Some(0));
+    assert_eq!(roughness(&host), 1.0);
 }

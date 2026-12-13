@@ -75,8 +75,12 @@ pub(super) fn explain(prog: &Program, e: &Expr, env: &Env<'_>) -> Arc<Derived> {
         ExprKind::Str { holes, .. } if holes.is_empty() => node(How::Literal(site(prog, m, e.span)), Vec::new()),
         ExprKind::Str { holes, .. } => node(How::Made, holes.iter().map(sub).collect()),
         ExprKind::Name(n) => match env.get(n) {
-            // A binding nothing explained has no parts: a material's name, or
-            // one bound where the pass was not explaining.
+            // A material by its name, which the materials in scope could be.
+            Some(Value::Material(_)) if env.explained(n).is_none() => {
+                node(How::Material { at: site(prog, m, e.span), names: env.materials_named() }, Vec::new())
+            }
+            // A binding nothing explained has no parts: one bound where the
+            // pass was not explaining.
             Some(_) => node(How::Name, env.explained(n).into_iter().collect()),
             None => node(How::Input, Vec::new()),
         },
@@ -151,7 +155,7 @@ fn chosen(
 /// holds.
 fn deciders(d: &Arc<Derived>) -> Vec<Arc<Derived>> {
     match &d.how {
-        How::List | How::Record(_) | How::Literal(_) | How::Input => Vec::new(),
+        How::List | How::Record(_) | How::Literal(_) | How::Material { .. } | How::Input => Vec::new(),
         How::Name => d.parts.first().map(deciders).unwrap_or_default(),
         How::Decided => {
             let mut out = vec![d.parts[0].clone()];

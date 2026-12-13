@@ -221,6 +221,9 @@ pub struct Derived {
 pub enum How {
     /// A literal written in a file: what an editor changes.
     Literal(Site),
+    /// A material named where it is written, and every name of a material
+    /// that could be written there instead: an editor changes which.
+    Material { at: Site, names: Vec<Arc<str>> },
     /// A name, and `parts[0]` what it is bound to.
     Name,
     /// An operator of its parts, as written: `*`, or `-` of one part.

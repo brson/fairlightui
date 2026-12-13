@@ -1303,6 +1303,24 @@ impl<'a> Env<'a> {
         self.shared.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v)
     }
 
+    /// Every name that reaches a material here, innermost first, read as
+    /// nothing: what a `material` written here could be written as.
+    pub fn materials_named(&self) -> Vec<Arc<str>> {
+        let names = self.locals.iter().rev().chain(self.file.names.iter().rev()).chain(self.shared.iter().rev());
+        let mut seen: Vec<&str> = Vec::new();
+        let mut out = Vec::new();
+        for (name, v) in names {
+            if seen.contains(&name.as_str()) {
+                continue;
+            }
+            seen.push(name);
+            if matches!(v, Value::Material(_)) {
+                out.push(Arc::from(name.as_str()));
+            }
+        }
+        out
+    }
+
     pub fn local_names(&self) -> Vec<String> {
         self.read_unanswerable();
         self.file.names.iter().chain(&self.locals).map(|(k, _)| k.clone()).collect()

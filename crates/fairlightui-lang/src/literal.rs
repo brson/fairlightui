@@ -298,7 +298,7 @@ fn walk(d: &Derived, at: At, out: &mut Vec<(Site, Place)>) {
                 _ => parts(out, &|_| At::Nothing),
             }
         }
-        How::Made | How::Input => parts(out, &|_| At::Nothing),
+        How::Made | How::Material { .. } | How::Input => parts(out, &|_| At::Nothing),
     }
 }
 

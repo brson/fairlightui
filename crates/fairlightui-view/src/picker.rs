@@ -109,6 +109,10 @@ pub struct View {
     pub sliders: Vec<Slider>,
     /// The chosen literal, when it is a boolean: what it is.
     pub flag: Option<bool>,
+    /// The chosen part, when it is a material named in a file: the names
+    /// of the materials it could be, and which it is.
+    pub names: Vec<String>,
+    pub named: Option<usize>,
 }
 
 /// One line of the tree of what a finish was made of.
@@ -149,9 +153,10 @@ struct Pick {
     /// Every literal the finish was made of, each once, in the order the
     /// tree first shows them.
     leaves: Vec<Site>,
-    /// What each of `leaves` was written for, by every use of it, which an
-    /// edit of it keeps.
-    places: Vec<Place>,
+    /// What each of `leaves` that is a literal was written for, by every
+    /// use of it, which an edit of it keeps; and of each that names a
+    /// material, the names it could be instead.
+    kinds: Vec<Leaf>,
     /// The tree, as the page draws it.
     made: Vec<Made>,
 }
@@ -198,7 +203,13 @@ impl Pick {
 
     /// How leaf `i` is edited.
     fn editor(&self, i: usize) -> Editor {
-        editor(&Literal::read(&self.leaves[i].text), self.places[i])
+        match &self.kinds[i] {
+            Leaf::Literal(place) => editor(&Literal::read(&self.leaves[i].text), *place),
+            Leaf::Material(names) => {
+                let at = names.iter().position(|n| **n == *self.leaves[i].text);
+                Editor::Name(at.expect("a material is named by a name in scope"))
+            }
+        }
     }
 }
 
@@ -207,7 +218,16 @@ fn same(a: &Site, b: &Site) -> bool {
     a.file == b.file && a.start == b.start
 }
 
-/// How the page edits a literal.
+/// What one of the parts a finish was made of that the page can change is.
+#[derive(Clone, Debug)]
+enum Leaf {
+    /// A literal, written for this place.
+    Literal(Place),
+    /// A material named where it is written, which could be any of these.
+    Material(Vec<Arc<str>>),
+}
+
+/// How the page edits a literal or a material's name.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Editor {
     /// By its lightness, chroma and hue.
@@ -217,6 +237,8 @@ enum Editor {
     Number { value: f32, unit: Unit, whole: bool, fraction: bool },
     /// By a switch.
     Flag(bool),
+    /// By the names of the materials in scope, this one now.
+    Name(usize),
     None,
 }
 
@@ -226,7 +248,7 @@ impl Editor {
         match self {
             Editor::Colour(_) => LCH.len(),
             Editor::Number { .. } => 1,
-            Editor::Flag(_) | Editor::None => 0,
+            Editor::Flag(_) | Editor::Name(_) | Editor::None => 0,
         }
     }
 }
@@ -267,11 +289,25 @@ fn range(value: f32, unit: Unit, whole: bool, fraction: bool) -> (f32, f32) {
     if value < 0.0 { (-m, m) } else { (0.0, m) }
 }
 
-/// Every literal `d` was made of, each once, in the order a walk down it
-/// first reaches them.
+/// Where each material `d` was made of is named, and the names it could
+/// be instead.
+fn materials_named(d: &Derived) -> Vec<(Site, Vec<Arc<str>>)> {
+    let mut out = Vec::new();
+    let mut stack = vec![d];
+    while let Some(d) = stack.pop() {
+        if let How::Material { at, names } = &d.how {
+            out.push((at.clone(), names.clone()));
+        }
+        stack.extend(d.parts.iter().map(|p| &**p));
+    }
+    out
+}
+
+/// Every literal `d` was made of, and every material named, each once, in
+/// the order a walk down it first reaches them.
 fn leaves(d: &Derived) -> Vec<Site> {
     fn walk(d: &Derived, out: &mut Vec<Site>) {
-        if let How::Literal(site) = &d.how
+        if let How::Literal(site) | How::Material { at: site, .. } = &d.how
             && !out.iter().any(|l| same(l, site))
         {
             out.push(site.clone());
@@ -310,7 +346,7 @@ fn made_of(d: &Arc<Derived>, leaves: &[Site], others: &[usize]) -> Vec<Made> {
         }
         seen.push(ptr);
         let (note, leaf) = match &d.how {
-            How::Literal(site) => {
+            How::Literal(site) | How::Material { at: site, .. } => {
                 let leaf = leaves.iter().position(|l| same(l, site)).expect("every literal is a leaf");
                 let note = match others[leaf] {
                     0 => site.place(),
@@ -418,7 +454,7 @@ impl Picker {
                 return;
             }
             Editor::Number { value, unit, whole, fraction } => (value, unit, whole, fraction),
-            Editor::Flag(_) | Editor::None => return,
+            Editor::Flag(_) | Editor::Name(_) | Editor::None => return,
         };
         let keep = self.range.as_ref().is_some_and(|(at, lo, hi)| same(at, site) && (*lo..=*hi).contains(&value));
         if !keep {
@@ -463,9 +499,13 @@ impl Picker {
         // What each is written for, of every use the document shows: a
         // literal named elsewhere too is held to those places as well.
         let placed = placed(o);
-        let places = leaves
+        let named = derived.as_deref().map(materials_named).unwrap_or_default();
+        let kinds = leaves
             .iter()
-            .map(|l| placed.iter().find(|(s, _)| same(s, l)).expect("every leaf of a property is placed").1)
+            .map(|l| match named.iter().find(|(s, _)| same(s, l)) {
+                Some((_, names)) => Leaf::Material(names.clone()),
+                None => Leaf::Literal(placed.iter().find(|(s, _)| same(s, l)).expect("every literal of a property is placed").1),
+            })
             .collect();
         let others = others(o, element, &leaves);
         let made_lines = derived.as_ref().map(|d| made_of(d, &leaves, &others)).unwrap_or_default();
@@ -477,7 +517,7 @@ impl Picker {
             emission: made.emission.clone(),
             material,
             leaves,
-            places,
+            kinds,
             made: made_lines,
         });
         self.follow();
@@ -508,7 +548,7 @@ impl Picker {
                         false => Literal::Num(step(v, &site.text), unit),
                     }
                 }
-                Editor::Flag(_) | Editor::None => unreachable!("no sliders"),
+                Editor::Flag(_) | Editor::Name(_) | Editor::None => unreachable!("no sliders"),
             };
             let text = new.write(&site.text);
             if text == *site.text {
@@ -568,6 +608,23 @@ impl Picker {
         Some(edit)
     }
 
+    /// The chosen part, a material's name, named `i`th of [`View::names`]
+    /// instead: the edit, if it changes what is written, for the app to
+    /// draft.
+    pub fn name_material(&mut self, i: usize) -> Option<SourceEdit> {
+        let pick = self.pick.as_ref()?;
+        let at = pick.chosen(self.asked.as_ref())?;
+        let Leaf::Material(names) = &pick.kinds[at] else { panic!("the page names a material only of a material's name") };
+        let site = &pick.leaves[at];
+        self.asked = Some(site.clone());
+        if *site.text == *names[i] {
+            return None;
+        }
+        let edit = site.edit(names[i].to_string());
+        self.after(&edit);
+        Some(edit)
+    }
+
     /// Everything held, moved by an edit the page sent.
     fn after(&mut self, edit: &SourceEdit) {
         if let Some(asked) = &mut self.asked {
@@ -597,6 +654,7 @@ impl Picker {
         let mut sliders = Vec::new();
         let chosen = p.chosen(self.asked.as_ref());
         let mut flag = None;
+        let (mut names, mut named) = (Vec::new(), None);
         match chosen.map(|i| (i, p.editor(i))) {
             Some((_, Editor::Colour(_))) => {
                 for (i, (label, unit, hi)) in LCH.iter().enumerate() {
@@ -614,6 +672,11 @@ impl Picker {
                 sliders.push(Slider { label: "VALUE".into(), unit: unit.as_str().into(), lo, hi, literal: true, at });
             }
             Some((_, Editor::Flag(on))) => flag = Some(on),
+            Some((i, Editor::Name(at))) => {
+                let Leaf::Material(all) = &p.kinds[i] else { unreachable!("named only of a material") };
+                names = all.iter().map(|n| n.to_string()).collect();
+                named = Some(at);
+            }
             Some((_, Editor::None)) | None => {}
         }
         let colour = p.finish.solid();
@@ -671,6 +734,8 @@ impl Picker {
             chosen,
             sliders,
             flag,
+            names,
+            named,
         }
     }
 }
