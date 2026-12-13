@@ -443,11 +443,26 @@ the next to be useful.
   two bare numbers placed as factors under `seed`, and the name used two
   ways.
 
-  Not proved in Lean, on purpose: the check model's `satisfies .int`
-  accepts a bare number, since wholeness is a magnitude and the model has
-  none, so the failure the test caught is invisible to it, and the rest
-  follows from `binTy` treating `int` and `num none` alike. A theorem would
-  need the model to know whole numbers from fractions first.
+  Proved in Lean of the one edit that changes a literal's kind, a whole
+  number made bare where a fraction or a factor goes
+  (`formal/Fairlight/Proofs/Places.lean`, `widened_reads`). The check
+  model cannot tell `2` from `2.5`, as `satisfies .int` takes a bare number,
+  but its evaluator and reader can: an index, a count and a whole-number
+  property take only a whole number. The walk's rules are `widens`, and the
+  theorem says an edit it allows makes no run refused and no value the
+  property refuses that the expression as written did not; it would have
+  caught the `seed = 2 * 3` product. Every other edit keeps a literal's
+  kind, which the model does not tell from the one it was.
+  `crates/fairlightui-formal-tests/tests/places_oracle.rs` holds the Rust
+  walk to it: generated documents, every whole number `placed` would make
+  bare made bare, and the oracle asked whether `widens` holds. It found two
+  holes in the walk, both fixed: a literal used twice in one property took
+  the place of the first use reached rather than meeting both
+  (`seed = floor(lerp(0, 4, c)) + c` let `c` be a fraction), and the branch
+  of an `if` a run did not take was not seen, though the test, or an edit
+  of it, can change which is taken. A derivation now keeps what the run
+  did not take in `Derived::untaken`, which the walk reads and the leaves
+  do not.
 
   A prop given to an instance is placed by the type its component declares
   it, which the outline's `Field::declared` carries as written and
@@ -463,7 +478,9 @@ the next to be useful.
   are unchanged; the edit test holds every name offered to a complete load.
 
   Gaps: uses outside properties (a `for`'s list, an element-level `if`) are
-  not seen by `placed`; bare words such as `vertical` are inputs to the
+  not seen by `placed`; nor are the elements of a list a run did not
+  choose, and the Lean rules give a container's elements no place at all,
+  so the oracle test writes no index or field; bare words such as `vertical` are inputs to the
   explanation, not literals, so they get no editor, which matters only once
   an editor shows properties other than a finish.
 

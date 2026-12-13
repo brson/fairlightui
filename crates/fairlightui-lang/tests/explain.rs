@@ -202,7 +202,17 @@ scene {
         of(1),
         [own("0.5", Place::Fraction), own("0.1", Place::Number(Unit::None)), own("30deg", Place::Number(Unit::Deg))]
     );
-    assert_eq!(of(2), [own("true", Place::Bool), own("#aa5522", Place::Colour)], "the branch taken");
+    assert_eq!(
+        of(2),
+        [
+            own("true", Place::Bool),
+            own("#aa5522", Place::Colour),
+            own("#000000", Place::Colour),
+            own("#ffffff", Place::Colour),
+            own("0.25", Place::Fraction),
+        ],
+        "the branch taken, then the one not, which the test could change to"
+    );
     assert_eq!(
         of(3),
         [
@@ -365,4 +375,56 @@ fn an_instances_props_are_placed_by_their_declared_types() {
         [own("#102030", Place::Colour), own("1", Place::Fraction), own("2", Place::Number(Unit::None)), own("3", Place::Open)],
         "the fraction a number, the whole one held whole, and the box's own `grow` as the schema says"
     );
+}
+
+/// The place of each literal `text` binds to a name, by the name.
+fn placed_lets(text: &str, name: &str) -> Vec<(String, fairlightui_lang::literal::Place)> {
+    use fairlightui_lang::literal::placed;
+
+    let path = dir(name).join("doc.fui");
+    std::fs::write(&path, text).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    hosted.set_sources(true);
+    let sources = frame(&mut hosted).sources.expect("asked for");
+    let lets: Vec<(String, u32)> = text
+        .lines()
+        .scan(0u32, |at, line| {
+            let start = *at;
+            *at += line.len() as u32 + 1;
+            Some((line.to_string(), start))
+        })
+        .filter_map(|(line, start)| {
+            let rest = line.strip_prefix("let ")?;
+            let (n, v) = rest.split_once(" = ")?;
+            Some((n.to_string(), start + (line.len() - v.len()) as u32))
+        })
+        .collect();
+    let mut out: Vec<(String, fairlightui_lang::literal::Place)> = placed(&sources.outline)
+        .into_iter()
+        .filter_map(|(s, p)| lets.iter().find(|(_, at)| *at == s.start).map(|(n, _)| (n.clone(), p)))
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// A name used twice in one property is held to both uses, not the first
+/// the walk reaches: `c` is `lerp`'s fraction and a seed's whole number, so
+/// it is neither, and made a fraction would make the seed one.
+#[test]
+fn a_literal_is_held_to_every_use_in_one_property() {
+    use fairlightui_lang::literal::Place;
+
+    let text = "let c = 2\nscene {\n  size = (40px, 10px)\n  stack { seed = floor(lerp(0, 4, c)) + c }\n}\n";
+    assert_eq!(placed_lets(text, "twice"), [("c".to_string(), Place::Open)]);
+}
+
+/// A name used in the branch the run did not take is held to that use:
+/// pressed, the seed is `c`, so `c` is no factor though the run that was
+/// explained read it only as one.
+#[test]
+fn a_literal_is_held_to_the_branch_not_taken() {
+    use fairlightui_lang::literal::Place;
+
+    let text = "let c = 2\nscene {\n  size = (40px, 10px)\n  stack { seed = if pressed { c } else { 2 }; grow = c }\n}\n";
+    assert_eq!(placed_lets(text, "untaken"), [("c".to_string(), Place::Open)]);
 }

@@ -1833,6 +1833,7 @@ impl<'p> Pass<'p> {
                             bare: v.is_bare(),
                             how: How::Name,
                             parts: Vec::new(),
+                            untaken: Vec::new(),
                         })
                     })
                 })
@@ -1843,6 +1844,7 @@ impl<'p> Pass<'p> {
                 bare: false,
                 how: How::Record(fields.iter().map(|(n, _)| Arc::from(n.as_str())).collect()),
                 parts,
+                untaken: Vec::new(),
             })
         });
         let v = Value::Record(fields.into());

@@ -66,7 +66,12 @@ pub(super) fn explain(prog: &Program, e: &Expr, env: &Env<'_>) -> Arc<Derived> {
         Err(d) => format!("will not read: {}", d.message),
     });
     let bare = made.as_ref().is_ok_and(Value::is_bare);
-    let node = |how: How, parts: Vec<Arc<Derived>>| Arc::new(Derived { written: written.clone(), value: value.clone(), bare, how, parts });
+    let chose = |parts: Vec<Arc<Derived>>, untaken: Vec<Arc<Derived>>| {
+        Arc::new(Derived { written: written.clone(), value: value.clone(), bare, how: How::Decided, parts, untaken })
+    };
+    let node = |how: How, parts: Vec<Arc<Derived>>| {
+        Arc::new(Derived { written: written.clone(), value: value.clone(), bare, how, parts, untaken: Vec::new() })
+    };
     let sub = |x: &Expr| explain(prog, x, env);
     match &e.kind {
         ExprKind::Num(..) | ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Hex(_) => {
@@ -116,14 +121,15 @@ pub(super) fn explain(prog: &Program, e: &Expr, env: &Env<'_>) -> Arc<Derived> {
             let left = eval(l, env).ok().and_then(|v| v.as_bool());
             let decided = matches!((*op, left), ("and", Some(false)) | ("or", Some(true)));
             match decided {
-                true => node(How::Decided, vec![sub(l)]),
+                true => chose(vec![sub(l)], vec![sub(r)]),
                 false => node(How::Op(Arc::from(*op)), vec![sub(l), sub(r)]),
             }
         }
         ExprKind::Binary(op, l, r) => node(How::Op(Arc::from(*op)), vec![sub(l), sub(r)]),
         ExprKind::Cond(c, a, b) => match eval(c, env).ok().and_then(|v| v.as_bool()) {
-            Some(taken) => node(How::Decided, vec![sub(c), sub(if taken { a } else { b })]),
-            None => node(How::Decided, vec![sub(c)]),
+            Some(true) => chose(vec![sub(c), sub(a)], vec![sub(b)]),
+            Some(false) => chose(vec![sub(c), sub(b)], vec![sub(a)]),
+            None => chose(vec![sub(c)], vec![sub(a), sub(b)]),
         },
         ExprKind::Call(f, args) => node(How::Call(Arc::from(f.as_str())), args.iter().map(sub).collect()),
     }
@@ -203,6 +209,7 @@ pub(super) fn element(list: &Arc<Derived>, n: usize, value: &crate::value::Value
             bare: value.is_bare(),
             how: How::Chosen,
             parts: std::iter::once(list.clone()).chain(deciders(list)).collect(),
+            untaken: Vec::new(),
         })
     })
 }
@@ -210,5 +217,12 @@ pub(super) fn element(list: &Arc<Derived>, n: usize, value: &crate::value::Value
 /// How a loop's index was made: by the element's place, which nothing
 /// written decides.
 pub(super) fn place(name: &str, i: usize) -> Arc<Derived> {
-    Arc::new(Derived { written: Arc::from(name), value: Arc::from(i.to_string()), bare: true, how: How::Made, parts: Vec::new() })
+    Arc::new(Derived {
+        written: Arc::from(name),
+        value: Arc::from(i.to_string()),
+        bare: true,
+        how: How::Made,
+        parts: Vec::new(),
+        untaken: Vec::new(),
+    })
 }

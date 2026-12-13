@@ -512,6 +512,34 @@ The model of the check pass does not have the colour functions, `oklch`,
 list in `Expr.lean` is the language's as it was before them, and a call of
 one is a tagged value to it. Nothing the oracle tests generate calls one.
 
+### Edits as their places take them
+
+`formal/Fairlight/Places.lean` and `Proofs/Places.lean` are of the finish
+page's edits (`literal::placed`). The one edit that changes what a literal
+is, to the model, is a whole number made bare where the walk makes it a
+fraction or a factor: the check model takes a bare number wherever a whole
+one goes, but `evalAll` and the reader do not, an index, a count and an
+`int` property taking only a whole one. `widens env S a e e'` is the walk's
+rules as a judgment, `e'` being `e` with whole numbers made bare only where
+the walk allows, and the names `S` holding one made bare used only there;
+`widened_reads` proves that every run of such an edit is refused only where
+a run of the original was, and makes only values the property takes, if the
+original's did. It is proved of a relation between runs (`Sim`, `VRel`):
+the operators and the measured functions keep "the same, or a whole number
+made bare" (`evalBin_wid`, `funVal_wid`), and a product with what is not
+bare, or a quotient by anything, makes the same of either
+(`evalBin_int_right_eq`, `div_int_right_eq`), which is what lets a factor
+be edited where the product is a length or a whole number.
+
+The walk reads one run's derivation and `widens` reads the expression, so
+where the walk asks whether a factor's value is bare, `widens` asks it of
+every run (`nonBare`). `tests/places_oracle.rs` generates documents of one
+property over names bound to literals, makes bare in the model's expression
+every whole number the Rust would, and asks the oracle's `widens`; 3,000 agree.
+A container's elements get no place in `widens`, where the walk gives a
+chosen element the container's, so the generator writes no index or field;
+and the colour functions are not in the model.
+
 ## What it found
 
 Modelling `check`'s rules for a form found the check pass and the readers
@@ -708,6 +736,16 @@ them found the model unsure of a list of carves written, whose length
 `checkAt` holds to a box's most where it is written; it is sure of one now
 where its element type is (`carves_written_sound`).
 
+Holding the finish page's places to `widens` found two holes in
+`literal::walk`. A literal used twice in one property took the place the
+walk reached first, so `seed = floor(lerp(0, 4, c)) + c` let `c` be made a
+fraction, and the seed one; `placed` met uses across properties but not
+within one. And the branch of an `if` the explained run did not take was
+not seen: `seed = if pressed { c } else { 2 }; grow = c` let `c` be made a
+fraction, which the seed reads when pressed. The walk now meets every use,
+and a derivation keeps what its run did not take (`Derived::untaken`),
+which the walk reads and the leaves do not; `tests/explain.rs` holds both.
+
 ## Running it
 
 Lean comes through elan; `formal/lean-toolchain` pins the version, which
@@ -764,6 +802,13 @@ only the plain ones:
 cargo test -p fairlightui-formal-tests --test law_tests
 ```
 
+**The finish page's places** (`tests/places_oracle.rs`, in
+`just test-formal`): generated documents, each one property over names
+bound to literals, at a ratio, a whole number, a length and a motion; every
+whole number `literal::placed` would make bare is made bare in the model's
+expression, and the oracle's `widens` must hold of the edit. Seeds come
+from `FORMAL_PLACES_SEED` and `FORMAL_PLACES_COUNT`.
+
 **Whole documents** (`tests/binding_tests.rs`, in `just test`). Every
 theorem starts from `Holds tys vals`: each name holds a value of its
 type. The model has names and not the walk that binds them, so
@@ -805,6 +850,12 @@ the model too:
 
 The Rust side reaches what is private through `fairlightui_lang::formal`,
 behind the `formal` feature, which only the test crate turns on.
+
+`test-formal` is not in `just test`, so the model can drift unnoticed:
+66dcfc0 made the Rust refuse a colour or a finish scaled by a number with a
+unit, and the model went on taking one until the oracle tests next ran,
+111 of 370,000 answers later. Run `just test-formal` after a change to a
+rule the table under [What is modelled](#what-is-modelled) names.
 
 ## What is not covered
 

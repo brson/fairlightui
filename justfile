@@ -20,13 +20,15 @@ test:
 formal-build:
     cd formal && lake build --wfail
 
-# The check pass's types and the readers' rules, and the core calculus's
-# derivations, held to the Lean model's oracle, over COUNT seeds from SEED. Not in `just test`, which has no Lean;
+# The check pass's types and the readers' rules, the core calculus's
+# derivations, and the places the finish page edits a literal as, held to the
+# Lean model's oracle, over COUNT seeds from SEED. Not in `just test`, which has no Lean;
 # the laws the model proves are in `law_tests`, which `just test` runs.
 test-formal SEED='0' COUNT='200':
     just formal-build
     FORMAL_ORACLE_TEST=1 FORMAL_ORACLE_SEED={{SEED}} FORMAL_ORACLE_COUNT={{COUNT}} cargo test -p fairlightui-formal-tests --test oracle_tests -- --nocapture
     FORMAL_ORACLE_TEST=1 FORMAL_ORACLE_SEED={{SEED}} FORMAL_ORACLE_COUNT={{COUNT}} cargo test -p fairlightui-formal-tests --test derive_oracle -- --nocapture
+    FORMAL_ORACLE_TEST=1 FORMAL_PLACES_SEED={{SEED}} FORMAL_PLACES_COUNT={{COUNT}} cargo test -p fairlightui-formal-tests --test places_oracle -- --nocapture
 
 # The emacs mode, against the checked-in documents. Not part of `just test`
 # because it wants an emacs, which the Rust toolchain does not.

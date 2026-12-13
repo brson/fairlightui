@@ -196,9 +196,10 @@ fn meet(a: Place, b: Place) -> Place {
 
 /// What each literal `d` was made of is written for, where `d` is made for
 /// a place wanting `want`, followed through every name to where the
-/// literal is written: the place of the first use a walk down `d` reaches,
-/// in the order [`Derived::literals`]'s walk would show them. Of this use
-/// alone: [`placed`] meets every use a document shows.
+/// literal is written: each use a walk down `d` reaches met with the
+/// others, as [`placed`] meets them across a document, in the order the
+/// walk first reaches each literal. A name used as a fraction and as a
+/// count in one expression is neither.
 ///
 /// The checker holds a value to its position where it is written; this
 /// reads the same positions off what the value was made of, so a literal
@@ -225,13 +226,22 @@ fn walk(d: &Derived, at: At, out: &mut Vec<(Site, Place)>) {
     };
     match &d.how {
         How::Literal(site) => {
-            if !out.iter().any(|(s, _)| same(s, site)) {
-                out.push((site.clone(), place(at)));
+            let here = place(at);
+            match out.iter_mut().find(|(s, _)| same(s, site)) {
+                Some((_, was)) => *was = meet(*was, here),
+                None => out.push((site.clone(), here)),
             }
         }
         How::Name => parts(out, &|_| at),
         How::Chosen => parts(out, &|i| if i == 0 { at } else { At::Nothing }),
-        How::Decided => parts(out, &|i| if i == 0 { At::Want(Want::Bool) } else { at }),
+        How::Decided => {
+            parts(out, &|i| if i == 0 { At::Want(Want::Bool) } else { at });
+            // What the run did not take is made for the same, and a test can
+            // change which is taken.
+            for u in &d.untaken {
+                walk(u, at, out);
+            }
+        }
         How::List => {
             let each = match at {
                 At::Want(Want::Edges | Want::Corners) => At::Want(Want::Length),

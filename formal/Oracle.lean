@@ -29,6 +29,12 @@ line, and writes one answer per line to stdout, in order:
                            checkAt, or not sureAt)
 {"completeKey": [[[N, T], …], E]}  →  [bool, bool]
                           (the same of a `for`'s key: keySays, or unsure)
+{"widens": [[[N, V], …], [N, …], W, E, E']}  →  bool
+                          (widens, of the names holding the values, those
+                           listed holding a bare number in the edit: whether
+                           E' is E with whole numbers made bare only where
+                           the walk makes them fractions or factors; see
+                           `Fairlight/Places.lean`)
 {"derive": E}          →  [V, [span, …]] | null
                           (evalT of the concrete calculus, and the leaves of
                            its derivation; see `Fairlight/Derive/Concrete.lean`)
@@ -107,6 +113,15 @@ def answer (q : Json) : Except String Json := do
     let e ← Expr.fromJson e
     return Json.arr #[Json.bool (e.plain types), Json.bool (keySays types e || (synth types e).1.unsure)]
   | "isKey" => return Json.bool (← Value.fromJson v).isKey
+  | "widens" =>
+    match ← v.getArr? with
+    | #[vars, changed, w, e, e'] =>
+      let env ← (← vars.getArr?).toList.mapM fun x => do
+        let (n, x) ← pair x
+        return ((← n.getStr?), (← Value.fromJson x))
+      let changed ← (← changed.getArr?).toList.mapM (·.getStr?)
+      return Json.bool (widens env changed (.want (← Want.fromJson w)) (← Expr.fromJson e) (← Expr.fromJson e'))
+    | _ => throw s!"expected [names, changed, want, E, E']: {v.compress}"
   | "derive" => return Derive.deriveAnswer (← Derive.cexpr v)
   | "fits" =>
     let (a, b) ← pair v

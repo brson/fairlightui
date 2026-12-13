@@ -1,0 +1,287 @@
+//! The places `literal::placed` gives literals held to the Lean model's.
+//!
+//! The finish page edits a whole number as any number with no unit where
+//! `placed` makes it a fraction or a factor (`Place::Fraction`,
+//! `Place::Number(Unit::None)`). `formal/Fairlight/Proofs/Places.lean`
+//! proves that an edit `widens` holds of makes no run refused and no value
+//! a property refuses that the expression as written did not. Here
+//! documents are generated, each one property over names bound to
+//! literals, every whole number the Rust would let become bare is made
+//! bare in the model's expression, and the oracle must say `widens` holds
+//! of the edit: every place the Rust gives is one the proof covers.
+//!
+//! Needs the oracle built (`just formal-build`), so it runs only when asked:
+//!
+//! ```text
+//! FORMAL_ORACLE_TEST=1 cargo test -p fairlightui-formal-tests --test places_oracle
+//! ```
+//!
+//! Seeds come from `FORMAL_PLACES_SEED` and `FORMAL_PLACES_COUNT`.
+
+use rmx::prelude::*;
+use rmx::rand_pcg::Pcg64;
+use rmx::serde_json::{Value as Json, json};
+
+use fairlightui_core::text::FixedMetrics;
+use fairlightui_formal_tests::*;
+use fairlightui_lang::literal::{Place, placed};
+use fairlightui_lang::schema::Want;
+use fairlightui_lang::unit::Unit;
+use fairlightui_lang::{Document, Hosted};
+
+/// What an expression is made to be.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Bare,
+    Length,
+    Duration,
+    Bool,
+}
+
+/// An expression of the fragment, as written and as the model reads it.
+enum G {
+    /// A whole number, which an edit may make bare.
+    Int(i64),
+    /// Text the model reads as `json`, with no whole number in it.
+    Atom(&'static str, Json),
+    Var(&'static str),
+    Unary(&'static str, Box<G>),
+    Binary(&'static str, Box<G>, Box<G>),
+    Cond(Box<G>, Box<G>, Box<G>),
+    Call(&'static str, Vec<G>),
+    Tag(&'static str, Vec<G>),
+}
+
+/// The names the document binds, what each is bound to, and the model's
+/// value of it.
+const NAMES: &[(&str, &str, &str)] = &[("a", "3", "int"), ("c", "2", "int"), ("b", "0.5", "none"), ("l", "4px", "px")];
+
+struct Gen {
+    rng: Pcg64,
+}
+
+impl Gen {
+    fn pick<T: Clone>(&mut self, xs: &[T]) -> T {
+        xs[self.rng.random_range(0..xs.len())].clone()
+    }
+
+    fn expr(&mut self, kind: Kind, depth: u32) -> G {
+        let leaf = depth == 0 || self.rng.random_range(0..3) == 0;
+        let b = |g: &mut Gen, k: Kind| Box::new(g.expr(k, depth.saturating_sub(1)));
+        match kind {
+            Kind::Bare if leaf => match self.rng.random_range(0..5) {
+                0 | 1 => G::Int(self.rng.random_range(0..4)),
+                2 => G::Atom("0.5", json!({"num": "none"})),
+                3 => G::Var(self.pick(&["a", "c"])),
+                _ => G::Var("b"),
+            },
+            Kind::Bare => match self.rng.random_range(0..14) {
+                0 => G::Unary("-", b(self, Kind::Bare)),
+                1 | 2 => G::Binary(self.pick(&["+", "-"]), b(self, Kind::Bare), b(self, Kind::Bare)),
+                3 | 4 => G::Binary("*", b(self, Kind::Bare), b(self, Kind::Bare)),
+                5 => G::Binary("/", b(self, Kind::Bare), b(self, Kind::Bare)),
+                6 => G::Binary("/", b(self, Kind::Length), b(self, Kind::Length)),
+                7 => G::Cond(b(self, Kind::Bool), b(self, Kind::Bare), b(self, Kind::Bare)),
+                8 => G::Call(self.pick(&["min", "max"]), vec![self.expr(Kind::Bare, depth - 1), self.expr(Kind::Bare, depth - 1)]),
+                9 => G::Call("clamp", (0..3).map(|_| self.expr(Kind::Bare, depth - 1)).collect()),
+                10 => G::Call("lerp", (0..3).map(|_| self.expr(Kind::Bare, depth - 1)).collect()),
+                11 => G::Call(self.pick(&["floor", "round", "abs"]), vec![self.expr(Kind::Bare, depth - 1)]),
+                _ => self.expr(Kind::Bare, 0),
+            },
+            Kind::Length if leaf => match self.rng.random_range(0..2) {
+                0 => G::Atom("4px", json!({"num": "px"})),
+                _ => G::Var("l"),
+            },
+            Kind::Length => match self.rng.random_range(0..10) {
+                0 => G::Unary("-", b(self, Kind::Length)),
+                1 => G::Binary(self.pick(&["+", "-"]), b(self, Kind::Length), b(self, Kind::Length)),
+                2 | 3 => G::Binary("*", b(self, Kind::Length), b(self, Kind::Bare)),
+                4 => G::Binary("*", b(self, Kind::Bare), b(self, Kind::Length)),
+                5 => G::Binary("/", b(self, Kind::Length), b(self, Kind::Bare)),
+                6 => G::Cond(b(self, Kind::Bool), b(self, Kind::Length), b(self, Kind::Length)),
+                7 => G::Call(self.pick(&["min", "max"]), vec![self.expr(Kind::Length, depth - 1), self.expr(Kind::Length, depth - 1)]),
+                8 => G::Call(
+                    "lerp",
+                    vec![self.expr(Kind::Length, depth - 1), self.expr(Kind::Length, depth - 1), self.expr(Kind::Bare, depth - 1)],
+                ),
+                _ => self.expr(Kind::Length, 0),
+            },
+            Kind::Duration if leaf => G::Atom("150ms", json!({"num": "ms"})),
+            Kind::Duration => G::Binary("*", b(self, Kind::Duration), b(self, Kind::Bare)),
+            Kind::Bool if leaf => match self.rng.random_range(0..3) {
+                0 => G::Atom("true", json!("bool")),
+                1 => G::Var("f"),
+                _ => G::Var("pressed"),
+            },
+            Kind::Bool => match self.rng.random_range(0..4) {
+                0 => G::Unary("not", b(self, Kind::Bool)),
+                1 => G::Binary(self.pick(&["and", "or"]), b(self, Kind::Bool), b(self, Kind::Bool)),
+                2 => G::Binary(self.pick(&["<", ">="]), b(self, Kind::Bare), b(self, Kind::Bare)),
+                _ => G::Binary("<", b(self, Kind::Length), b(self, Kind::Length)),
+            },
+        }
+    }
+}
+
+/// `g` written out, the offset of each whole number in the order the
+/// model's expression numbers them.
+fn write(g: &G, out: &mut String, ints: &mut Vec<usize>) {
+    match g {
+        G::Int(n) => {
+            ints.push(out.len());
+            out.push_str(&n.to_string());
+        }
+        G::Atom(text, _) => out.push_str(text),
+        G::Var(n) => out.push_str(n),
+        G::Unary(op, x) => {
+            out.push_str(if *op == "not" { "not " } else { op });
+            out.push('(');
+            write(x, out, ints);
+            out.push(')');
+        }
+        G::Binary(op, x, y) => {
+            out.push('(');
+            write(x, out, ints);
+            out.push_str(&fmt!(" {op} "));
+            write(y, out, ints);
+            out.push(')');
+        }
+        G::Cond(c, x, y) => {
+            out.push_str("(if ");
+            write(c, out, ints);
+            out.push_str(" { ");
+            write(x, out, ints);
+            out.push_str(" } else { ");
+            write(y, out, ints);
+            out.push_str(" })");
+        }
+        G::Call(f, args) | G::Tag(f, args) => {
+            out.push_str(f);
+            out.push('(');
+            for (i, a) in args.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                write(a, out, ints);
+            }
+            out.push(')');
+        }
+    }
+}
+
+/// `g` as the model reads it, the whole numbers `bare` says made bare, in
+/// the order `write` numbers them.
+fn encode(g: &G, bare: &[bool], next: &mut usize) -> Json {
+    match g {
+        G::Int(_) => {
+            let i = *next;
+            *next += 1;
+            if bare[i] { json!({"num": "none"}) } else { json!("int") }
+        }
+        G::Atom(_, j) => j.clone(),
+        G::Var(n) => json!({"var": n}),
+        G::Unary(op, x) => json!({"unary": [op, encode(x, bare, next)]}),
+        G::Binary(op, x, y) => {
+            let x = encode(x, bare, next);
+            json!({"binary": [op, x, encode(y, bare, next)]})
+        }
+        G::Cond(c, x, y) => {
+            let c = encode(c, bare, next);
+            let x = encode(x, bare, next);
+            json!({"cond": [c, x, encode(y, bare, next)]})
+        }
+        G::Call(f, args) => json!({"call": [f, args.iter().map(|a| encode(a, bare, next)).collect::<Vec<_>>()]}),
+        G::Tag(f, args) => json!({"tag": [f, args.iter().map(|a| encode(a, bare, next)).collect::<Vec<_>>()]}),
+    }
+}
+
+/// The places the Rust gives each literal of a document, by offset.
+fn places(dir: &std::path::Path, text: &str) -> Vec<(usize, Place)> {
+    let path = dir.join("doc.fui");
+    std::fs::write(&path, text).X();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap_or_else(|e| panic!("{e}\n{text}")));
+    hosted.set_sources(true);
+    let sources = hosted.frame(0.0, &mut FixedMetrics::default()).sources.expect("asked for");
+    placed(&sources.outline).into_iter().map(|(s, p)| (s.start as usize, p)).collect()
+}
+
+fn ratioish(p: Place) -> bool {
+    matches!(p, Place::Fraction | Place::Number(Unit::None))
+}
+
+#[test]
+fn every_place_the_rust_gives_is_one_the_proof_covers() {
+    if std::env::var("FORMAL_ORACLE_TEST").is_err() {
+        println!("Skipping the oracle tests (set FORMAL_ORACLE_TEST=1 to run)");
+        return;
+    }
+    let dir = rmx::tempfile::tempdir().X();
+    let mut queries = Vec::new();
+    let mut texts = Vec::new();
+    let mut made_bare = 0;
+    for seed in env_seeds("FORMAL_PLACES", 0, 500) {
+        let mut g = Gen { rng: Pcg64::seed_from_u64(seed) };
+        let (want, kind) = g.pick(&[
+            (Want::Ratio, Kind::Bare),
+            (Want::Int, Kind::Bare),
+            (Want::Length, Kind::Length),
+            (Want::Motion, Kind::Bare),
+        ]);
+        let mut text = String::new();
+        let mut lets = Vec::new();
+        for (n, lit, _) in NAMES {
+            text.push_str(&fmt!("let {n} = "));
+            lets.push((*n, text.len()));
+            text.push_str(&fmt!("{lit}\n"));
+        }
+        text.push_str("let f = true\n\nscene {\n  size = (100px, 40px)\n  row {\n");
+        let expr = match want {
+            Want::Motion => G::Tag("spring", vec![g.expr(Kind::Duration, 2), g.expr(kind, 3)]),
+            _ => g.expr(kind, 4),
+        };
+        let prop = match want {
+            Want::Ratio => "    stack { size = (10px, 10px); grow = ",
+            Want::Int => "    stack { size = (10px, 10px); seed = ",
+            Want::Length => "    gap = ",
+            _ => "    stack { size = (10px, 10px); transition = ",
+        };
+        text.push_str(prop);
+        let mut ints = Vec::new();
+        write(&expr, &mut text, &mut ints);
+        text.push_str(if want == Want::Length { "\n    stack { size = (10px, 10px) }\n" } else { " }\n" });
+        text.push_str("  }\n}\n");
+        let given = places(dir.path(), &text);
+        let at = |off: usize| given.iter().find(|(o, _)| *o == off).map(|(_, p)| *p);
+        let bare: Vec<bool> = ints.iter().map(|o| at(*o).is_some_and(ratioish)).collect();
+        let changed: Vec<&str> = lets
+            .iter()
+            .filter(|(n, off)| NAMES.iter().any(|(m, _, v)| m == n && *v == "int") && at(*off).is_some_and(ratioish))
+            .map(|(n, _)| *n)
+            .collect();
+        made_bare += bare.iter().filter(|b| **b).count() + changed.len();
+        let env: Vec<Json> = NAMES
+            .iter()
+            .map(|(n, _, v)| match *v {
+                "int" => json!([n, "int"]),
+                u => json!([n, {"num": u}]),
+            })
+            .chain([json!(["f", "bool"])])
+            .collect();
+        let none = vec![false; ints.len()];
+        let original = encode(&expr, &none, &mut 0);
+        let edited = encode(&expr, &bare, &mut 0);
+        queries.push(json!({"widens": [env, changed, want_to_json(want), original, edited]}));
+        texts.push((seed, text));
+    }
+    let answers = ask_oracle(&queries);
+    let wrong: Vec<String> = answers
+        .iter()
+        .zip(&queries)
+        .zip(&texts)
+        .filter(|((a, _), _)| **a != json!(true))
+        .map(|((_, q), (seed, text))| fmt!("seed {seed}:\n{text}{q}"))
+        .collect();
+    println!("{} documents, {made_bare} whole numbers the Rust would make bare", texts.len());
+    assert!(wrong.is_empty(), "{} of {} places the proof does not cover:\n{}", wrong.len(), texts.len(), wrong.join("\n\n"));
+    assert!(made_bare > texts.len() / 2, "only {made_bare} whole numbers made bare in {} documents", texts.len());
+}

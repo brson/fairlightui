@@ -20,6 +20,8 @@ import Fairlight.Proofs.Union
 import Fairlight.Proofs.Every
 import Fairlight.Proofs.Check
 import Fairlight.Proofs.Key
+import Fairlight.Places
+import Fairlight.Proofs.Places
 import Fairlight.Derive.Core
 import Fairlight.Derive.Proofs
 import Fairlight.Derive.Concrete
