@@ -158,6 +158,51 @@ fn an_edit_is_drawn_at_once_and_written_when_committed() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
 }
 
+/// Edits made together read the document once, after the last, which is
+/// what is drawn; each is counted, and they are one step.
+#[test]
+fn edits_made_together_read_the_document_once() {
+    let path = dir("together").join("doc.fui");
+    std::fs::write(&path, DOC).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    hosted.set_sources(true);
+    let scene = frame(&mut hosted);
+    let key = fills(&scene)[0].0;
+    let site = sources(&scene).get(key).unwrap().albedo.clone().unwrap();
+    let first = site.edit("#808080");
+    let second = site.after(&first).edit("#404040");
+    let generation = hosted.generation();
+
+    let said = hosted.revise_all([Revision::Edit(first), Revision::Edit(second), Revision::Close]);
+    assert!(said.is_empty(), "{said:?}");
+    assert_eq!(hosted.generation(), generation + 1, "read once");
+    let scene = frame(&mut hosted);
+    assert_eq!(fills(&scene)[0].1, Color::hex(0x404040));
+    assert_eq!(sources(&scene).edits, 3);
+    assert_eq!(sources(&scene).drafted, Drafted { undo: true, redo: false, uncommitted: 1 });
+
+    hosted.revise(Revision::Undo).unwrap();
+    assert_eq!(fills(&frame(&mut hosted))[0].1, Color::hex(0x1d1d1d));
+}
+
+/// A save elsewhere before an edit is read in is found after it: reading
+/// the drafts again is not a look at the files.
+#[test]
+fn a_save_elsewhere_is_found_after_an_edit() {
+    let path = dir("saved_before_edit").join("doc.fui");
+    std::fs::write(&path, DOC).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    hosted.set_sources(true);
+    let scene = frame(&mut hosted);
+    let key = fills(&scene)[0].0;
+    let site = sources(&scene).get(key).unwrap().albedo.clone().unwrap();
+
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+    hosted.revise(Revision::Edit(site.edit("#808080"))).unwrap();
+    assert!(hosted.changed());
+}
+
 #[test]
 fn a_drafted_file_saved_elsewhere_drops_the_drafts() {
     let path = dir("saved_elsewhere").join("doc.fui");

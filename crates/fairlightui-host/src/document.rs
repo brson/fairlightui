@@ -160,6 +160,12 @@ impl App for DocumentApp {
             self.said.get_mut().push(Notice::Fault(format!("{e}\n")));
         }
     }
+
+    fn revise_all(&mut self, revisions: Vec<Revision>) {
+        for e in self.hosted.get_mut().revise_all(revisions) {
+            self.said.get_mut().push(Notice::Fault(format!("{e}\n")));
+        }
+    }
 }
 
 /// Edits drafted and never committed are lost with the app, and said so,

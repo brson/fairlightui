@@ -785,10 +785,10 @@ impl<A: App> Back<A> {
     /// is built from changed and the last scene was taken, and then waits:
     /// for a message, or for the time the app asked to be built at.
     fn serve(mut self, from: Receiver<Msg>) {
+        // The message a wait was ended by, heard with those behind it.
+        let mut woken = None;
         loop {
-            while let Ok(msg) = from.try_recv() {
-                self.hear(msg);
-            }
+            self.hear_all(woken.take().into_iter().chain(from.try_iter()).collect());
             if self.stopping {
                 return;
             }
@@ -830,7 +830,7 @@ impl<A: App> Back<A> {
                 None => from.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match msg {
-                Ok(msg) => self.hear(msg),
+                Ok(msg) => woken = Some(msg),
                 Err(RecvTimeoutError::Timeout) => {
                     // An `After` come due. If the app has nothing new, it is
                     // put back by the same wait and nothing is built.
@@ -843,6 +843,32 @@ impl<A: App> Back<A> {
 
     fn t(&self) -> f64 {
         self.start.elapsed().as_secs_f64()
+    }
+
+    /// Hear `msgs` in order, each run of revisions in them made together,
+    /// which an app may do for the cost of one: an edit's document is read
+    /// again once for every edit waiting, rather than once each.
+    fn hear_all(&mut self, msgs: Vec<Msg>) {
+        let mut revisions = Vec::new();
+        for msg in msgs {
+            match msg {
+                Msg::Revise(revision) => revisions.push(revision),
+                msg => {
+                    self.revise(std::mem::take(&mut revisions));
+                    self.hear(msg);
+                }
+            }
+        }
+        self.revise(revisions);
+    }
+
+    fn revise(&mut self, revisions: Vec<Revision>) {
+        if revisions.is_empty() {
+            return;
+        }
+        self.heard += revisions.len() as u64;
+        self.app.revise_all(revisions);
+        self.built.ask(Instant::now());
     }
 
     fn hear(&mut self, msg: Msg) {
@@ -872,10 +898,7 @@ impl<A: App> Back<A> {
                 self.app.sources(on);
                 self.built.ask(Instant::now());
             }
-            Msg::Revise(revision) => {
-                self.app.revise(revision);
-                self.built.ask(Instant::now());
-            }
+            Msg::Revise(_) => unreachable!("revisions are heard together, by `hear_all`"),
             Msg::Message(message) => {
                 if self.app.message(message) {
                     self.built.ask(Instant::now());
@@ -1303,6 +1326,46 @@ mod tests {
         assert!(front.take().is_some());
         assert!(front.reached(fence));
         assert_eq!(built.load(Ordering::SeqCst), 2);
+    }
+
+    /// An app that keeps how many revisions it was given at a time.
+    struct Revising {
+        batches: Vec<usize>,
+    }
+
+    impl App for Revising {
+        fn scene(&self, _t: f64, _metrics: &mut dyn TextMeasure) -> Scene {
+            Scene::new(fairlightui_core::display::DisplayList::default(), MaterialTable::new(), Lighting::STUDIO)
+        }
+
+        fn scheme(&mut self, _scheme: Scheme) {}
+
+        fn revise_all(&mut self, revisions: Vec<Revision>) {
+            self.batches.push(revisions.len());
+        }
+    }
+
+    /// Revisions waiting together are made together, each run of them
+    /// between other messages apart from the next, and each is heard.
+    #[test]
+    fn revisions_waiting_together_are_made_together() {
+        let mut back = Back::new(
+            Revising { batches: Vec::new() },
+            Instant::now(),
+            Arc::new(Shared::default()),
+            Rc::new(|| {}),
+            Box::new(|_| {}),
+        );
+        let msgs = vec![
+            Msg::Revise(edit()),
+            Msg::Revise(edit()),
+            Msg::Revise(Revision::Close),
+            Msg::Poll,
+            Msg::Revise(edit()),
+        ];
+        back.hear_all(msgs);
+        assert_eq!(back.app.batches, [3, 1]);
+        assert_eq!(back.heard, 5);
     }
 
     /// A scene built before the edit and not yet taken leaves the edit

@@ -240,6 +240,15 @@ pub trait App {
         let _ = revision;
     }
 
+    /// Make several revisions in order, as [`revise`](Self::revise) each
+    /// would: what the host does with those waiting together, so an app
+    /// may make them for the cost of one.
+    fn revise_all(&mut self, revisions: Vec<Revision>) {
+        for revision in revisions {
+            self.revise(revision);
+        }
+    }
+
     /// Hear a message from the host, or from another app by way of it, and
     /// say whether the scene has to be built again for it.
     ///
@@ -385,6 +394,10 @@ impl<A: App + ?Sized> App for Box<A> {
 
     fn revise(&mut self, revision: Revision) {
         (**self).revise(revision)
+    }
+
+    fn revise_all(&mut self, revisions: Vec<Revision>) {
+        (**self).revise_all(revisions)
     }
 
     fn views(&self) -> usize {

@@ -3619,35 +3619,67 @@ impl Hosted {
     /// refused, so an editor waiting for the scene after its last is not
     /// left waiting for one that failed.
     pub fn revise(&mut self, revision: Revision) -> Result<(), String> {
+        let mut said = self.revise_all([revision]);
+        match said.pop() {
+            None => Ok(()),
+            Some(e) => Err(e),
+        }
+    }
+
+    /// Make each of `revisions` in order, as [`revise`](Self::revise)
+    /// does, and read the document again once, after the last.
+    ///
+    /// For a host with several waiting, as a dragged slider leaves them: the
+    /// drafts are in memory and cheap to rewrite, and reading the document
+    /// is the cost. Says why each refused was, and why the document would
+    /// not be read again, if it would not.
+    pub fn revise_all(&mut self, revisions: impl IntoIterator<Item = Revision>) -> Vec<String> {
+        let mut said = Vec::new();
+        let mut reopen = false;
+        for revision in revisions {
+            match self.draft(revision) {
+                Ok(changed) => reopen |= changed,
+                Err(e) => said.push(e),
+            }
+        }
+        if reopen && let Err(e) = self.reopen() {
+            said.push(e);
+        }
+        said
+    }
+
+    /// Make `revision` in the drafts and the history, and say whether the
+    /// document has to be read again for it.
+    fn draft(&mut self, revision: Revision) -> Result<bool, String> {
         self.edits += 1;
         match revision {
             Revision::Edit(edit) => {
                 self.make(std::slice::from_ref(&edit))?;
                 self.history.edit(edit);
-                Ok(())
+                Ok(true)
             }
             Revision::Close => {
                 self.history.close();
-                Ok(())
+                Ok(false)
             }
             Revision::Abandon => {
                 let edits = self.history.abandon();
-                self.remake(&edits)
+                Ok(self.remake(&edits))
             }
             Revision::Undo => {
                 let edits = self.history.undo();
-                self.remake(&edits)
+                Ok(self.remake(&edits))
             }
             Revision::Redo => {
                 let edits = self.history.redo();
-                self.remake(&edits)
+                Ok(self.remake(&edits))
             }
             Revision::Revert => match self.history.revert() {
-                Revert::Make(edits) => self.remake(&edits),
+                Revert::Make(edits) => Ok(self.remake(&edits)),
                 Revert::Discard => {
                     self.drafts.discard();
                     self.history.clear();
-                    self.reopen()
+                    Ok(true)
                 }
             },
             Revision::Commit => {
@@ -3656,7 +3688,7 @@ impl Hosted {
                 // The files are as drafted, so what was read need not be
                 // read again for having been saved.
                 self.stamp = self.doc.stamp();
-                Ok(())
+                Ok(false)
             }
         }
     }
@@ -3666,7 +3698,7 @@ impl Hosted {
         self.history.state().uncommitted
     }
 
-    /// Make `edits` in the drafts, in order, and read the document again.
+    /// Make `edits` in the drafts, in order.
     fn make(&mut self, edits: &[SourceEdit]) -> Result<(), String> {
         for edit in edits {
             let file = Path::new(&*edit.file);
@@ -3676,24 +3708,30 @@ impl Hosted {
             };
             self.drafts.write(file, now.as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
         }
-        self.reopen()
-    }
-
-    /// Make `edits` the history asked for, which were made on these drafts
-    /// and so cannot be refused, unless there are none.
-    fn remake(&mut self, edits: &[SourceEdit]) -> Result<(), String> {
-        if edits.is_empty() {
-            return Ok(());
-        }
-        self.make(edits).unwrap_or_else(|e| panic!("the history's edits are of its own drafts: {e}"));
         Ok(())
     }
 
+    /// Make `edits` the history asked for, which were made on these drafts
+    /// and so cannot be refused, and say whether there were any.
+    fn remake(&mut self, edits: &[SourceEdit]) -> bool {
+        self.make(edits).unwrap_or_else(|e| panic!("the history's edits are of its own drafts: {e}"));
+        !edits.is_empty()
+    }
+
     /// Read the document again through the drafts, keeping the model.
+    ///
+    /// A draft is not a save, so when the new document is read from the
+    /// same files as the old, the stamp of when they were saved is the old
+    /// one: a save elsewhere since is still found by the next look, and
+    /// nothing asks the files beneath.
     fn reopen(&mut self) -> Result<(), String> {
         let mut doc = Document::open_with(self.drafts.clone(), Path::new(&self.path()), self.doc.mode)?;
         doc.model.carry(&self.doc.model);
-        self.reload(doc)
+        let stamp = match doc.files().eq(self.doc.files()) {
+            true => self.stamp.clone(),
+            false => doc.stamp(),
+        };
+        self.install(doc, stamp)
     }
 
     /// Put a controller behind every instance of the component in `file`.
@@ -3732,12 +3770,19 @@ impl Hosted {
     /// in that scheme.
     ///
     /// A reload is a new [`generation`](Hosted::generation).
-    pub fn reload(&mut self, mut doc: Document) -> Result<(), String> {
+    pub fn reload(&mut self, doc: Document) -> Result<(), String> {
+        let stamp = doc.stamp();
+        self.install(doc, stamp)
+    }
+
+    /// Replace the document as [`reload`](Self::reload) does, with `stamp`
+    /// as when the files it was read from were saved.
+    fn install(&mut self, mut doc: Document, stamp: Vec<Option<std::time::SystemTime>>) -> Result<(), String> {
         doc.set_scheme(self.doc.scheme())?;
         doc.set_sources(self.sources);
         doc.set_window(self.doc.window());
         doc.set_inset(self.doc.inset());
-        self.stamp = doc.stamp();
+        self.stamp = stamp;
         self.doc = doc;
         *self.error.borrow_mut() = None;
         // A new document's frame errors start from nothing.
@@ -3781,6 +3826,8 @@ impl Hosted {
         }
         self.stamp = self.doc.stamp();
         let path = self.path();
+        // A save may have been a file moved into place, or a link changed.
+        self.drafts.forget_paths();
         // A drafted file saved elsewhere has moved under every edit made in
         // it, so the drafts and the steps that made them are let go of.
         let changed = self.drafts.changed_under();

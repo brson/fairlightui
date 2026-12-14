@@ -567,10 +567,16 @@ impl Fs for MountFs {
 /// Drafts are keyed by the path beneath's [`canonicalize`](Fs::canonicalize),
 /// so two names for one file share one draft. Directories are not drafted:
 /// [`create_dir_all`](Fs::create_dir_all) is made beneath at once.
+///
+/// What a path canonicalizes to is asked beneath once and remembered, until
+/// [`forget_paths`](DraftFs::forget_paths): a document read again after
+/// every edit asks it of each of its files several times, and beneath may
+/// be a network share, where each is a round trip.
 #[derive(Debug)]
 pub struct DraftFs {
     under: DynFs,
     drafts: Mutex<BTreeMap<PathBuf, Draft>>,
+    canonical: Mutex<BTreeMap<PathBuf, PathBuf>>,
 }
 
 #[derive(Debug)]
@@ -582,7 +588,7 @@ struct Draft {
 
 impl DraftFs {
     pub fn new(under: DynFs) -> DraftFs {
-        DraftFs { under, drafts: Mutex::new(BTreeMap::new()) }
+        DraftFs { under, drafts: Mutex::new(BTreeMap::new()), canonical: Mutex::new(BTreeMap::new()) }
     }
 
     /// Whether any file is drafted, even back to what it was.
@@ -618,14 +624,19 @@ impl DraftFs {
         self.drafts.lock().unwrap().clear();
     }
 
+    /// Ask beneath again what each path canonicalizes to, as a file moved
+    /// or linked elsewhere would have it.
+    pub fn forget_paths(&self) {
+        self.canonical.lock().unwrap().clear();
+    }
+
     /// The draft of `path`, if it has one.
     fn drafted(&self, path: &Path) -> Option<Vec<u8>> {
-        let drafts = self.drafts.lock().unwrap();
-        if drafts.is_empty() {
+        if self.drafts.lock().unwrap().is_empty() {
             return None;
         }
-        let key = self.under.canonicalize(path).ok()?;
-        drafts.get(&key).map(|d| d.now.clone())
+        let key = self.canonicalize(path).ok()?;
+        self.drafts.lock().unwrap().get(&key).map(|d| d.now.clone())
     }
 }
 
@@ -657,7 +668,7 @@ impl Fs for DraftFs {
     }
 
     fn write(&self, path: &Path, data: &[u8]) -> io::Result<()> {
-        let key = self.under.canonicalize(path)?;
+        let key = self.canonicalize(path)?;
         let mut drafts = self.drafts.lock().unwrap();
         match drafts.get_mut(&key) {
             Some(d) => d.now = data.to_vec(),
@@ -678,8 +689,14 @@ impl Fs for DraftFs {
         self.under.modified(path)
     }
 
+    /// Remembered when found, so a path that names nothing is asked again.
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
-        self.under.canonicalize(path)
+        if let Some(key) = self.canonical.lock().unwrap().get(path) {
+            return Ok(key.clone());
+        }
+        let key = self.under.canonicalize(path)?;
+        self.canonical.lock().unwrap().insert(path.to_path_buf(), key.clone());
+        Ok(key)
     }
 }
 
@@ -801,6 +818,27 @@ mod tests {
         assert!(fs.commit().is_err());
         assert_eq!(host.read_to_string(Path::new("f")).unwrap(), "saved elsewhere");
         assert_eq!(fs.read_to_string(Path::new("f")).unwrap(), "two", "kept until discarded");
+    }
+
+    /// What a path names is asked beneath once, until forgotten; a path
+    /// that names nothing is asked again.
+    #[cfg(unix)]
+    #[test]
+    fn a_draft_remembers_what_a_path_names_until_told_to_forget() {
+        let dir = rmx::tempfile::tempdir().unwrap();
+        let host: DynFs = Arc::new(HostFs::at(dir.path()));
+        host.write(Path::new("a"), b"a").unwrap();
+        host.write(Path::new("b"), b"b").unwrap();
+        let fs = DraftFs::new(host.clone());
+        assert!(fs.canonicalize(Path::new("link")).is_err());
+        std::os::unix::fs::symlink("a", dir.path().join("link")).unwrap();
+        assert_eq!(fs.canonicalize(Path::new("link")).unwrap(), host.canonicalize(Path::new("a")).unwrap());
+
+        std::fs::remove_file(dir.path().join("link")).unwrap();
+        std::os::unix::fs::symlink("b", dir.path().join("link")).unwrap();
+        assert_eq!(fs.canonicalize(Path::new("link")).unwrap(), host.canonicalize(Path::new("a")).unwrap());
+        fs.forget_paths();
+        assert_eq!(fs.canonicalize(Path::new("link")).unwrap(), host.canonicalize(Path::new("b")).unwrap());
     }
 
     #[test]
