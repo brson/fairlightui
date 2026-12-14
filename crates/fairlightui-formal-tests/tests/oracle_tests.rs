@@ -30,15 +30,7 @@ use fairlightui_formal_tests::*;
 const DEPTH: u32 = 3;
 const PER_SEED: usize = 10;
 
-/// A question for both sides: the query the oracle reads, the answer the
-/// Rust gave, and what to print if they differ.
-struct Case {
-    query: Json,
-    rust: Json,
-    what: String,
-}
-
-fn cases(seed: u64) -> Vec<Case> {
+fn cases(seed: u64) -> Vec<Question<Json>> {
     let mut g = Gen::new(seed);
     let wants = wants();
     let mut out = Vec::new();
@@ -55,14 +47,14 @@ fn cases(seed: u64) -> Vec<Case> {
         for &w in &wants {
             let wj = want_to_json(w);
             for (tj, t) in [(&ta, &a), (&tfj, &tf)] {
-                out.push(Case {
+                out.push(Question {
                     query: json!({ "satisfies": [wj, tj] }),
                     rust: json!(check::satisfies(&w, t, "it", Span::default()).is_ok()),
                     what: fmt!("seed {seed}: satisfies {wj} {tj}"),
                 });
             }
             for (vj, v) in [(&vj, &v), (&xj, &x), (&fj, &f)] {
-                out.push(Case {
+                out.push(Question {
                     query: json!({ "accepts": [wj, vj] }),
                     rust: json!(formal::accepts(w, v)),
                     what: fmt!("seed {seed}: accepts {wj} {vj}"),
@@ -70,17 +62,17 @@ fn cases(seed: u64) -> Vec<Case> {
             }
         }
         for (vj, v) in [(&vj, &v), (&xj, &x)] {
-            out.push(Case {
+            out.push(Question {
                 query: json!({ "conforms": [vj, ta] }),
                 rust: json!(check::conforms(v, &a)),
                 what: fmt!("seed {seed}: conforms {vj} {ta}"),
             });
-            out.push(Case {
+            out.push(Question {
                 query: json!({ "isKey": vj }),
                 rust: json!(formal::is_key(v)),
                 what: fmt!("seed {seed}: isKey {vj}"),
             });
-            out.push(Case {
+            out.push(Question {
                 query: json!({ "of": vj }),
                 rust: ty_to_json(&formal::of(v)),
                 what: fmt!("seed {seed}: of {vj}"),
@@ -91,7 +83,7 @@ fn cases(seed: u64) -> Vec<Case> {
         let near = g.near(&a, DEPTH);
         for (p, q) in [(&a, &b), (&a, &a), (&a, &near), (&b, &Ty::List(Box::new(a.clone())))] {
             let (pj, qj) = (ty_to_json(p), ty_to_json(q));
-            out.push(Case {
+            out.push(Question {
                 query: json!({ "join": [pj, qj] }),
                 rust: ty_to_json(&formal::join(p.clone(), q.clone())),
                 what: fmt!("seed {seed}: join {pj} {qj}"),
@@ -102,7 +94,7 @@ fn cases(seed: u64) -> Vec<Case> {
         // usually is of its parameter's.
         for (p, q) in [(&a, &b), (&a, &a), (&a, &near), (&near, &a), (&Ty::List(Box::new(a.clone())), &b)] {
             let (pj, qj) = (ty_to_json(p), ty_to_json(q));
-            out.push(Case {
+            out.push(Question {
                 query: json!({ "fits": [pj, qj] }),
                 rust: json!(formal::fits(p, q)),
                 what: fmt!("seed {seed}: fits {pj} {qj}"),
@@ -114,18 +106,18 @@ fn cases(seed: u64) -> Vec<Case> {
         let (xj, yj, vaj, vbj) = (ty_to_json(&x), ty_to_json(&y), value_to_json(&va), value_to_json(&vb));
         for &op in OPS {
             let (t, refused) = formal::binary_ty(op, &x, &y);
-            out.push(Case {
+            out.push(Question {
                 query: json!({ "binary": [op, xj, yj] }),
                 rust: json!([ty_to_json(&t), refused]),
                 what: fmt!("seed {seed}: binary {op} {xj} {yj}"),
             });
-            out.push(Case {
+            out.push(Question {
                 query: json!({ "eval": [op, vaj, vbj] }),
                 rust: formal::binary_values(op, &va, &vb).map_or(Json::Null, |v| value_to_json(&v)),
                 what: fmt!("seed {seed}: eval {op} {vaj} {vbj}"),
             });
         }
-        out.push(Case {
+        out.push(Question {
             query: json!({ "widened": ta }),
             rust: ty_to_json(&formal::widened(&a)),
             what: fmt!("seed {seed}: widened {ta}"),
@@ -140,16 +132,136 @@ fn oracle_agrees() {
         println!("Skipping the oracle tests (set FORMAL_ORACLE_TEST=1 to run)");
         return;
     }
-    let cases: Vec<Case> = env_seeds("FORMAL_ORACLE", 0, 200).flat_map(cases).collect();
-    let answers = ask_oracle(&cases.iter().map(|c| c.query.clone()).collect::<Vec<_>>());
-    let mut failures = Vec::new();
-    for (c, model) in cases.iter().zip(&answers) {
-        if *model != c.rust {
-            failures.push(fmt!("{}\n  rust:  {}\n  model: {}", c.what, c.rust, model));
+    let mut failures = Failures::default();
+    let asked = ask_seeds(env_seeds("FORMAL_ORACLE", 0, 200), cases, |Question { what, rust, .. }, model| {
+        if model != rust {
+            failures.push(fmt!("{what}\n  rust:  {rust}\n  model: {model}"));
         }
+    });
+    println!("{asked} questions asked");
+    assert!(failures.count == 0, "{} of {asked} disagree:\n{}", failures.count, failures.shown());
+}
+
+/// What the Rust made of an expression, and whether its text is one the
+/// model does not know.
+type Evaluated = ((Ty, bool, Option<Value>), bool);
+
+/// Expressions at random, and the reads they seldom reach.
+fn random_expressions(seed: u64) -> Vec<Question<Evaluated>> {
+    let mut asked = Vec::new();
+    let mut g = Gen::new(seed);
+    for _ in 0..PER_SEED {
+        let names: Vec<String> = (0..3).map(|i| fmt!("v{i}")).collect();
+        let ty = |g: &mut Gen| match g.rng.random_range(0..4) {
+            0 => Ty::Bool,
+            1 => g.ty(2),
+            _ => g.operand(1),
+        };
+        let types: Vec<Ty> = names.iter().map(|_| ty(&mut g)).collect();
+        let values: Vec<Value> = types.iter().map(|t| g.value_of(t, 1)).collect();
+        let mut globals = formal::Globals::default();
+        for &k in &SLOTS[..2] {
+            let t = ty(&mut g);
+            let v = g.value_of(&t, 1);
+            globals.slots.push((k.to_string(), t, v));
+        }
+        globals.theme.push((THEME[0].to_string(), g.finish()));
+        let textual = g.rng.random_range(0..10) == 0;
+        let (src, ast) = match (textual, g.rng.random_range(0..4)) {
+            (true, _) => g.text_call(2, &names),
+            (false, 0) => g.joined(1, &names),
+            (false, _) => g.expr(3, &names),
+        };
+        let vars: Vec<(String, Ty)> = names.iter().cloned().zip(types.iter().cloned()).collect();
+        let vals: Vec<(String, Value)> = names.iter().cloned().zip(values.iter().cloned()).collect();
+        let mut env: Vec<Json> = names.iter().zip(&types).zip(&values).map(|((n, t), v)| json!([n, ty_to_json(t), value_to_json(v)])).collect();
+        // The model has the slots and the theme's entries among the
+        // names, by names no binding can have.
+        for (k, t, v) in &globals.slots {
+            env.push(json!([fmt!("model.{k}"), ty_to_json(t), value_to_json(v)]));
+        }
+        for (k, v) in &globals.theme {
+            env.push(json!([fmt!("theme.{k}"), ty_to_json(&Ty::Finish), value_to_json(v)]));
+        }
+        let rust = formal::expr(&src, &vars, &vals, &globals);
+        // The model's text of a number written out, or of a string with
+        // holes, is any text, the empty.
+        let textual = textual || mentions(&ast, "text");
+        asked.push(Question { what: fmt!("seed {seed}: `{src}` with {}", Json::Array(env.clone())), query: json!({ "expr": [env, ast] }), rust: (rust, textual) });
     }
-    println!("{} questions asked", cases.len());
-    assert!(failures.is_empty(), "{} of {} disagree:\n{}", failures.len(), cases.len(), failures.iter().take(20).join("\n"));
+    // A finish's fields, which random expressions seldom reach: its
+    // albedo is a colour or a gradient, and the model has both.
+    let f = g.finish();
+    let vars = vec![("f".to_string(), Ty::Finish)];
+    let vals = vec![("f".to_string(), f.clone())];
+    let env = vec![json!(["f", ty_to_json(&Ty::Finish), value_to_json(&f)])];
+    for k in ["albedo", "emission", "material"] {
+        let src = fmt!("f.{k}");
+        let rust = formal::expr(&src, &vars, &vals, &formal::Globals::default());
+        let ast = json!({ "field": [{ "var": "f" }, k] });
+        asked.push(Question { what: fmt!("seed {seed}: `{src}` with {}", Json::Array(env.clone())), query: json!({ "expr": [env, ast] }), rust: (rust, false) });
+    }
+    // An index that is a bare number, which random expressions seldom
+    // reach: one that could be whole, which only a complete check
+    // refuses, held whole or not, and written either way.
+    let n = g.pick(&[Value::Int(1), Value::Num(1.0, Unit::None)]);
+    let bare = Ty::Num(UnitOf::Known(Unit::None));
+    let vars = vec![("n".to_string(), bare.clone())];
+    let vals = vec![("n".to_string(), n.clone())];
+    let env = vec![json!(["n", ty_to_json(&bare), value_to_json(&n)])];
+    for (i, ia) in [
+        ("n", json!({ "var": "n" })),
+        ("2.0", json!({ "num": "none" })),
+        ("(if true { 1 } else { 2.0 })", json!({ "cond": ["bool", "int", { "num": "none" }] })),
+    ] {
+        let src = fmt!("[1, 2][{i}]");
+        let rust = formal::expr(&src, &vars, &vals, &formal::Globals::default());
+        let ast = json!({ "index": [{ "list": ["int", "int"] }, ia] });
+        asked.push(Question { what: fmt!("seed {seed}: `{src}` with {}", Json::Array(env.clone())), query: json!({ "expr": [env, ast] }), rust: (rust, false) });
+    }
+    asked
+}
+
+/// Colour functions whose arguments are mostly what each wants, which
+/// random expressions seldom write: a colour, a fraction in range, an
+/// angle, or now and then a number of some unit or one of the names.
+fn colour_calls(seed: u64) -> Vec<Question<Evaluated>> {
+    let mut asked = Vec::new();
+    let mut g = Gen::new(seed);
+    let names: Vec<String> = (0..3).map(|i| fmt!("v{i}")).collect();
+    let types: Vec<Ty> = names.iter().map(|_| g.operand(1)).collect();
+    let values: Vec<Value> = types.iter().map(|t| g.value_of(t, 1)).collect();
+    let vars: Vec<(String, Ty)> = names.iter().cloned().zip(types.iter().cloned()).collect();
+    let vals: Vec<(String, Value)> = names.iter().cloned().zip(values.iter().cloned()).collect();
+    let env: Vec<Json> = names.iter().zip(&types).zip(&values).map(|((n, t), v)| json!([n, ty_to_json(t), value_to_json(v)])).collect();
+    for _ in 0..8 {
+        let (f, wants): (&str, &[&str]) = g.pick(&[
+            ("oklch", &["ratio", "ratio", "angle"][..]),
+            ("mix", &["colour", "colour", "ratio"][..]),
+            ("lighten", &["colour", "ratio"][..]),
+            ("darken", &["colour", "ratio"][..]),
+            ("saturate", &["colour", "ratio"][..]),
+            ("desaturate", &["colour", "ratio"][..]),
+        ]);
+        let (srcs, asts): (Vec<String>, Vec<Json>) = wants
+            .iter()
+            .map(|w| match (g.rng.random_range(0..5), *w) {
+                (0, _) => g.number(),
+                (1, _) => {
+                    let n = g.pick(&names);
+                    (n.clone(), json!({ "var": n }))
+                }
+                (_, "colour") => ("#102030".to_string(), json!("hex")),
+                (_, "ratio") => g.pick(&[("0.5".to_string(), json!({ "num": "none" })), ("1".to_string(), json!("int"))]),
+                _ => ("250deg".to_string(), json!({ "num": "deg" })),
+            })
+            .unzip();
+        let src = fmt!("{f}({})", srcs.join(", "));
+        let rust = formal::expr(&src, &vars, &vals, &formal::Globals::default());
+        let ast = json!({ "call": [f, asts] });
+        asked.push(Question { what: fmt!("seed {seed}: `{src}` with {}", Json::Array(env.clone())), query: json!({ "expr": [env.clone(), ast] }), rust: (rust, false) });
+    }
+    asked
 }
 
 /// Expressions over names of generated types holding values of them: the
@@ -163,131 +275,20 @@ fn expressions_agree() {
         println!("Skipping the oracle tests (set FORMAL_ORACLE_TEST=1 to run)");
         return;
     }
-    let mut asked = Vec::new();
-    for seed in env_seeds("FORMAL_ORACLE", 0, 200) {
-        let mut g = Gen::new(seed);
-        for _ in 0..PER_SEED {
-            let names: Vec<String> = (0..3).map(|i| fmt!("v{i}")).collect();
-            let ty = |g: &mut Gen| match g.rng.random_range(0..4) {
-                0 => Ty::Bool,
-                1 => g.ty(2),
-                _ => g.operand(1),
-            };
-            let types: Vec<Ty> = names.iter().map(|_| ty(&mut g)).collect();
-            let values: Vec<Value> = types.iter().map(|t| g.value_of(t, 1)).collect();
-            let mut globals = formal::Globals::default();
-            for &k in &SLOTS[..2] {
-                let t = ty(&mut g);
-                let v = g.value_of(&t, 1);
-                globals.slots.push((k.to_string(), t, v));
-            }
-            globals.theme.push((THEME[0].to_string(), g.finish()));
-            let textual = g.rng.random_range(0..10) == 0;
-            let (src, ast) = match (textual, g.rng.random_range(0..4)) {
-                (true, _) => g.text_call(2, &names),
-                (false, 0) => g.joined(1, &names),
-                (false, _) => g.expr(3, &names),
-            };
-            let vars: Vec<(String, Ty)> = names.iter().cloned().zip(types.iter().cloned()).collect();
-            let vals: Vec<(String, Value)> = names.iter().cloned().zip(values.iter().cloned()).collect();
-            let mut env: Vec<Json> = names.iter().zip(&types).zip(&values).map(|((n, t), v)| json!([n, ty_to_json(t), value_to_json(v)])).collect();
-            // The model has the slots and the theme's entries among the
-            // names, by names no binding can have.
-            for (k, t, v) in &globals.slots {
-                env.push(json!([fmt!("model.{k}"), ty_to_json(t), value_to_json(v)]));
-            }
-            for (k, v) in &globals.theme {
-                env.push(json!([fmt!("theme.{k}"), ty_to_json(&Ty::Finish), value_to_json(v)]));
-            }
-            let rust = formal::expr(&src, &vars, &vals, &globals);
-            // The model's text of a number written out, or of a string with
-            // holes, is any text, the empty.
-            let textual = textual || mentions(&ast, "text");
-            asked.push((fmt!("seed {seed}: `{src}` with {}", Json::Array(env.clone())), json!({ "expr": [env, ast] }), rust, textual));
-        }
-        // A finish's fields, which random expressions seldom reach: its
-        // albedo is a colour or a gradient, and the model has both.
-        let f = g.finish();
-        let vars = vec![("f".to_string(), Ty::Finish)];
-        let vals = vec![("f".to_string(), f.clone())];
-        let env = vec![json!(["f", ty_to_json(&Ty::Finish), value_to_json(&f)])];
-        for k in ["albedo", "emission", "material"] {
-            let src = fmt!("f.{k}");
-            let rust = formal::expr(&src, &vars, &vals, &formal::Globals::default());
-            let ast = json!({ "field": [{ "var": "f" }, k] });
-            asked.push((fmt!("seed {seed}: `{src}` with {}", Json::Array(env.clone())), json!({ "expr": [env, ast] }), rust, false));
-        }
-        // An index that is a bare number, which random expressions seldom
-        // reach: one that could be whole, which only a complete check
-        // refuses, held whole or not, and written either way.
-        let n = g.pick(&[Value::Int(1), Value::Num(1.0, Unit::None)]);
-        let bare = Ty::Num(UnitOf::Known(Unit::None));
-        let vars = vec![("n".to_string(), bare.clone())];
-        let vals = vec![("n".to_string(), n.clone())];
-        let env = vec![json!(["n", ty_to_json(&bare), value_to_json(&n)])];
-        for (i, ia) in [
-            ("n", json!({ "var": "n" })),
-            ("2.0", json!({ "num": "none" })),
-            ("(if true { 1 } else { 2.0 })", json!({ "cond": ["bool", "int", { "num": "none" }] })),
-        ] {
-            let src = fmt!("[1, 2][{i}]");
-            let rust = formal::expr(&src, &vars, &vals, &formal::Globals::default());
-            let ast = json!({ "index": [{ "list": ["int", "int"] }, ia] });
-            asked.push((fmt!("seed {seed}: `{src}` with {}", Json::Array(env.clone())), json!({ "expr": [env, ast] }), rust, false));
-        }
-    }
-    // Colour functions whose arguments are mostly what each wants, which
-    // random expressions seldom write: a colour, a fraction in range, an
-    // angle, or now and then a number of some unit or one of the names.
-    for seed in env_seeds("FORMAL_ORACLE", 0, 200) {
-        let mut g = Gen::new(seed);
-        let names: Vec<String> = (0..3).map(|i| fmt!("v{i}")).collect();
-        let types: Vec<Ty> = names.iter().map(|_| g.operand(1)).collect();
-        let values: Vec<Value> = types.iter().map(|t| g.value_of(t, 1)).collect();
-        let vars: Vec<(String, Ty)> = names.iter().cloned().zip(types.iter().cloned()).collect();
-        let vals: Vec<(String, Value)> = names.iter().cloned().zip(values.iter().cloned()).collect();
-        let env: Vec<Json> = names.iter().zip(&types).zip(&values).map(|((n, t), v)| json!([n, ty_to_json(t), value_to_json(v)])).collect();
-        for _ in 0..8 {
-            let (f, wants): (&str, &[&str]) = g.pick(&[
-                ("oklch", &["ratio", "ratio", "angle"][..]),
-                ("mix", &["colour", "colour", "ratio"][..]),
-                ("lighten", &["colour", "ratio"][..]),
-                ("darken", &["colour", "ratio"][..]),
-                ("saturate", &["colour", "ratio"][..]),
-                ("desaturate", &["colour", "ratio"][..]),
-            ]);
-            let (srcs, asts): (Vec<String>, Vec<Json>) = wants
-                .iter()
-                .map(|w| match (g.rng.random_range(0..5), *w) {
-                    (0, _) => g.number(),
-                    (1, _) => {
-                        let n = g.pick(&names);
-                        (n.clone(), json!({ "var": n }))
-                    }
-                    (_, "colour") => ("#102030".to_string(), json!("hex")),
-                    (_, "ratio") => g.pick(&[("0.5".to_string(), json!({ "num": "none" })), ("1".to_string(), json!("int"))]),
-                    _ => ("250deg".to_string(), json!({ "num": "deg" })),
-                })
-                .unzip();
-            let src = fmt!("{f}({})", srcs.join(", "));
-            let rust = formal::expr(&src, &vars, &vals, &formal::Globals::default());
-            let ast = json!({ "call": [f, asts] });
-            asked.push((fmt!("seed {seed}: `{src}` with {}", Json::Array(env.clone())), json!({ "expr": [env.clone(), ast] }), rust, false));
-        }
-    }
-    let answers = ask_oracle(&asked.iter().map(|(_, q, _, _)| q.clone()).collect::<Vec<_>>());
-    let mut failures = Vec::new();
-    for ((what, _, (t, refused, outcome), textual), model) in asked.iter().zip(&answers) {
-        let text = |j: Json| if *textual { blank_text(j) } else { j };
+    let mut failures = Failures::default();
+    let of = |seed| random_expressions(seed).into_iter().chain(colour_calls(seed)).collect();
+    let asked = ask_seeds(env_seeds("FORMAL_ORACLE", 0, 200), of, |Question { what, rust, .. }, model| {
+        let ((t, refused, outcome), textual) = rust;
+        let text = |j: Json| if textual { blank_text(j) } else { j };
         let outcome = text(outcome.as_ref().map_or(Json::Null, value_to_json));
-        let typed = json!([ty_to_json(t), refused]);
+        let typed = json!([ty_to_json(&t), refused]);
         let outcomes: Vec<Json> = model[2].as_array().expect("outcomes").iter().cloned().map(text).collect();
         if json!([model[0], model[1]]) != typed || !outcomes.contains(&outcome) {
             failures.push(fmt!("{what}\n  rust:  {typed} {outcome}\n  model: {model}"));
         }
-    }
-    println!("{} expressions asked", asked.len());
-    assert!(failures.is_empty(), "{} of {} disagree:\n{}", failures.len(), asked.len(), failures.iter().take(20).join("\n"));
+    });
+    println!("{asked} expressions asked");
+    assert!(failures.count == 0, "{} of {asked} disagree:\n{}", failures.count, failures.shown());
 }
 
 /// Whether the expression's JSON has a node of kind `k` anywhere in it.
@@ -352,34 +353,34 @@ fn checks_agree() {
         return;
     }
     let wants = wants();
-    let mut asked = Vec::new();
-    for seed in env_seeds("FORMAL_ORACLE", 0, 200) {
+    let of = |seed| {
+        let mut asked = Vec::new();
         let mut g = Gen::new(seed);
         for _ in 0..PER_SEED {
             let Written { src, ast, vars, env } = written(&mut g);
             for &w in &wants {
                 let wj = want_to_json(w);
                 let rust = formal::check(&src, &vars, &formal::Globals::default(), w, false);
-                asked.push((fmt!("seed {seed}: `{src}` at {wj} with {}", Json::Array(env.clone())), json!({ "check": [env, wj, ast.clone()] }), rust));
+                asked.push(Question { what: fmt!("seed {seed}: `{src}` at {wj} with {}", Json::Array(env.clone())), query: json!({ "check": [env, wj, ast.clone()] }), rust });
             }
             // A `for`'s end, which is checked as a whole number is.
             let rust = formal::count_end(&src, &vars, &formal::Globals::default(), false);
             let wj = want_to_json(Want::Int);
-            asked.push((fmt!("seed {seed}: `{src}` as a `for`'s end with {}", Json::Array(env.clone())), json!({ "check": [env, wj, ast.clone()] }), rust));
+            asked.push(Question { what: fmt!("seed {seed}: `{src}` as a `for`'s end with {}", Json::Array(env.clone())), query: json!({ "check": [env, wj, ast.clone()] }), rust });
             // A `for`'s key, which is checked as naming a repetition.
             let rust = formal::key(&src, &vars, &formal::Globals::default(), false);
-            asked.push((fmt!("seed {seed}: `{src}` as a `for`'s key with {}", Json::Array(env.clone())), json!({ "key": [env, ast] }), rust));
+            asked.push(Question { what: fmt!("seed {seed}: `{src}` as a `for`'s key with {}", Json::Array(env.clone())), query: json!({ "key": [env, ast] }), rust });
         }
-    }
-    let answers = ask_oracle(&asked.iter().map(|(_, q, _)| q.clone()).collect::<Vec<_>>());
-    let mut failures = Vec::new();
-    for ((what, _, rust), model) in asked.iter().zip(&answers) {
-        if *model != json!(rust) {
+        asked
+    };
+    let mut failures = Failures::default();
+    let asked = ask_seeds(env_seeds("FORMAL_ORACLE", 0, 200), of, |Question { what, rust, .. }, model| {
+        if model != json!(rust) {
             failures.push(fmt!("{what}\n  rust:  {rust}\n  model: {model}"));
         }
-    }
-    println!("{} checks asked", asked.len());
-    assert!(failures.is_empty(), "{} of {} disagree:\n{}", failures.len(), asked.len(), failures.iter().take(20).join("\n"));
+    });
+    println!("{asked} checks asked");
+    assert!(failures.count == 0, "{} of {asked} disagree:\n{}", failures.count, failures.shown());
 }
 
 /// Whether a type has an unknown or a number of unknown unit in it, which a
@@ -409,8 +410,8 @@ fn complete_checks_agree() {
         return;
     }
     let wants = wants();
-    let mut asked = Vec::new();
-    for seed in env_seeds("FORMAL_ORACLE", 0, 200) {
+    let of = |seed| {
+        let mut asked = Vec::new();
         let mut g = Gen::new(seed);
         for _ in 0..PER_SEED {
             let Written { src, ast, vars, env } = written(&mut g);
@@ -421,36 +422,36 @@ fn complete_checks_agree() {
             for &w in &wants {
                 let wj = want_to_json(w);
                 let rust = formal::check(&src, &vars, &formal::Globals::default(), w, true);
-                asked.push((fmt!("seed {seed}: `{src}` at {wj} with {with}"), json!({ "complete": [env, wj, ast.clone()] }), rust));
+                asked.push(Question { what: fmt!("seed {seed}: `{src}` at {wj} with {with}"), query: json!({ "complete": [env, wj, ast.clone()] }), rust });
             }
             let rust = formal::count_end(&src, &vars, &formal::Globals::default(), true);
             let wj = want_to_json(Want::Int);
-            asked.push((fmt!("seed {seed}: `{src}` as a `for`'s end with {with}"), json!({ "complete": [env, wj, ast.clone()] }), rust));
+            asked.push(Question { what: fmt!("seed {seed}: `{src}` as a `for`'s end with {with}"), query: json!({ "complete": [env, wj, ast.clone()] }), rust });
             let rust = formal::key(&src, &vars, &formal::Globals::default(), true);
-            asked.push((fmt!("seed {seed}: `{src}` as a `for`'s key with {with}"), json!({ "completeKey": [env, ast] }), rust));
+            asked.push(Question { what: fmt!("seed {seed}: `{src}` as a `for`'s key with {with}"), query: json!({ "completeKey": [env, ast] }), rust });
         }
-    }
-    let answers = ask_oracle(&asked.iter().map(|(_, q, _)| q.clone()).collect::<Vec<_>>());
-    let (mut plain, mut holes, mut alarms) = (0, Vec::new(), Vec::new());
-    for ((what, _, rust), model) in asked.iter().zip(&answers) {
+        asked
+    };
+    let (mut plain, mut holes, mut alarms) = (0, Failures::default(), Failures::default());
+    let asked = ask_seeds(env_seeds("FORMAL_ORACLE", 0, 200), of, |Question { what, rust, .. }, model| {
         let [is_plain, says] = [&model[0], &model[1]].map(|j| j.as_bool().expect("the oracle answers two booleans"));
         if !is_plain {
-            continue;
+            return;
         }
         plain += 1;
-        match (*rust, says) {
+        match (rust, says) {
             (false, true) => holes.push(fmt!("{what}\n  rust says nothing, and the model is not sure or says something")),
             (true, false) => alarms.push(fmt!("{what}\n  rust says something, and the model is sure and says nothing")),
             _ => {}
         }
-    }
-    println!("{} complete checks asked, {plain} of plain expressions", asked.len());
+    });
+    println!("{asked} complete checks asked, {plain} of plain expressions");
     assert!(
-        holes.is_empty() && alarms.is_empty(),
+        holes.count == 0 && alarms.count == 0,
         "{} holes and {} alarms of {plain}:\n{}\n{}",
-        holes.len(),
-        alarms.len(),
-        holes.iter().take(10).join("\n"),
-        alarms.iter().take(10).join("\n")
+        holes.count,
+        alarms.count,
+        holes.shown(),
+        alarms.shown()
     );
 }

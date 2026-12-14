@@ -169,36 +169,33 @@ fn the_rusts_derivations_are_the_models() {
     }
     let atoms = [int(0), int(1), int(2), int(-1), boolean(true), boolean(false), name("paint")];
     let inputs = Inputs { t: 0.0, model: Vec::new() };
-    let mut queries = Vec::new();
-    let mut rust = Vec::new();
-    let mut programs = Vec::new();
     // Ten programs a seed, so that a record's field, which a random program
     // reads without failing one time in a hundred, is read often enough.
-    for seed in env_seeds("FORMAL_ORACLE", 0, 2000) {
+    let of = |seed| {
         let mut g = Gen { rng: Pcg64::seed_from_u64(seed), shared: false };
+        let mut asked = Vec::new();
         for _ in 0..10 {
             let mut p = Program::of(g.expr(&atoms, 5));
             p.materials = vec![binding("paint", record(vec![("roughness", int(1)), ("metallic", int(0))]))];
             let p = p.numbered();
-            queries.push(json!({"derive": program(&p)}));
-            rust.push(match eval(&p, &inputs, true) {
+            let rust = match eval(&p, &inputs, true) {
                 Ok(e) => {
                     let leaves: Vec<u32> = e.value.why.as_ref().expect("traced").leaves().iter().map(|s| s.at).collect();
                     json!([value(&e.value), leaves])
                 }
                 Err(_) => Json::Null,
-            });
-            programs.push((seed, p));
+            };
+            asked.push(Question { what: format!("seed {seed}: {:?}", p.main), query: json!({"derive": program(&p)}), rust });
         }
-    }
-    let answers = ask_oracle(&queries);
+        asked
+    };
     let mut valued = 0;
-    for ((model, rust), (seed, p)) in answers.iter().zip(&rust).zip(&programs) {
+    let programs = ask_seeds(env_seeds("FORMAL_ORACLE", 0, 2000), of, |q, model| {
         valued += !model.is_null() as usize;
-        assert_eq!(model, rust, "seed {seed}: the model and the Rust differ of\n{:?}", p.main);
-    }
-    println!("{} programs, {valued} of which made a value", programs.len());
-    assert!(valued * 5 > programs.len(), "only {valued} of {} made a value", programs.len());
+        assert_eq!(model, q.rust, "the model and the Rust differ of {}", q.what);
+    });
+    println!("{programs} programs, {valued} of which made a value");
+    assert!(valued * 5 > programs, "only {valued} of {programs} made a value");
 }
 
 /// The model of the checker and the derivation calculus, each held to its
@@ -221,26 +218,24 @@ fn the_two_models_agree() {
         ["r", {"record": [["a", {"int": 0}], ["b", {"bool": false}]]}],
     ]);
     let atoms = [int(0), int(1), int(-1), boolean(true), boolean(false), name("x"), name("y"), name("zs"), name("r")];
-    let mut queries = Vec::new();
-    let mut written = Vec::new();
-    for seed in env_seeds("FORMAL_ORACLE", 0, 2000) {
+    let of = |seed| {
         let mut g = Gen { rng: Pcg64::seed_from_u64(seed), shared: true };
+        let mut asked = Vec::new();
         for _ in 0..10 {
             let e = Program::of(g.expr(&atoms, 3)).numbered().main;
-            queries.push(json!({"agree": [env, encode(&e)]}));
-            written.push((seed, e));
+            asked.push(Question { what: format!("seed {seed}: {e:?}"), query: json!({"agree": [env, encode(&e)]}), rust: () });
         }
-    }
-    let answers = ask_oracle(&queries);
-    let (mut valued, mut failures) = (0, Vec::new());
-    for (a, (seed, e)) in answers.iter().zip(&written) {
-        assert!(!a.is_null(), "seed {seed}: outside what both models have: {e:?}");
+        asked
+    };
+    let (mut valued, mut failures) = (0, Failures::default());
+    let written = ask_seeds(env_seeds("FORMAL_ORACLE", 0, 2000), of, |Question { what, .. }, a| {
+        assert!(!a.is_null(), "outside what both models have: {what}");
         valued += !a[1].is_null() as usize;
         if a[0] != json!(true) {
-            failures.push(format!("seed {seed}: {e:?}\n  calculus: {}\n  checker:  {}", a[1], a[2]));
+            failures.push(format!("{what}\n  calculus: {}\n  checker:  {}", a[1], a[2]));
         }
-    }
-    println!("{} expressions, {valued} of which made a value", written.len());
-    assert!(failures.is_empty(), "{} of {} disagree:\n{}", failures.len(), written.len(), failures.iter().take(10).join("\n"));
-    assert!(valued * 5 > written.len(), "only {valued} of {} made a value", written.len());
+    });
+    println!("{written} expressions, {valued} of which made a value");
+    assert!(failures.count == 0, "{} of {written} disagree:\n{}", failures.count, failures.shown());
+    assert!(valued * 5 > written, "only {valued} of {written} made a value");
 }

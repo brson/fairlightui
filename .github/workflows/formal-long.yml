@@ -47,9 +47,8 @@ jobs:
           restore-keys: |
             lean-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml') }}-
       # Each run starts past the seeds the per-push job asks, at a place the
-      # run's number moves on. The seeds are asked a thousand at a time, the
-      # per-push job's size, since the oracle tests hold every question of a
-      # run at once; each chunk says how to ask it again.
+      # run's number moves on. A question that fails says its seed, which
+      # `just test-formal SEED 1` asks again.
       - name: Hold the Rust to the oracle at length
         env:
           SEED: ${{ inputs.seed }}
@@ -58,10 +57,4 @@ jobs:
           if [ -z "$SEED" ]; then
             SEED=$(( 1000 + GITHUB_RUN_NUMBER * COUNT ))
           fi
-          CHUNK=1000
-          for (( s = SEED; s < SEED + COUNT; s += CHUNK )); do
-            n=$(( SEED + COUNT - s < CHUNK ? SEED + COUNT - s : CHUNK ))
-            echo "::group::Seeds $s to $(( s + n - 1 )), asked again with \`just test-formal $s $n\`"
-            just test-formal "$s" "$n"
-            echo "::endgroup::"
-          done
+          just test-formal "$SEED" "$COUNT"

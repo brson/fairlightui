@@ -25,8 +25,63 @@ pub fn oracle_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../formal/.lake/build/bin/fairlight-oracle")
 }
 
-/// Ask the oracle each query, and return its answers in order.
-pub fn ask_oracle(queries: &[Json]) -> Vec<Json> {
+/// A question for both sides: what to print if they differ, the query the
+/// oracle reads, and what the Rust said.
+pub struct Question<T> {
+    pub what: String,
+    pub query: Json,
+    pub rust: T,
+}
+
+/// How many seeds' questions are held at once.
+const BATCH: usize = 50;
+
+/// Ask the oracle the questions `of` makes of each seed, give `check` each
+/// with the oracle's answer, in order, and return how many there were.
+///
+/// They are asked [`BATCH`] seeds at a time, and each batch is dropped
+/// before the next is made, so that a run of many seeds takes no more
+/// memory than a short one.
+pub fn ask_seeds<T>(
+    seeds: std::ops::Range<u64>,
+    mut of: impl FnMut(u64) -> Vec<Question<T>>,
+    mut check: impl FnMut(Question<T>, Json),
+) -> usize {
+    let mut asked = 0;
+    for start in seeds.clone().step_by(BATCH) {
+        let batch = start..seeds.end.min(start + BATCH as u64);
+        let questions: Vec<Question<T>> = batch.flat_map(&mut of).collect();
+        let answers = ask_oracle(&questions);
+        asked += questions.len();
+        for (q, model) in questions.into_iter().zip(answers) {
+            check(q, model);
+        }
+    }
+    asked
+}
+
+/// What disagreed: how many, and the first few of them to print.
+#[derive(Default)]
+pub struct Failures {
+    pub count: usize,
+    shown: Vec<String>,
+}
+
+impl Failures {
+    pub fn push(&mut self, what: String) {
+        self.count += 1;
+        if self.shown.len() < 20 {
+            self.shown.push(what);
+        }
+    }
+
+    pub fn shown(&self) -> String {
+        self.shown.join("\n")
+    }
+}
+
+/// Ask the oracle each question's query, and return its answers in order.
+fn ask_oracle<T>(questions: &[Question<T>]) -> Vec<Json> {
     let oracle = oracle_path();
     assert!(
         oracle.exists(),
@@ -35,13 +90,13 @@ pub fn ask_oracle(queries: &[Json]) -> Vec<Json> {
     );
     let dir = rmx::tempfile::tempdir().X();
     let path = dir.path().join("queries.jsonl");
-    let text: String = queries.iter().map(|q| fmt!("{q}\n")).collect();
+    let text: String = questions.iter().map(|q| fmt!("{}\n", q.query)).collect();
     std::fs::write(&path, text).X();
     let output = std::process::Command::new(&oracle).arg(&path).output().X();
     assert!(output.status.success(), "the oracle failed: {}", String::from_utf8_lossy(&output.stderr));
     let answers: Vec<Json> =
         String::from_utf8(output.stdout).X().lines().map(|line| serde_json::from_str(line).X()).collect();
-    assert_eq!(answers.len(), queries.len(), "the oracle answered a different number of queries");
+    assert_eq!(answers.len(), questions.len(), "the oracle answered a different number of queries");
     answers
 }
 

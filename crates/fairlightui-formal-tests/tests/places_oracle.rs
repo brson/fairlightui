@@ -388,13 +388,12 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
         return;
     }
     let dir = rmx::tempfile::tempdir().X();
-    let mut queries = Vec::new();
-    let mut texts = Vec::new();
     let mut made_bare = 0;
     let mut in_containers = 0;
     let mut unbuilt = 0;
     let mut documents = 0;
-    for seed in env_seeds("FORMAL_PLACES", 0, 500) {
+    let of = |seed| {
+        let mut asked = Vec::new();
         let mut g = Gen { rng: Pcg64::seed_from_u64(seed) };
         let (want, kind) = g.pick(&[
             (Want::Ratio, Kind::Bare),
@@ -548,24 +547,22 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
             };
             let original = encode(&u.model, &vec![false; u.ints.len()], &mut 0);
             let edited = encode(&u.model, &bare, &mut 0);
-            queries.push(json!({"widens": [env(&held), env(&held_edited), want, original, edited]}));
-            texts.push((seed, text.clone()));
+            let query = json!({"widens": [env(&held), env(&held_edited), want, original, edited]});
+            asked.push(Question { what: fmt!("seed {seed}:\n{text}"), query, rust: () });
         }
         documents += 1;
-    }
-    let answers = ask_oracle(&queries);
-    let wrong: Vec<String> = answers
-        .iter()
-        .zip(&queries)
-        .zip(&texts)
-        .filter(|((a, _), _)| **a != json!(true))
-        .map(|((_, q), (seed, text))| fmt!("seed {seed}:\n{text}{q}"))
-        .collect();
+        asked
+    };
+    let mut wrong = Failures::default();
+    let uses = ask_seeds(env_seeds("FORMAL_PLACES", 0, 500), of, |Question { what, query, .. }, covered| {
+        if covered != json!(true) {
+            wrong.push(fmt!("{what}{query}\n"));
+        }
+    });
     println!(
-        "{documents} documents, {} uses, {unbuilt} not built; {made_bare} whole numbers the Rust would make bare, {in_containers} in containers bound to names",
-        texts.len()
+        "{documents} documents, {uses} uses, {unbuilt} not built; {made_bare} whole numbers the Rust would make bare, {in_containers} in containers bound to names"
     );
-    assert!(wrong.is_empty(), "{} of {} uses the proof does not cover:\n{}", wrong.len(), texts.len(), wrong.join("\n\n"));
+    assert!(wrong.count == 0, "{} of {uses} uses the proof does not cover:\n{}", wrong.count, wrong.shown());
     assert!(made_bare > documents / 2, "only {made_bare} whole numbers made bare in {documents} documents");
     assert!(in_containers > documents / 40, "only {in_containers} whole numbers made bare in containers bound to names");
     assert!(unbuilt > documents / 40, "only {unbuilt} uses not built in {documents} documents");

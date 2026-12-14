@@ -54,8 +54,8 @@ twice.
 `.github/workflows/formal-long.yml` runs at 05:17 UTC each night and by hand
 from the Actions tab, where its first seed and count can be given. It asks
 ten thousand seeds by default, from `1000 + run number × count`, so each night
-starts past the per-push job's thousand and past every earlier night's, a
-thousand at a time, since the oracle tests hold every question of a run at
-once. Each chunk is a group in the log, titled with the `just test-formal
-SEED COUNT` that asks it again. It shares the per-push job's Lean cache,
-and stops at 180 minutes.
+starts past the per-push job's thousand and past every earlier night's. A
+question that fails says its seed, which `just test-formal SEED 1` asks
+again. The tests ask fifty seeds at a time and drop them before the next
+(`ask_seeds`), so a run's length costs no memory. It shares the per-push
+job's Lean cache, and stops at 180 minutes.
