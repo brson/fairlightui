@@ -636,13 +636,15 @@ and so is each element of a list an `if` did not choose, which an edit of
 the condition could bind. The generator wraps the property in an `if`
 with an `else`, a counted `for` or a `for` over a list read through its
 binding, with a key now and then, and writes a `lighting` block in a third
-of the documents. In another third each name is bound in a definitions file
-of its own, which the document and a component `part.fui` both name again,
-and the component, instanced inside a generated `if`, reads one more value
-of them. One file a name, because a definitions module is read as a record
-and a record read holds the fields it does not read, so nine names in one
-file would all be held wherever one is read, and nothing would be left for
-the component to hold; the model reads a binding as the list's first element,
+of the documents. In another third the names are bound in a definitions
+file, `d.fui`, which the document and a component `part.fui` both name
+again (`let a = d.a`), and the component, instanced inside a generated
+`if`, reads one more value of them. The model binds such a name as any
+other, which is faithful because a definitions module makes its names
+apart: one that will not evaluate is left out alone, so reading `d.a`
+depends on nothing it does not read, and the Rust's derivation of the
+module, `How::Defs`, holds no field a read does not read, where a written
+record's does. The model reads a binding as the list's first element,
 which holds every element of the list to the use, as the walk does. An
 element the frame did not build is asked at `.nothing`, which the test
 tells from one built and refused by asking again of the document with each

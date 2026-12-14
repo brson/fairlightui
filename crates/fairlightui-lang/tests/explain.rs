@@ -611,3 +611,42 @@ fn an_instance_not_built_warns_of_nothing() {
     let both = said("use \"part.fui\" as part\nscene {\n  size = (40px, 10px)\n  if pressed { part {} }\n  part {}\n}\n");
     assert_eq!(both, built);
 }
+
+/// A definitions module's names are made apart, so a read of one holds
+/// none of the others: `k` is a factor for `grow` and `j` a seed's, each
+/// held to its own use only.
+#[test]
+fn a_definitions_name_is_held_to_its_own_reads_only() {
+    use fairlightui_lang::literal::{Place, placed};
+    use fairlightui_lang::unit::Unit;
+
+    let dir = dir("defs-apart");
+    std::fs::write(dir.join("sizes.fui"), "let k = 1\nlet j = 2\n").unwrap();
+    let doc = "use \"sizes.fui\" as sizes\nscene {\n  size = (40px, 10px)\n  stack { size = (10px, 10px); grow = sizes.k }\n  stack { size = (10px, 10px); seed = sizes.j }\n}\n";
+    std::fs::write(dir.join("doc.fui"), doc).unwrap();
+    let mut hosted = Hosted::new(Document::open(dir.join("doc.fui")).unwrap());
+    hosted.set_sources(true);
+    let sources = frame(&mut hosted).sources.expect("asked for");
+    let mut places: Vec<(String, Place)> = placed(&sources.outline)
+        .into_iter()
+        .filter(|(s, _)| s.file.ends_with("sizes.fui"))
+        .map(|(s, p)| (s.text.to_string(), p))
+        .collect();
+    places.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(places, [("1".to_string(), Place::Number(Unit::None)), ("2".to_string(), Place::Whole)]);
+}
+
+/// A definitions name that will not evaluate is left out alone, and the
+/// names after it are read as written.
+#[test]
+fn a_definitions_name_that_fails_leaves_out_only_itself() {
+    let dir = dir("defs-fail-alone");
+    std::fs::write(dir.join("sizes.fui"), "let bad = [1, 2][round(t) + 5]\nlet k = 3\n").unwrap();
+    let doc = "use \"sizes.fui\" as sizes\nscene {\n  size = (40px, 10px)\n  stack { size = (10px, 10px); seed = sizes.k }\n}\n";
+    std::fs::write(dir.join("doc.fui"), doc).unwrap();
+    let mut hosted = Hosted::new(Document::open(dir.join("doc.fui")).unwrap());
+    frame(&mut hosted);
+    let said = hosted.doc.take_warnings().concat();
+    assert!(said.contains("sizes.fui") && said.contains("leaving it out"), "{said}");
+    assert!(!said.contains("doc.fui"), "`sizes.k` reads as written: {said}");
+}

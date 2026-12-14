@@ -512,12 +512,15 @@ the next to be useful.
   module first evaluated there is evaluated again by the first instance
   built.
 
-  Gaps: a definitions module is read as a record, and a record read holds
-  every field it does not read as it is, so reading one name of a
-  definitions module holds every other name of it, and every literal they
-  are made of; that hold is for a record whose fields are made with it,
-  which may fail, and a module's names are made apart, once a pass, and
-  left out when they fail, so it holds more than it need. Bare
+  A definitions module makes its names apart, leaving out alone one that
+  will not evaluate, so its record (`How::Defs`) holds none of its names
+  to a read of another, where a written record holds every field a read
+  does not read, since those are made with it and may refuse.
+
+  Gaps: a document's or a component's `let` that nothing reads holds
+  nothing, though it is made, and one that refuses refuses the document:
+  with `let x = [1, 2][a]` unread and `a` a factor elsewhere, an edit of
+  `a` to 0.5 makes a document that will not load. Bare
   words such as `vertical` are inputs to the
   explanation, not literals, so they get no editor, which matters only once
   an editor shows properties other than a finish.

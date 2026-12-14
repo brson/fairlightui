@@ -244,6 +244,12 @@ pub enum How {
     List,
     /// A record of its parts, by these names.
     Record(Vec<Arc<str>>),
+    /// A definitions module's names, by name, as a record of its parts.
+    ///
+    /// Each is made apart, and one that will not evaluate is left out alone,
+    /// so a read of one depends on none of the others, as it does on a
+    /// [`How::Record`]'s, which are made with it.
+    Defs(Vec<Arc<str>>),
     /// One element of a container: `parts[0]` the element, and the rest what
     /// chose it, an index, and whatever decided which container it was.
     Chosen,

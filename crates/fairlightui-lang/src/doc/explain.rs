@@ -111,7 +111,9 @@ pub(super) fn explain(prog: &Program, e: &Expr, env: &Env<'_>) -> Arc<Derived> {
             // The fields a read does not read are made all the same, and an
             // edit that makes one refuse refuses the record: each is made
             // for nothing in particular, which keeps it what it was written
-            // as. They make nothing of the value, so are no part of it.
+            // as. They make nothing of the value, so are no part of it. A
+            // definitions module's are not: one that refuses is left out
+            // alone.
             let unread: Vec<Arc<Derived>> = alternatives
                 .iter()
                 .filter_map(|c| match &c.how {
@@ -225,7 +227,7 @@ fn chosen(
 /// it could have chosen.
 fn alternatives(d: &Arc<Derived>) -> Vec<Arc<Derived>> {
     match &d.how {
-        How::List | How::Record(_) => vec![d.clone()],
+        How::List | How::Record(_) | How::Defs(_) => vec![d.clone()],
         How::Name => d.parts.first().map(alternatives).unwrap_or_default(),
         How::Decided => d.parts.get(1).into_iter().chain(&d.untaken).flat_map(alternatives).collect(),
         How::Chosen => d.parts.first().into_iter().chain(&d.untaken).flat_map(alternatives).collect(),
@@ -237,7 +239,7 @@ fn alternatives(d: &Arc<Derived>) -> Vec<Arc<Derived>> {
 /// holds.
 fn deciders(d: &Arc<Derived>) -> Vec<Arc<Derived>> {
     match &d.how {
-        How::List | How::Record(_) | How::Literal(_) | How::Material { .. } | How::Input => Vec::new(),
+        How::List | How::Record(_) | How::Defs(_) | How::Literal(_) | How::Material { .. } | How::Input => Vec::new(),
         How::Name => d.parts.first().map(deciders).unwrap_or_default(),
         How::Decided => {
             let mut out = vec![d.parts[0].clone()];
@@ -268,7 +270,7 @@ pub(super) fn element_at(d: &Arc<Derived>, n: usize) -> Option<Arc<Derived>> {
 /// traced.
 fn element_named(d: &Arc<Derived>, name: &str) -> Option<Arc<Derived>> {
     match &d.how {
-        How::Record(keys) => keys.iter().position(|k| &**k == name).and_then(|i| d.parts.get(i).cloned()),
+        How::Record(keys) | How::Defs(keys) => keys.iter().position(|k| &**k == name).and_then(|i| d.parts.get(i).cloned()),
         How::Name | How::Chosen => element_named(d.parts.first()?, name),
         How::Decided => element_named(d.parts.get(1)?, name),
         _ => None,

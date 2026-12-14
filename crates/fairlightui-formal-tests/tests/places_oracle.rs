@@ -81,29 +81,6 @@ fn names() -> Vec<(&'static str, G)> {
     ]
 }
 
-/// A name's value as its definitions file writes it, which reads each
-/// name it is made of out of that name's file, and binds none of them: a
-/// record read is held to the fields it does not read, and every name a
-/// definitions file binds is a field of its record.
-fn in_defs(g: &G) -> G {
-    match g {
-        G::Var(n) => G::Atom(
-            match *n {
-                "a" => "da.v",
-                "c" => "dc.v",
-                "l" => "dl.v",
-                "r" => "dr.v",
-                other => panic!("no name is made of `{other}`"),
-            },
-            Json::Null,
-        ),
-        G::List(xs) => G::List(xs.iter().map(in_defs).collect()),
-        G::Record(fs) => G::Record(fs.iter().map(|(k, v)| (*k, in_defs(v))).collect()),
-        G::Int(_) | G::Atom(..) => g.clone(),
-        _ => unreachable!("a name is bound to literals, names, lists and records"),
-    }
-}
-
 struct Gen {
     rng: Pcg64,
 }
@@ -392,18 +369,15 @@ fn value(g: &G, bare: &[bool], next: &mut usize, held: &[(&str, Json)]) -> Json 
     }
 }
 
-/// Where the offsets into the component file `part.fui` start, as this
-/// test numbers literals, past every offset into the document.
-const PART: usize = 1 << 20;
+/// Where the offsets into the definitions file `d.fui` start, as this test
+/// numbers literals, past every offset into the document.
+const DEFS: usize = 1 << 20;
 
-/// Where the offsets into the definitions file of the `i`th of [`names`]
-/// start, past those into the component.
-fn defs(i: usize) -> usize {
-    (i + 2) << 20
-}
+/// Where the offsets into the component file `part.fui` start.
+const PART: usize = 2 << 20;
 
 /// The places the Rust gives each literal of a document, by offset, from
-/// [`PART`] and [`defs`] in those files, and the lines of the elements the
+/// [`DEFS`] and [`PART`] in those files, and the lines of the elements the
 /// frame built in the document.
 fn places(dir: &std::path::Path, text: &str) -> (Vec<(usize, Place)>, Vec<u32>) {
     let path = dir.join("doc.fui");
@@ -412,12 +386,10 @@ fn places(dir: &std::path::Path, text: &str) -> (Vec<(usize, Place)>, Vec<u32>) 
     hosted.set_sources(true);
     let sources = hosted.frame(0.0, &mut FixedMetrics::default()).sources.expect("asked for");
     let base = |file: &str| match () {
+        _ if file.ends_with("/d.fui") => DEFS,
         _ if file.ends_with("/part.fui") => PART,
         _ if file.ends_with("/doc.fui") => 0,
-        _ => match names().iter().position(|(n, _)| file.ends_with(&fmt!("/{n}.fui"))) {
-            Some(i) => defs(i),
-            None => panic!("a literal in {file}, which the test did not write"),
-        },
+        _ => panic!("a literal in {file}, which the test did not write"),
     };
     let given = placed(&sources.outline).into_iter().map(|(s, p)| (base(&s.file) + s.start as usize, p)).collect();
     let built = sources.outline.written.iter().filter(|w| w.file.ends_with("/doc.fui")).map(|w| w.line).collect();
@@ -475,23 +447,20 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
         let mut text = String::new();
         let lets = names();
         let mut let_ints = Vec::new();
-        // A third of the documents bind each name in a definitions file of
-        // its own, which the document and a component it instances each
-        // name again, so that the component reads the document's literals.
-        // One file a name, since a record read is held to the fields it
-        // does not read.
-        let in_files = g.rng.random_range(0..3) == 0;
-        let (mut used, mut aliases) = (String::new(), String::new());
-        for (i, (n, g)) in lets.iter().enumerate() {
+        // A third of the documents bind their names in a definitions file,
+        // which the document and a component it instances each name again,
+        // so that the component reads the document's literals.
+        let in_defs = g.rng.random_range(0..3) == 0;
+        let mut defs_text = String::new();
+        let mut aliases = String::from("use \"d.fui\" as d\n");
+        for (n, g) in &lets {
             let mut ints = Vec::new();
-            if in_files {
-                let mut file = fmt!("{used}let v = ");
-                write(&in_defs(g), &mut file, &mut ints);
-                file.push('\n');
-                ints.iter_mut().for_each(|o| *o += defs(i));
-                std::fs::write(dir.path().join(fmt!("{n}.fui")), &file).X();
-                used.push_str(&fmt!("use \"{n}.fui\" as d{n}\n"));
-                aliases.push_str(&fmt!("let {n} = d{n}.v\n"));
+            if in_defs {
+                defs_text.push_str(&fmt!("let {n} = "));
+                write(g, &mut defs_text, &mut ints);
+                defs_text.push('\n');
+                ints.iter_mut().for_each(|o| *o += DEFS);
+                aliases.push_str(&fmt!("let {n} = d.{n}\n"));
             } else {
                 text.push_str(&fmt!("let {n} = "));
                 write(g, &mut text, &mut ints);
@@ -499,8 +468,9 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
             }
             let_ints.push(ints);
         }
-        if in_files {
-            text.push_str(&fmt!("use \"part.fui\" as part\n{used}{aliases}"));
+        if in_defs {
+            std::fs::write(dir.path().join("d.fui"), &defs_text).X();
+            text.push_str(&fmt!("use \"part.fui\" as part\n{aliases}"));
         }
         text.push('\n');
         let expr = match want {
@@ -599,7 +569,7 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
         }
         // An instance of the component, built or not as a condition says,
         // whose scene reads one more value made of the names.
-        if in_files {
+        if in_defs {
             let cond = g.expr(Kind::Bool, 1);
             text.push_str("    if ");
             uses.push(Use::new(json!("bool"), &cond, &mut text, None));
@@ -607,7 +577,7 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
             let line = text.matches('\n').count() + 1;
             text.push_str("    part {}\n    }\n");
             let (prop, want) = g.pick(&[("grow", Want::Ratio), ("seed", Want::Int)]);
-            let mut part = fmt!("{used}{aliases}scene {{\n  size = (10px, 10px)\n  stack {{ size = (10px, 10px); {prop} = ");
+            let mut part = fmt!("{aliases}scene {{\n  size = (10px, 10px)\n  stack {{ size = (10px, 10px); {prop} = ");
             let mut u = Use::new(want_to_json(want), &g.expr(Kind::Bare, 3), &mut part, Some(line));
             u.ints.iter_mut().for_each(|o| *o += PART);
             uses.push(u);

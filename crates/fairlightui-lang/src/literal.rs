@@ -337,6 +337,8 @@ fn walk(d: &Derived, at: At, out: &mut Vec<(Site, Place)>) {
             };
             parts(out, &field)
         }
+        // A definitions module read whole, which nothing reads a field of.
+        How::Defs(_) => parts(out, &|_| At::Nothing),
         How::Call(name) => {
             if let Some(args) = colour_function(name) {
                 parts(out, &|i| match args.get(i) {

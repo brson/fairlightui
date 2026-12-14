@@ -1881,42 +1881,73 @@ impl<'p> Pass<'p> {
                 env.push_explained(alias, v, how);
             }
         }
+        // A definitions module's names are each made apart: one that will
+        // not evaluate is left out, and the rest are not, so that reading one
+        // depends on nothing it does not read.
+        let apart = self.prog.modules[module].defs;
+        let left_out = |d: Diag| match apart {
+            true => {
+                self.damaged(d, "leaving it out");
+                Ok(())
+            }
+            false => Err(d),
+        };
         for (name, e) in &view.palette {
             // A palette entry is a finish, because a palette is a table of
             // surfaces: the panel colour and the plastic it is made of are one
             // decision, and an accent is a dark window with a lamp behind it.
             // Resolved here rather than at each use so that a colour outside
             // the physical range is reported once, where it is written.
-            let v = eval(e, env)?;
-            let props = Props::bare("palette", e.span, self.prog.materials.clone());
-            let f = props.finish_value(&v, e.span, name)?;
-            self.drain(&props);
-            let how = self.explain(e, env);
-            env.push_explained(name, Value::Finish(f, FinishLits::of(&v)), how);
+            let made = eval(e, env).and_then(|v| {
+                let props = Props::bare("palette", e.span, self.prog.materials.clone());
+                let f = props.finish_value(&v, e.span, name)?;
+                self.drain(&props);
+                Ok(Value::Finish(f, FinishLits::of(&v)))
+            });
+            match made {
+                Ok(v) => {
+                    let how = self.explain(e, env);
+                    env.push_explained(name, v, how);
+                }
+                Err(d) => left_out(d)?,
+            }
         }
         // Props after the palette, so a default may name a finish, and before
         // the `let`s, which may build on them. What the caller gave is used
         // as given, and its default is not evaluated.
         for (i, (name, e, ..)) in ast.props.iter().enumerate() {
-            let (v, how) = match given.iter().find(|(k, ..)| k == name) {
-                Some((_, v, how)) => (v.clone(), how.clone()),
-                None => (eval(e, env)?, self.explain(e, env)),
+            let made = match given.iter().find(|(k, ..)| k == name) {
+                Some((_, v, how)) => Ok((v.clone(), how.clone())),
+                None => eval(e, env).map(|v| (v, self.explain(e, env))),
             };
-            let v = match &self.prog.modules[module].prop_types[i] {
+            let made = made.and_then(|(v, how)| match &self.prog.modules[module].prop_types[i] {
                 crate::check::Ty::Finish => {
                     let props = Props::bare("prop", e.span, self.prog.materials.clone());
                     let f = props.finish_value(&v, e.span, name)?;
                     self.drain(&props);
-                    Value::Finish(f, FinishLits::of(&v))
+                    Ok((Value::Finish(f, FinishLits::of(&v)), how))
                 }
-                _ => v,
+                _ => Ok((v, how)),
+            });
+            let (v, how) = match made {
+                Ok(made) => made,
+                Err(d) => {
+                    left_out(d)?;
+                    continue;
+                }
             };
             #[cfg(feature = "formal")]
             crate::formal::held(e, name, &v);
             env.push_explained(name, v, how);
         }
         for (name, e) in &ast.lets {
-            let v = eval(e, env)?;
+            let v = match eval(e, env) {
+                Ok(v) => v,
+                Err(d) => {
+                    left_out(d)?;
+                    continue;
+                }
+            };
             #[cfg(feature = "formal")]
             crate::formal::held(e, name, &v);
             let how = self.explain(e, env);
@@ -1931,7 +1962,9 @@ impl<'p> Pass<'p> {
     /// In a scope of their own, as an instance's is: the theme, the clock and
     /// the window, and no model, since definitions belong to no instance.
     /// Ones that will not evaluate are reported against their file and leave
-    /// the record without them, so it is each use that says what is missing.
+    /// the record without them, so it is each use that says what is missing;
+    /// the others are made all the same, so the record's derivation is
+    /// [`How::Defs`], a read of one field of which holds none of the others.
     fn defined(&self, m: usize, env: &Env<'_>) -> (Value, Option<Arc<Derived>>) {
         if let Some((v, how, read)) = &self.said.defined.borrow()[m] {
             if let Some(read) = read {
@@ -1945,7 +1978,7 @@ impl<'p> Pass<'p> {
         inner.open();
         let was = self.said.current.replace(m);
         if let Err(d) = self.bind_document(&mut inner, m, &[]) {
-            self.damaged(d, "leaving out it and every name after it");
+            unreachable!("a definitions module leaves out each name that fails, and fails on none: {d:?}");
         }
         self.said.current.set(was);
         let ast = &self.prog.modules[m].ast;
@@ -1973,7 +2006,7 @@ impl<'p> Pass<'p> {
                 written: Arc::from(self.prog.modules[m].path.as_str()),
                 value: Arc::from(""),
                 bare: false,
-                how: How::Record(fields.iter().map(|(n, _)| Arc::from(n.as_str())).collect()),
+                how: How::Defs(fields.iter().map(|(n, _)| Arc::from(n.as_str())).collect()),
                 parts,
                 untaken: Vec::new(),
             })
