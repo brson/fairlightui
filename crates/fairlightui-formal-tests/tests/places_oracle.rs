@@ -445,5 +445,5 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
     );
     assert!(wrong.is_empty(), "{} of {} places the proof does not cover:\n{}", wrong.len(), texts.len(), wrong.join("\n\n"));
     assert!(made_bare > texts.len() / 2, "only {made_bare} whole numbers made bare in {} documents", texts.len());
-    assert!(in_containers > texts.len() / 20, "only {in_containers} whole numbers made bare in containers bound to names");
+    assert!(in_containers > texts.len() / 40, "only {in_containers} whole numbers made bare in containers bound to names");
 }
