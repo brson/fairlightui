@@ -8,9 +8,9 @@ import Fairlight.Proofs.Expr
 expression is refused only where some run of the one as written was, and
 every value it makes the property reads, if every value the one as written
 made it read. A whole number becomes a bare one only where a fraction or a
-factor goes, and a name holding one is used only there, so nothing that
-takes only a whole number, an index, a count, a whole-number property, is
-given a bare one.
+factor goes, and a name holding one, alone or in a list or a record, is
+used only where it may be (`At.becomes`), so nothing that takes only a whole
+number, an index, a count, a whole-number property, is given a bare one.
 
 It is proved of a relation between the runs, `Sim`: each outcome of the
 edit is an outcome of the original, or the same but a whole number made
@@ -84,13 +84,10 @@ def OptRel (R : α → α → Prop) : Option α → Option α → Prop
   | none, none => True
   | _, _ => False
 
-/-- The names `S` hold a whole number in `env` and a bare one in `env'`, and
-every other name the same in both; no name of a theme's entry or a model's
-slot is among them. -/
-structure EnvW (env env' : List (String × Value)) (S : List String) : Prop where
-  changed : ∀ n ∈ S, env.lookup n = some .int ∧ env'.lookup n = some (.num .none)
-  same : ∀ n, n ∉ S → env'.lookup n = env.lookup n
-  entries : ∀ r k, entryName r k ∉ S
+/-- An edit binds names and changes no theme's entry or model's slot:
+`env'` holds what `env` does at each. -/
+def SameEntries (env env' : List (String × Value)) : Prop :=
+  ∀ r k, env'.lookup (entryName r k) = env.lookup (entryName r k)
 
 /-! ## Outcomes -/
 
@@ -740,8 +737,8 @@ theorem step_plain {op : String} (hop : arith4 op) {b a : At} (hb : b.formed = f
 theorem logic_arith {op : String} (hop : arith4 op) : (op == "and" || op == "or") = false := by
   rcases hop with rfl | rfl | rfl | rfl <;> rfl
 
-theorem widensAll_length {env : List (String × Value)} {S : List String} {ctx : Nat → At} :
-    (i : Nat) → (es es' : List Expr) → widensAll env S ctx i es es' = true → es'.length = es.length
+theorem widensAll_length {env env' : List (String × Value)} {ctx : Nat → At} :
+    (i : Nat) → (es es' : List Expr) → widensAll env env' ctx i es es' = true → es'.length = es.length
   | _, [], [], _ => rfl
   | i, _ :: es, _ :: es', h => by
     simp only [widensAll, Bool.and_eq_true] at h
@@ -749,9 +746,74 @@ theorem widensAll_length {env : List (String × Value)} {S : List String} {ctx :
   | _, [], _ :: _, h => by simp [widensAll] at h
   | _, _ :: _, [], h => by simp [widensAll] at h
 
-theorem lookup_entry {env env' : List (String × Value)} {S : List String} (hS : EnvW env env' S)
-    (r k : String) : env'.lookup (entryName r k) = env.lookup (entryName r k) :=
-  hS.same _ (hS.entries r k)
+/-! ## What a name may hold edited -/
+
+mutual
+
+theorem Value.same_eq (v w : Value) (h : v.same w = true) : v = w := by
+  cases v <;> cases w <;>
+    simp only [Value.same, Bool.false_eq_true, beq_iff_eq, Bool.and_eq_true, Value.num.injEq, Value.str.injEq,
+      Value.list.injEq, Value.tuple.injEq, Value.record.injEq, Value.name.injEq, Value.call.injEq] at h ⊢
+  all_goals first
+    | exact h
+    | exact Value.sameAll_eq _ _ h
+    | exact Value.sameFields_eq _ _ h
+    | exact ⟨h.1, Value.sameAll_eq _ _ h.2⟩
+
+theorem Value.sameAll_eq (xs ys : List Value) (h : Value.sameAll xs ys = true) : xs = ys := by
+  cases xs <;> cases ys <;> simp only [Value.sameAll, Bool.false_eq_true, Bool.and_eq_true, List.cons.injEq] at h ⊢
+  rename_i x xs y ys
+  exact ⟨Value.same_eq x y h.1, Value.sameAll_eq xs ys h.2⟩
+
+theorem Value.sameFields_eq (fs gs : List (String × Value)) (h : Value.sameFields fs gs = true) : fs = gs := by
+  cases fs <;> cases gs <;> simp only [Value.sameFields, Bool.false_eq_true, Bool.and_eq_true] at h ⊢
+  rename_i f fs g gs
+  obtain ⟨k, x⟩ := f
+  obtain ⟨k', y⟩ := g
+  simp only [beq_iff_eq] at h
+  obtain ⟨⟨rfl, h1⟩, h2⟩ := h
+  rw [Value.same_eq x y h1, Value.sameFields_eq fs gs h2]
+
+end
+
+theorem becomesAll_rel {r : Value → Value → Bool} {R : Value → Value → Prop}
+    (hr : ∀ x x', r x x' = true → R x x') :
+    (xs xs' : List Value) → becomesAll r xs xs' = true → ListRel R xs xs'
+  | [], [], _ => trivial
+  | x :: xs, x' :: xs', h => by
+    simp only [becomesAll, Bool.and_eq_true] at h
+    exact ⟨hr x x' h.1, becomesAll_rel hr xs xs' h.2⟩
+  | [], _ :: _, h | _ :: _, [], h => by simp [becomesAll] at h
+
+theorem becomesAt_rel {k : String} {r : Value → Value → Bool} {R : Value → Value → Prop}
+    (hr : ∀ x x', r x x' = true → R x x') :
+    (fs fs' : List (String × Value)) → becomesAt k r fs fs' = true → FieldRel k R fs fs'
+  | [], [], _ => trivial
+  | (j, x) :: fs, (j', x') :: fs', h => by
+    simp only [becomesAt, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨hj, hx⟩, hs⟩ := h
+    refine ⟨hj, ?_, becomesAt_rel hr fs fs' hs⟩
+    split
+    · exact hr x x' (by simpa [*] using hx)
+    · exact Value.same_eq _ _ (by simpa [*] using hx)
+  | [], _ :: _, h | _ :: _, [], h => by simp [becomesAt] at h
+
+/-- What `At.becomes` allows a name's value, `VRel` relates. -/
+theorem At.becomes_vrel : (a : At) → (v v' : Value) → a.becomes v v' = true → VRel a v v'
+  | a, v, v', h => by
+    unfold At.becomes at h
+    simp only [Bool.or_eq_true, Bool.and_eq_true] at h
+    rcases h with (h | ⟨⟨hr, h1⟩, h2⟩) | h
+    · exact VRel.of (.inl (Value.same_eq _ _ h))
+    · exact VRel.of (.inr (.inl ⟨hr, Value.same_eq _ _ h1, Value.same_eq _ _ h2⟩))
+    · split at h
+      · rename_i b xs xs'
+        exact VRel.of (.inr (.inr (.inr (.inl
+          ⟨b, xs, xs', rfl, rfl, rfl, becomesAll_rel (At.becomes_vrel b) xs xs' h⟩))))
+      · rename_i k b fs fs'
+        exact VRel.of (.inr (.inr (.inr (.inr
+          ⟨k, b, fs, fs', rfl, rfl, rfl, becomesAt_rel (At.becomes_vrel b) fs fs' h⟩))))
+      · exact absurd h (by simp)
 
 /-! ## Containers -/
 
@@ -865,8 +927,8 @@ mutual
 
 /-- An edit `widens` holds of is like the expression as written, as what it
 is made for. -/
-theorem widens_sim {env env' : List (String × Value)} {S : List String} (hS : EnvW env env' S)
-    (a : At) : (e e' : Expr) → widens env S a e e' = true →
+theorem widens_sim {env env' : List (String × Value)} (hS : SameEntries env env')
+    (a : At) : (e e' : Expr) → widens env env' a e e' = true →
     Sim (VRel a) (evalAll env e) (evalAll env' e')
   | .int, e', h => by
     cases e' <;> (try simp [widens] at h)
@@ -891,21 +953,16 @@ theorem widens_sim {env env' : List (String × Value)} {S : List String} (hS : E
     cases e' <;> (try simp [widens] at h)
     simp only [evalAll]; exact Sim.vrefl _ _
   | .var n, e', h => by
-    cases e' <;> simp [widens] at h
+    cases e' <;> simp only [widens, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at h
     obtain ⟨rfl, h⟩ := h
-    simp only [evalAll]
-    by_cases hn : n ∈ S
-    · have hr : a.ratioish = true := by simpa [hn] using h
-      obtain ⟨h1, h2⟩ := hS.changed n hn
-      intro o' ho'
-      simp only [h2, List.mem_singleton, Option.getD_some] at ho'
-      subst ho'
-      exact ⟨_, List.mem_singleton_self _, by simp only [h1, Option.getD_some, ORel]; exact VRel.of (.inr (.inl ⟨hr, rfl, rfl⟩))⟩
-    · rw [hS.same n hn]; exact Sim.vrefl _ _
+    intro o' ho'
+    simp only [evalAll, List.mem_singleton] at ho'
+    subst ho'
+    exact ⟨.ok _, by simp only [evalAll]; exact List.mem_singleton_self _, At.becomes_vrel a _ _ h⟩
   | .entry r k, e', h => by
     cases e' <;> simp [widens] at h
     obtain ⟨rfl, rfl⟩ := h
-    simp only [evalAll, lookup_entry hS]; exact Sim.vrefl _ _
+    simp only [evalAll]; rw [hS]; exact Sim.vrefl _ _
   | .list es, e', h => by
     cases e' <;> simp [widens] at h
     rename_i es'
@@ -964,7 +1021,7 @@ theorem widens_sim {env env' : List (String × Value)} {S : List String} (hS : E
     refine Sim.bind (widens_sim hS .nothing i i' h) fun v v' _ r => ?_
     rw [VRel.nothing r]
     split
-    · rw [lookup_entry hS]; exact Sim.vrefl _ _
+    · rw [hS]; exact Sim.vrefl _ _
     · exact Sim.vrefl _ _
   | .unary op e, e', h => by
     cases e' <;> simp [widens] at h
@@ -1057,8 +1114,8 @@ theorem widens_sim {env env' : List (String × Value)} {S : List String} (hS : E
             · exact (div_int_right_eq va).symm
 termination_by e => sizeOf e
 
-theorem widensAll_sim {env env' : List (String × Value)} {S : List String} (hS : EnvW env env' S)
-    (ctx : Nat → At) : (i : Nat) → (es es' : List Expr) → widensAll env S ctx i es es' = true →
+theorem widensAll_sim {env env' : List (String × Value)} (hS : SameEntries env env')
+    (ctx : Nat → At) : (i : Nat) → (es es' : List Expr) → widensAll env env' ctx i es es' = true →
     SimN (fun j => VRel (ctx j)) i (es.map (evalAll env)) (es'.map (evalAll env'))
   | _, [], [], _ => trivial
   | i, e :: es, e' :: es', h => by
@@ -1068,8 +1125,8 @@ theorem widensAll_sim {env env' : List (String × Value)} {S : List String} (hS 
   | _, _ :: _, [], h => by simp [widensAll] at h
 termination_by _ es => sizeOf es
 
-theorem widensFields_sim {env env' : List (String × Value)} {S : List String} (hS : EnvW env env' S)
-    (a : At) : (i : Nat) → (fs fs' : List (String × Expr)) → widensFields env S (fieldAt a) fs fs' = true →
+theorem widensFields_sim {env env' : List (String × Value)} (hS : SameEntries env env')
+    (a : At) : (i : Nat) → (fs fs' : List (String × Expr)) → widensFields env env' (fieldAt a) fs fs' = true →
     SimN (FieldsRel a) i (fs.map (fieldRun env)) (fs'.map (fieldRun env'))
   | _, [], [], _ => trivial
   | i, (k, e) :: fs, (k', e') :: fs', h => by
@@ -1138,10 +1195,11 @@ theorem reads_vrel {w : Want} {v v' : Value} (h : VRel (.want w) v v') (hr : rea
 for the property's want `w`, of `e`, every run of `e'` is refused only where
 a run of `e` was, and every value it makes the property takes, if every one
 `e` made it did: a whole number made bare where the walk makes it a fraction
-or a factor, or a name holding one used only there, makes nothing refused
-that was not. -/
-theorem widened_reads {env env' : List (String × Value)} {S : List String} {w : Want} {e e' : Expr}
-    (hS : EnvW env env' S) (h : widens env S (.want w) e e' = true)
+or a factor, or a name holding one, or a list or record of them, used only
+where it may become what it holds edited, makes nothing refused that was
+not. -/
+theorem widened_reads {env env' : List (String × Value)} {w : Want} {e e' : Expr}
+    (hS : SameEntries env env') (h : widens env env' (.want w) e e' = true)
     (hr : ∀ o ∈ evalAll env e, o ≠ .refused ∧ ∀ v, o = .ok v → accepts w v = true) :
     ∀ o' ∈ evalAll env' e', o' ≠ .refused ∧ ∀ v', o' = .ok v' → accepts w v' = true := by
   intro o' ho'

@@ -603,8 +603,16 @@ lists element by element and two records at the field read, and the proof
 goes through `index` and `field` with them (`indexVal_sim`,
 `fieldVal_sim`). The generator writes reads of lists and records written
 out, and of whichever of two an `if` makes. A container bound to a name is
-not covered: the model's names hold values, not expressions, and only a
-whole number one holds is edited, so the generator binds no container. A
+edited as one written out: `widens` takes the names' values as written,
+`env`, and as edited, `env'`, and a name is used only where what it holds
+may become what it holds edited (`At.becomes`), element by element where
+it is read by index and at the field where it is read by field, the others
+the same; `At.becomes_vrel` takes that to `VRel`, so the proof goes through
+a name as through what it holds. The generator binds lists and records of
+whole numbers and of other names (`xs`, `ls`, `r`, `rs`), reads them by
+index and field, alone and through an `if`, and gives the oracle what each
+name holds before and after the edit; about one document in eight edits a
+literal inside one. A
 finish's record is made for what the finish wants of each field
 (`fieldAt`), as the walk makes it, which is where the colour functions are
 written; a colour function's arguments are made for

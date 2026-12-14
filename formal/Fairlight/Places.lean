@@ -14,14 +14,14 @@ one it does tell: a whole number and a bare one are different values to
 the evaluator, which takes only a whole one as an index or a count, and to
 the reader, which takes only a whole one where a whole one is wanted.
 
-`widens env S a e e'` is the walk's rules, as a judgment that `e'` is `e`
-with some whole numbers written as bare ones, each where the walk makes it
-a fraction or a factor, starting where the property wants `a`; and with the
-names `S` holding a whole number in `env` and a bare one in the edit, each
-used only where a fraction or a factor goes, which is what `placed` asks of
-a literal bound to a name. `Proofs/Places.lean` proves that such an edit
-makes no run refused and no value the property refuses that the expression
-as written did not.
+`widens env env' a e e'` is the walk's rules, as a judgment that `e'` is
+`e` with some whole numbers written as bare ones, each where the walk makes
+it a fraction or a factor, starting where the property wants `a`; and with
+the names holding what they hold in `env` before the edit and in `env'`
+after it, each used only where what it holds may become what it holds
+edited (`At.becomes`), which is what `placed` asks of a literal bound to a name.
+`Proofs/Places.lean` proves that such an edit makes no run refused and no
+value the property refuses that the expression as written did not.
 
 | Lean | Rust |
 |------|------|
@@ -29,6 +29,7 @@ as written did not.
 | `At.ratioish` | `place` giving `Place::Fraction` or `Place::Number(Unit::None)` |
 | `Value.bare` | `Value::is_bare` |
 | `widens` | `literal::walk`, over the expression rather than a run of it |
+| `At.becomes` | `placed` meeting every use of a literal bound to a name |
 
 The walk reads a run, and what the run did not take, and this reads the
 expression, so where the walk asks whether a factor's value is bare, this
@@ -37,8 +38,10 @@ asks it of every run (`nonBare`). A list's elements are made for what
 (`At.elems`, `At.field`), through an `if` too, as the walk makes the
 element a run chose and every one it could choose instead; a finish's
 fields are made for what the finish wants of each. A container bound to a
-name is not covered: the names' values here are not expressions, and only
-a whole number held by one is edited.
+name is edited as one written in place: a name holding a list may hold it
+with elements made bare where the name is read by index and what the read
+is made for allows it, and one holding a record with the field read made
+bare, as the walk follows a name to the container it is bound to.
 -/
 
 namespace Fairlight
@@ -137,55 +140,114 @@ def elemAt : At → Nat → At
 
 mutual
 
+/-- Whether two values are the same, structurally. -/
+def Value.same : Value → Value → Bool
+  | .num u, .num u' => u == u'
+  | .int, .int | .bool, .bool | .colour, .colour | .finish, .finish
+  | .material, .material | .nil, .nil => true
+  | .str s, .str s' => s == s'
+  | .list xs, .list xs' => Value.sameAll xs xs'
+  | .tuple xs, .tuple xs' => Value.sameAll xs xs'
+  | .record fs, .record fs' => Value.sameFields fs fs'
+  | .name n, .name n' => n == n'
+  | .call n xs, .call n' xs' => n == n' && Value.sameAll xs xs'
+  | _, _ => false
+
+/-- `Value.same` of each of two lists, place by place. -/
+def Value.sameAll : List Value → List Value → Bool
+  | [], [] => true
+  | x :: xs, x' :: xs' => x.same x' && Value.sameAll xs xs'
+  | _, _ => false
+
+/-- `Value.same` of two records' fields, named the same in the same order. -/
+def Value.sameFields : List (String × Value) → List (String × Value) → Bool
+  | [], [] => true
+  | (k, x) :: fs, (k', x') :: fs' => k == k' && x.same x' && Value.sameFields fs fs'
+  | _, _ => false
+
+end
+
+/-- Two lists of values, place by place related by `r`. -/
+def becomesAll (r : Value → Value → Bool) : List Value → List Value → Bool
+  | [], [] => true
+  | x :: xs, x' :: xs' => r x x' && becomesAll r xs xs'
+  | _, _ => false
+
+/-- Two records' fields, named the same in the same order, those named `k`
+related by `r` and the rest the same. -/
+def becomesAt (k : String) (r : Value → Value → Bool) :
+    List (String × Value) → List (String × Value) → Bool
+  | [], [] => true
+  | (j, x) :: fs, (j', x') :: fs' =>
+    j' == j && (if j = k then r x x' else x'.same x) && becomesAt k r fs fs'
+  | _, _ => false
+
+/-- Whether a value a name holds, made for `a` where the name is used, may
+become `v'` of `v` by an edit of the literals it was bound to: itself; a
+bare number, where it is a whole one made for a fraction or a factor; a
+list each of whose elements may, where each is made for something; or a
+record whose field read may, and the rest the same. -/
+def At.becomes : At → Value → Value → Bool
+  | a, v, v' =>
+    v'.same v || (a.ratioish && v.same .int && v'.same (.num .none)) ||
+      match a, v, v' with
+      | .elems b, .list xs, .list xs' => becomesAll (At.becomes b) xs xs'
+      | .field k b, .record fs, .record fs' => becomesAt k (At.becomes b) fs fs'
+      | _, _, _ => false
+
+mutual
+
 /-- Whether `e'` is `e` with whole numbers written as bare ones only where
-the walk makes them fractions or factors, `e` being made for `a`, and the
-names in `S` used only there. -/
-def widens (env : List (String × Value)) (S : List String) (a : At) : Expr → Expr → Bool
+the walk makes them fractions or factors, `e` being made for `a`, and each
+name used only where what it holds in `env` may become what it holds in
+`env'`. -/
+def widens (env env' : List (String × Value)) (a : At) : Expr → Expr → Bool
   | .int, .int => true
   | .int, .num .none => a.ratioish
   | .num u, .num u' => u == u'
   | .str s, .str s' => s == s'
   | .bool, .bool => true
   | .hex, .hex => true
-  | .var n, .var m => n == m && (a.ratioish || !S.contains n)
+  | .var n, .var m =>
+    n == m && a.becomes ((env.lookup n).getD (boundVal n)) ((env'.lookup n).getD (boundVal n))
   | .entry r k, .entry r' k' => r == r' && k == k'
-  | .list es, .list es' => widensAll env S (elemAt a) 0 es es'
-  | .tuple es, .tuple es' => widensAll env S (fun _ => .nothing) 0 es es'
-  | .record fs, .record fs' => widensFields env S (fieldAt a) fs fs'
-  | .field e k, .field e' k' => k == k' && widens env S (.field k a) e e'
-  | .index e i, .index e' i' => widens env S (.elems a) e e' && widens env S .nothing i i'
-  | .tag g args, .tag g' args' => g == g' && widensAll env S (tagAt a g) 0 args args'
-  | .call f args, .call f' args' => f == f' && widensAll env S (argAt a f) 0 args args'
+  | .list es, .list es' => widensAll env env' (elemAt a) 0 es es'
+  | .tuple es, .tuple es' => widensAll env env' (fun _ => .nothing) 0 es es'
+  | .record fs, .record fs' => widensFields env env' (fieldAt a) fs fs'
+  | .field e k, .field e' k' => k == k' && widens env env' (.field k a) e e'
+  | .index e i, .index e' i' => widens env env' (.elems a) e e' && widens env env' .nothing i i'
+  | .tag g args, .tag g' args' => g == g' && widensAll env env' (tagAt a g) 0 args args'
+  | .call f args, .call f' args' => f == f' && widensAll env env' (argAt a f) 0 args args'
   | .unary op e, .unary op' e' =>
-    op == op' && widens env S (if op == "-" then a.operand else .nothing) e e'
+    op == op' && widens env env' (if op == "-" then a.operand else .nothing) e e'
   | .binary op x y, .binary op' x' y' => op == op' && (
-      (widens env S .nothing x x' && widens env S .nothing y y') ||
-      ((op == "+" || op == "-") && widens env S a.operand x x' && widens env S a.operand y y') ||
-      (op == "*" && widens env S a.factor x x' && widens env S a.factor y y') ||
-      (op == "*" && nonBare env x && widens env S a.operand x x' && widens env S (.want .ratio) y y') ||
-      (op == "*" && nonBare env y && widens env S (.want .ratio) x x' && widens env S a.operand y y') ||
-      (op == "/" && widens env S a.operand x x' && widens env S (.want .ratio) y y'))
+      (widens env env' .nothing x x' && widens env env' .nothing y y') ||
+      ((op == "+" || op == "-") && widens env env' a.operand x x' && widens env env' a.operand y y') ||
+      (op == "*" && widens env env' a.factor x x' && widens env env' a.factor y y') ||
+      (op == "*" && nonBare env x && widens env env' a.operand x x' && widens env env' (.want .ratio) y y') ||
+      (op == "*" && nonBare env y && widens env env' (.want .ratio) x x' && widens env env' a.operand y y') ||
+      (op == "/" && widens env env' a.operand x x' && widens env env' (.want .ratio) y y'))
   | .cond c x y, .cond c' x' y' =>
-    widens env S .nothing c c' && widens env S a x x' && widens env S a y y'
-  | .slotAt i, .slotAt i' => widens env S .nothing i i'
-  | .text hs, .text hs' => widensAll env S (fun _ => .nothing) 0 hs hs'
+    widens env env' .nothing c c' && widens env env' a x x' && widens env env' a y y'
+  | .slotAt i, .slotAt i' => widens env env' .nothing i i'
+  | .text hs, .text hs' => widensAll env env' (fun _ => .nothing) 0 hs hs'
   | _, _ => false
 termination_by e => sizeOf e
 
 /-- `widens` of each of `es`, the one numbered `i` made for `at i`. -/
-def widensAll (env : List (String × Value)) (S : List String) (at_ : Nat → At) (i : Nat) :
+def widensAll (env env' : List (String × Value)) (at_ : Nat → At) (i : Nat) :
     List Expr → List Expr → Bool
   | [], [] => true
-  | e :: es, e' :: es' => widens env S (at_ i) e e' && widensAll env S at_ (i + 1) es es'
+  | e :: es, e' :: es' => widens env env' (at_ i) e e' && widensAll env env' at_ (i + 1) es es'
   | _, _ => false
 termination_by es => sizeOf es
 
 /-- `widens` of each field, the one named `k` made for `at_ k`, its name
 kept. -/
-def widensFields (env : List (String × Value)) (S : List String) (at_ : String → At) :
+def widensFields (env env' : List (String × Value)) (at_ : String → At) :
     List (String × Expr) → List (String × Expr) → Bool
   | [], [] => true
-  | (k, e) :: fs, (k', e') :: fs' => k == k' && widens env S (at_ k) e e' && widensFields env S at_ fs fs'
+  | (k, e) :: fs, (k', e') :: fs' => k == k' && widens env env' (at_ k) e e' && widensFields env env' at_ fs fs'
   | _, _ => false
 termination_by fs => sizeOf fs
 

@@ -466,3 +466,23 @@ fn a_literal_is_held_to_the_field_not_read() {
     let text = "let a = 1\nlet b = 2\nscene {\n  size = (40px, 10px)\n  stack { seed = (if pressed { { k = a } } else { { k = b } }).k; grow = a }\n}\n";
     assert_eq!(placed_lets(text, "unread"), [("a".to_string(), Place::Open), ("b".to_string(), Place::Whole)]);
 }
+
+/// A list bound to a name is held to each read of it, as one written in
+/// place is: `b`, the element not chosen, is a seed's too.
+#[test]
+fn a_literal_is_held_to_the_element_of_a_named_list() {
+    use fairlightui_lang::literal::Place;
+
+    let text = "let a = 1\nlet b = 2\nlet xs = [a, b]\nscene {\n  size = (40px, 10px)\n  stack { seed = xs[if pressed { 0 } else { 1 }]; grow = a }\n}\n";
+    assert_eq!(placed_lets(text, "named-list"), [("a".to_string(), Place::Open), ("b".to_string(), Place::Whole)]);
+}
+
+/// The same of a record bound to a name, and of one chosen by an `if`
+/// between two names.
+#[test]
+fn a_literal_is_held_to_the_field_of_a_named_record() {
+    use fairlightui_lang::literal::Place;
+
+    let text = "let a = 1\nlet b = 2\nlet p = { k = a }\nlet q = { k = b }\nscene {\n  size = (40px, 10px)\n  stack { seed = (if pressed { p } else { q }).k; grow = a }\n}\n";
+    assert_eq!(placed_lets(text, "named-record"), [("a".to_string(), Place::Open), ("b".to_string(), Place::Whole)]);
+}

@@ -5,10 +5,11 @@
 //! `Place::Number(Unit::None)`). `formal/Fairlight/Proofs/Places.lean`
 //! proves that an edit `widens` holds of makes no run refused and no value
 //! a property refuses that the expression as written did not. Here
-//! documents are generated, each one property over names bound to
-//! literals, every whole number the Rust would let become bare is made
-//! bare in the model's expression, and the oracle must say `widens` holds
-//! of the edit: every place the Rust gives is one the proof covers.
+//! documents are generated, each one property over names bound to literals
+//! and to lists and records of them, every whole number the Rust would let
+//! become bare is made bare in the model's expression and in what each name
+//! holds, and the oracle must say `widens` holds of the edit: every place
+//! the Rust gives is one the proof covers.
 //!
 //! Needs the oracle built (`just formal-build`), so it runs only when asked:
 //!
@@ -57,9 +58,22 @@ enum G {
     Field(Box<G>, &'static str),
 }
 
-/// The names the document binds, what each is bound to, and the model's
-/// value of it.
-const NAMES: &[(&str, &str, &str)] = &[("a", "3", "int"), ("c", "2", "int"), ("b", "0.5", "none"), ("l", "4px", "px")];
+/// The names the document binds, in order, and what each is bound to.
+fn names() -> Vec<(&'static str, G)> {
+    let int = |n| G::Int(n);
+    let px = || G::Atom("4px", json!({"num": "px"}));
+    vec![
+        ("a", int(3)),
+        ("c", int(2)),
+        ("b", G::Atom("0.5", json!({"num": "none"}))),
+        ("l", px()),
+        ("f", G::Atom("true", json!("bool"))),
+        ("xs", G::List(vec![int(1), int(2), G::Var("a")])),
+        ("ls", G::List(vec![px(), G::Var("l")])),
+        ("r", G::Record(vec![("p", int(1)), ("q", G::Var("c"))])),
+        ("rs", G::List(vec![G::Var("r"), G::Record(vec![("p", int(2)), ("q", int(3))])])),
+    ]
+}
 
 struct Gen {
     rng: Pcg64,
@@ -146,13 +160,27 @@ impl Gen {
     /// element of each list is made for what the read is.
     fn element(&mut self, kind: Kind, depth: u32) -> G {
         let list = |g: &mut Gen, n: usize| G::List((0..n).map(|_| g.expr(kind, depth - 1)).collect());
-        let n = self.rng.random_range(1..=3);
-        let xs = match self.rng.random_range(0..3) {
-            0 => {
+        // A list bound to a name, of this kind, and how long it is.
+        let named = match kind {
+            Kind::Bare => Some(("xs", 3)),
+            Kind::Length => Some(("ls", 2)),
+            _ => None,
+        };
+        let (n, xs) = match (self.rng.random_range(0..5), named) {
+            (0, Some((name, n))) => (n, G::Var(name)),
+            (1, Some((name, n))) => {
                 let other = list(self, n);
-                G::Cond(Box::new(self.expr(Kind::Bool, 0)), Box::new(list(self, n)), Box::new(other))
+                (n, G::Cond(Box::new(self.expr(Kind::Bool, 0)), Box::new(G::Var(name)), Box::new(other)))
             }
-            _ => list(self, n),
+            (2, _) => {
+                let n = self.rng.random_range(1..=3);
+                let other = list(self, n);
+                (n, G::Cond(Box::new(self.expr(Kind::Bool, 0)), Box::new(list(self, n)), Box::new(other)))
+            }
+            _ => {
+                let n = self.rng.random_range(1..=3);
+                (n, list(self, n))
+            }
         };
         // An index is a whole number, and none of the walk's to make bare.
         G::Index(Box::new(xs), Box::new(G::Atom(["0", "1", "2"][self.rng.random_range(0..n)], json!("int"))))
@@ -162,10 +190,18 @@ impl Gen {
     /// an `if` makes: the field read is made for what the read is.
     fn field(&mut self, kind: Kind, depth: u32) -> G {
         let record = |g: &mut Gen| G::Record(vec![("p", g.expr(kind, depth - 1)), ("q", g.expr(kind, depth - 1))]);
-        let r = match self.rng.random_range(0..3) {
-            0 => {
+        // The records bound to names are of whole numbers.
+        let named = kind == Kind::Bare;
+        let r = match self.rng.random_range(0..6) {
+            0 | 1 => {
                 let other = record(self);
                 G::Cond(Box::new(self.expr(Kind::Bool, 0)), Box::new(record(self)), Box::new(other))
+            }
+            2 if named => G::Var("r"),
+            3 if named => G::Index(Box::new(G::Var("rs")), Box::new(G::Atom(self.pick(&["0", "1"]), json!("int")))),
+            4 if named => {
+                let other = record(self);
+                G::Cond(Box::new(self.expr(Kind::Bool, 0)), Box::new(G::Var("r")), Box::new(other))
             }
             _ => record(self),
         };
@@ -285,6 +321,24 @@ fn encode(g: &G, bare: &[bool], next: &mut usize) -> Json {
     }
 }
 
+/// What a name bound to `g` holds, as the model has it, the whole numbers
+/// `bare` says made bare, in the order `write` numbers them, and each name
+/// as `held` has it.
+fn value(g: &G, bare: &[bool], next: &mut usize, held: &[(&str, Json)]) -> Json {
+    match g {
+        G::Int(_) => {
+            let i = *next;
+            *next += 1;
+            if bare[i] { json!({"num": "none"}) } else { json!("int") }
+        }
+        G::Atom(_, j) => j.clone(),
+        G::Var(n) => held.iter().find(|(m, _)| m == n).unwrap_or_else(|| panic!("`{n}` is bound before")).1.clone(),
+        G::List(xs) => json!({"list": xs.iter().map(|x| value(x, bare, next, held)).collect::<Vec<_>>()}),
+        G::Record(fs) => json!({"record": fs.iter().map(|(k, v)| json!([k, value(v, bare, next, held)])).collect::<Vec<_>>()}),
+        _ => unreachable!("a name is bound to literals, names, lists and records"),
+    }
+}
+
 /// The places the Rust gives each literal of a document, by offset.
 fn places(dir: &std::path::Path, text: &str) -> Vec<(usize, Place)> {
     let path = dir.join("doc.fui");
@@ -309,6 +363,7 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
     let mut queries = Vec::new();
     let mut texts = Vec::new();
     let mut made_bare = 0;
+    let mut in_containers = 0;
     for seed in env_seeds("FORMAL_PLACES", 0, 500) {
         let mut g = Gen { rng: Pcg64::seed_from_u64(seed) };
         let (want, kind) = g.pick(&[
@@ -319,13 +374,16 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
             (Want::Colour, Kind::Colour),
         ]);
         let mut text = String::new();
-        let mut lets = Vec::new();
-        for (n, lit, _) in NAMES {
+        let lets = names();
+        let mut let_ints = Vec::new();
+        for (n, g) in &lets {
             text.push_str(&fmt!("let {n} = "));
-            lets.push((*n, text.len()));
-            text.push_str(&fmt!("{lit}\n"));
+            let mut ints = Vec::new();
+            write(g, &mut text, &mut ints);
+            let_ints.push(ints);
+            text.push('\n');
         }
-        text.push_str("let f = true\n\n");
+        text.push('\n');
         let expr = match want {
             Want::Motion => G::Tag("spring", vec![g.expr(Kind::Duration, 2), g.expr(kind, 3)]),
             _ => g.expr(kind, 4),
@@ -350,25 +408,27 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
         text.push_str("  }\n}\n");
         let given = places(dir.path(), &text);
         let at = |off: usize| given.iter().find(|(o, _)| *o == off).map(|(_, p)| *p);
-        let bare: Vec<bool> = ints.iter().map(|o| at(*o).is_some_and(ratioish)).collect();
-        let changed: Vec<&str> = lets
-            .iter()
-            .filter(|(n, off)| NAMES.iter().any(|(m, _, v)| m == n && *v == "int") && at(*off).is_some_and(ratioish))
-            .map(|(n, _)| *n)
-            .collect();
-        made_bare += bare.iter().filter(|b| **b).count() + changed.len();
-        let env: Vec<Json> = NAMES
-            .iter()
-            .map(|(n, _, v)| match *v {
-                "int" => json!([n, "int"]),
-                u => json!([n, {"num": u}]),
-            })
-            .chain([json!(["f", "bool"])])
-            .collect();
+        let made = |offsets: &[usize]| -> Vec<bool> { offsets.iter().map(|o| at(*o).is_some_and(ratioish)).collect() };
+        let bare = made(&ints);
+        made_bare += bare.iter().filter(|b| **b).count();
+        // What each name holds as written and as edited, each bound in turn.
+        let (mut held, mut held_edited): (Vec<(&str, Json)>, Vec<(&str, Json)>) = (Vec::new(), Vec::new());
+        for ((n, g), offsets) in lets.iter().zip(&let_ints) {
+            let edited = made(offsets);
+            made_bare += edited.iter().filter(|b| **b).count();
+            if matches!(g, G::List(_) | G::Record(_)) {
+                in_containers += edited.iter().filter(|b| **b).count();
+            }
+            let v = value(g, &vec![false; offsets.len()], &mut 0, &held);
+            let v_edited = value(g, &edited, &mut 0, &held_edited);
+            held.push((n, v));
+            held_edited.push((n, v_edited));
+        }
+        let env = |held: &[(&str, Json)]| held.iter().map(|(n, v)| json!([n, v])).collect::<Vec<_>>();
         let none = vec![false; ints.len()];
         let original = encode(&expr, &none, &mut 0);
         let edited = encode(&expr, &bare, &mut 0);
-        queries.push(json!({"widens": [env, changed, want_to_json(want), original, edited]}));
+        queries.push(json!({"widens": [env(&held), env(&held_edited), want_to_json(want), original, edited]}));
         texts.push((seed, text));
     }
     let answers = ask_oracle(&queries);
@@ -379,7 +439,11 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
         .filter(|((a, _), _)| **a != json!(true))
         .map(|((_, q), (seed, text))| fmt!("seed {seed}:\n{text}{q}"))
         .collect();
-    println!("{} documents, {made_bare} whole numbers the Rust would make bare", texts.len());
+    println!(
+        "{} documents, {made_bare} whole numbers the Rust would make bare, {in_containers} in containers bound to names",
+        texts.len()
+    );
     assert!(wrong.is_empty(), "{} of {} places the proof does not cover:\n{}", wrong.len(), texts.len(), wrong.join("\n\n"));
     assert!(made_bare > texts.len() / 2, "only {made_bare} whole numbers made bare in {} documents", texts.len());
+    assert!(in_containers > texts.len() / 20, "only {in_containers} whole numbers made bare in containers bound to names");
 }

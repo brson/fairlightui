@@ -29,12 +29,13 @@ line, and writes one answer per line to stdout, in order:
                            checkAt, or not sureAt)
 {"completeKey": [[[N, T], …], E]}  →  [bool, bool]
                           (the same of a `for`'s key: keySays, or unsure)
-{"widens": [[[N, V], …], [N, …], W, E, E']}  →  bool
-                          (widens, of the names holding the values, those
-                           listed holding a bare number in the edit: whether
-                           E' is E with whole numbers made bare only where
-                           the walk makes them fractions or factors; see
-                           `Fairlight/Places.lean`)
+{"widens": [[[N, V], …], [[N, V], …], W, E, E']}  →  bool
+                          (widens, of the names holding the first values as
+                           written and the second as edited: whether E' is E
+                           with whole numbers made bare only where the walk
+                           makes them fractions or factors, and each name
+                           used only where what it holds may become what it
+                           holds edited; see `Fairlight/Places.lean`)
 {"derive": E}          →  [V, [span, …]] | null
                           (evalT of the concrete calculus, and the leaves of
                            its derivation; see `Fairlight/Derive/Concrete.lean`)
@@ -54,6 +55,12 @@ compares.
 
 open Lean (Json)
 open Fairlight
+
+/-- Names and the values they hold, as `[[N, V], …]`. -/
+def bound (j : Json) : Except String (List (String × Value)) := do
+  (← j.getArr?).toList.mapM fun x => do
+    let (n, x) ← pair x
+    return ((← n.getStr?), (← Value.fromJson x))
 
 def answer (q : Json) : Except String Json := do
   let (k, v) ← single q
@@ -122,13 +129,11 @@ def answer (q : Json) : Except String Json := do
   | "isKey" => return Json.bool (← Value.fromJson v).isKey
   | "widens" =>
     match ← v.getArr? with
-    | #[vars, changed, w, e, e'] =>
-      let env ← (← vars.getArr?).toList.mapM fun x => do
-        let (n, x) ← pair x
-        return ((← n.getStr?), (← Value.fromJson x))
-      let changed ← (← changed.getArr?).toList.mapM (·.getStr?)
-      return Json.bool (widens env changed (.want (← Want.fromJson w)) (← Expr.fromJson e) (← Expr.fromJson e'))
-    | _ => throw s!"expected [names, changed, want, E, E']: {v.compress}"
+    | #[vars, vars', w, e, e'] =>
+      let env ← bound vars
+      let env' ← bound vars'
+      return Json.bool (widens env env' (.want (← Want.fromJson w)) (← Expr.fromJson e) (← Expr.fromJson e'))
+    | _ => throw s!"expected [names, names edited, want, E, E']: {v.compress}"
   | "derive" => return Derive.deriveAnswer (← Derive.cexpr v)
   | "agree" =>
     let (vars, e) ← pair v
