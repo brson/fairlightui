@@ -17,7 +17,7 @@ use fairlightui_core::lighting::Lighting;
 use fairlightui_core::node::{Dim, Edges, Id, Node, NodeId, Paint, Tree};
 use fairlightui_core::semantics::Stop;
 use fairlightui_core::material::{Grain, Material, MaterialId, MaterialTable};
-use fairlightui_core::source::{Derived, Drafted, Field, How, Outline, Picked, Revision, Site, SourceEdit, Sources};
+use fairlightui_core::source::{Derived, Drafted, Field, How, Outline, Picked, Revision, Site, SourceEdit, Sources, Use, UseOf};
 use fairlightui_core::source::Written as WrittenDown;
 use fairlightui_core::texture::{Pattern, SEED_MASK};
 use fairlightui_core::text::{Available, Str, TextMeasure, TextSpec};
@@ -260,6 +260,8 @@ struct Said {
     /// Every element as written, while `sources` is on, and the one being
     /// built, which is what the next is inside.
     outline: RefCell<Vec<WrittenDown>>,
+    /// What the scene read outside its properties, while `sources` is on.
+    uses: RefCell<Vec<Use>>,
     writing: Cell<Option<u32>>,
     /// Where each line of a module starts, by module, once something asked.
     lines: RefCell<Vec<Option<Vec<usize>>>>,
@@ -411,6 +413,7 @@ impl Said {
             sources: Cell::new(false),
             picked: RefCell::default(),
             outline: RefCell::default(),
+            uses: RefCell::default(),
             writing: Cell::new(None),
             lines: RefCell::new((0..modules).map(|_| None).collect()),
         }
@@ -1292,7 +1295,11 @@ impl Document {
                 ))
             })
             .collect();
-        let outline = Outline { written: said.outline.take(), keys: (0..tree.len()).map(|i| tree.node(NodeId(i as u32)).key.unwrap_or(fairlightui_core::node::Key::ROOT)).collect() };
+        let outline = Outline {
+            written: said.outline.take(),
+            keys: (0..tree.len()).map(|i| tree.node(NodeId(i as u32)).key.unwrap_or(fairlightui_core::node::Key::ROOT)).collect(),
+            uses: said.uses.take(),
+        };
         Sources { edits: 0, drafted: Drafted::default(), picked, outline }
     }
 
@@ -1653,6 +1660,102 @@ impl<'p> Pass<'p> {
         self.said.sources.get().then(|| explain::explain(self.prog, e, env))
     }
 
+    /// Note that `e` was read outside a property, by `of`, where this pass
+    /// says where things were written.
+    fn used(&self, of: UseOf, e: &ast::Expr, env: &Env<'_>) {
+        if let Some(derived) = self.explain(e, env) {
+            self.said.uses.borrow_mut().push(Use { of, derived });
+        }
+    }
+
+    /// Note every name and theme entry `items` read, which this frame did
+    /// not build, where this pass says where things were written.
+    ///
+    /// The names are looked up in `env`, where the block would have been
+    /// built, so one the block binds for itself is taken for the one it
+    /// hides, which only holds more than it need. A component an element
+    /// here would instance is not looked into: its body reads its own props,
+    /// which are read here, and its module's names, which are not.
+    fn unbuilt(&self, items: &[ast::Item], env: &Env<'_>) {
+        if !self.said.sources.get() {
+            return;
+        }
+        for item in items {
+            match item {
+                ast::Item::Element(e) => self.unbuilt_element(e, env),
+                ast::Item::Let(_, e) => self.unbuilt_reads(e, env),
+                ast::Item::If { cond, then, otherwise } => {
+                    self.unbuilt_reads(cond, env);
+                    self.unbuilt(then, env);
+                    self.unbuilt(otherwise, env);
+                }
+                ast::Item::For { seq, key, body, .. } => {
+                    match seq {
+                        ast::Over::Each(e) => self.unbuilt_reads(e, env),
+                        ast::Over::Count(a, b) => {
+                            self.unbuilt_reads(a, env);
+                            self.unbuilt_reads(b, env);
+                        }
+                    }
+                    if let Some(k) = key {
+                        self.unbuilt_reads(k, env);
+                    }
+                    self.unbuilt(body, env);
+                }
+                ast::Item::Children(_) => {
+                    if let Some((body, caller)) = &env.instance.children {
+                        self.unbuilt(body, caller);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Note every name and theme entry the element `e` reads, which this
+    /// frame did not build, or drew a placeholder for before it read its
+    /// properties: another frame, or an edit, may build it.
+    fn unbuilt_element(&self, e: &ast::Element, env: &Env<'_>) {
+        if !self.said.sources.get() {
+            return;
+        }
+        for p in &e.props {
+            self.unbuilt_reads(&p.value, env);
+        }
+        self.unbuilt(&e.body, env);
+    }
+
+    /// Note every name and theme entry `e` reads, as [`Pass::unbuilt`].
+    fn unbuilt_reads(&self, e: &ast::Expr, env: &Env<'_>) {
+        use ast::ExprKind as K;
+        let note = |d: Option<Arc<Derived>>| {
+            if let Some(derived) = d {
+                self.said.uses.borrow_mut().push(Use { of: UseOf::Unbuilt, derived });
+            }
+        };
+        match &e.kind {
+            K::Num(..) | K::Int(_) | K::Bool(_) | K::Hex(_) => {}
+            K::Name(n) => note(env.explained(n)),
+            K::Field(base, k) if matches!(&base.kind, K::Name(r) if r == "theme") && env.get("theme").is_none() => {
+                note(env.explained_theme(k))
+            }
+            K::Field(base, _) => self.unbuilt_reads(base, env),
+            K::Str { holes: xs, .. } | K::Call(_, xs) | K::List(xs) | K::Tuple(xs) => {
+                xs.iter().for_each(|x| self.unbuilt_reads(x, env))
+            }
+            K::Record(fs) => fs.iter().for_each(|(_, x)| self.unbuilt_reads(x, env)),
+            K::Index(a, b) | K::Binary(_, a, b) => {
+                self.unbuilt_reads(a, env);
+                self.unbuilt_reads(b, env);
+            }
+            K::Unary(_, a) => self.unbuilt_reads(a, env),
+            K::Cond(c, a, b) => {
+                self.unbuilt_reads(c, env);
+                self.unbuilt_reads(a, env);
+                self.unbuilt_reads(b, env);
+            }
+        }
+    }
+
     /// Say that something was repaired rather than raised, in the module
     /// whose code is running.
     fn warn(&self, d: Diag) {
@@ -1919,6 +2022,7 @@ impl<'p> Pass<'p> {
                 self.damaged(unknown_rig_field(p), "lighting the frame as if it were not there");
                 continue;
             };
+            self.used(UseOf::Rig(Arc::from(p.name.as_str())), &p.value, env);
             let v = match eval(&p.value, env) {
                 Ok(v) => v,
                 Err(d) => {
@@ -2100,6 +2204,7 @@ impl<'p> Pass<'p> {
                     Err(d) => self.damaged(d, "leaving the name unbound"),
                 },
                 ast::Item::If { cond, then, otherwise } => {
+                    self.used(UseOf::Condition, cond, env);
                     match eval(cond, env).and_then(|c| {
                         c.as_bool().ok_or_else(|| {
                             Diag::new(
@@ -2109,10 +2214,15 @@ impl<'p> Pass<'p> {
                         })
                     }) {
                         Ok(taken) => {
+                            self.unbuilt(if taken { otherwise } else { then }, env);
                             env.path = here.then(taken as u64);
                             self.items(if taken { then } else { otherwise }, b, env)
                         }
-                        Err(d) => self.damaged(d, "drawing neither arm"),
+                        Err(d) => {
+                            self.unbuilt(then, env);
+                            self.unbuilt(otherwise, env);
+                            self.damaged(d, "drawing neither arm")
+                        }
                     }
                 }
                 ast::Item::For { index, binding, seq, key, body, span } => {
@@ -2132,8 +2242,29 @@ impl<'p> Pass<'p> {
                         ast::Over::Each(e) => self.explain(e, env),
                         ast::Over::Count(..) => None,
                     };
+                    match seq {
+                        ast::Over::Each(_) => {
+                            if let Some(derived) = &list {
+                                self.said.uses.borrow_mut().push(Use { of: UseOf::Each, derived: derived.clone() });
+                            }
+                        }
+                        ast::Over::Count(a, b) => {
+                            self.used(UseOf::Count, a, env);
+                            self.used(UseOf::Count, b, env);
+                        }
+                    }
+                    let nothing = |pass: &Self, env: &Env<'_>| {
+                        if let Some(k) = key {
+                            pass.unbuilt_reads(k, env);
+                        }
+                        pass.unbuilt(body, env);
+                    };
                     match each {
-                        Err(d) => self.damaged(d, "drawing no repetitions"),
+                        Err(d) => {
+                            nothing(self, env);
+                            self.damaged(d, "drawing no repetitions")
+                        }
+                        Ok(items) if items.is_empty() => nothing(self, env),
                         Ok(items) => {
                             let mut seen = Vec::new();
                             for (i, v) in items.into_iter().enumerate() {
@@ -2155,6 +2286,9 @@ impl<'p> Pass<'p> {
                                 env.push_explained(binding, v, how);
                                 // A repetition is where it is in the list,
                                 // unless it says what it is.
+                                if let Some(k) = key {
+                                    self.used(UseOf::Key, k, env);
+                                }
                                 let step = match key {
                                     None => i as u64,
                                     Some(k) => match self.repetition_key(k, env, &seen) {
@@ -2337,6 +2471,7 @@ impl<'p> Pass<'p> {
                         .note(format!("what they define is read by name: `{}.name`", e.name)),
                     "drawing a placeholder in its place",
                 );
+                self.unbuilt_element(e, env);
                 b.leaf(build::placeholder(None));
                 return;
             }
@@ -2350,6 +2485,7 @@ impl<'p> Pass<'p> {
                     .note(format!("available: {}", build::ELEMENTS.join(" "))),
                 "drawing a placeholder in its place",
             );
+            self.unbuilt_element(e, env);
             b.leaf(build::placeholder(None));
             return;
         };
@@ -2362,6 +2498,7 @@ impl<'p> Pass<'p> {
             Ok(b) => b,
             Err(d) => {
                 self.damaged(d, "drawing a placeholder in its place");
+                self.unbuilt_element(e, env);
                 b.leaf(build::placeholder(None));
                 return;
             }
@@ -2387,6 +2524,7 @@ impl<'p> Pass<'p> {
             Ok(p) => p,
             Err(d) => {
                 self.damaged(d, "drawing a placeholder in its place");
+                self.unbuilt_element(e, env);
                 b.leaf(build::placeholder(None));
                 env.truncate(scope);
                 return;
@@ -2431,7 +2569,8 @@ impl<'p> Pass<'p> {
         let out = b.keyed(key, |b| ctor(b, &props, &bound, &mut kids));
         self.wrote(written, b.tree().len());
         b.set_seed(outer);
-        cell.into_inner().truncate(scope);
+        let env = cell.into_inner();
+        env.truncate(scope);
 
         match out {
             // Recorded after the build rather than before it. While a failed
@@ -2481,6 +2620,7 @@ impl<'p> Pass<'p> {
                 // readers warn where a property will not read. Drained first,
                 // those went into a bag nobody took: lost in lax, and
                 // invisible to `--strict`.
+                self.unbuilt(&e.body, env);
                 b.leaf(build::placeholder(Some(&props)));
             }
         }
@@ -2576,6 +2716,7 @@ impl<'p> Pass<'p> {
                 Diag::new(e.span, format!("`{}` needs an `id`", e.name)).about("no `id`").note(why),
                 "drawing a placeholder in its place",
             );
+            self.unbuilt_element(e, env);
             b.leaf(build::placeholder(None));
             return;
         }
@@ -2667,6 +2808,7 @@ impl<'p> Pass<'p> {
             }
             Err(d) => {
                 self.damaged(d, "drawing a placeholder in its place");
+                self.unbuilt(&e.body, env);
                 b.leaf(build::placeholder(None));
             }
         }

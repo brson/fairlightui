@@ -1210,4 +1210,17 @@ theorem widened_reads {env env' : List (String × Value)} {w : Want} {e e' : Exp
   · exact absurd rfl hn
   · exact ⟨by simp, fun _ e => by cases e⟩
 
+/-- **What an edit leaves as it was.** Where `widens` holds of `e'`, made for
+nothing, every run of `e'` is a run of `e`: a key, or what a block the frame
+did not build reads, has what it had, whatever reads it. -/
+theorem widened_same {env env' : List (String × Value)} {e e' : Expr}
+    (hS : SameEntries env env') (h : widens env env' .nothing e e' = true) :
+    ∀ o' ∈ evalAll env' e', o' ∈ evalAll env e := by
+  intro o' ho'
+  obtain ⟨o, ho, r⟩ := widens_sim hS .nothing e e' h o' ho'
+  cases o <;> cases o' <;> simp only [ORel] at r
+  · rw [VRel.nothing r]; exact ho
+  · exact ho
+  · exact ho
+
 end Fairlight

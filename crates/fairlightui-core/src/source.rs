@@ -316,6 +316,38 @@ pub struct Outline {
     pub written: Vec<Written>,
     /// Every node of the frame's tree, by its index, as its key.
     pub keys: Vec<Key>,
+    /// What the scene read other than its elements' properties, which an
+    /// edit of a literal must suit as well as the properties.
+    pub uses: Vec<Use>,
+}
+
+/// A value read outside a property, and how it was made.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Use {
+    pub of: UseOf,
+    pub derived: Arc<Derived>,
+}
+
+/// What reads a value outside a property.
+#[derive(Clone, PartialEq, Debug)]
+pub enum UseOf {
+    /// An element-level `if`'s condition.
+    Condition,
+    /// An end of a `for`'s count, `a .. b`.
+    Count,
+    /// The list a `for` walks. Each element is held where the loop's
+    /// binding is used, which is in the properties the loop built; what
+    /// decided which list it is is held here.
+    Each,
+    /// A `for`'s `key`.
+    Key,
+    /// A field of the `lighting` block, by its name.
+    Rig(Arc<str>),
+    /// A name, or a theme's entry, read where this frame built nothing: the
+    /// arm of an `if` not taken, the body of a `for` that repeated nothing.
+    /// An edit can make the frame build it, so what it reads is held as it
+    /// is.
+    Unbuilt,
 }
 
 impl Outline {

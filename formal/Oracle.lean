@@ -29,7 +29,7 @@ line, and writes one answer per line to stdout, in order:
                            checkAt, or not sureAt)
 {"completeKey": [[[N, T], …], E]}  →  [bool, bool]
                           (the same of a `for`'s key: keySays, or unsure)
-{"widens": [[[N, V], …], [[N, V], …], W, E, E']}  →  bool
+{"widens": [[[N, V], …], [[N, V], …], W | "nothing", E, E']}  →  bool
                           (widens, of the names holding the first values as
                            written and the second as edited: whether E' is E
                            with whole numbers made bare only where the walk
@@ -132,7 +132,8 @@ def answer (q : Json) : Except String Json := do
     | #[vars, vars', w, e, e'] =>
       let env ← bound vars
       let env' ← bound vars'
-      return Json.bool (widens env env' (.want (← Want.fromJson w)) (← Expr.fromJson e) (← Expr.fromJson e'))
+      let made ← if w == "nothing" then pure At.nothing else At.want <$> Want.fromJson w
+      return Json.bool (widens env env' made (← Expr.fromJson e) (← Expr.fromJson e'))
     | _ => throw s!"expected [names, names edited, want, E, E']: {v.compress}"
   | "derive" => return Derive.deriveAnswer (← Derive.cexpr v)
   | "agree" =>

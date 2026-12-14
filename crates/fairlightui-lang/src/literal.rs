@@ -7,7 +7,7 @@
 //! [`Literal::write`] writes one so that `read` gives it back exactly, which
 //! the tests hold of every kind.
 
-use fairlightui_core::source::{Derived, How, MaterialSource, Outline, Site};
+use fairlightui_core::source::{Derived, How, MaterialSource, Outline, Site, UseOf};
 
 use crate::ast::ExprKind;
 use crate::check::form_wants;
@@ -126,10 +126,21 @@ pub enum Place {
 /// to an instance is held to the type its component declares it, and
 /// inside the component to each place it is used.
 ///
-/// A use outside a property, as the list a `for` walks, is not seen: an
-/// edit there is the checker's to refuse when the document is read again.
+/// A value read outside a property is held to what reads it too
+/// ([`Outline::uses`]): an element-level `if`'s condition to true or false,
+/// a `for`'s count to a whole number, a `lighting` field to what the rig
+/// wants of it, and a name read where the frame built nothing, or a `for`'s
+/// key, to what it is.
 pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
     let mut out: Vec<(Site, Place)> = Vec::new();
+    let mut add = |each: Vec<(Site, Place)>| {
+        for (site, place) in each {
+            match out.iter_mut().find(|(s, _)| same(s, &site)) {
+                Some((_, was)) => *was = meet(*was, place),
+                None => out.push((site, place)),
+            }
+        }
+    };
     for w in &o.written {
         let spec = match w.component {
             Some(_) => None,
@@ -151,13 +162,23 @@ pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
             };
             let mut each = Vec::new();
             walk(d, at, &mut each);
-            for (site, place) in each {
-                match out.iter_mut().find(|(s, _)| same(s, &site)) {
-                    Some((_, was)) => *was = meet(*was, place),
-                    None => out.push((site, place)),
-                }
-            }
+            add(each);
         }
+    }
+    for u in &o.uses {
+        let at = match &u.of {
+            UseOf::Condition => At::Want(Want::Bool),
+            UseOf::Count => At::Want(Want::Int),
+            UseOf::Each => At::Each,
+            UseOf::Key | UseOf::Unbuilt => At::Nothing,
+            UseOf::Rig(name) => {
+                let spec = schema::LIGHTING.iter().find(|p| p.name.name() == &**name);
+                At::Want(spec.unwrap_or_else(|| panic!("`{name}` is a field of the rig")).want)
+            }
+        };
+        let mut each = Vec::new();
+        walk(&u.derived, at, &mut each);
+        add(each);
     }
     out
 }
@@ -246,9 +267,19 @@ enum At {
     Want(Want),
     Fraction,
     Nothing,
+    /// The list a `for` walks: its elements are made for what the loop's
+    /// binding is, which is walked where it is used, and what decided which
+    /// list it is is made for nothing.
+    Each,
 }
 
 fn walk(d: &Derived, at: At, out: &mut Vec<(Site, Place)>) {
+    // Only a list written out, or one a name, an `if` or a read chose, is
+    // walked by its elements; any other is made for nothing.
+    let at = match (&d.how, at) {
+        (How::List | How::Name | How::Chosen | How::Decided, _) | (_, At::Want(_) | At::Fraction | At::Nothing) => at,
+        (_, At::Each) => At::Nothing,
+    };
     let parts = |out: &mut Vec<(Site, Place)>, each: &dyn Fn(usize) -> At| {
         for (i, p) in d.parts.iter().enumerate() {
             walk(p, each(i), out);
@@ -280,6 +311,7 @@ fn walk(d: &Derived, at: At, out: &mut Vec<(Site, Place)>) {
                 walk(u, at, out);
             }
         }
+        How::List if matches!(at, At::Each) => {}
         How::List => {
             let each = match at {
                 At::Want(Want::Edges | Want::Corners) => At::Want(Want::Length),
@@ -362,7 +394,7 @@ fn walk(d: &Derived, at: At, out: &mut Vec<(Site, Place)>) {
 fn place(at: At) -> Place {
     match at {
         At::Fraction => Place::Fraction,
-        At::Nothing => Place::Open,
+        At::Nothing | At::Each => Place::Open,
         At::Want(w) => match w {
             Want::Ratio => Place::Number(Unit::None),
             Want::Int => Place::Whole,

@@ -618,9 +618,28 @@ finish's record is made for what the finish wants of each field
 written; a colour function's arguments are made for
 its wants (`argAt`), and since it reads of a number only whether it has a
 unit, a whole number made bare makes it the same (`colourVal_wid`). The
-generator writes colour calls in a finish's `emission`; the `lighting`
-block's `key_color` would be the other place, but `placed` does not walk
-the rig.
+generator writes colour calls in a finish's `emission`.
+
+What a scene reads outside its properties is held too (`Outline::uses`):
+an element-level `if`'s condition to true or false, each end of a `for`'s
+count to a whole number, a `lighting` field to what the rig wants of it,
+each `widens` at that want; and a `for`'s key, and every name read where
+the frame built nothing -- the arm of an `if` not taken, the body of a
+`for` that repeated nothing, an element drawn as a placeholder before its
+properties read -- to what it is, `widens` at `.nothing`, of which
+`widened_same` proves every run of the edit a run of the original: an edit
+cannot change what such a block reads, so cannot make it refuse when a
+later frame builds it. The list a `for` walks is held only in what decided
+which list it is; each element is held where the loop's binding is used,
+and so is each element of a list an `if` did not choose, which an edit of
+the condition could bind. The generator wraps the property in an `if`
+with an `else`, a counted `for` or a `for` over a list read through its
+binding, with a key now and then, and writes a `lighting` block in a third
+of the documents; the model reads a binding as the list's first element,
+which holds every element of the list to the use, as the walk does. An
+element the frame did not build is asked at `.nothing`, which the test
+tells from one built and refused by asking again of the document with each
+such element a plain box. 3,000 documents, 7,077 uses, agree.
 
 ## What it found
 

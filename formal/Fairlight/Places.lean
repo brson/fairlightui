@@ -42,6 +42,11 @@ name is edited as one written in place: a name holding a list may hold it
 with elements made bare where the name is read by index and what the read
 is made for allows it, and one holding a record with the field read made
 bare, as the walk follows a name to the container it is bound to.
+
+What a scene reads outside a property is `widens` at what reads it: a
+condition at `bool`, a count at `int`, a field of the rig at its want, and
+a key, or a name read where the frame built nothing, at `nothing`, where
+`widened_same` says the edit changes no run.
 -/
 
 namespace Fairlight

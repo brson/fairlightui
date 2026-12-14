@@ -277,16 +277,32 @@ fn element_named(d: &Arc<Derived>, name: &str) -> Option<Arc<Derived>> {
 
 /// How element `n` of a list made as `list` says was made: as traced, or
 /// from the whole list.
+///
+/// What a loop's binding could have been bound to instead, the elements of
+/// each list an `if` could have made that it did not, is what it did not
+/// take, as of an index read: an edit of what decided which list it is
+/// binds one of those, so each use of the binding holds them too. The
+/// others of the list it walks are bound in turn, and are their own.
 pub(super) fn element(list: &Arc<Derived>, n: usize, value: &crate::value::Value) -> Arc<Derived> {
-    element_at(list, n).unwrap_or_else(|| {
-        Arc::new(Derived {
-            written: Arc::from(format!("{}[{n}]", list.written)),
-            value: Arc::from(described(value)),
-            bare: value.is_bare(),
-            how: How::Chosen,
-            parts: std::iter::once(list.clone()).chain(deciders(list)).collect(),
-            untaken: Vec::new(),
-        })
+    let traced = element_at(list, n);
+    let untaken: Vec<Arc<Derived>> = alternatives(list)
+        .iter()
+        .filter(|c| matches!(c.how, How::List))
+        .filter(|c| !traced.as_ref().is_some_and(|e| c.parts.iter().any(|p| Arc::ptr_eq(p, e))))
+        .flat_map(|c| c.parts.iter().cloned())
+        .collect();
+    let (made, deciders) = match traced {
+        Some(e) if untaken.is_empty() => return e,
+        Some(e) => (e, deciders(list)),
+        None => (list.clone(), deciders(list)),
+    };
+    Arc::new(Derived {
+        written: Arc::from(format!("{}[{n}]", list.written)),
+        value: Arc::from(described(value)),
+        bare: value.is_bare(),
+        how: How::Chosen,
+        parts: std::iter::once(made).chain(deciders).collect(),
+        untaken,
     })
 }
 

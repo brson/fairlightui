@@ -486,3 +486,80 @@ fn a_literal_is_held_to_the_field_of_a_named_record() {
     let text = "let a = 1\nlet b = 2\nlet p = { k = a }\nlet q = { k = b }\nscene {\n  size = (40px, 10px)\n  stack { seed = (if pressed { p } else { q }).k; grow = a }\n}\n";
     assert_eq!(placed_lets(text, "named-record"), [("a".to_string(), Place::Open), ("b".to_string(), Place::Whole)]);
 }
+
+/// A `for`'s count is a whole number, so `n`, a factor where `grow` reads
+/// it, is held whole too.
+#[test]
+fn a_literal_is_held_to_a_count() {
+    use fairlightui_lang::literal::Place;
+
+    let text = "let n = 2\nscene {\n  size = (40px, 10px)\n  for i in 0 .. n { stack { size = (10px, 10px); grow = n } }\n}\n";
+    assert_eq!(placed_lets(text, "count"), [("n".to_string(), Place::Open)]);
+}
+
+/// What an element-level `if` reads is held as it is, and so is what the
+/// arm it did not take reads: `b` is a seed there, should `pressed` change.
+#[test]
+fn a_literal_is_held_to_a_condition_and_the_arm_not_built() {
+    use fairlightui_lang::literal::Place;
+
+    let text = "let a = 1\nlet b = 2\nscene {\n  size = (40px, 10px)\n  stack { size = (10px, 10px); grow = a * b }\n  if a > 0 { stack { size = (10px, 10px) } }\n  if pressed { stack { size = (10px, 10px); seed = b } }\n}\n";
+    assert_eq!(placed_lets(text, "condition"), [("a".to_string(), Place::Open), ("b".to_string(), Place::Open)]);
+}
+
+/// The body of a `for` that repeats nothing is not built, and what it reads
+/// is held as it is.
+#[test]
+fn a_literal_is_held_to_a_loop_that_repeats_nothing() {
+    use fairlightui_lang::literal::Place;
+
+    let text = "let a = 1\nscene {\n  size = (40px, 10px)\n  stack { size = (10px, 10px); grow = a }\n  for i in 0 .. 0 { stack { size = (10px, 10px); seed = a } }\n}\n";
+    assert_eq!(placed_lets(text, "repeats-nothing"), [("a".to_string(), Place::Open)]);
+}
+
+/// A field of the `lighting` block is held to what the rig wants of it.
+#[test]
+fn a_literal_is_held_to_the_rig() {
+    use fairlightui_lang::literal::Place;
+
+    let text = "let a = 1\nlighting { ao_radius = a * 1px }\nscene {\n  size = (40px, 10px)\n  stack { size = (10px, 10px); seed = a }\n}\n";
+    assert_eq!(placed_lets(text, "rig"), [("a".to_string(), Place::Open)]);
+    let text = "let a = 1\nlighting { ao_radius = a * 1px }\nscene {\n  size = (40px, 10px)\n}\n";
+    assert_eq!(placed_lets(text, "rig-alone"), [("a".to_string(), Place::Number(fairlightui_lang::unit::Unit::None))]);
+}
+
+/// The elements of a list a `for` walks are held where its binding is
+/// used, and not otherwise: `a` and `b` are factors; but a key is held as
+/// it is.
+#[test]
+fn a_literal_is_held_where_a_loop_uses_it() {
+    use fairlightui_lang::literal::Place;
+    use fairlightui_lang::unit::Unit;
+
+    let text = "let a = 1\nlet b = 2\nlet xs = [a, b]\nscene {\n  size = (40px, 10px)\n  for x in xs { stack { size = (10px, 10px); grow = x } }\n}\n";
+    let factor = Place::Number(Unit::None);
+    assert_eq!(placed_lets(text, "each"), [("a".to_string(), factor), ("b".to_string(), factor)]);
+    let text = "let a = 1\nlet b = 2\nlet xs = [a, b]\nscene {\n  size = (40px, 10px)\n  for x in xs key x { stack { size = (10px, 10px); grow = x } }\n}\n";
+    assert_eq!(placed_lets(text, "each-keyed"), [("a".to_string(), Place::Open), ("b".to_string(), Place::Open)]);
+}
+
+/// A loop's binding could be bound to each element of a list an `if` did
+/// not make, should the condition change: `a`, a factor where `grow` reads
+/// it, is a seed's through the loop.
+#[test]
+fn a_literal_is_held_where_a_loop_could_bind_it() {
+    use fairlightui_lang::literal::Place;
+
+    let text = "let a = 1\nscene {\n  size = (40px, 10px)\n  stack { size = (10px, 10px); grow = a }\n  for x in (if pressed { [a] } else { [2] }) { stack { size = (10px, 10px); seed = x } }\n}\n";
+    assert_eq!(placed_lets(text, "could-bind"), [("a".to_string(), Place::Open)]);
+}
+
+/// An element drawn as a placeholder, because a property would not read,
+/// holds what it reads as it is: another frame may read it.
+#[test]
+fn a_literal_is_held_to_an_element_drawn_as_a_placeholder() {
+    use fairlightui_lang::literal::Place;
+
+    let text = "let a = 1\nscene {\n  size = (40px, 10px)\n  stack { size = (10px, 10px); grow = a }\n  stack { size = (10px, 10px); seed = [a][a] }\n}\n";
+    assert_eq!(placed_lets(text, "placeholder"), [("a".to_string(), Place::Open)]);
+}

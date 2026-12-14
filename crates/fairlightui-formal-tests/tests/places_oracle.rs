@@ -11,6 +11,11 @@
 //! holds, and the oracle must say `widens` holds of the edit: every place
 //! the Rust gives is one the proof covers.
 //!
+//! What the document reads outside the property is asked the same way, at
+//! what reads it: the condition of an `if` around it, the count of a `for`,
+//! the fields of a `lighting` block, a `for`'s key at nothing, and the
+//! property itself at nothing where the frame did not build it.
+//!
 //! Needs the oracle built (`just formal-build`), so it runs only when asked:
 //!
 //! ```text
@@ -41,6 +46,7 @@ enum Kind {
 }
 
 /// An expression of the fragment, as written and as the model reads it.
+#[derive(Clone)]
 enum G {
     /// A whole number, which an edit may make bare.
     Int(i64),
@@ -339,14 +345,36 @@ fn value(g: &G, bare: &[bool], next: &mut usize, held: &[(&str, Json)]) -> Json 
     }
 }
 
-/// The places the Rust gives each literal of a document, by offset.
-fn places(dir: &std::path::Path, text: &str) -> Vec<(usize, Place)> {
+/// The places the Rust gives each literal of a document, by offset, and
+/// the lines of the elements the frame built.
+fn places(dir: &std::path::Path, text: &str) -> (Vec<(usize, Place)>, Vec<u32>) {
     let path = dir.join("doc.fui");
     std::fs::write(&path, text).X();
     let mut hosted = Hosted::new(Document::open(&path).unwrap_or_else(|e| panic!("{e}\n{text}")));
     hosted.set_sources(true);
     let sources = hosted.frame(0.0, &mut FixedMetrics::default()).sources.expect("asked for");
-    placed(&sources.outline).into_iter().map(|(s, p)| (s.start as usize, p)).collect()
+    let given = placed(&sources.outline).into_iter().map(|(s, p)| (s.start as usize, p)).collect();
+    (given, sources.outline.written.iter().map(|w| w.line).collect())
+}
+
+/// A value the document reads, what reads it, and the model's expression of
+/// it, with the offset of each whole number in the order the model's
+/// expression numbers them; and, for a property, the line of its element,
+/// which if the frame did not build it is read for nothing.
+struct Use {
+    want: Json,
+    model: G,
+    ints: Vec<usize>,
+    line: Option<usize>,
+}
+
+impl Use {
+    /// `g` written at the end of `text`, read as `want`.
+    fn new(want: Json, g: &G, text: &mut String, line: Option<usize>) -> Use {
+        let mut ints = Vec::new();
+        write(g, text, &mut ints);
+        Use { want, model: g.clone(), ints, line }
+    }
 }
 
 fn ratioish(p: Place) -> bool {
@@ -364,6 +392,8 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
     let mut texts = Vec::new();
     let mut made_bare = 0;
     let mut in_containers = 0;
+    let mut unbuilt = 0;
+    let mut documents = 0;
     for seed in env_seeds("FORMAL_PLACES", 0, 500) {
         let mut g = Gen { rng: Pcg64::seed_from_u64(seed) };
         let (want, kind) = g.pick(&[
@@ -393,24 +423,104 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
             Want::Colour => (Want::Finish, G::Record(vec![("albedo", G::Atom("#000000", json!("hex"))), ("emission", expr)])),
             w => (w, expr),
         };
-        let mut ints = Vec::new();
+        let mut uses: Vec<Use> = Vec::new();
+        if g.rng.random_range(0..3) == 0 {
+            let r = g.expr(Kind::Bare, 2);
+            let l = g.expr(Kind::Length, 2);
+            text.push_str("lighting { key_intensity = ");
+            uses.push(Use::new(json!("ratio"), &r, &mut text, None));
+            text.push_str("; ao_radius = ");
+            uses.push(Use::new(json!("length"), &l, &mut text, None));
+            text.push_str(" }\n\n");
+        }
         text.push_str("scene {\n  size = (100px, 40px)\n  row {\n");
-        let prop = match want {
-            Want::Ratio => "    stack { size = (10px, 10px); grow = ",
-            Want::Int => "    stack { size = (10px, 10px); seed = ",
-            Want::Length => "    gap = ",
-            Want::Finish => "    stack { size = (10px, 10px); finish = ",
-            _ => "    stack { size = (10px, 10px); transition = ",
+        let main = |text: &mut String, uses: &mut Vec<Use>, expr: &G, model: Option<(&G, &[usize])>| {
+            let line = text.matches('\n').count() + 1;
+            text.push_str(match want {
+                Want::Ratio => "    stack { size = (10px, 10px); grow = ",
+                Want::Int => "    stack { size = (10px, 10px); seed = ",
+                Want::Length => "    row { stack { size = (10px, 10px) }; gap = ",
+                Want::Finish => "    stack { size = (10px, 10px); finish = ",
+                _ => "    stack { size = (10px, 10px); transition = ",
+            });
+            let mut u = Use::new(want_to_json(want), expr, text, Some(line));
+            // Where the property reads the loop's binding, the model reads
+            // the element the binding is bound to first.
+            if let Some((model, first)) = model {
+                u.ints = first.iter().chain(&u.ints).copied().collect();
+                u.model = model.clone();
+            }
+            uses.push(u);
+            text.push_str(" }\n");
         };
-        text.push_str(prop);
-        write(&expr, &mut text, &mut ints);
-        text.push_str(if want == Want::Length { "\n    stack { size = (10px, 10px) }\n" } else { " }\n" });
+        let each = matches!(want, Want::Ratio | Want::Int | Want::Length);
+        match g.rng.random_range(0..if each { 5 } else { 4 }) {
+            0 => {
+                let cond = g.expr(Kind::Bool, 1);
+                text.push_str("    if ");
+                uses.push(Use::new(json!("bool"), &cond, &mut text, None));
+                text.push_str(" {\n");
+                main(&mut text, &mut uses, &expr, None);
+                text.push_str("    } else {\n");
+                let alt = g.expr(Kind::Bare, 2);
+                let line = text.matches('\n').count() + 1;
+                text.push_str("    stack { size = (10px, 10px); seed = ");
+                uses.push(Use::new(want_to_json(Want::Int), &alt, &mut text, Some(line)));
+                text.push_str(" }\n    }\n");
+            }
+            1 => {
+                let count = g.expr(Kind::Bare, 1);
+                text.push_str("    for i in 0 .. ");
+                uses.push(Use::new(json!("int"), &count, &mut text, None));
+                text.push_str(" {\n");
+                main(&mut text, &mut uses, &expr, None);
+                text.push_str("    }\n");
+            }
+            2 if each => {
+                // A list of what the property is, read through the loop's
+                // binding, which the model reads as the list's first
+                // element: the walk holds every element to each use of the
+                // binding, as an index read holds each to the read.
+                let list = match g.element(kind, 2) {
+                    G::Index(xs, _) => *xs,
+                    _ => unreachable!("an element is read by index"),
+                };
+                text.push_str("    for x in ");
+                let mut first = Vec::new();
+                write(&list, &mut text, &mut first);
+                let read = G::Index(Box::new(list), Box::new(G::Atom("0", json!("int"))));
+                if g.rng.random_range(0..3) == 0 {
+                    text.push_str(" key x");
+                    uses.push(Use { want: json!("nothing"), model: read.clone(), ints: first.clone(), line: None });
+                }
+                text.push_str(" {\n");
+                let (body, model) = match g.rng.random_range(0..2) {
+                    0 => (G::Var("x"), read),
+                    _ => {
+                        let other = g.expr(kind, 2);
+                        (G::Binary("+", Box::new(G::Var("x")), Box::new(other.clone())), G::Binary("+", Box::new(read), Box::new(other)))
+                    }
+                };
+                main(&mut text, &mut uses, &body, Some((&model, &first)));
+                text.push_str("    }\n");
+            }
+            _ => main(&mut text, &mut uses, &expr, None),
+        }
         text.push_str("  }\n}\n");
-        let given = places(dir.path(), &text);
+        let (given, _) = places(dir.path(), &text);
+        // Which elements the frame built of those an `if` or a `for` holds,
+        // asked of the document with each a plain box, so that one built
+        // and refused, which owes an edit nothing, is not taken for one the
+        // frame did not build.
+        let lines: Vec<usize> = uses.iter().filter_map(|u| u.line).collect();
+        let probe: String = text
+            .lines()
+            .enumerate()
+            .map(|(i, l)| if lines.contains(&(i + 1)) { "    stack { size = (10px, 10px) }\n".to_string() } else { fmt!("{l}\n") })
+            .collect();
+        let (_, built) = places(dir.path(), &probe);
         let at = |off: usize| given.iter().find(|(o, _)| *o == off).map(|(_, p)| *p);
         let made = |offsets: &[usize]| -> Vec<bool> { offsets.iter().map(|o| at(*o).is_some_and(ratioish)).collect() };
-        let bare = made(&ints);
-        made_bare += bare.iter().filter(|b| **b).count();
         // What each name holds as written and as edited, each bound in turn.
         let (mut held, mut held_edited): (Vec<(&str, Json)>, Vec<(&str, Json)>) = (Vec::new(), Vec::new());
         for ((n, g), offsets) in lets.iter().zip(&let_ints) {
@@ -425,11 +535,23 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
             held_edited.push((n, v_edited));
         }
         let env = |held: &[(&str, Json)]| held.iter().map(|(n, v)| json!([n, v])).collect::<Vec<_>>();
-        let none = vec![false; ints.len()];
-        let original = encode(&expr, &none, &mut 0);
-        let edited = encode(&expr, &bare, &mut 0);
-        queries.push(json!({"widens": [env(&held), env(&held_edited), want_to_json(want), original, edited]}));
-        texts.push((seed, text));
+        for u in &uses {
+            let bare = made(&u.ints);
+            made_bare += bare.iter().filter(|b| **b).count();
+            // What the frame did not build is read for nothing.
+            let want = match u.line {
+                Some(line) if !built.contains(&(line as u32)) => {
+                    unbuilt += 1;
+                    json!("nothing")
+                }
+                _ => u.want.clone(),
+            };
+            let original = encode(&u.model, &vec![false; u.ints.len()], &mut 0);
+            let edited = encode(&u.model, &bare, &mut 0);
+            queries.push(json!({"widens": [env(&held), env(&held_edited), want, original, edited]}));
+            texts.push((seed, text.clone()));
+        }
+        documents += 1;
     }
     let answers = ask_oracle(&queries);
     let wrong: Vec<String> = answers
@@ -440,10 +562,11 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
         .map(|((_, q), (seed, text))| fmt!("seed {seed}:\n{text}{q}"))
         .collect();
     println!(
-        "{} documents, {made_bare} whole numbers the Rust would make bare, {in_containers} in containers bound to names",
+        "{documents} documents, {} uses, {unbuilt} not built; {made_bare} whole numbers the Rust would make bare, {in_containers} in containers bound to names",
         texts.len()
     );
-    assert!(wrong.is_empty(), "{} of {} places the proof does not cover:\n{}", wrong.len(), texts.len(), wrong.join("\n\n"));
-    assert!(made_bare > texts.len() / 2, "only {made_bare} whole numbers made bare in {} documents", texts.len());
-    assert!(in_containers > texts.len() / 40, "only {in_containers} whole numbers made bare in containers bound to names");
+    assert!(wrong.is_empty(), "{} of {} uses the proof does not cover:\n{}", wrong.len(), texts.len(), wrong.join("\n\n"));
+    assert!(made_bare > documents / 2, "only {made_bare} whole numbers made bare in {documents} documents");
+    assert!(in_containers > documents / 40, "only {in_containers} whole numbers made bare in containers bound to names");
+    assert!(unbuilt > documents / 40, "only {unbuilt} uses not built in {documents} documents");
 }

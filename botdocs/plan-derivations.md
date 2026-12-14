@@ -499,8 +499,13 @@ the next to be useful.
   sliders, where it had the prelude's `default`'s, an edit of which
   changed every surface that names none.
 
-  Gaps: uses outside properties (a `for`'s list, an element-level `if`) are
-  not seen by `placed`, nor is the `lighting` block; bare
+  Uses outside properties are held as well as the properties
+  (`Outline::uses`): an element-level `if`'s condition, a `for`'s count,
+  list and key, the `lighting` block, and every name read in a block the
+  frame did not build or drew as a placeholder.
+
+  Gaps: inside a component that a block the frame did not build would
+  instance, the component's own module's names are not seen; bare
   words such as `vertical` are inputs to the
   explanation, not literals, so they get no editor, which matters only once
   an editor shows properties other than a finish.
