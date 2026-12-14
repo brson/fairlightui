@@ -37,41 +37,88 @@ use fairlightui_core::paint_kind::Albedo;
 use fairlightui_core::scene::Scene;
 use fairlightui_core::source::{Derived, Drafted, How, MaterialSource, Outline, Revision, Site, SourceEdit};
 use fairlightui_lang::literal::{self, Literal, Place, placed};
+use fairlightui_lang::schema::{self, Prop, Want};
 use fairlightui_lang::unit::Unit;
 
-/// A material field the page can move, as the `materials` block names it.
+/// A material field the page can move, and how its slider shows it.
+///
+/// What the language says of the field, that it is a fraction from 0 to 1,
+/// a length, or a whole number, is read from `schema::MATERIAL` and
+/// `schema::MATERIAL_FRACTIONS`; what is here is only the page's: its label,
+/// and where a slider over a field that is not a fraction runs.
 pub struct Field {
-    pub name: &'static str,
+    pub prop: Prop,
     pub label: &'static str,
-    pub unit: &'static str,
-    pub lo: f32,
-    pub hi: f32,
-    /// Written as a whole number.
-    pub whole: bool,
+    /// The slider's ends, of a field that is not a fraction.
+    span: Option<(f32, f32)>,
+    /// The unit the slider shows of a number with none: a stretch is a
+    /// multiple.
+    shown: &'static str,
 }
 
-const fn field(name: &'static str, label: &'static str, unit: &'static str, lo: f32, hi: f32) -> Field {
-    Field { name, label, unit, lo, hi, whole: false }
+const fn fraction(prop: Prop, label: &'static str) -> Field {
+    Field { prop, label, span: None, shown: "" }
+}
+
+const fn span(prop: Prop, label: &'static str, lo: f32, hi: f32) -> Field {
+    Field { prop, label, span: Some((lo, hi)), shown: "" }
+}
+
+impl Field {
+    /// The field's name, as the `materials` block writes it.
+    pub fn name(&self) -> &'static str {
+        self.prop.name()
+    }
+
+    /// What the field wants.
+    fn want(&self) -> Want {
+        let spec = schema::MATERIAL.iter().find(|p| p.name == self.prop);
+        spec.unwrap_or_else(|| panic!("`{}` is a material field", self.name())).want
+    }
+
+    /// Where the slider runs: from 0 to 1 for a fraction, and over the
+    /// page's span for any other.
+    pub fn bounds(&self) -> (f32, f32) {
+        match (schema::MATERIAL_FRACTIONS.contains(&self.prop), self.span) {
+            (true, None) => (0.0, 1.0),
+            (false, Some(span)) => span,
+            (true, Some(_)) => panic!("`{}` is a fraction, from 0 to 1, and is given a span", self.name()),
+            (false, None) => panic!("`{}` is not a fraction, and is given no span", self.name()),
+        }
+    }
+
+    /// Whether the field is a whole number.
+    pub fn whole(&self) -> bool {
+        self.want() == Want::Int
+    }
+
+    /// The unit the slider shows.
+    pub fn unit(&self) -> &'static str {
+        match self.want() {
+            Want::Length => "px",
+            _ => self.shown,
+        }
+    }
 }
 
 /// Every numeric material field, with the ranges the finish editor gives
-/// them.
+/// those that are not fractions.
 pub const FIELDS: [Field; 15] = [
-    field("roughness", "ROUGHNESS", "", 0.0, 1.0),
-    field("metallic", "METALLIC", "", 0.0, 1.0),
-    field("specular", "SPECULAR", "", 0.0, 1.0),
-    field("anisotropy", "ANISOTROPY", "", 0.0, 1.0),
-    field("clearcoat", "CLEARCOAT", "", 0.0, 1.0),
-    field("clearcoat_roughness", "COAT ROUGHNESS", "", 0.0, 1.0),
-    field("sheen", "SHEEN", "", 0.0, 1.0),
-    field("sheen_roughness", "SHEEN ROUGHNESS", "", 0.0, 1.0),
-    field("texture_scale", "TEXTURE SCALE", "px", 1.0, 24.0),
-    field("texture_relief", "TEXTURE RELIEF", "px", 0.0, 2.0),
-    field("texture_tone", "TEXTURE TONE", "", 0.0, 0.5),
-    field("texture_gloss", "TEXTURE GLOSS", "", 0.0, 0.5),
-    field("texture_stretch", "TEXTURE STRETCH", "x", 1.0, 64.0),
-    field("texture_detail", "TEXTURE DETAIL", "", 0.0, 1.0),
-    Field { name: "texture_seed", label: "TEXTURE SEED", unit: "", lo: 0.0, hi: 64.0, whole: true },
+    fraction(Prop::Roughness, "ROUGHNESS"),
+    fraction(Prop::Metallic, "METALLIC"),
+    fraction(Prop::Specular, "SPECULAR"),
+    fraction(Prop::Anisotropy, "ANISOTROPY"),
+    fraction(Prop::Clearcoat, "CLEARCOAT"),
+    fraction(Prop::ClearcoatRoughness, "COAT ROUGHNESS"),
+    fraction(Prop::Sheen, "SHEEN"),
+    fraction(Prop::SheenRoughness, "SHEEN ROUGHNESS"),
+    span(Prop::TextureScale, "TEXTURE SCALE", 1.0, 24.0),
+    span(Prop::TextureRelief, "TEXTURE RELIEF", 0.0, 2.0),
+    span(Prop::TextureTone, "TEXTURE TONE", 0.0, 0.5),
+    span(Prop::TextureGloss, "TEXTURE GLOSS", 0.0, 0.5),
+    Field { prop: Prop::TextureStretch, label: "TEXTURE STRETCH", span: Some((1.0, 64.0)), shown: "x" },
+    fraction(Prop::TextureDetail, "TEXTURE DETAIL"),
+    span(Prop::TextureSeed, "TEXTURE SEED", 0.0, 64.0),
 ];
 
 /// The most lines the tree of what a finish was made of takes, past which
@@ -183,7 +230,7 @@ impl Pick {
         m.fields
             .iter()
             .enumerate()
-            .filter_map(|(i, (name, ..))| FIELDS.iter().find(|f| f.name == &**name).map(|f| (i, f)))
+            .filter_map(|(i, (name, ..))| FIELDS.iter().find(|f| f.name() == &**name).map(|f| (i, f)))
             .collect()
     }
 
@@ -576,13 +623,14 @@ impl Picker {
             let (at, f) = *pick.fields().get(i)?;
             let (m, _) = pick.material.as_mut().expect("it has fields");
             let site = &m.fields[at].2;
-            let v = f.lo + n * (f.hi - f.lo);
+            let (lo, hi) = f.bounds();
+            let v = lo + n * (hi - lo);
             // A field is a number written as a whole one or with its unit:
             // `4px` stays in pixels, and a whole one stays whole while it is.
             let new = match Literal::read(&site.text) {
-                Literal::Int(_) if f.whole || v.round() == v => Literal::Int(v.round() as i64),
+                Literal::Int(_) if f.whole() || v.round() == v => Literal::Int(v.round() as i64),
                 Literal::Int(_) => Literal::Num(step(v, &site.text), Unit::None),
-                Literal::Num(_, u) if f.whole => Literal::Num(v.round(), u),
+                Literal::Num(_, u) if f.whole() => Literal::Num(v.round(), u),
                 Literal::Num(_, u) => Literal::Num(step(v, &site.text), u),
                 other => unreachable!("a material field is a number, not {other:?}"),
             };
@@ -720,13 +768,14 @@ impl Picker {
         };
         for (at, f) in p.fields() {
             let v = p.material.as_ref().expect("it has fields").0.fields[at].1;
+            let (lo, hi) = f.bounds();
             sliders.push(Slider {
                 label: f.label.to_string(),
-                unit: f.unit.to_string(),
-                lo: f.lo,
-                hi: f.hi,
+                unit: f.unit().to_string(),
+                lo,
+                hi,
                 literal: false,
-                at: ((v - f.lo) / (f.hi - f.lo)).clamp(0.0, 1.0),
+                at: ((v - lo) / (hi - lo)).clamp(0.0, 1.0),
             });
         }
         View {
@@ -821,6 +870,24 @@ fn lch_hex([l, c, h]: [f32; 3]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The page moves every numeric field a material has, in the order the
+    /// schema has them, and each one's slider is what the language says of
+    /// it: a fraction from 0 to 1, a length in pixels, a whole number whole.
+    #[test]
+    fn the_page_moves_every_numeric_material_field() {
+        let numeric: Vec<Prop> = schema::MATERIAL
+            .iter()
+            .filter(|p| matches!(p.want, Want::Ratio | Want::Length | Want::Int))
+            .map(|p| p.name)
+            .collect();
+        let moved: Vec<Prop> = FIELDS.iter().map(|f| f.prop).collect();
+        assert_eq!(moved, numeric);
+        for f in &FIELDS {
+            let (lo, hi) = f.bounds();
+            assert!(lo < hi, "`{}` runs from {lo} to {hi}", f.name());
+        }
+    }
 
     #[test]
     fn a_literal_survives_the_trip_through_lch() {

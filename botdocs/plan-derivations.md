@@ -491,7 +491,9 @@ the next to be useful.
   are leaves of every finish that names it, placed by `schema::MATERIAL`'s
   wants and, for the fields from 0 to 1, as fractions
   (`schema::MATERIAL_FRACTIONS`, a bound the checker does not hold, as a
-  colour function's fraction is). There is no second route: the page's
+  colour function's fraction is), which the page's sliders read too, so a
+  fraction's slider runs from 0 to 1 because the schema says so
+  (`picker::Field::bounds`). There is no second route: the page's
   and the browser's material sliders and lines read the definition off the
   finish's tree (`literal::material`), and `Sources::materials` is gone.
   The page shows a material's numbers as its labelled sliders and its

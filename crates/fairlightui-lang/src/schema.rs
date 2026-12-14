@@ -634,7 +634,8 @@ pub const MATERIAL: &[PropSpec] = &[
 ///
 /// Their want, a ratio, does not say so: like a colour function's fraction
 /// (`env::colour_function`), it is a bound the checker does not hold, and
-/// one past it is drawn as written. `literal::places` reads it.
+/// one past it is drawn as written. `literal::places` reads it, and the
+/// finish page's sliders run over it.
 pub const MATERIAL_FRACTIONS: &[Prop] = &[
     Prop::Roughness,
     Prop::Metallic,
