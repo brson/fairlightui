@@ -808,10 +808,10 @@ theorem angle_arg {t : Ty} {v : Value} (hs : t.settled = true) (hv : conforms v 
 
 theorem colourArgs_cases {f : String} {ws : List Want} (h : colourArgs f = some ws) :
     (f = "oklch" ∧ ws = [.ratio, .ratio, .angle]) ∨ (f = "mix" ∧ ws = [.colour, .colour, .ratio]) ∨
-      ((f = "lighten" ∨ f = "darken") ∧ ws = [.colour, .ratio]) := by
+      ((f = "lighten" ∨ f = "darken" ∨ f = "saturate" ∨ f = "desaturate") ∧ ws = [.colour, .ratio]) := by
   unfold colourArgs at h
   repeat' split at h
-  all_goals simp_all
+  all_goals simp_all [or_assoc]
 
 /-- `colour_call` given the wrong number of arguments refuses them. -/
 theorem colourVal_len {f : String} {ws : List Want} {vs : List Value} (hc : colourArgs f = some ws)
@@ -823,8 +823,8 @@ theorem colourVal_len {f : String} {ws : List Want} {vs : List Value} (hc : colo
   · match vs, h with
     | [_, _, _], h => simp at h
     | [], _ | [_], _ | [_, _], _ | _ :: _ :: _ :: _ :: _, _ => simp [colourVal]
-  · have ho : (f == "oklch") = false := by rcases hf with rfl | rfl <;> rfl
-    have hm : (f == "mix") = false := by rcases hf with rfl | rfl <;> rfl
+  · have ho : (f == "oklch") = false := by rcases hf with rfl | rfl | rfl | rfl <;> rfl
+    have hm : (f == "mix") = false := by rcases hf with rfl | rfl | rfl | rfl <;> rfl
     match vs, h with
     | [_, _], h => simp at h
     | [], _ | [_], _ | _ :: _ :: _ :: _, _ => simp [colourVal, ho, hm]
@@ -861,8 +861,8 @@ theorem colourVal_args {f : String} {ws : List Want} {tys : List Ty} {vs : List 
       cases e0 : satisfies .colour t0 <;> cases e1 : satisfies .colour t1 <;> cases e2 : satisfies .ratio t2 <;>
         simp [colourSaid, colourVal, colourGiven, r0, r1, r2, e0, e1, e2, Good, conforms]
     | [], _, _, hl | [_], _, _, hl | [_, _], _, _, hl | _ :: _ :: _ :: _ :: _, _, _, hl => simp at hl
-  · have ho : (f == "oklch") = false := by rcases hf with rfl | rfl <;> rfl
-    have hm : (f == "mix") = false := by rcases hf with rfl | rfl <;> rfl
+  · have ho : (f == "oklch") = false := by rcases hf with rfl | rfl | rfl | rfl <;> rfl
+    have hm : (f == "mix") = false := by rcases hf with rfl | rfl | rfl | rfl <;> rfl
     match tys, vs, hb, hl with
     | [t0, t1], [v0, v1], .cons h0 (.cons h1 .nil), _ =>
       simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hs
@@ -912,7 +912,7 @@ theorem unseen_of_said {f : String} {tys : List Ty} (h : (funTy f tys).2 = false
     refusedUnseen f tys.length = false := by
   cases hc : colourArgs f with
   | some ws =>
-    rcases colourArgs_cases hc with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl | rfl, -⟩ <;> rfl
+    rcases colourArgs_cases hc with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl | rfl | rfl | rfl, -⟩ <;> rfl
   | none => exact unseen_of_arity (funTy_said hc h).2
 
 theorem mixedTys_unmeasured {f : String} (h : measuredArgs f = (0, none)) :

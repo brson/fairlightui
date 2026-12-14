@@ -534,13 +534,14 @@ The concrete `==` (`CVal.equals`) is a structural definition, not a
 `partial` one, so it can be reasoned about: `CVal.equals_iff` proves it is
 equality, `==` of lists and records included.
 
-The colour functions, `oklch`, `mix`, `lighten` and `darken`, are in the
-model as the Rust has them: `colourArgs` is `env::colour_function`'s
-wants, which `funTy` holds each argument to with `satisfies`, as
-`check::call` does, and `colourVal` is `env::colour_call` in the order it
-reads its arguments. A lightness or a fraction outside 0 to 1, a chroma
-below 0 and a light brighter than white given as a colour are magnitudes,
-so each is `past` where the run reaches it. `colourVal_args` proves both
+The colour functions, `oklch`, `mix`, `lighten`, `darken`, `saturate` and
+`desaturate`, are in the model as the Rust has them: `colourArgs` is
+`env::colour_function`'s wants, which `funTy` holds each argument to with
+`satisfies`, as `check::call` does, and `colourVal` is `env::colour_call` in
+the order it reads its arguments. A lightness or a fraction outside 0 to 1,
+a chroma below 0 or endless, an endless amount to saturate by and a light
+brighter than white given as a colour are magnitudes, so each is `past`
+where the run reaches it. `colourVal_args` proves both
 halves: of settled types, a call the check pass says nothing of makes a
 colour or is past a bound, and one it says something of is refused. The
 expression test writes colour calls at random and, per seed, eight whose

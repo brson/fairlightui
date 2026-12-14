@@ -121,7 +121,7 @@ impl Gen {
             Kind::Colour => match self.rng.random_range(0..5) {
                 0 => G::Call("oklch", vec![self.expr(Kind::Bare, depth - 1), self.expr(Kind::Bare, depth - 1), G::Atom("250deg", json!({"num": "deg"}))]),
                 1 => G::Call("mix", vec![self.expr(Kind::Colour, depth - 1), self.expr(Kind::Colour, depth - 1), self.expr(Kind::Bare, depth - 1)]),
-                2 => G::Call(self.pick(&["lighten", "darken"]), vec![self.expr(Kind::Colour, depth - 1), self.expr(Kind::Bare, depth - 1)]),
+                2 => G::Call(self.pick(&["lighten", "darken", "saturate", "desaturate"]), vec![self.expr(Kind::Colour, depth - 1), self.expr(Kind::Bare, depth - 1)]),
                 3 => G::Cond(b(self, Kind::Bool), b(self, Kind::Colour), b(self, Kind::Colour)),
                 _ => self.expr(Kind::Colour, 0),
             },

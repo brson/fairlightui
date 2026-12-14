@@ -199,7 +199,7 @@ impl Color {
     pub fn to_oklch(self) -> [f32; 3] {
         let [l, a, b] = oklab([self.r, self.g, self.b]);
         let c = (a * a + b * b).sqrt();
-        let h = if c < 1e-4 { 0.0 } else { b.atan2(a).to_degrees().rem_euclid(360.0) };
+        let h = if c < GREY { 0.0 } else { b.atan2(a).to_degrees().rem_euclid(360.0) };
         [l, c, h]
     }
 
@@ -210,6 +210,19 @@ impl Color {
     pub fn lightened(self, by: f32) -> Color {
         let [l, c, h] = self.to_oklch();
         Color::oklch(l + by, c, h)
+    }
+
+    /// This colour with its OKLCH chroma moved by `by`, held to no less than
+    /// 0: more saturated for a positive `by` and less for a negative one, of
+    /// the same lightness and hue as far as the display can show them. See
+    /// [`Color::oklch`]. A grey stays as it is, having no hue to be more of.
+    ///
+    /// Panics on a `by` that is infinite or not a number, as `oklch` does on
+    /// such a chroma: the language refuses one before it gets here.
+    pub fn saturated(self, by: f32) -> Color {
+        let [l, c, h] = self.to_oklch();
+        assert!(by.is_finite(), "an OKLCH chroma moves by a finite amount, not {by}");
+        Color::oklch(l, if c < GREY { 0.0 } else { c + by }, h)
     }
 
     /// The colour `t` of the way from this one to `other`, in OKLab, where
@@ -291,6 +304,10 @@ impl From<Color> for Brush {
         Brush::Solid(c)
     }
 }
+
+/// The OKLCH chroma below which a colour is a grey, whose hue is only
+/// rounding: an eight-bit colour that is not a grey has far more.
+const GREY: f32 = 1e-4;
 
 /// The linear sRGB colour, each channel 0 to 1, nearest OKLCH `l`, `c` and
 /// `h` in degrees: CSS Color 4's gamut mapping.
@@ -390,6 +407,7 @@ mod tests {
                     let back = Color::oklch(round(l, 1e5), round(c, 1e5), round(h, 1e3));
                     assert_eq!(back, Color::hex(hex), "#{hex:06x}");
                     assert_eq!(Color::hex(hex).lightened(0.0), Color::hex(hex), "#{hex:06x}");
+                    assert_eq!(Color::hex(hex).saturated(0.0), Color::hex(hex), "#{hex:06x}");
                 }
             }
         }
@@ -425,6 +443,40 @@ mod tests {
         let mid = black.mixed(white, 0.5).to_oklch()[0];
         assert!((mid - 0.5).abs() < 0.02, "{mid}");
     }
+
+    #[test]
+    fn saturating_moves_chroma_as_asked_and_keeps_the_rest() {
+        let brown = Color::hex(0xb67c55);
+        let [l, c, h] = brown.to_oklch();
+        for by in [0.03, 0.05, -0.03, -0.06] {
+            let [l2, c2, h2] = brown.saturated(by).to_oklch();
+            assert!((c2 - (c + by)).abs() < 0.005, "{by}: {c2}");
+            assert!((l2 - l).abs() < 0.005, "{by}: {l2}");
+            assert!((h2 - h).abs() < 5.0, "{by}: {h2}");
+        }
+        // Past none is the grey of its lightness, and past what the display
+        // shows is the most it does.
+        let [r, g, b, _] = brown.saturated(-1.0).to_srgb8();
+        assert!(r == g && g == b, "{r} {g} {b}");
+        let most = brown.saturated(1.0);
+        assert!((most.to_oklch()[0] - l).abs() < 0.02);
+        assert!(most.to_oklch()[1] > c + 0.05);
+    }
+
+    /// A grey has no hue, so more chroma would be of a hue nobody chose.
+    #[test]
+    fn a_grey_does_not_saturate() {
+        for v in 0..=255u32 {
+            let grey = Color::hex(v << 16 | v << 8 | v);
+            for by in [-0.2, 0.0, 0.2, 1.0] {
+                assert_eq!(grey.saturated(by), grey, "{v} by {by}");
+            }
+        }
+        // The faintest tint is not one.
+        let tint = Color::hex(0xfffffe);
+        assert!(tint.saturated(0.1).to_oklch()[1] > 0.05);
+    }
+
     use super::*;
 
     fn close(a: f32, b: f32) -> bool {

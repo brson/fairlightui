@@ -253,6 +253,8 @@ fn expressions_agree() {
                 ("mix", &["colour", "colour", "ratio"][..]),
                 ("lighten", &["colour", "ratio"][..]),
                 ("darken", &["colour", "ratio"][..]),
+                ("saturate", &["colour", "ratio"][..]),
+                ("desaturate", &["colour", "ratio"][..]),
             ]);
             let (srcs, asts): (Vec<String>, Vec<Json>) = wants
                 .iter()

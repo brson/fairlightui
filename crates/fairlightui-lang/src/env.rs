@@ -1414,7 +1414,7 @@ impl<'a> Env<'a> {
 /// The closed set of functions a document may call.
 pub const FUNCTIONS: &[&str] = &[
     "lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "fill", "fixed",
-    "signed", "oklch", "mix", "lighten", "darken",
+    "signed", "oklch", "mix", "lighten", "darken", "saturate", "desaturate",
 ];
 
 /// One argument of a colour function.
@@ -1423,7 +1423,8 @@ pub struct ColourArg {
     /// What it is called, in what is said of it.
     pub what: &'static str,
     /// Whether it is a fraction, from 0 to 1: a lightness, how much of a
-    /// mix, or how far to lighten, past which is white.
+    /// mix, how far to lighten, past which is white, or how far to saturate,
+    /// past which is more than any display shows.
     pub fraction: bool,
 }
 
@@ -1440,7 +1441,7 @@ pub fn colour_function(name: &str) -> Option<&'static [ColourArg]> {
     match name {
         "oklch" => Some(OKLCH),
         "mix" => Some(MIX),
-        "lighten" | "darken" => Some(SHIFT),
+        "lighten" | "darken" | "saturate" | "desaturate" => Some(SHIFT),
         _ => None,
     }
 }
@@ -1722,8 +1723,9 @@ pub fn not_whole(what: &str, this: &str) -> String {
 
 /// A colour function of the values `vs`, written as `args`: `oklch(l, c,
 /// h)` of a lightness from 0 to 1, a chroma and a hue in degrees, `mix(a,
-/// b, t)` of two colours and a fraction, and `lighten(c, by)` and
-/// `darken(c, by)` of a colour and how far to move its lightness. All are in
+/// b, t)` of two colours and a fraction, `lighten(c, by)` and `darken(c,
+/// by)` of a colour and how far to move its lightness, and `saturate(c, by)`
+/// and `desaturate(c, by)` of one and how far to move its chroma. All are in
 /// OKLCH and give the nearest colour the display shows: see
 /// [`Color::oklch`].
 ///
@@ -1747,6 +1749,13 @@ fn colour_call(name: &str, vs: &[Value], args: &[Expr], span: Span) -> Result<Co
             false => Err(Diag::new(args[i].span, format!("`{name}`'s {what} is from 0 to 1, found {v}"))),
         }
     };
+    // A division by nothing makes an endless one, which no chroma has.
+    let finite = |i: usize, what: &str, v: f32| -> Result<f32, Diag> {
+        match v.is_finite() {
+            true => Ok(v),
+            false => Err(Diag::new(args[i].span, format!("`{name}`'s {what} is a finite number, found {v}"))),
+        }
+    };
     let colour = |i: usize| -> Result<Color, Diag> {
         match &vs[i] {
             Value::Colour(c, _) if !c.is_over_white() => Ok(*c),
@@ -1762,10 +1771,7 @@ fn colour_call(name: &str, vs: &[Value], args: &[Expr], span: Span) -> Result<Co
             if c < 0.0 {
                 return Err(Diag::new(args[1].span, format!("`oklch`'s chroma is not less than 0, found {c}")));
             }
-            // A division by nothing makes one, which no colour has.
-            if !c.is_finite() {
-                return Err(Diag::new(args[1].span, format!("`oklch`'s chroma is a finite number, found {c}")));
-            }
+            let c = finite(1, "chroma", c)?;
             let h = match vs[2] {
                 Value::Num(h, Unit::Deg) => h,
                 _ => {
@@ -1781,6 +1787,8 @@ fn colour_call(name: &str, vs: &[Value], args: &[Expr], span: Span) -> Result<Co
         }
         "lighten" => colour(0)?.lightened(number(1, "amount")?),
         "darken" => colour(0)?.lightened(-number(1, "amount")?),
+        "saturate" => colour(0)?.saturated(finite(1, "amount", number(1, "amount")?)?),
+        "desaturate" => colour(0)?.saturated(-finite(1, "amount", number(1, "amount")?)?),
         _ => unreachable!("every colour function is answered"),
     })
 }
@@ -2188,6 +2196,29 @@ mod tests {
         assert!(err("oklch(0.5, 1 / 0, 250deg)").message.contains("chroma is a finite number, found inf"));
         assert!(err("oklch(0.5, -1 / 0, 250deg)").message.contains("chroma is not less than 0"));
         assert!(matches!(ev("oklch(0.5, 1000000, 250deg)"), Value::Colour(..)));
+    }
+
+    /// `saturate` and `desaturate` move the chroma each its own way, and
+    /// refuse an endless amount as `oklch` does an endless chroma.
+    #[test]
+    fn saturating_and_desaturating_are_opposite() {
+        let chroma = |src: &str| match ev(src) {
+            Value::Colour(c, _) => c.to_oklch()[1],
+            v => panic!("{src} is {}", v.kind()),
+        };
+        let c = chroma("#b67c55");
+        assert!((chroma("saturate(#b67c55, 0.04)") - c - 0.04).abs() < 0.005);
+        assert!((chroma("desaturate(#b67c55, 0.04)") - c + 0.04).abs() < 0.005);
+        assert!(matches!(ev("saturate(#b67c55, 0) == #b67c55"), Value::Bool(true)));
+        assert!(chroma("desaturate(#b67c55, 1)") < 1e-4);
+        for f in ["saturate", "desaturate"] {
+            for by in ["1 / 0", "-1 / 0", "0 / 0"] {
+                let said = err(&format!("{f}(#b67c55, {by})")).message;
+                assert!(said.contains(&format!("`{f}`'s amount is a finite number")), "{said}");
+            }
+            assert!(err(&format!("{f}(#b67c55, 4px)")).message.contains("amount is a bare number"));
+            assert!(err(&format!("{f}(#b67c55 * 6, 0.1)")).message.contains("brighter than white"));
+        }
     }
 
     /// Digits alone are a whole number, worked out whole; a point, an

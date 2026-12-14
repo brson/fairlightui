@@ -40,14 +40,14 @@ namespace Fairlight
 other name a tagged value. -/
 def functions : List String :=
   ["lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "fill", "fixed", "signed",
-    "oklch", "mix", "lighten", "darken"]
+    "oklch", "mix", "lighten", "darken", "saturate", "desaturate"]
 
 /-- `env::colour_function`: the wants of the arguments of a function that
 makes a colour, if `f` is one. -/
 def colourArgs (f : String) : Option (List Want) :=
   if f == "oklch" then some [.ratio, .ratio, .angle]
   else if f == "mix" then some [.colour, .colour, .ratio]
-  else if f == "lighten" || f == "darken" then some [.colour, .ratio]
+  else if f == "lighten" || f == "darken" || f == "saturate" || f == "desaturate" then some [.colour, .ratio]
   else none
 
 inductive Expr where
@@ -442,8 +442,10 @@ def colourGiven (v : Value) (k : List (Outcome Value)) : List (Outcome Value) :=
   if v.isColour then .past :: k else [.refused]
 
 /-- `env::colour_call`, of the arguments' values, in the order it reads
-them: a lightness or a fraction past 0 to 1, and a chroma below 0, are past
-a bound. -/
+them: a lightness or a fraction past 0 to 1, a chroma below 0 or endless,
+and an endless amount to saturate by are past a bound. The last is among
+what `colourGiven` says of the colour before it, so the four that move a
+colour are one case. -/
 def colourVal (f : String) (vs : List Value) : List (Outcome Value) :=
   if f == "oklch" then match vs with
     | [l, c, h] =>

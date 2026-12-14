@@ -493,14 +493,15 @@ The list is closed, and every call is arity-checked:
 | `oklch(l, c, h)` | a colour of OKLCH lightness `l` (0 to 1), chroma `c` and hue `h`, an angle: `oklch(0.66, 0.197, 23deg)` |
 | `mix(a, b, f)` | the colour `f` (0 to 1) of the way from `a` to `b`, in OKLab, where halfway looks halfway |
 | `lighten(c, by)`, `darken(c, by)` | `c` with its OKLCH lightness moved by `by`, a bare number: `lighten(c, 0.1)` |
+| `saturate(c, by)`, `desaturate(c, by)` | `c` with its OKLCH chroma moved by `by`, a bare number: `saturate(c, 0.05)`. Chroma runs from 0, a grey, to about 0.3, the most a display shows, and a grey stays a grey |
 
 The colour functions give the nearest colour the display shows, as eight-bit
 sRGB: one it cannot show gives up chroma, keeping its lightness and hue, by
 CSS Color 4's gamut mapping. So a hex literal written as `oklch` to enough
-places is exactly that literal, and `lighten(c, 0)` is `c`. A colour given to
-one is no brighter than white: make the colour, then scale it into a light,
-`lighten(c, 0.1) * 6`. Otherwise a colour only scales by a bare number,
-`c * 0.5`, and compares with `==`.
+places is exactly that literal, and `lighten(c, 0)` and `saturate(c, 0)` are
+`c`. A colour given to one is no brighter than white: make the colour, then
+scale it into a light, `lighten(c, 0.1) * 6`. Otherwise a colour only scales
+by a bare number, `c * 0.5`, and compares with `==`.
 
 A call to any other name is a **tagged value**, which the receiving property
 interprets. These are all of them:
