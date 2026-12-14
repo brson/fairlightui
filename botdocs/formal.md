@@ -882,6 +882,15 @@ and the nightly `formal (long)` workflow asks ten thousand more, from a
 seed each run moves on, so that the nights cover seeds no push asks. See
 [Continuous integration](ci.md).
 
+A generated case that hangs ends the run rather than stalling it: every
+suite's seeds come from `env_seeds`, whose watchdog takes a seed that runs
+past `FORMAL_CASE_SECONDS`, 60 by default, for a hang, writes which seed
+it was and how to run it alone (`FORMAL_PLACES_SEED=1234
+FORMAL_PLACES_COUNT=1`), and exits. `ask_seeds` draws its batches from
+those seeds, and the time a batch takes the oracle is not counted against
+its last seed. The `oklch` hang of an endless chroma
+was found by bisecting seeds by hand.
+
 `test-formal` asks 1,830 questions a seed, of nine kinds: `binary` and
 `eval` for every operator, `fits`, `satisfies`, `accepts`, `conforms`,
 `join`, `widened` and `of`. Besides values at random, each seed writes one as a
@@ -931,7 +940,11 @@ cargo test -p fairlightui-formal-tests --test law_tests
 `just test-formal`): generated documents, each one property over names
 bound to literals, at a ratio, a whole number, a length and a motion; every
 whole number `literal::placed` would make bare is made bare in the model's
-expression, and the oracle's `widens` must hold of the edit. Seeds come
+expression, and the oracle's `widens` must hold of the edit. A loop over a
+list is the most likely wrapping, and its list half the time one an `if`
+chose, since a loop's binding holding the list the `if` did not choose is
+the rarest thing it asks: a thousand seeds hold about a hundred such
+loops, and dropping that hold is caught in each half of them. Seeds come
 from `FORMAL_PLACES_SEED` and `FORMAL_PLACES_COUNT`.
 
 **Whole documents** (`tests/binding_tests.rs`, in `just test`). Every

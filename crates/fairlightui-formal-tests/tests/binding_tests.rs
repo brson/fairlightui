@@ -222,7 +222,7 @@ fn every_binding_holds_its_value_as_its_type_does() {
     let mut bindings = 0;
     let mut failures = Vec::new();
     let seeds = env_seeds("FORMAL_DOCS", 0, 2000);
-    let count = seeds.end - seeds.start;
+    let count = seeds.total();
     for seed in seeds {
         let mut g = Gen::new(seed);
         let src = Doc { g: &mut g }.write();

@@ -43,21 +43,25 @@ const BATCH: usize = 50;
 /// before the next is made, so that a run of many seeds takes no more
 /// memory than a short one.
 pub fn ask_seeds<T>(
-    seeds: std::ops::Range<u64>,
+    mut seeds: Seeds,
     mut of: impl FnMut(u64) -> Vec<Question<T>>,
     mut check: impl FnMut(Question<T>, Json),
 ) -> usize {
     let mut asked = 0;
-    for start in seeds.clone().step_by(BATCH) {
-        let batch = start..seeds.end.min(start + BATCH as u64);
-        let questions: Vec<Question<T>> = batch.flat_map(&mut of).collect();
+    loop {
+        let mut made = 0;
+        let questions: Vec<Question<T>> =
+            seeds.by_ref().take(BATCH).inspect(|_| made += 1).flat_map(&mut of).collect();
+        if made == 0 {
+            return asked;
+        }
+        seeds.pause();
         let answers = ask_oracle(&questions);
         asked += questions.len();
         for (q, model) in questions.into_iter().zip(answers) {
             check(q, model);
         }
     }
-    asked
 }
 
 /// What disagreed: how many, and the first few of them to print.
@@ -102,13 +106,97 @@ fn ask_oracle<T>(questions: &[Question<T>]) -> Vec<Json> {
 
 /// The seeds a suite runs: `COUNT` of them from `SEED`, each read from the
 /// environment as `{prefix}_SEED` and `{prefix}_COUNT`.
-pub fn env_seeds(prefix: &str, seed: u64, count: u64) -> std::ops::Range<u64> {
+///
+/// One case that runs for longer than `FORMAL_CASE_SECONDS`, 60 by default,
+/// is taken for a hang: the process says which seed it was, and how to run
+/// it alone, and exits. A hang otherwise says nothing until whatever runs
+/// the suite gives up on it.
+pub fn env_seeds(prefix: &'static str, seed: u64, count: u64) -> Seeds {
     let read = |name: &str, default: u64| match std::env::var(fmt!("{prefix}_{name}")) {
         Ok(s) => s.parse().unwrap_or_else(|_| panic!("{prefix}_{name} is a number, not `{s}`")),
         Err(_) => default,
     };
     let seed = read("SEED", seed);
-    seed..seed + read("COUNT", count)
+    let limit = match std::env::var("FORMAL_CASE_SECONDS") {
+        Ok(s) => s.parse().unwrap_or_else(|_| panic!("FORMAL_CASE_SECONDS is a number, not `{s}`")),
+        Err(_) => 60,
+    };
+    let watch = Arc::new(std::sync::Mutex::new(Watched { running: None, done: false }));
+    let seen = watch.clone();
+    std::thread::spawn(move || watchdog(prefix, std::time::Duration::from_secs(limit), &seen));
+    Seeds { seeds: seed..seed + read("COUNT", count), watch }
+}
+
+/// The seeds of a suite, each watched while it runs; see [`env_seeds`].
+pub struct Seeds {
+    seeds: std::ops::Range<u64>,
+    watch: Arc<std::sync::Mutex<Watched>>,
+}
+
+/// The seed running and since when, and whether the suite is past them.
+struct Watched {
+    running: Option<(u64, std::time::Instant)>,
+    done: bool,
+}
+
+impl Seeds {
+    /// How many seeds are left to run.
+    pub fn total(&self) -> u64 {
+        self.seeds.end - self.seeds.start
+    }
+
+    /// Stop timing the last seed, while its batch is asked of the oracle.
+    fn pause(&self) {
+        self.watch.lock().expect("the watchdog does not panic").running = None;
+    }
+
+    fn stop(&self) {
+        let mut w = self.watch.lock().expect("the watchdog does not panic");
+        w.done = true;
+    }
+}
+
+impl Iterator for Seeds {
+    type Item = u64;
+
+    fn next(&mut self) -> Option<u64> {
+        let next = self.seeds.next();
+        match next {
+            Some(seed) => self.watch.lock().expect("the watchdog does not panic").running = Some((seed, std::time::Instant::now())),
+            None => self.stop(),
+        }
+        next
+    }
+}
+
+impl Drop for Seeds {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Watch the seeds of the suite `prefix`, and end the process if one runs
+/// past `limit`.
+fn watchdog(prefix: &str, limit: std::time::Duration, watch: &std::sync::Mutex<Watched>) {
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let w = watch.lock().expect("the suite does not panic holding the watch");
+        if w.done {
+            return;
+        }
+        if let Some((seed, since)) = w.running
+            && since.elapsed() > limit
+        {
+            // Past the test harness's capture, which the exit would lose.
+            let said = fmt!(
+                "{prefix} seed {seed} has run for more than {}s, which is taken for a hang; \
+                 run it alone with {prefix}_SEED={seed} {prefix}_COUNT=1\n",
+                limit.as_secs()
+            );
+            std::io::Write::write_all(&mut std::io::stderr(), said.as_bytes()).expect("stderr takes a line");
+            std::process::exit(101);
+        }
+    }
 }
 
 // -- the encoding, as `formal/Fairlight/Json.lean` reads it ---------------------

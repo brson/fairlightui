@@ -161,6 +161,30 @@ impl Gen {
 }
 
 impl Gen {
+    /// A list a `for` walks: half the time whichever of two an `if` makes,
+    /// so that the elements of the one it did not make, which the loop's
+    /// binding could be bound to, are held to its uses.
+    fn loop_list(&mut self, kind: Kind) -> G {
+        let named = match kind {
+            Kind::Bare => Some(("xs", 3)),
+            Kind::Length => Some(("ls", 2)),
+            _ => None,
+        };
+        let list = |g: &mut Gen| -> G {
+            match (g.rng.random_range(0..2), named) {
+                (0, Some((name, _))) => G::Var(name),
+                _ => G::List((0..g.rng.random_range(1..=3)).map(|_| g.expr(kind, 1)).collect()),
+            }
+        };
+        match self.rng.random_range(0..2) {
+            0 => {
+                let (a, b) = (list(self), list(self));
+                G::Cond(Box::new(self.expr(Kind::Bool, 0)), Box::new(a), Box::new(b))
+            }
+            _ => list(self),
+        }
+    }
+
     /// An element read out of a list written out, or out of whichever of two
     /// an `if` makes, by an index written as a whole number in range: each
     /// element of each list is made for what the read is.
@@ -391,6 +415,7 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
     let mut made_bare = 0;
     let mut in_containers = 0;
     let mut unbuilt = 0;
+    let mut chosen = 0;
     let mut documents = 0;
     let of = |seed| {
         let mut asked = Vec::new();
@@ -453,7 +478,9 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
             text.push_str(" }\n");
         };
         let each = matches!(want, Want::Ratio | Want::Int | Want::Length);
-        match g.rng.random_range(0..if each { 5 } else { 4 }) {
+        // A loop over a list twice as often as each other wrapping, where
+        // the property can read one: it is the one with the most to hold.
+        match g.rng.random_range(0..if each { 6 } else { 4 }) {
             0 => {
                 let cond = g.expr(Kind::Bool, 1);
                 text.push_str("    if ");
@@ -475,20 +502,20 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
                 main(&mut text, &mut uses, &expr, None);
                 text.push_str("    }\n");
             }
-            2 if each => {
+            2 | 3 if each => {
                 // A list of what the property is, read through the loop's
                 // binding, which the model reads as the list's first
                 // element: the walk holds every element to each use of the
                 // binding, as an index read holds each to the read.
-                let list = match g.element(kind, 2) {
-                    G::Index(xs, _) => *xs,
-                    _ => unreachable!("an element is read by index"),
-                };
+                let list = g.loop_list(kind);
+                if matches!(list, G::Cond(..)) {
+                    chosen += 1;
+                }
                 text.push_str("    for x in ");
                 let mut first = Vec::new();
                 write(&list, &mut text, &mut first);
                 let read = G::Index(Box::new(list), Box::new(G::Atom("0", json!("int"))));
-                if g.rng.random_range(0..3) == 0 {
+                if g.rng.random_range(0..2) == 0 {
                     text.push_str(" key x");
                     uses.push(Use { want: json!("nothing"), model: read.clone(), ints: first.clone(), line: None });
                 }
@@ -560,10 +587,12 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
         }
     });
     println!(
-        "{documents} documents, {uses} uses, {unbuilt} not built; {made_bare} whole numbers the Rust would make bare, {in_containers} in containers bound to names"
+        "{documents} documents, {uses} uses, {unbuilt} not built, {chosen} loops over a list an `if` chose; \
+         {made_bare} whole numbers the Rust would make bare, {in_containers} in containers bound to names"
     );
     assert!(wrong.count == 0, "{} of {uses} uses the proof does not cover:\n{}", wrong.count, wrong.shown());
     assert!(made_bare > documents / 2, "only {made_bare} whole numbers made bare in {documents} documents");
     assert!(in_containers > documents / 40, "only {in_containers} whole numbers made bare in containers bound to names");
     assert!(unbuilt > documents / 40, "only {unbuilt} uses not built in {documents} documents");
+    assert!(chosen > documents / 40, "only {chosen} loops over a list an `if` chose in {documents} documents");
 }
