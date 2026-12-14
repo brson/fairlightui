@@ -376,6 +376,21 @@ const DEFS: usize = 1 << 20;
 /// Where the offsets into the component file `part.fui` start.
 const PART: usize = 2 << 20;
 
+/// Whether the document `text` loads and its first frame says nothing went
+/// wrong.
+fn loads(dir: &std::path::Path, text: &str) -> bool {
+    let path = dir.join("doc.fui");
+    std::fs::write(&path, text).X();
+    match Document::open(&path) {
+        Ok(doc) => {
+            let mut hosted = Hosted::new(doc);
+            hosted.frame(0.0, &mut FixedMetrics::default());
+            hosted.error().is_none()
+        }
+        Err(_) => false,
+    }
+}
+
 /// The places the Rust gives each literal of a document, by offset, from
 /// [`DEFS`] and [`PART`] in those files, and the lines of the elements the
 /// frame built in the document.
@@ -432,6 +447,7 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
     let mut unbuilt = 0;
     let mut chosen = 0;
     let mut in_parts = 0;
+    let mut unread = 0;
     let mut parts_unbuilt = 0;
     let mut documents = 0;
     let of = |seed| {
@@ -586,6 +602,26 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
             std::fs::write(dir.path().join("part.fui"), &part).X();
         }
         text.push_str("  }\n}\n");
+        // A third of the documents bind a name nothing reads, which is made
+        // all the same, and refuses the document where it refuses: of what
+        // a property is made, which may read a list by index, or only of
+        // literals, lists, records and names, which none of the names are
+        // bound to anything but, and which the Rust leaves free. Written after
+        // the scene, so that leaving out one that will not load moves no
+        // offset.
+        if g.rng.random_range(0..3) == 0 {
+            let kind = g.pick(&[Kind::Bare, Kind::Length, Kind::Colour]);
+            let u = g.expr(kind, 3);
+            let mut with = text.clone();
+            with.push_str("let u = ");
+            let u = Use::new(json!("unread"), &u, &mut with, None);
+            with.push('\n');
+            if loads(dir.path(), &with) {
+                text = with;
+                uses.push(u);
+                unread += 1;
+            }
+        }
         let (given, _) = places(dir.path(), &text);
         // Which elements the frame built of those an `if` or a `for` holds,
         // asked of the document with each a plain box, so that one built
@@ -630,7 +666,11 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
             };
             let original = encode(&u.model, &vec![false; u.ints.len()], &mut 0);
             let edited = encode(&u.model, &bare, &mut 0);
-            let query = json!({"widens": [env(&held), env(&held_edited), want, original, edited]});
+            // What a `let` nothing reads may become is asked as such.
+            let query = match want == json!("unread") {
+                true => json!({"unread": [env(&held), env(&held_edited), original, edited]}),
+                false => json!({"widens": [env(&held), env(&held_edited), want, original, edited]}),
+            };
             asked.push(Question { what: fmt!("seed {seed}:\n{text}"), query, rust: () });
         }
         documents += 1;
@@ -644,7 +684,7 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
     });
     println!(
         "{documents} documents, {uses} uses, {unbuilt} not built, {chosen} loops over a list an `if` chose, \
-         {in_parts} component instances of which {parts_unbuilt} not built; \
+         {in_parts} component instances of which {parts_unbuilt} not built, {unread} names nothing reads; \
          {made_bare} whole numbers the Rust would make bare, {in_containers} in containers bound to names"
     );
     assert!(wrong.count == 0, "{} of {uses} uses the proof does not cover:\n{}", wrong.count, wrong.shown());
@@ -652,5 +692,6 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
     assert!(in_containers > documents / 40, "only {in_containers} whole numbers made bare in containers bound to names");
     assert!(unbuilt > documents / 40, "only {unbuilt} uses not built in {documents} documents");
     assert!(chosen > documents / 40, "only {chosen} loops over a list an `if` chose in {documents} documents");
+    assert!(unread > documents / 40, "only {unread} names nothing reads in {documents} documents");
     assert!(parts_unbuilt > documents / 40, "only {parts_unbuilt} component instances not built in {documents} documents");
 }

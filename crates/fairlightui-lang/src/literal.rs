@@ -7,6 +7,9 @@
 //! [`Literal::write`] writes one so that `read` gives it back exactly, which
 //! the tests hold of every kind.
 
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use fairlightui_core::source::{Derived, How, MaterialSource, Outline, Site, UseOf};
 
 use crate::ast::ExprKind;
@@ -131,6 +134,12 @@ pub enum Place {
 /// a `for`'s count to a whole number, a `lighting` field to what the rig
 /// wants of it, and a name read where the frame built nothing, or a `for`'s
 /// key, to what it is.
+///
+/// So is what is made where it is bound, read or not, since a scope that
+/// cannot make it refuses: a palette's or a theme's entry to a finish, a
+/// prop's default to the type declared, and a `let` that nothing else
+/// reads to what it is. A `let` something does read is held there, through
+/// the name, which holds everything in it that could refuse.
 pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
     let mut out: Vec<(Site, Place)> = Vec::new();
     let mut add = |each: Vec<(Site, Place)>| {
@@ -165,6 +174,24 @@ pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
             add(each);
         }
     }
+    // What every property and every other use walks, through names, so a
+    // `let` none of them reaches is known: all of it but the elements of the
+    // list a `for` walks, which its binding's uses hold.
+    let mut read: HashSet<*const Derived> = HashSet::new();
+    let mut stack: Vec<(&Arc<Derived>, bool)> =
+        o.written.iter().flat_map(|w| &w.props).filter_map(|f| f.derived.as_ref()).map(|d| (d, false)).collect();
+    for u in &o.uses {
+        if !matches!(u.of, UseOf::Bound) {
+            stack.push((&u.derived, matches!(u.of, UseOf::Each)));
+        }
+    }
+    while let Some((d, each)) = stack.pop() {
+        let each = each && matches!(d.how, How::List | How::Name | How::Chosen | How::Decided);
+        if (each && matches!(d.how, How::List)) || !read.insert(Arc::as_ptr(d)) {
+            continue;
+        }
+        stack.extend(d.parts.iter().chain(&d.untaken).map(|p| (p, each)));
+    }
     for u in &o.uses {
         let at = match &u.of {
             UseOf::Condition => At::Want(Want::Bool),
@@ -175,12 +202,27 @@ pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
                 let spec = schema::LIGHTING.iter().find(|p| p.name.name() == &**name);
                 At::Want(spec.unwrap_or_else(|| panic!("`{name}` is a field of the rig")).want)
             }
+            UseOf::Finish => At::Want(Want::Finish),
+            UseOf::Default(t) => declared(t),
+            UseOf::Bound if covered(&u.derived, &read) => continue,
+            UseOf::Bound => At::Nothing,
         };
         let mut each = Vec::new();
         walk(&u.derived, at, &mut each);
         add(each);
     }
     out
+}
+
+/// Whether nothing in `d` that could refuse goes unwalked where `read` says:
+/// `d` itself is walked, or it is a literal, or a list, a record or a name
+/// whose every part is covered, since making one of those refuses only
+/// where a part does. A read of one element or field of a container leaves
+/// the container out of its derivation, and keeps what it read and what it
+/// could have.
+fn covered(d: &Arc<Derived>, read: &HashSet<*const Derived>) -> bool {
+    read.contains(&Arc::as_ptr(d))
+        || matches!(d.how, How::Literal(_) | How::List | How::Record(_) | How::Name) && d.parts.iter().all(|p| covered(p, read))
 }
 
 /// What a prop of the type a component declares, as written there, takes.

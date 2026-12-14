@@ -36,6 +36,11 @@ line, and writes one answer per line to stdout, in order:
                            makes them fractions or factors, and each name
                            used only where what it holds may become what it
                            holds edited; see `Fairlight/Places.lean`)
+{"unread": [[[N, V], …], [[N, V], …], E, E']}  →  bool
+                          (unread, of the names as `widens` has them: whether
+                           E' is inert or E' is E edited for nothing, so that
+                           a `let` nothing reads, bound to E', refuses only
+                           where it did)
 {"derive": E}          →  [V, [span, …]] | null
                           (evalT of the concrete calculus, and the leaves of
                            its derivation; see `Fairlight/Derive/Concrete.lean`)
@@ -135,6 +140,11 @@ def answer (q : Json) : Except String Json := do
       let made ← if w == "nothing" then pure At.nothing else At.want <$> Want.fromJson w
       return Json.bool (widens env env' made (← Expr.fromJson e) (← Expr.fromJson e'))
     | _ => throw s!"expected [names, names edited, want, E, E']: {v.compress}"
+  | "unread" =>
+    match ← v.getArr? with
+    | #[vars, vars', e, e'] =>
+      return Json.bool (unread (← bound vars) (← bound vars') (← Expr.fromJson e) (← Expr.fromJson e'))
+    | _ => throw s!"expected [names, names edited, E, E']: {v.compress}"
   | "derive" => return Derive.deriveAnswer (← Derive.cexpr v)
   | "agree" =>
     let (vars, e) ← pair v

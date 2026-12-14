@@ -258,4 +258,34 @@ termination_by fs => sizeOf fs
 
 end
 
+mutual
+
+/-- Whether `e` is made only of literals, lists, records and names: what a
+`let` nothing reads may be bound to and be edited freely, since no run of it
+refuses (`inert_ok`). The walk takes the same of a name bound to one, or
+one read elsewhere. -/
+def Expr.inert : Expr → Bool
+  | .int | .num _ | .str _ | .bool | .hex | .var _ => true
+  | .list es => Expr.inertAll es
+  | .record fs => Expr.inertFields fs
+  | _ => false
+
+/-- `Expr.inert` of each. -/
+def Expr.inertAll : List Expr → Bool
+  | [] => true
+  | e :: es => e.inert && Expr.inertAll es
+
+/-- `Expr.inert` of each field. -/
+def Expr.inertFields : List (String × Expr) → Bool
+  | [] => true
+  | (_, e) :: fs => e.inert && Expr.inertFields fs
+
+end
+
+/-- Whether an edit `e'` of what a `let` nothing reads is bound to is one a
+scope can still make: one no run of which refuses, or one made for nothing,
+every run of which is a run of `e` (`unread_sound`). -/
+def unread (env env' : List (String × Value)) (e e' : Expr) : Bool :=
+  e'.inert || widens env env' .nothing e e'
+
 end Fairlight

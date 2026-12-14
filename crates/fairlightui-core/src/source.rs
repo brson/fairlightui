@@ -354,6 +354,16 @@ pub enum UseOf {
     /// An edit can make the frame build it, so what it reads is held as it
     /// is.
     Unbuilt,
+    /// A palette's entry, or a theme's, which is made a finish where it is
+    /// bound, read or not, and a scope that cannot make it refuses.
+    Finish,
+    /// A prop's default, where the instance was given none, which is made
+    /// the type its component declares, as written there.
+    Default(Arc<str>),
+    /// A `let`, which is made where it is bound, read or not, and a scope
+    /// that cannot make it refuses. Held as it is where nothing else reads
+    /// it; where something does, that holds it.
+    Bound,
 }
 
 impl Outline {

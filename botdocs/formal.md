@@ -650,6 +650,27 @@ element the frame did not build is asked at `.nothing`, which the test
 tells from one built and refused by asking again of the document with each
 such element a plain box. 3,000 documents, 7,077 uses, agree.
 
+What is made where it is bound is held too, read or not, since a scope that
+cannot make it refuses: a palette's or a theme's entry to a finish, a
+prop's default the instance was not given to the type its component
+declares, and a `let` nothing reads. A `let` something reads is held there,
+through the name, which holds everything in it that could refuse; the walk
+counts one read where its derivation is walked, or where it is a literal, or
+a list, a record or a name every part of which is, since a read of a
+container's element leaves the container out of its derivation. One
+nothing reads is held as it is, unless it is made only of literals, lists,
+records and names, which nothing in can refuse. The model has that as
+`Expr.inert`, whose runs `inert_ok` proves never refuse, and `unread`, an
+edit that is inert or made for nothing, of which `unread_sound` proves a
+run refuses only where a run of the original did. The generator binds
+`let u` after the scene in a third of the documents, made as a property's
+value is, and asks the oracle's `unread` of it; dropping the hold is caught
+in fifty seeds. A definitions module's names are not held so, since one
+that refuses is left out alone. The hold is more than it need be: a `let`
+nothing reads, made of an index read, holds every element of the list,
+where only the index could make it refuse; an `At` for what may become
+anything but refuse, in the model and the walk, would free them.
+
 ## What it found
 
 Modelling `check`'s rules for a form found the check pass and the readers

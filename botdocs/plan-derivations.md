@@ -517,10 +517,14 @@ the next to be useful.
   to a read of another, where a written record holds every field a read
   does not read, since those are made with it and may refuse.
 
-  Gaps: a document's or a component's `let` that nothing reads holds
-  nothing, though it is made, and one that refuses refuses the document:
-  with `let x = [1, 2][a]` unread and `a` a factor elsewhere, an edit of
-  `a` to 0.5 makes a document that will not load. Bare
+  What is made where it is bound is held, read or not (`UseOf::Finish`,
+  `Default` and `Bound`): a palette's or a theme's entry to a finish, a
+  prop's default to the type declared, and a `let` that nothing else reads
+  as it is, unless it is made only of literals, lists, records and names.
+
+  Gaps: that last hold is more than it need be, since a `let` nothing reads
+  may become anything but must not refuse, and holding it as it is holds
+  what its value is made of as well as what could make it refuse. Bare
   words such as `vertical` are inputs to the
   explanation, not literals, so they get no editor, which matters only once
   an editor shows properties other than a finish.

@@ -1866,6 +1866,7 @@ impl<'p> Pass<'p> {
                 self.drain(&props);
                 theme[at].1 = Value::Finish(f, FinishLits::of(&v));
                 if let Some(how) = self.explain(&p.value, env) {
+                    self.said.uses.borrow_mut().push(Use { of: UseOf::Finish, derived: how.clone() });
                     theme_explained.resize(theme.len(), None);
                     theme_explained[at] = Some(how);
                     env.set_theme_explained(Rc::new(theme_explained.clone()));
@@ -1907,6 +1908,11 @@ impl<'p> Pass<'p> {
             match made {
                 Ok(v) => {
                     let how = self.explain(e, env);
+                    if let Some(derived) = &how
+                        && !apart
+                    {
+                        self.said.uses.borrow_mut().push(Use { of: UseOf::Finish, derived: derived.clone() });
+                    }
                     env.push_explained(name, v, how);
                 }
                 Err(d) => left_out(d)?,
@@ -1918,7 +1924,16 @@ impl<'p> Pass<'p> {
         for (i, (name, e, ..)) in ast.props.iter().enumerate() {
             let made = match given.iter().find(|(k, ..)| k == name) {
                 Some((_, v, how)) => Ok((v.clone(), how.clone())),
-                None => eval(e, env).map(|v| (v, self.explain(e, env))),
+                None => eval(e, env).map(|v| {
+                    let how = self.explain(e, env);
+                    if let Some(derived) = &how
+                        && !apart
+                    {
+                        let t = self.declared(module, &ast.props, name).expect("a prop has a type");
+                        self.said.uses.borrow_mut().push(Use { of: UseOf::Default(t), derived: derived.clone() });
+                    }
+                    (v, how)
+                }),
             };
             let made = made.and_then(|(v, how)| match &self.prog.modules[module].prop_types[i] {
                 crate::check::Ty::Finish => {
@@ -1951,6 +1966,11 @@ impl<'p> Pass<'p> {
             #[cfg(feature = "formal")]
             crate::formal::held(e, name, &v);
             let how = self.explain(e, env);
+            if let Some(derived) = &how
+                && !apart
+            {
+                self.said.uses.borrow_mut().push(Use { of: UseOf::Bound, derived: derived.clone() });
+            }
             env.push_explained(name, v, how);
         }
         env.freeze();

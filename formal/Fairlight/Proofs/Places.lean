@@ -1223,4 +1223,85 @@ theorem widened_same {env env' : List (String × Value)} {e e' : Expr}
   · exact ho
   · exact ho
 
+/-! ## A `let` nothing reads -/
+
+theorem outcomesOfList_all_ok {α : Type} :
+    (ls : List (List (Outcome α))) → (∀ os ∈ ls, ∀ o ∈ os, ∃ v, o = .ok v) →
+    ∀ o ∈ outcomesOfList ls, ∃ v, o = .ok v
+  | [], _ => by intro o ho; simp [outcomesOfList] at ho; exact ⟨[], ho⟩
+  | os :: ls, h => by
+    intro o ho
+    simp only [outcomesOfList, List.mem_flatMap] at ho
+    obtain ⟨a, ha, ho⟩ := ho
+    obtain ⟨x, rfl⟩ := h os (by simp) a ha
+    simp only [Outcome.bind, List.mem_map] at ho
+    obtain ⟨r, hr, rfl⟩ := ho
+    obtain ⟨xs, rfl⟩ := outcomesOfList_all_ok ls (fun os' h' => h os' (by simp [h'])) r hr
+    exact ⟨x :: xs, rfl⟩
+
+mutual
+
+/-- **No run of an inert expression refuses.** -/
+theorem inert_ok (env : List (String × Value)) : (e : Expr) → e.inert = true →
+    ∀ o ∈ evalAll env e, ∃ v, o = .ok v
+  | .int, _ | .num _, _ | .str _, _ | .bool, _ | .hex, _ | .var _, _ => by
+    intro o ho; simp [evalAll] at ho; exact ⟨_, ho⟩
+  | .list es, h => by
+    intro o ho
+    rw [evalAll_list] at ho
+    simp only [List.mem_map] at ho
+    obtain ⟨r, hr, rfl⟩ := ho
+    obtain ⟨xs, rfl⟩ := outcomesOfList_all_ok _ (inertAll_ok env es (by simpa [Expr.inert] using h)) r hr
+    exact ⟨_, rfl⟩
+  | .record fs, h => by
+    intro o ho
+    rw [evalAll_record] at ho
+    simp only [List.mem_map] at ho
+    obtain ⟨r, hr, rfl⟩ := ho
+    obtain ⟨xs, rfl⟩ := outcomesOfList_all_ok _ (inertFields_ok env fs (by simpa [Expr.inert] using h)) r hr
+    exact ⟨_, rfl⟩
+  | .field .., h | .index .., h | .tag .., h | .call .., h | .unary .., h | .binary .., h
+  | .cond .., h | .entry .., h | .slotAt _, h | .text _, h => by simp [Expr.inert] at h
+
+theorem inertAll_ok (env : List (String × Value)) : (es : List Expr) → Expr.inertAll es = true →
+    ∀ os ∈ es.map (evalAll env), ∀ o ∈ os, ∃ v, o = .ok v
+  | [], _ => by simp
+  | e :: es, h => by
+    simp only [Expr.inertAll, Bool.and_eq_true] at h
+    intro os hos
+    simp only [List.map_cons, List.mem_cons] at hos
+    rcases hos with rfl | hos
+    · exact inert_ok env e h.1
+    · exact inertAll_ok env es h.2 os hos
+
+theorem inertFields_ok (env : List (String × Value)) : (fs : List (String × Expr)) →
+    Expr.inertFields fs = true → ∀ os ∈ fs.map (fieldRun env), ∀ o ∈ os, ∃ v, o = .ok v
+  | [], _ => by simp
+  | (k, e) :: fs, h => by
+    simp only [Expr.inertFields, Bool.and_eq_true] at h
+    intro os hos
+    simp only [List.map_cons, List.mem_cons] at hos
+    rcases hos with rfl | hos
+    · intro o ho
+      simp only [fieldRun, List.mem_map] at ho
+      obtain ⟨o₀, h₀, rfl⟩ := ho
+      obtain ⟨v, rfl⟩ := inert_ok env e h.1 o₀ h₀
+      exact ⟨_, rfl⟩
+    · exact inertFields_ok env fs h.2 os hos
+
+end
+
+/-- **A `let` nothing reads, edited, refuses only where it did.** Where
+`unread` holds of `e'`, a run of `e'` refuses only if a run of `e` does:
+a scope that made the `let` makes it edited. -/
+theorem unread_sound {env env' : List (String × Value)} {e e' : Expr}
+    (hS : SameEntries env env') (h : unread env env' e e' = true) :
+    .refused ∈ evalAll env' e' → .refused ∈ evalAll env e := by
+  intro hr
+  simp only [unread, Bool.or_eq_true] at h
+  rcases h with h | h
+  · obtain ⟨v, hv⟩ := inert_ok env' e' h _ hr
+    cases hv
+  · exact widened_same hS h _ hr
+
 end Fairlight

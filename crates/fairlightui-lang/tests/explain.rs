@@ -650,3 +650,42 @@ fn a_definitions_name_that_fails_leaves_out_only_itself() {
     assert!(said.contains("sizes.fui") && said.contains("leaving it out"), "{said}");
     assert!(!said.contains("doc.fui"), "`sizes.k` reads as written: {said}");
 }
+
+/// A `let` nothing reads is made all the same, and one that refuses
+/// refuses the document, so what it reads is held as it is: `a`, a factor
+/// for `grow`, is `x`'s index. One something reads is held there, and an
+/// unread alias of a name holds what the name is bound to.
+#[test]
+fn a_literal_is_held_to_a_let_nothing_reads() {
+    use fairlightui_lang::literal::Place;
+    use fairlightui_lang::unit::Unit;
+
+    let text = "let a = 1\nlet x = [1, 2][a]\nscene {\n  size = (40px, 10px)\n  stack { size = (10px, 10px); grow = a }\n}\n";
+    assert_eq!(placed_lets(text, "unread-let"), [("a".to_string(), Place::Open)]);
+    let text = "let a = 1\nlet x = [1, 2][a]\nscene {\n  size = (40px, 10px)\n  stack { size = (10px, 10px); grow = a }\n  stack { size = (10px, 10px); seed = x }\n}\n";
+    assert_eq!(placed_lets(text, "read-let"), [("a".to_string(), Place::Open)]);
+    let text = "let a = 1\nscene {\n  size = (40px, 10px)\n  stack { size = (10px, 10px); grow = a }\n}\n";
+    assert_eq!(placed_lets(text, "no-other-let"), [("a".to_string(), Place::Number(Unit::None))]);
+}
+
+/// A prop's default the instance was not given is made the type declared,
+/// read or not: `1`, which nothing in `part` reads, stays whole.
+#[test]
+fn a_literal_is_held_to_the_type_of_a_default_made() {
+    use fairlightui_lang::literal::{Place, placed};
+
+    let dir = dir("default-made");
+    let part = "props {\n  n: int = 1\n}\nscene {\n  size = (10px, 10px)\n}\n";
+    std::fs::write(dir.join("part.fui"), part).unwrap();
+    let doc = "use \"part.fui\" as part\nscene {\n  size = (40px, 10px)\n  part {}\n}\n";
+    std::fs::write(dir.join("doc.fui"), doc).unwrap();
+    let mut hosted = Hosted::new(Document::open(dir.join("doc.fui")).unwrap());
+    hosted.set_sources(true);
+    let sources = frame(&mut hosted).sources.expect("asked for");
+    let places: Vec<(String, Place)> = placed(&sources.outline)
+        .into_iter()
+        .filter(|(s, _)| s.file.ends_with("part.fui") && s.text.as_ref() == "1")
+        .map(|(s, p)| (s.text.to_string(), p))
+        .collect();
+    assert_eq!(places, [("1".to_string(), Place::Whole)]);
+}
