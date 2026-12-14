@@ -1423,6 +1423,23 @@ fn could_be(scope: &Scope<'_>, want: &Want, ty: &Ty, subject: &str, span: Span) 
             return Some(d);
         }
     }
+    // A carve's fields, held in its type, each where its want is; a list's
+    // carves are each of its members.
+    if *want == Want::Carve {
+        let carves = members.iter().flat_map(|m| match m {
+            Ty::List(each) => each.members(),
+            m => vec![m.clone()],
+        });
+        for m in carves {
+            if let Ty::Record(fields) = &m
+                && let Some(d) = fields.iter().find_map(|(field, t)| {
+                    could_be(scope, &carve_want(field)?, t, &format!("a carve's `{field}`"), span)
+                })
+            {
+                return Some(d);
+            }
+        }
+    }
     // Some word, where a spring moves only five.
     if *want == Want::Animates
         && members.iter().any(|m| matches!(m, Ty::List(each) if each.members().contains(&Ty::Word)))
@@ -1738,6 +1755,16 @@ fn is_edges(fields: &[(String, Ty)]) -> bool {
     fields.len() == 4 && ["left", "top", "right", "bottom"].iter().all(|n| fields.iter().any(|(k, _)| k == n))
 }
 
+/// A carve's field's want, if a carve has the field.
+fn carve_want(field: &str) -> Option<Want> {
+    match field {
+        "by" => Some(Want::Ident),
+        "gap" | "fillet" => Some(Want::Length),
+        "edge" => Some(Want::Edge),
+        _ => None,
+    }
+}
+
 pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), Diag> {
     if matches!(ty, Ty::Unknown) {
         return Ok(());
@@ -1942,16 +1969,11 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
                 .about(ty.describe())
                 .note("`by` is the id of the node whose outline is cut out")),
             Ty::Record(fields) => fields.iter().try_for_each(|(field, t)| {
-                let want = match field.as_str() {
-                    "by" => Want::Ident,
-                    "gap" | "fillet" => Want::Length,
-                    "edge" => Want::Edge,
-                    other => {
-                        return Err(Diag::new(span, format!("a carve has no `{other}`"))
-                            .about("not a field of a carve")
-                            .did_you_mean(other, ["by", "gap", "edge", "fillet"])
-                            .note("a carve is `by`, and an optional `gap`, `edge` and `fillet`"));
-                    }
+                let Some(want) = carve_want(field) else {
+                    return Err(Diag::new(span, format!("a carve has no `{field}`"))
+                        .about("not a field of a carve")
+                        .did_you_mean(field, ["by", "gap", "edge", "fillet"])
+                        .note("a carve is `by`, and an optional `gap`, `edge` and `fillet`"));
                 };
                 satisfies(&want, t, &format!("a carve's `{field}`"), span)
             }),

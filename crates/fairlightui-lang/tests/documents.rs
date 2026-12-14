@@ -3315,6 +3315,8 @@ fn a_complete_load_refuses_what_only_some_values_read() {
          "a cylinder's axis is one of its settings, and this could be any word"),
         ("model { cuts: [{ by: word }] = [{ by = k }] }\nscene { size = (40px, 40px); stack { size = (20px, 20px); finish = theme.bg_panel; carve = model.cuts }; stack { id = k; size = (4px, 4px) } }".to_string(),
          "how many this list holds is known only where it is written"),
+        (component("cut: { by: word, edge: word } = { by = k, edge = none }", "stack { size = (10px, 10px); finish = theme.bg_panel; carve = cut }; stack { id = k; size = (4px, 4px) }", "cut = { by = k, edge = banana }"),
+         "a carve's `edge` takes only some, and this could be any word"),
     ] {
         let e = completely(&src);
         assert!(e.contains(wanted), "{src}\n{e}");
