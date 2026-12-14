@@ -626,7 +626,8 @@ count to a whole number, a `lighting` field to what the rig wants of it,
 each `widens` at that want; and a `for`'s key, and every name read where
 the frame built nothing -- the arm of an `if` not taken, the body of a
 `for` that repeated nothing, an element drawn as a placeholder before its
-properties read -- to what it is, `widens` at `.nothing`, of which
+properties read, and the scene of a component such an element would
+instance, in a scope made from the component's defaults -- to what it is, `widens` at `.nothing`, of which
 `widened_same` proves every run of the edit a run of the original: an edit
 cannot change what such a block reads, so cannot make it refuse when a
 later frame builds it. The list a `for` walks is held only in what decided
@@ -635,7 +636,13 @@ and so is each element of a list an `if` did not choose, which an edit of
 the condition could bind. The generator wraps the property in an `if`
 with an `else`, a counted `for` or a `for` over a list read through its
 binding, with a key now and then, and writes a `lighting` block in a third
-of the documents; the model reads a binding as the list's first element,
+of the documents. In another third each name is bound in a definitions file
+of its own, which the document and a component `part.fui` both name again,
+and the component, instanced inside a generated `if`, reads one more value
+of them. One file a name, because a definitions module is read as a record
+and a record read holds the fields it does not read, so nine names in one
+file would all be held wherever one is read, and nothing would be left for
+the component to hold; the model reads a binding as the list's first element,
 which holds every element of the list to the use, as the walk does. An
 element the frame did not build is asked at `.nothing`, which the test
 tells from one built and refused by asking again of the document with each
@@ -944,7 +951,10 @@ expression, and the oracle's `widens` must hold of the edit. A loop over a
 list is the most likely wrapping, and its list half the time one an `if`
 chose, since a loop's binding holding the list the `if` did not choose is
 the rarest thing it asks: a thousand seeds hold about a hundred such
-loops, and dropping that hold is caught in each half of them. Seeds come
+loops, and dropping that hold is caught in each half of them. A third of
+the documents instance a component inside an `if`, about one in six not
+built, and not reading such an instance's scene is caught in the first
+five hundred seeds. Seeds come
 from `FORMAL_PLACES_SEED` and `FORMAL_PLACES_COUNT`.
 
 **Whole documents** (`tests/binding_tests.rs`, in `just test`). Every

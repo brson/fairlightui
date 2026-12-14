@@ -506,8 +506,18 @@ the next to be useful.
   list and key, the `lighting` block, and every name read in a block the
   frame did not build or drew as a placeholder.
 
-  Gaps: inside a component that a block the frame did not build would
-  instance, the component's own module's names are not seen; bare
+  A component that a block the frame did not build would instance has its
+  scene read too, in a scope made from its defaults (`Pass::unbuilt_scene`),
+  quietly: what making that scope warns of is dropped, and a definitions
+  module first evaluated there is evaluated again by the first instance
+  built.
+
+  Gaps: a definitions module is read as a record, and a record read holds
+  every field it does not read as it is, so reading one name of a
+  definitions module holds every other name of it, and every literal they
+  are made of; that hold is for a record whose fields are made with it,
+  which may fail, and a module's names are made apart, once a pass, and
+  left out when they fail, so it holds more than it need. Bare
   words such as `vertical` are inputs to the
   explanation, not literals, so they get no editor, which matters only once
   an editor shows properties other than a finish.

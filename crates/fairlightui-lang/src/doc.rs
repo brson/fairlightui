@@ -1674,8 +1674,7 @@ impl<'p> Pass<'p> {
     /// The names are looked up in `env`, where the block would have been
     /// built, so one the block binds for itself is taken for the one it
     /// hides, which only holds more than it need. A component an element
-    /// here would instance is not looked into: its body reads its own props,
-    /// which are read here, and its module's names, which are not.
+    /// here would instance is looked into as [`Pass::unbuilt_scene`] says.
     fn unbuilt(&self, items: &[ast::Item], env: &Env<'_>) {
         if !self.said.sources.get() {
             return;
@@ -1722,6 +1721,57 @@ impl<'p> Pass<'p> {
             self.unbuilt_reads(&p.value, env);
         }
         self.unbuilt(&e.body, env);
+        let uses = &self.prog.modules[env.instance.module].uses;
+        if let Some(&(_, m)) = uses.iter().find(|(alias, _)| *alias == e.name)
+            && !self.prog.modules[m].defs
+        {
+            self.unbuilt_scene(m, env);
+        }
+    }
+
+    /// Note every name the scene of component `m` reads from its own
+    /// module, for an instance of it in `env` this frame did not build.
+    ///
+    /// Its scope is made as an instance's is, from its defaults, since the
+    /// caller's arguments were not evaluated: a name made from a prop holds
+    /// the default's literals besides the caller's, which are noted where the
+    /// caller wrote them, and that only holds more than it need. Its model
+    /// slots hold their defaults. What making the scope warns of is not
+    /// said, since nothing was built, and a definitions module first
+    /// evaluated here is evaluated again by the first instance built that
+    /// reads it, which then says what it warns of.
+    fn unbuilt_scene(&self, m: usize, env: &Env<'_>) {
+        let slots = self.prog.modules[m]
+            .defaults
+            .iter()
+            .map(|(name, default, flow, ty)| Slot {
+                name: name.clone(),
+                // Under no id, since `?` is in none, so it is stored nowhere.
+                stored: format!("{}?/{name}", env.instance.prefix),
+                index: None,
+                default: Some(default.clone()),
+                flow: *flow,
+                ty: ty.clone(),
+                held: ty.clone(),
+            })
+            .collect();
+        let mut inner = env.instance(Instance { module: m, slots: Some(slots), ..Instance::default() });
+        let warned = self.said.warnings.borrow().len();
+        let unmade: Vec<usize> =
+            self.said.defined.borrow().iter().enumerate().filter(|(_, d)| d.is_none()).map(|(i, _)| i).collect();
+        let was = self.said.current.replace(m);
+        // A scope that fails part way holds the names bound before, and the
+        // scene's reads of the rest explain nothing.
+        let _ = self.bind_document(&mut inner, m, &[]);
+        self.said.current.set(was);
+        self.said.warnings.borrow_mut().truncate(warned);
+        let mut defined = self.said.defined.borrow_mut();
+        for i in unmade {
+            defined[i] = None;
+        }
+        drop(defined);
+        let scene = self.prog.modules[m].ast.scene.as_ref().expect("a component without a scene is refused at load");
+        self.unbuilt(&scene.body, &inner);
     }
 
     /// Note every name and theme entry `e` reads, as [`Pass::unbuilt`].
@@ -2809,6 +2859,8 @@ impl<'p> Pass<'p> {
             Err(d) => {
                 self.damaged(d, "drawing a placeholder in its place");
                 self.unbuilt(&e.body, env);
+                let scene = ast.scene.as_ref().expect("a component without a scene is refused at load");
+                self.unbuilt(&scene.body, &inner);
                 b.leaf(build::placeholder(None));
             }
         }

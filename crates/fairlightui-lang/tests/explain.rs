@@ -563,3 +563,51 @@ fn a_literal_is_held_to_an_element_drawn_as_a_placeholder() {
     let text = "let a = 1\nscene {\n  size = (40px, 10px)\n  stack { size = (10px, 10px); grow = a }\n  stack { size = (10px, 10px); seed = [a][a] }\n}\n";
     assert_eq!(placed_lets(text, "placeholder"), [("a".to_string(), Place::Open)]);
 }
+
+/// A component's scene is read where an instance of it was not built,
+/// with what it reads of its own module: `sizes.k` is a fraction in the
+/// finish the frame built, and a seed in `part`, should `pressed` change.
+#[test]
+fn a_literal_is_held_to_a_component_instance_not_built() {
+    use fairlightui_lang::literal::{Place, placed};
+
+    let dir = dir("instance-not-built");
+    let sizes = "let k = 1\n";
+    std::fs::write(dir.join("sizes.fui"), sizes).unwrap();
+    let part = "use \"sizes.fui\" as sizes\nscene {\n  size = (10px, 10px)\n  stack { size = (10px, 10px); seed = sizes.k }\n}\n";
+    std::fs::write(dir.join("part.fui"), part).unwrap();
+    let doc = "use \"sizes.fui\" as sizes\nuse \"part.fui\" as part\nscene {\n  size = (40px, 10px)\n  stack { size = (10px, 10px); finish = { albedo = darken(#808080, sizes.k) } }\n  if pressed { part {} }\n}\n";
+    std::fs::write(dir.join("doc.fui"), doc).unwrap();
+    let mut hosted = Hosted::new(Document::open(dir.join("doc.fui")).unwrap());
+    hosted.set_sources(true);
+    let sources = frame(&mut hosted).sources.expect("asked for");
+    let places: Vec<Place> =
+        placed(&sources.outline).into_iter().filter(|(s, _)| s.file.ends_with("sizes.fui")).map(|(_, p)| p).collect();
+    assert_eq!(places, [Place::Open]);
+}
+
+/// Reading the scene of an instance not built warns of nothing, and leaves
+/// the first instance built that reads the same definitions to warn of what
+/// they do.
+#[test]
+fn an_instance_not_built_warns_of_nothing() {
+    let dir = dir("instance-not-built-quiet");
+    let sizes = "let bad = [1, 2][round(t) + 5]\nlet k = 1\n";
+    std::fs::write(dir.join("sizes.fui"), sizes).unwrap();
+    let part = "use \"sizes.fui\" as sizes\nscene {\n  size = (10px, 10px)\n  stack { size = (10px, 10px); seed = sizes.k }\n}\n";
+    std::fs::write(dir.join("part.fui"), part).unwrap();
+    let said = |doc: &str| {
+        std::fs::write(dir.join("doc.fui"), doc).unwrap();
+        let mut hosted = Hosted::new(Document::open(dir.join("doc.fui")).unwrap());
+        hosted.doc.take_warnings();
+        hosted.set_sources(true);
+        frame(&mut hosted);
+        hosted.doc.take_warnings()
+    };
+    let built = said("use \"part.fui\" as part\nscene {\n  size = (40px, 10px)\n  part {}\n}\n");
+    assert!(built.concat().contains("sizes.fui"), "{built:?}");
+    let unbuilt = said("use \"part.fui\" as part\nscene {\n  size = (40px, 10px)\n  if pressed { part {} }\n}\n");
+    assert_eq!(unbuilt, Vec::<String>::new());
+    let both = said("use \"part.fui\" as part\nscene {\n  size = (40px, 10px)\n  if pressed { part {} }\n  part {}\n}\n");
+    assert_eq!(both, built);
+}
