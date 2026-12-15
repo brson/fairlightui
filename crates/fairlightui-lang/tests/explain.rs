@@ -1023,3 +1023,18 @@ fn solving_for_a_field_moves_the_literal_to_what_makes_it() {
     }
 }
 
+
+/// What a derivation says was written is the whole expression, the
+/// brackets of a group at either end included.
+#[test]
+fn a_derivation_is_written_as_its_whole_expression_with_its_brackets() {
+    for (i, expr) in ["({ a = 0.7, b = 2 }).a", "(0.5 + 0.25) * 2", "2 * (0.5 + 0.25)", "-(0.5 - 1.5)", "([0.5, 1])[1]", "not (1 > 2) and true"]
+        .into_iter()
+        .enumerate()
+    {
+        let prop = if expr.starts_with("not") { "visible" } else { "grow" };
+        let doc = format!("scene {{\n  size = (10px, 10px)\n  row {{ stack {{ {prop} = {expr} }} }}\n}}\n");
+        let d = stack_prop(&outline(&doc, &format!("written-{i}")), 0, prop);
+        assert_eq!(&*d.written, expr);
+    }
+}

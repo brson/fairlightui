@@ -748,12 +748,13 @@ fn binary(s: &mut Stream<'_>, level: usize) -> Result<Expr, Diag> {
     if level >= LEVELS.len() {
         return unary(s);
     }
+    let start = s.here();
     let mut lhs = binary(s, level + 1)?;
     while let Some(op) = LEVELS[level].iter().find(|op| s.at_op(**op)) {
         let op = *op;
         s.take_op(op);
         let rhs = binary(s, level + 1)?;
-        let span = lhs.span.to(rhs.span);
+        let span = s.since(start);
         lhs = Expr::new(ExprKind::Binary(op.text(), Box::new(lhs), Box::new(rhs)), span);
     }
     Ok(lhs)
@@ -779,30 +780,28 @@ fn unary(s: &mut Stream<'_>) -> Result<Expr, Diag> {
     if s.at_word("not") {
         s.name();
         let e = unary(s)?;
-        let span = start.to(e.span);
-        return Ok(Expr::new(ExprKind::Unary("not", Box::new(e)), span));
+        return Ok(Expr::new(ExprKind::Unary("not", Box::new(e)), s.since(start)));
     }
     // A `-` that is not part of a number literal negates what follows.
     if s.at(Sigil::Minus) && !s.at_number() {
         s.eat(Sigil::Minus);
         let e = unary(s)?;
-        let span = start.to(e.span);
-        return Ok(Expr::new(ExprKind::Unary("-", Box::new(e)), span));
+        return Ok(Expr::new(ExprKind::Unary("-", Box::new(e)), s.since(start)));
     }
     postfix(s)
 }
 
 fn postfix(s: &mut Stream<'_>) -> Result<Expr, Diag> {
+    let start = s.here();
     let mut e = primary(s)?;
     loop {
         // `a.b`, but not the `.` of a number the lexer already took.
         if s.at(Sigil::Dot) {
             s.eat(Sigil::Dot);
-            let (name, span) = s
+            let (name, _) = s
                 .name()
                 .ok_or_else(|| Diag::new(s.here(), "a `.` is followed by a field name"))?;
-            let whole = e.span.to(span);
-            e = Expr::new(ExprKind::Field(Box::new(e), name), whole);
+            e = Expr::new(ExprKind::Field(Box::new(e), name), s.since(start));
             continue;
         }
         if let Some(inner) = s.glued_branch(Sigil::BracketOpen) {
@@ -810,8 +809,7 @@ fn postfix(s: &mut Stream<'_>) -> Result<Expr, Diag> {
             let mut sub = Stream::new(s.db, inner, s.source, span);
             let idx = expr(&mut sub)?;
             sub.expect_end("an index")?;
-            let whole = e.span.to(span);
-            e = Expr::new(ExprKind::Index(Box::new(e), Box::new(idx)), whole);
+            e = Expr::new(ExprKind::Index(Box::new(e), Box::new(idx)), s.since(start));
             continue;
         }
         break;
@@ -1157,6 +1155,13 @@ impl<'db> TokenStream<'db> for Stream<'db> {
 impl<'db> Stream<'db> {
     fn new(db: &'db dyn Db, toks: Cursor<'db>, source: Source, span: Span) -> Self {
         Stream { db, source, toks: toks.collect(), pos: 0, span }
+    }
+
+    /// From `start` to the end of the last token taken: what an expression
+    /// begun at `start` covers, a group's brackets included, which the
+    /// expression inside a group does not.
+    fn since(&self, start: Span) -> Span {
+        Span::new(start.start, self.prev_end().expect("an expression took a token"))
     }
 
     /// Where a complaint about the next token points.
