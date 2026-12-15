@@ -67,6 +67,7 @@ Every type a declaration can say:
 | `ms` | a duration | `150ms` |
 | `db` | a level in decibels | `-6db` |
 | `int` | a whole number | `3`, `-1` |
+| `number(0..2)`, `px(0..48)` | a number of that type, usefully from the first to the second: where an editor's slider over a literal of it runs. Not a limit, and nothing checks it | `1.5`, `12px` |
 | `bool` | true or false | `true` |
 | `str` | any text | `"OK"` |
 | `"center"` | exactly that text | `"center"` |

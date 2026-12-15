@@ -225,6 +225,10 @@ pub enum TypeKind {
     Record(Vec<(String, TypeExpr)>),
     /// `T | U`.
     Either(Vec<TypeExpr>),
+    /// `number(0..2)`: a number of the type, usefully from the first to the
+    /// second, which a slider over a literal of it runs across. Not a limit,
+    /// and not checked; see `schema::Bounds::Span`.
+    Spanned(Box<TypeExpr>, f32, f32),
 }
 
 /// Which way a component's model slot carries state between the instance and

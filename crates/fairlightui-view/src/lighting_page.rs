@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use fairlightui_core::scene::Scene;
 use fairlightui_core::source::{Derived, Drafted, How, Insertion, Revision, SourceEdit, UseOf};
-use fairlightui_lang::literal::placed;
+use fairlightui_lang::literal::{placed, spans};
 use fairlightui_lang::schema;
 
 use crate::literals::{Chooser, Made, Slider, Tree};
@@ -100,7 +100,7 @@ impl LightingPage {
         }
         self.drafted = sources.drafted;
         let o = &sources.outline;
-        let placed = placed(o);
+        let (placed, spans) = (placed(o), spans(o));
         // In the order the schema has the fields, each as the last use of
         // its name made it, as a field a scheme's block writes over the
         // shared block's. `normalize`, which the prelude does not give, is
@@ -113,7 +113,7 @@ impl LightingPage {
                     UseOf::Rig(n) if **n == *name => Some(u.derived.clone()),
                     _ => None,
                 })?;
-                let tree = Tree::of(&derived, true, o, &placed, None);
+                let tree = Tree::of(&derived, true, o, &placed, &spans, None);
                 let written = sources.rig.written.iter().any(|w| **w == *name);
                 Some(Row { name: Arc::from(name), derived, tree, written })
             })

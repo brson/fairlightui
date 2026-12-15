@@ -181,7 +181,10 @@ impl Sidebar {
         };
         let params = PARAMS
             .iter()
-            .map(|p| slider(p.label, p.unit, p.min, p.max, p.tab))
+            .map(|p| {
+                let (lo, hi) = p.span();
+                slider(p.label, p.unit, lo, hi, p.tab)
+            })
             .chain(TINT.iter().map(|t| slider(t.label, t.unit, 0.0, t.max, Tab::KeyColour)));
         m.set("params", Value::List(params.collect()));
     }

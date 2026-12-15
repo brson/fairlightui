@@ -736,3 +736,66 @@ fn a_let_nothing_reads_holds_only_what_keeps_it_made() {
     let doc = "let xs = [3, 4]\nlet a = 1\nlet u = xs[a] * 5\nscene {\n  size = (40px, 10px)\n  stack { size = (10px, 10px); grow = a; seed = xs[0] }\n}\n";
     assert_eq!(places_of("read-element", doc, "3"), [Place::Open]);
 }
+
+/// The spans of the literals written `text` in the document `doc`, with the
+/// component `part` beside it when given.
+fn spans_of(name: &str, doc: &str, part: Option<&str>, text: &str) -> Vec<(f32, f32)> {
+    let dir = dir(name);
+    if let Some(part) = part {
+        std::fs::write(dir.join("part.fui"), part).unwrap();
+    }
+    std::fs::write(dir.join("doc.fui"), doc).unwrap();
+    let mut hosted = Hosted::new(Document::open(dir.join("doc.fui")).unwrap());
+    hosted.set_sources(true);
+    let sources = frame(&mut hosted).sources.expect("asked for");
+    fairlightui_lang::literal::spans(&sources.outline)
+        .into_iter()
+        .filter(|(s, _)| s.text.as_ref() == text && s.file.ends_with(".fui") && !s.file.ends_with("prelude.fui"))
+        .map(|(_, span)| span)
+        .collect()
+}
+
+#[test]
+fn a_literal_is_moved_across_the_span_its_place_says() {
+    // A rig field's, through a name.
+    let doc = "let e = 1.5\nlighting { exposure = e }\nscene { size = (10px, 10px) }\n";
+    assert_eq!(spans_of("span-rig", doc, None, "1.5"), [(0.0, 4.0)]);
+    // A material field's fraction, and a colour function's.
+    let doc = "materials { m = { roughness = 0.35 } }\n\
+               scene { size = (10px, 10px); finish = { albedo = mix(#000000, #ffffff, 0.25), material = m } }\n";
+    assert_eq!(spans_of("span-fraction", doc, None, "0.35"), [(0.0, 1.0)]);
+    assert_eq!(spans_of("span-fraction", doc, None, "0.25"), [(0.0, 1.0)]);
+    // A prop declared with one, given by the caller and as the default.
+    let part = "props {\n  gain: number(0..8) = 2\n}\nscene { size = (10px, 10px) }\n";
+    let doc = "use \"part.fui\" as part\nscene {\n  size = (40px, 10px)\n  part { gain = 3 }\n  part {}\n}\n";
+    assert_eq!(spans_of("span-declared", doc, Some(part), "3"), [(0.0, 8.0)]);
+    assert_eq!(spans_of("span-declared", doc, Some(part), "2"), [(0.0, 8.0)]);
+}
+
+#[test]
+fn a_span_is_not_carried_through_arithmetic_and_two_are_joined() {
+    // `base * 2` is usefully from 0 to 4, which says nothing of `base` or
+    // `2` without solving.
+    let doc = "let base = 0.7\nlighting { exposure = base * 2 }\nscene { size = (10px, 10px) }\n";
+    assert!(spans_of("span-op", doc, None, "0.7").is_empty());
+    // Read where 0 to 1 is useful and where 0 to 4 is: either.
+    let doc = "let k = 0.6\nlighting { ambient = k; exposure = k }\nscene { size = (10px, 10px) }\n";
+    assert_eq!(spans_of("span-both", doc, None, "0.6"), [(0.0, 4.0)]);
+}
+
+#[test]
+fn a_span_is_written_as_two_numbers_in_the_numbers_type() {
+    use fairlightui_lang::ast::TypeKind;
+    use fairlightui_lang::parse::parse_type;
+
+    for (text, lo, hi) in [("number(0..2)", 0.0, 2.0), ("px(0..48)", 0.0, 48.0), ("deg(-180..180)", -180.0, 180.0), ("int(1..10)", 1.0, 10.0)] {
+        let t = parse_type(text).unwrap_or_else(|d| panic!("{text}: {}", d.message));
+        let TypeKind::Spanned(_, a, b) = t.kind else { panic!("{text} is {:?}", t.kind) };
+        assert_eq!((a, b), (lo, hi), "{text}");
+    }
+    for text in ["number(2..0)", "number(a..b)", "number(0)", "px(0..1..2)"] {
+        assert!(parse_type(text).is_err(), "{text} parsed");
+    }
+    // A tagged value is still one.
+    assert!(matches!(parse_type("bevel(px)").unwrap().kind, TypeKind::Call(..)));
+}

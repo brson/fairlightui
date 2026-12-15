@@ -8,9 +8,11 @@
 //! by its lightness, chroma and hue, a number across a range about its
 //! value, a boolean by TRUE and FALSE.
 //!
-//! Each literal is edited as its place takes it ([`literal::placed`]), of
+//! Each literal is edited as its place takes it ([`fairlightui_lang::literal::placed`]), of
 //! every use the document shows, so a name read where a fraction goes and
-//! where a count does stays whole.
+//! where a count does stays whole; and a number is slid across where its
+//! place says it is usefully moved ([`fairlightui_lang::literal::spans`]), or else across a
+//! range about its value.
 //!
 //! The finish page ([`crate::picker`]) and the lighting page
 //! ([`crate::lighting_page`]) are both made of these.
@@ -78,8 +80,9 @@ pub fn same(a: &Site, b: &Site) -> bool {
 /// What one of the parts a value was made of that a page can change is.
 #[derive(Clone, Debug)]
 enum Leaf {
-    /// A literal, written for this place.
-    Literal(Place),
+    /// A literal, written for this place, and usefully moved across this
+    /// where a place it is written for says.
+    Literal(Place, Option<(f32, f32)>),
     /// A material named where it is written, which could be any of these.
     Material(Vec<Arc<str>>),
 }
@@ -90,8 +93,8 @@ enum Editor {
     /// By its lightness, chroma and hue.
     Colour(u32),
     /// By a slider across its range: of whole numbers, or from 0 to 1 for
-    /// a fraction.
-    Number { value: f32, unit: Unit, whole: bool, fraction: bool },
+    /// a fraction, or across its span.
+    Number { value: f32, unit: Unit, whole: bool, fraction: bool, span: Option<(f32, f32)> },
     /// By a switch.
     Flag(bool),
     /// By the names of the materials in scope, this one now.
@@ -113,26 +116,31 @@ impl Editor {
 /// How a literal written for `place` is edited. A number written whole
 /// where a fraction or a factor goes is not held to whole ones: the place
 /// takes any, and `1` where a fraction goes is the end of one.
-fn editor(l: &Literal, place: Place) -> Editor {
+fn editor(l: &Literal, place: Place, span: Option<(f32, f32)>) -> Editor {
     let fraction = place == Place::Fraction;
     match *l {
         Literal::Colour(v) => Editor::Colour(v),
         Literal::Int(n) => {
             let whole = !matches!(place, Place::Fraction | Place::Number(Unit::None));
-            Editor::Number { value: n as f32, unit: Unit::None, whole, fraction }
+            Editor::Number { value: n as f32, unit: Unit::None, whole, fraction, span }
         }
-        Literal::Num(value, unit) => Editor::Number { value, unit, whole: false, fraction },
+        Literal::Num(value, unit) => Editor::Number { value, unit, whole: false, fraction, span },
         Literal::Bool(b) => Editor::Flag(b),
         Literal::Str(_) => Editor::None,
     }
 }
 
-/// The range a number's slider spans: an angle once round, a fraction
-/// from nothing to one, as a lightness or a mix is; and otherwise from
-/// nothing to twice it, or either side of nothing for a negative one, and
-/// at least a whole one. A whole number's is whole numbers. A fraction's,
-/// where one is wanted, is 0 to 1 whatever it is now.
-fn range(value: f32, unit: Unit, whole: bool, fraction: bool) -> (f32, f32) {
+/// The range a number's slider spans: its span, where a place it is written
+/// for says where it is usefully moved, stretched to take it where it is
+/// past that; an angle once round, a fraction from nothing to one, as a
+/// lightness or a mix is; and otherwise from nothing to twice it, or either
+/// side of nothing for a negative one, and at least a whole one. A whole
+/// number's is whole numbers. A fraction's, where one is wanted, is 0 to 1
+/// whatever it is now.
+fn range(value: f32, unit: Unit, whole: bool, fraction: bool, span: Option<(f32, f32)>) -> (f32, f32) {
+    if let Some((lo, hi)) = span {
+        return (lo.min(value), hi.max(value));
+    }
     if fraction {
         return (0.0, 1.0);
     }
@@ -284,14 +292,24 @@ impl Tree {
     /// from `d` itself when `whole`, and otherwise from its parts, which a
     /// page that says where `d` is written does. A literal says how many
     /// elements but `element`, and those it is inside, it reaches.
-    pub fn of(d: &Arc<Derived>, whole: bool, o: &Outline, placed: &[(Site, Place)], element: Option<usize>) -> Tree {
+    pub fn of(
+        d: &Arc<Derived>,
+        whole: bool,
+        o: &Outline,
+        placed: &[(Site, Place)],
+        spans: &[(Site, (f32, f32))],
+        element: Option<usize>,
+    ) -> Tree {
         let leaves = leaves(d);
         let named = materials_named(d);
         let kinds = leaves
             .iter()
             .map(|l| match named.iter().find(|(s, _)| same(s, l)) {
                 Some((_, names)) => Leaf::Material(names.clone()),
-                None => Leaf::Literal(placed.iter().find(|(s, _)| same(s, l)).expect("every literal of a use is placed").1),
+                None => {
+                    let place = placed.iter().find(|(s, _)| same(s, l)).expect("every literal of a use is placed").1;
+                    Leaf::Literal(place, spans.iter().find(|(s, _)| same(s, l)).map(|(_, span)| *span))
+                }
             })
             .collect();
         let others = others(o, element, &leaves);
@@ -309,7 +327,7 @@ impl Tree {
     /// How leaf `i` is edited.
     fn editor(&self, i: usize) -> Editor {
         match &self.kinds[i] {
-            Leaf::Literal(place) => editor(&Literal::read(&self.leaves[i].text), *place),
+            Leaf::Literal(place, span) => editor(&Literal::read(&self.leaves[i].text), *place, *span),
             Leaf::Material(names) => {
                 let at = names.iter().position(|n| **n == *self.leaves[i].text);
                 Editor::Name(at.expect("a material is named by a name in scope"))
@@ -365,19 +383,20 @@ impl Chooser {
     pub fn follow(&mut self, tree: &Tree, prefer: Option<&Site>) {
         let Some(i) = self.chosen(tree, prefer) else { return };
         let site = &tree.leaves[i];
-        let (value, unit, whole, fraction) = match tree.editor(i) {
+        let number = match tree.editor(i) {
             Editor::Colour(v) => {
                 if v != lch_hex(self.lch) {
                     self.lch = lch_of(Color::hex(v));
                 }
                 return;
             }
-            Editor::Number { value, unit, whole, fraction } => (value, unit, whole, fraction),
+            Editor::Number { value, unit, whole, fraction, span } => (value, unit, whole, fraction, span),
             Editor::Flag(_) | Editor::Name(_) | Editor::None => return,
         };
+        let (value, unit, whole, fraction, span) = number;
         let keep = self.range.as_ref().is_some_and(|(at, lo, hi)| same(at, site) && (*lo..=*hi).contains(&value));
         if !keep {
-            let (lo, hi) = range(value, unit, whole, fraction);
+            let (lo, hi) = range(value, unit, whole, fraction, span);
             self.range = Some((site.clone(), lo, hi));
         }
     }
@@ -585,15 +604,15 @@ mod tests {
 
     #[test]
     fn a_numbers_slider_spans_what_the_number_is_for() {
-        assert_eq!(range(0.66, Unit::None, false, false), (0.0, 1.0), "a fraction stays one");
-        assert_eq!(range(0.0, Unit::None, false, false), (0.0, 1.0));
-        assert_eq!(range(23.0, Unit::Deg, false, false), (0.0, 360.0), "a hue goes round");
-        assert_eq!(range(1.5, Unit::None, false, false), (0.0, 3.0));
-        assert_eq!(range(1.0, Unit::None, true, false), (0.0, 2.0), "a whole one is no fraction");
-        assert_eq!(range(1.0, Unit::None, true, true), (0.0, 1.0), "unless one is wanted");
-        assert_eq!(range(1.5, Unit::None, false, true), (0.0, 1.0));
-        assert_eq!(range(20.0, Unit::Px, false, false), (0.0, 40.0));
-        assert_eq!(range(-2.0, Unit::None, false, false), (-4.0, 4.0));
+        assert_eq!(range(0.66, Unit::None, false, false, None), (0.0, 1.0), "a fraction stays one");
+        assert_eq!(range(0.0, Unit::None, false, false, None), (0.0, 1.0));
+        assert_eq!(range(23.0, Unit::Deg, false, false, None), (0.0, 360.0), "a hue goes round");
+        assert_eq!(range(1.5, Unit::None, false, false, None), (0.0, 3.0));
+        assert_eq!(range(1.0, Unit::None, true, false, None), (0.0, 2.0), "a whole one is no fraction");
+        assert_eq!(range(1.0, Unit::None, true, true, None), (0.0, 1.0), "unless one is wanted");
+        assert_eq!(range(1.5, Unit::None, false, true, None), (0.0, 1.0));
+        assert_eq!(range(20.0, Unit::Px, false, false, None), (0.0, 40.0));
+        assert_eq!(range(-2.0, Unit::None, false, false, None), (-4.0, 4.0));
     }
 
     #[test]

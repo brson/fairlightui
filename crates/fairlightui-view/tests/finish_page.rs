@@ -730,10 +730,13 @@ fn a_field_the_document_does_not_write_is_overridden_and_then_moved() {
     assert_eq!(v.fields.iter().find(|f| f.name == "exposure").unwrap().value, "1.0");
     assert_eq!(host.scene.lighting.exposure, 1.0, "the override is the prelude's value");
 
-    // Down: a bare number from 0 to 1 is slid across that, and 1 is its end.
-    host.drag("VALUE", -60.0);
+    // Across where the schema says an exposure is usefully moved, not the
+    // 0 to 1 a bare number of 1 would be guessed to go, so it goes up.
+    let s = &host.lighting.view().sliders[0];
+    assert_eq!((s.lo, s.hi), (0.0, 4.0));
+    host.drag("VALUE", 60.0);
     let exposure = host.scene.lighting.exposure;
-    assert!(exposure < 1.0, "{exposure}");
+    assert!(exposure > 1.0, "{exposure}");
     host.press("COMMIT");
     let text = std::fs::read_to_string(&path).unwrap();
     let written = text.split("exposure = ").nth(1).and_then(|s| s.lines().next()).unwrap_or_else(|| panic!("{text}"));

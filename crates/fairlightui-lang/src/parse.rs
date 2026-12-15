@@ -286,6 +286,40 @@ fn type_expr(s: &mut Stream<'_>) -> Result<TypeExpr, Diag> {
     })
 }
 
+/// `number(lo..hi)`, from the parentheses after the number's type: where
+/// a number of it is usefully moved, each end a number with no unit or with
+/// the type's.
+fn spanned<'a>(s: &Stream<'a>, of: TypeExpr, inner: Cursor<'a>) -> Result<TypeExpr, Diag> {
+    let span = span_of(inner);
+    let bad = || {
+        Diag::new(span, "a number's span is two numbers, the lower first: `number(0..2)`, `px(0..48)`")
+    };
+    let mut sub = Stream::new(s.db, inner, s.source, span);
+    let end = |e: Expr| -> Option<f32> {
+        match e.kind {
+            ExprKind::Int(n) => Some(n as f32),
+            ExprKind::Num(v, _) => Some(v),
+            ExprKind::Unary("-", x) => match x.kind {
+                ExprKind::Int(n) => Some(-(n as f32)),
+                ExprKind::Num(v, _) => Some(-v),
+                _ => None,
+            },
+            _ => None,
+        }
+    };
+    let lo = end(binary(&mut sub, 0)?).ok_or_else(bad)?;
+    if !sub.eat(Sigil::DotDot) {
+        return Err(bad());
+    }
+    let hi = end(binary(&mut sub, 0)?).ok_or_else(bad)?;
+    sub.expect_end("a number's span")?;
+    if lo >= hi {
+        return Err(bad());
+    }
+    let whole = of.span.to(span);
+    Ok(TypeExpr { kind: TypeKind::Spanned(Box::new(of), lo, hi), span: whole })
+}
+
 /// One alternative of a type: a name, a variable, a tagged value's
 /// `name(T, …)`, a string, `[T]`, `(T, U, …)` or `{ name: T, … }`.
 fn type_atom(s: &mut Stream<'_>) -> Result<TypeExpr, Diag> {
@@ -303,6 +337,10 @@ fn type_atom(s: &mut Stream<'_>) -> Result<TypeExpr, Diag> {
             return Ok(TypeExpr { kind: TypeKind::Var(name), span });
         }
         if let Some(inner) = s.glued_branch(Sigil::ParenOpen) {
+            if name == "number" || name == "int" || crate::unit::Unit::from_suffix(&name).is_some() {
+                let of = TypeExpr { kind: TypeKind::Name(name), span };
+                return spanned(s, of, inner);
+            }
             let mut args = Vec::new();
             for toks in groups(inner)? {
                 let aspan = span_of(toks);

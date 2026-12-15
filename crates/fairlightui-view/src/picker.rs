@@ -43,26 +43,20 @@ use crate::literals::{Chooser, Made, Slider, Tree, lab, step};
 
 /// A material field the page can move, and how its slider shows it.
 ///
-/// What the language says of the field, that it is a fraction from 0 to 1,
-/// a length, or a whole number, is read from `schema::MATERIAL` and
-/// `schema::MATERIAL_FRACTIONS`; what is here is only the page's: its label,
-/// and where a slider over a field that is not a fraction runs.
+/// What the language says of the field, that it is a fraction from 0 to 1
+/// or where it is usefully moved, and whether it is a whole number, is read
+/// from `schema::MATERIAL`; what is here is only the page's: its label, and
+/// the unit a number with none is shown in.
 pub struct Field {
     pub prop: Prop,
     pub label: &'static str,
-    /// The slider's ends, of a field that is not a fraction.
-    span: Option<(f32, f32)>,
     /// The unit the slider shows of a number with none: a stretch is a
     /// multiple.
     shown: &'static str,
 }
 
-const fn fraction(prop: Prop, label: &'static str) -> Field {
-    Field { prop, label, span: None, shown: "" }
-}
-
-const fn span(prop: Prop, label: &'static str, lo: f32, hi: f32) -> Field {
-    Field { prop, label, span: Some((lo, hi)), shown: "" }
+const fn field(prop: Prop, label: &'static str) -> Field {
+    Field { prop, label, shown: "" }
 }
 
 impl Field {
@@ -71,55 +65,50 @@ impl Field {
         self.prop.name()
     }
 
-    /// What the field wants.
-    fn want(&self) -> Want {
+    /// What the language says of the field.
+    fn spec(&self) -> &'static schema::PropSpec {
         let spec = schema::MATERIAL.iter().find(|p| p.name == self.prop);
-        spec.unwrap_or_else(|| panic!("`{}` is a material field", self.name())).want
+        spec.unwrap_or_else(|| panic!("`{}` is a material field", self.name()))
     }
 
-    /// Where the slider runs: from 0 to 1 for a fraction, and over the
-    /// page's span for any other.
+    /// Where the slider runs: from 0 to 1 for a fraction, and over its span
+    /// for any other.
     pub fn bounds(&self) -> (f32, f32) {
-        match (schema::MATERIAL_FRACTIONS.contains(&self.prop), self.span) {
-            (true, None) => (0.0, 1.0),
-            (false, Some(span)) => span,
-            (true, Some(_)) => panic!("`{}` is a fraction, from 0 to 1, and is given a span", self.name()),
-            (false, None) => panic!("`{}` is not a fraction, and is given no span", self.name()),
-        }
+        let bounds = self.spec().bounds.unwrap_or_else(|| panic!("`{}` is a fraction or has a span", self.name()));
+        bounds.span()
     }
 
     /// Whether the field is a whole number.
     pub fn whole(&self) -> bool {
-        self.want() == Want::Int
+        self.spec().want == Want::Int
     }
 
     /// The unit the slider shows.
     pub fn unit(&self) -> &'static str {
-        match self.want() {
+        match self.spec().want {
             Want::Length => "px",
             _ => self.shown,
         }
     }
 }
 
-/// Every numeric material field, with the ranges the finish editor gives
-/// those that are not fractions.
+/// Every numeric material field, as the finish editor labels it.
 pub const FIELDS: [Field; 15] = [
-    fraction(Prop::Roughness, "ROUGHNESS"),
-    fraction(Prop::Metallic, "METALLIC"),
-    fraction(Prop::Specular, "SPECULAR"),
-    fraction(Prop::Anisotropy, "ANISOTROPY"),
-    fraction(Prop::Clearcoat, "CLEARCOAT"),
-    fraction(Prop::ClearcoatRoughness, "COAT ROUGHNESS"),
-    fraction(Prop::Sheen, "SHEEN"),
-    fraction(Prop::SheenRoughness, "SHEEN ROUGHNESS"),
-    span(Prop::TextureScale, "TEXTURE SCALE", 1.0, 24.0),
-    span(Prop::TextureRelief, "TEXTURE RELIEF", 0.0, 2.0),
-    span(Prop::TextureTone, "TEXTURE TONE", 0.0, 0.5),
-    span(Prop::TextureGloss, "TEXTURE GLOSS", 0.0, 0.5),
-    Field { prop: Prop::TextureStretch, label: "TEXTURE STRETCH", span: Some((1.0, 64.0)), shown: "x" },
-    fraction(Prop::TextureDetail, "TEXTURE DETAIL"),
-    span(Prop::TextureSeed, "TEXTURE SEED", 0.0, 64.0),
+    field(Prop::Roughness, "ROUGHNESS"),
+    field(Prop::Metallic, "METALLIC"),
+    field(Prop::Specular, "SPECULAR"),
+    field(Prop::Anisotropy, "ANISOTROPY"),
+    field(Prop::Clearcoat, "CLEARCOAT"),
+    field(Prop::ClearcoatRoughness, "COAT ROUGHNESS"),
+    field(Prop::Sheen, "SHEEN"),
+    field(Prop::SheenRoughness, "SHEEN ROUGHNESS"),
+    field(Prop::TextureScale, "TEXTURE SCALE"),
+    field(Prop::TextureRelief, "TEXTURE RELIEF"),
+    field(Prop::TextureTone, "TEXTURE TONE"),
+    field(Prop::TextureGloss, "TEXTURE GLOSS"),
+    Field { prop: Prop::TextureStretch, label: "TEXTURE STRETCH", shown: "x" },
+    field(Prop::TextureDetail, "TEXTURE DETAIL"),
+    field(Prop::TextureSeed, "TEXTURE SEED"),
 ];
 
 /// What the page shows, all of it, so two equal ones draw the same.
@@ -273,7 +262,7 @@ impl Picker {
         let material = derived.as_deref().and_then(|d| literal::material(d, &table.name)).map(|m| (m, table.clone()));
         // What each literal is written for, of every use the document shows:
         // a literal named elsewhere too is held to those places as well.
-        let tree = derived.map(|d| Tree::of(&d, false, o, &placed(o), element)).unwrap_or_default();
+        let tree = derived.map(|d| Tree::of(&d, false, o, &placed(o), &literal::spans(o), element)).unwrap_or_default();
         let pick = Pick {
             element: made.element.clone(),
             at: made.at.clone(),

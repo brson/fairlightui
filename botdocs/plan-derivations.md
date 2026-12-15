@@ -555,6 +555,22 @@ the next to be useful.
 
   Not done: `normalize` is listed only where the document writes it, since
   the prelude does not.
+
+  Where a slider over a literal runs is declared, not guessed, where the
+  literal is written for a place that says: `schema::Bounds` on a property's
+  spec, `Fraction` (0 to 1, meaningless past either, which places a literal
+  as a fraction) or `Span(lo, hi)` (where moving it is useful, and not a
+  limit), and `number(lo..hi)` on a declared prop or slot type
+  (`TypeKind::Spanned`, which the checker reads as the number it spans).
+  The rig's spans, which the viewer's RIG sliders read, and the material
+  fields' spans and fractions, which the finish page's read, are the
+  schema's; `MATERIAL_FRACTIONS` and the two pages' own tables are gone.
+  `literal::spans` follows each property and use down through names, reads
+  and `if`s to its literals, as the places walk does, and stops at an
+  operator or a function: a literal written for two places is slid across
+  both, from the lower low to the higher high. Elsewhere the slider is still
+  guessed from the value. Carrying a span back through arithmetic is
+  solving, phase 3, by replaying the derivation and bisecting.
   A field only another scheme's block writes is the prelude's in this one,
   and its override goes in the shared block, which that scheme's block
   still writes over there.

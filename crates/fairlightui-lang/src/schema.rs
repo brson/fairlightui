@@ -299,10 +299,49 @@ pub struct PropSpec {
     pub name: Prop,
     pub want: Want,
     pub default: Default_,
+    /// Where a number given for it goes, beyond what its want says.
+    pub bounds: Option<Bounds>,
 }
 
 const fn prop(name: Prop, want: Want, default: Default_) -> PropSpec {
-    PropSpec { name, want, default }
+    PropSpec { name, want, default, bounds: None }
+}
+
+/// Where a number goes, which its want does not say and the checker does
+/// not hold: one past it is drawn as written.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Bounds {
+    /// From 0 to 1, and meaningless past either: a roughness, a lightness,
+    /// how much of a mix. A literal written for one is placed as a fraction
+    /// ([`crate::literal::placed`]), so a whole `1` may become `0.75`.
+    Fraction,
+    /// Where it is useful to move it, from the first to the second, and not
+    /// a limit: an exposure of 4 is a lot, not a mistake. Deliberately wide,
+    /// since a control that cannot be pushed past what is sensible cannot
+    /// show what sensible was protecting against.
+    Span(f32, f32),
+}
+
+impl Bounds {
+    /// From where to where a slider over it runs.
+    pub fn span(self) -> (f32, f32) {
+        match self {
+            Bounds::Fraction => (0.0, 1.0),
+            Bounds::Span(lo, hi) => (lo, hi),
+        }
+    }
+}
+
+impl PropSpec {
+    /// This, from 0 to 1 and meaningless past either.
+    const fn fraction(self) -> PropSpec {
+        PropSpec { bounds: Some(Bounds::Fraction), ..self }
+    }
+
+    /// This, usefully moved from `lo` to `hi`.
+    const fn spanned(self, lo: f32, hi: f32) -> PropSpec {
+        PropSpec { bounds: Some(Bounds::Span(lo, hi)), ..self }
+    }
 }
 
 /// Which of [`COMMON`] an element understands.
@@ -585,67 +624,75 @@ pub const ELEMENTS: &[ElementSpec] = &[
 /// The defaults are `Lighting::STUDIO`'s, and a test holds them to it: a
 /// document that omits `lighting` gets the studio rig, so a default here that
 /// disagreed would describe a rig nobody has. `key_intensity` did.
+///
+/// Each number's span is where the viewer's rig sliders run, which read it
+/// from here.
 pub const LIGHTING: &[PropSpec] = &[
-    prop(Prop::KeyAzimuth, Want::Angle, Default_::Angle(-15.0, Unit::Deg)),
-    prop(Prop::KeyElevation, Want::Angle, Default_::Angle(55.0, Unit::Deg)),
-    prop(Prop::KeyIntensity, Want::Ratio, Default_::Ratio(1.0498662)),
+    // The whole circle. An azimuth near zero throws every shadow straight
+    // down the screen and reads as a uniform darkening rather than as
+    // relief, which is what the studio rig's -15 is off-axis to avoid.
+    prop(Prop::KeyAzimuth, Want::Angle, Default_::Angle(-15.0, Unit::Deg)).spanned(-180.0, 180.0),
+    // 90 is head-on, which flattens every bevel and casts no shadow at all:
+    // a thing worth being able to see rather than a range to guard.
+    prop(Prop::KeyElevation, Want::Angle, Default_::Angle(55.0, Unit::Deg)).spanned(0.0, 90.0),
+    prop(Prop::KeyIntensity, Want::Ratio, Default_::Ratio(1.0498662)).spanned(0.0, 4.0),
     prop(Prop::KeyColor, Want::Colour, Default_::Colour(Color::WHITE)),
-    prop(Prop::KeySoftness, Want::Angle, Default_::Angle(30.0, Unit::Deg)),
-    prop(Prop::ShadowStrength, Want::Ratio, Default_::Ratio(0.4)),
-    prop(Prop::Ambient, Want::Ratio, Default_::Ratio(0.14)),
-    prop(Prop::Exposure, Want::Ratio, Default_::Ratio(1.0)),
-    prop(Prop::Specular, Want::Ratio, Default_::Ratio(1.0)),
-    prop(Prop::Relief, Want::Ratio, Default_::Ratio(1.0)),
-    prop(Prop::AoStrength, Want::Ratio, Default_::Ratio(1.4)),
-    prop(Prop::AoRadius, Want::Length, Default_::Length(5.0)),
-    prop(Prop::BloomStrength, Want::Ratio, Default_::Ratio(0.05)),
-    prop(Prop::BloomThreshold, Want::Ratio, Default_::Ratio(1.0)),
-    prop(Prop::BloomRadius, Want::Length, Default_::Length(4.0)),
-    prop(Prop::StudioSweep, Want::Ratio, Default_::Ratio(3.0)),
-    prop(Prop::StudioFloor, Want::Ratio, Default_::Ratio(0.2)),
-    prop(Prop::StudioCard, Want::Ratio, Default_::Ratio(1.0)),
-    prop(Prop::StudioHorizon, Want::Angle, Default_::Angle(12.0, Unit::Deg)),
+    // The sun is half a degree; a softbox close to the subject is tens.
+    prop(Prop::KeySoftness, Want::Angle, Default_::Angle(30.0, Unit::Deg)).spanned(0.0, 30.0),
+    prop(Prop::ShadowStrength, Want::Ratio, Default_::Ratio(0.4)).spanned(0.0, 1.0),
+    // Past 1 the fill exceeds the key and nothing reads as lit from
+    // anywhere.
+    prop(Prop::Ambient, Want::Ratio, Default_::Ratio(0.14)).spanned(0.0, 1.0),
+    prop(Prop::Exposure, Want::Ratio, Default_::Ratio(1.0)).spanned(0.0, 4.0),
+    // 1 is the material's own response; above it is a diagnostic rather
+    // than a look.
+    prop(Prop::Specular, Want::Ratio, Default_::Ratio(1.0)).spanned(0.0, 2.0),
+    // 0 is the toolkit's central claim switched off: every normal faces
+    // front and what is left is what a painted UI would have had.
+    prop(Prop::Relief, Want::Ratio, Default_::Ratio(1.0)).spanned(0.0, 2.0),
+    prop(Prop::AoStrength, Want::Ratio, Default_::Ratio(1.4)).spanned(0.0, 2.0),
+    prop(Prop::AoRadius, Want::Length, Default_::Length(5.0)).spanned(0.0, 12.0),
+    prop(Prop::BloomStrength, Want::Ratio, Default_::Ratio(0.05)).spanned(0.0, 1.0),
+    // 1 is where no ordinary albedo can reach, so only emitters and
+    // glints bloom. Below it, paint does.
+    prop(Prop::BloomThreshold, Want::Ratio, Default_::Ratio(1.0)).spanned(0.0, 4.0),
+    prop(Prop::BloomRadius, Want::Length, Default_::Length(4.0)).spanned(0.0, 64.0),
+    // Multiples of the ambient. Past about 8 a glossy surface's
+    // reflection of the room rivals the key's own highlight.
+    prop(Prop::StudioSweep, Want::Ratio, Default_::Ratio(3.0)).spanned(0.0, 8.0),
+    prop(Prop::StudioFloor, Want::Ratio, Default_::Ratio(0.2)).spanned(0.0, 4.0),
+    // 0 is a black flag behind the camera, and a polished flat face
+    // goes black with it.
+    prop(Prop::StudioCard, Want::Ratio, Default_::Ratio(1.0)).spanned(0.0, 4.0),
+    // Negative brings the sweep over the camera, and every flat face
+    // into it.
+    prop(Prop::StudioHorizon, Want::Angle, Default_::Angle(12.0, Unit::Deg)).spanned(-45.0, 45.0),
     prop(Prop::Normalize, Want::Bool, Default_::Bool(false)),
 ];
 
 /// A material's fields. `doc.rs::prepare` reads these with a `match` today.
-pub const MATERIAL: &[PropSpec] = &[
-    prop(Prop::Roughness, Want::Ratio, Default_::Ratio(0.5)),
-    prop(Prop::Metallic, Want::Ratio, Default_::Ratio(0.0)),
-    prop(Prop::Specular, Want::Ratio, Default_::Ratio(0.5)),
-    prop(Prop::Anisotropy, Want::Ratio, Default_::Ratio(0.0)),
-    prop(Prop::Grain, Want::Grain, Default_::Name("none")),
-    prop(Prop::Clearcoat, Want::Ratio, Default_::Ratio(0.0)),
-    prop(Prop::ClearcoatRoughness, Want::Ratio, Default_::Ratio(0.08)),
-    prop(Prop::Sheen, Want::Ratio, Default_::Ratio(0.0)),
-    prop(Prop::SheenRoughness, Want::Ratio, Default_::Ratio(0.5)),
-    prop(Prop::Texture, Want::OneOf(PATTERNS), Default_::Name("none")),
-    prop(Prop::TextureScale, Want::Length, Default_::Length(4.0)),
-    prop(Prop::TextureRelief, Want::Length, Default_::Length(0.0)),
-    prop(Prop::TextureTone, Want::Ratio, Default_::Ratio(0.0)),
-    prop(Prop::TextureGloss, Want::Ratio, Default_::Ratio(0.0)),
-    prop(Prop::TextureStretch, Want::Ratio, Default_::Ratio(24.0)),
-    prop(Prop::TextureDetail, Want::Ratio, Default_::Ratio(0.5)),
-    prop(Prop::TextureSeed, Want::Int, Default_::Ratio(0.0)),
-];
-
-/// The material fields that are fractions, from 0 to 1, which a slider
-/// moves across.
 ///
-/// Their want, a ratio, does not say so: like a colour function's fraction
-/// (`env::colour_function`), it is a bound the checker does not hold, and
-/// one past it is drawn as written. `literal::places` reads it, and the
-/// finish page's sliders run over it.
-pub const MATERIAL_FRACTIONS: &[Prop] = &[
-    Prop::Roughness,
-    Prop::Metallic,
-    Prop::Specular,
-    Prop::Anisotropy,
-    Prop::Clearcoat,
-    Prop::ClearcoatRoughness,
-    Prop::Sheen,
-    Prop::SheenRoughness,
-    Prop::TextureDetail,
+/// Each number is a fraction or has a span, which the finish page's
+/// material sliders run over: a fraction's want, a ratio, does not say it
+/// is one, as a colour function's (`env::colour_function`) does not.
+pub const MATERIAL: &[PropSpec] = &[
+    prop(Prop::Roughness, Want::Ratio, Default_::Ratio(0.5)).fraction(),
+    prop(Prop::Metallic, Want::Ratio, Default_::Ratio(0.0)).fraction(),
+    prop(Prop::Specular, Want::Ratio, Default_::Ratio(0.5)).fraction(),
+    prop(Prop::Anisotropy, Want::Ratio, Default_::Ratio(0.0)).fraction(),
+    prop(Prop::Grain, Want::Grain, Default_::Name("none")),
+    prop(Prop::Clearcoat, Want::Ratio, Default_::Ratio(0.0)).fraction(),
+    prop(Prop::ClearcoatRoughness, Want::Ratio, Default_::Ratio(0.08)).fraction(),
+    prop(Prop::Sheen, Want::Ratio, Default_::Ratio(0.0)).fraction(),
+    prop(Prop::SheenRoughness, Want::Ratio, Default_::Ratio(0.5)).fraction(),
+    prop(Prop::Texture, Want::OneOf(PATTERNS), Default_::Name("none")),
+    prop(Prop::TextureScale, Want::Length, Default_::Length(4.0)).spanned(1.0, 24.0),
+    prop(Prop::TextureRelief, Want::Length, Default_::Length(0.0)).spanned(0.0, 2.0),
+    prop(Prop::TextureTone, Want::Ratio, Default_::Ratio(0.0)).spanned(0.0, 0.5),
+    prop(Prop::TextureGloss, Want::Ratio, Default_::Ratio(0.0)).spanned(0.0, 0.5),
+    prop(Prop::TextureStretch, Want::Ratio, Default_::Ratio(24.0)).spanned(1.0, 64.0),
+    prop(Prop::TextureDetail, Want::Ratio, Default_::Ratio(0.5)).fraction(),
+    prop(Prop::TextureSeed, Want::Int, Default_::Ratio(0.0)).spanned(0.0, 64.0),
 ];
 
 /// A finish's three fields.

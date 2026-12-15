@@ -219,6 +219,123 @@ pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
     out
 }
 
+/// Where each literal the properties and uses of `o` were made of is
+/// usefully moved, of those written for a place that says ([`schema::Bounds`]):
+/// a rig field's span, a material field's fraction, a colour function's
+/// fraction, a prop declared `number(0..2)`.
+///
+/// It is followed through names, the element or field a read chose, and
+/// both arms of an `if`, which give the literal as it is; not through an
+/// operator or a function, past which the place's span says nothing of the
+/// literal without solving for it. A literal written for two places is
+/// moved across both, from the lower of their lows to the higher of their
+/// highs, since a span is where moving it is useful and not a limit.
+pub fn spans(o: &Outline) -> Vec<(Site, (f32, f32))> {
+    let mut out: Vec<(Site, (f32, f32))> = Vec::new();
+    for w in &o.written {
+        let spec = match w.component {
+            Some(_) => None,
+            None => Some(schema::element_spec(&w.name).unwrap_or_else(|| panic!("`{}` is a built-in element", w.name))),
+        };
+        for f in &w.props {
+            let Some(d) = &f.derived else { continue };
+            let into = match (spec, &f.declared) {
+                (Some(s), _) => s.props().into_iter().find(|p| p.name.name() == &*f.name).map_or(Into::Nothing, |p| into_spec(&p)),
+                (None, Some(t)) => into_declared(t),
+                (None, None) => schema::COMMON.iter().find(|p| p.name.name() == &*f.name).map_or(Into::Nothing, into_spec),
+            };
+            spanned(d, into, &mut out);
+        }
+    }
+    for u in &o.uses {
+        let into = match &u.of {
+            UseOf::Rig(name) => schema::LIGHTING.iter().find(|p| p.name.name() == &**name).map_or(Into::Nothing, into_spec),
+            UseOf::Finish => Into::Fields(schema::FINISH),
+            UseOf::Default(t) => into_declared(t),
+            _ => Into::Nothing,
+        };
+        spanned(&u.derived, into, &mut out);
+    }
+    out
+}
+
+/// What a part is made for, on the way down, as [`spans`] reads it.
+#[derive(Clone, Copy)]
+enum Into {
+    /// A number usefully moved across this.
+    Span(f32, f32),
+    /// A record whose fields are these.
+    Fields(&'static [schema::PropSpec]),
+    Nothing,
+}
+
+/// What a place the schema has is made for.
+fn into_spec(p: &schema::PropSpec) -> Into {
+    match (p.want, p.bounds) {
+        (Want::Finish, _) => Into::Fields(schema::FINISH),
+        (_, Some(b)) => {
+            let (lo, hi) = b.span();
+            Into::Span(lo, hi)
+        }
+        (_, None) => Into::Nothing,
+    }
+}
+
+/// What a prop of the type a component declares, as written there, is made
+/// for.
+fn into_declared(text: &str) -> Into {
+    let t = parse_type(text).unwrap_or_else(|d| panic!("`{text}` is not a type: {}", d.message));
+    match t.kind {
+        crate::ast::TypeKind::Spanned(_, lo, hi) => Into::Span(lo, hi),
+        _ if crate::check::declared(&t) == Ty::Finish => Into::Fields(schema::FINISH),
+        _ => Into::Nothing,
+    }
+}
+
+fn spanned(d: &Derived, into: Into, out: &mut Vec<(Site, (f32, f32))>) {
+    let parts = |out: &mut Vec<(Site, (f32, f32))>, each: &dyn Fn(usize) -> Into| {
+        for (i, p) in d.parts.iter().enumerate() {
+            spanned(p, each(i), out);
+        }
+    };
+    match &d.how {
+        How::Literal(site) => {
+            if let Into::Span(lo, hi) = into {
+                match out.iter_mut().find(|(s, _)| same(s, site)) {
+                    Some((_, (a, b))) => (*a, *b) = (a.min(lo), b.max(hi)),
+                    None => out.push((site.clone(), (lo, hi))),
+                }
+            }
+        }
+        How::Name => parts(out, &|_| into),
+        How::Chosen => {
+            parts(out, &|i| if i == 0 { into } else { Into::Nothing });
+            for u in &d.untaken {
+                spanned(u, into, out);
+            }
+        }
+        How::Decided => {
+            parts(out, &|i| if i == 0 { Into::Nothing } else { into });
+            for u in &d.untaken {
+                spanned(u, into, out);
+            }
+        }
+        How::Record(keys) => parts(out, &|i| match into {
+            Into::Fields(fields) => fields.iter().find(|p| p.name.name() == &*keys[i]).map_or(Into::Nothing, into_spec),
+            _ => Into::Nothing,
+        }),
+        How::Material { .. } => parts(out, &|_| Into::Fields(schema::MATERIAL)),
+        How::Call(name) => match colour_function(name) {
+            Some(args) => parts(out, &|i| match args.get(i) {
+                Some(a) if a.fraction => Into::Span(0.0, 1.0),
+                _ => Into::Nothing,
+            }),
+            None => parts(out, &|_| Into::Nothing),
+        },
+        _ => parts(out, &|_| Into::Nothing),
+    }
+}
+
 /// Whether nothing in `d` that could refuse goes unwalked where `read` says:
 /// `d` itself is walked, or it is a literal, or a list, a record or a name
 /// whose every part is covered, since making one of those refuses only
@@ -376,7 +493,7 @@ fn walk(d: &Derived, at: At, out: &mut Vec<(Site, Place)>) {
                     schema::FINISH.iter().find(|p| p.name.name() == &*keys[i]).map_or(At::Nothing, |p| At::Want(p.want))
                 }
                 At::Want(Want::Material) => match schema::MATERIAL.iter().find(|p| p.name.name() == &*keys[i]) {
-                    Some(p) if schema::MATERIAL_FRACTIONS.contains(&p.name) => At::Fraction,
+                    Some(p) if p.bounds == Some(schema::Bounds::Fraction) => At::Fraction,
                     Some(p) => At::Want(p.want),
                     None => At::Nothing,
                 },

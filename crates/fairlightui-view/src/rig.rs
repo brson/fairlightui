@@ -9,6 +9,7 @@
 
 use fairlightui_core::color::Color;
 use fairlightui_core::lighting::Lighting;
+use fairlightui_lang::schema;
 
 use crate::inspector::Tab;
 
@@ -73,24 +74,29 @@ pub struct Param {
     pub label: &'static str,
     pub unit: &'static str,
     pub tab: Tab,
-    /// The ends of the slider. Deliberately wider than the plausible range in
-    /// both directions: a rig control that cannot be pushed past what is
-    /// sensible cannot show what sensible was protecting against.
-    pub min: f32,
-    pub max: f32,
     pub get: fn(&Lighting) -> f32,
     pub set: fn(&mut Lighting, f32),
 }
 
 impl Param {
+    /// The ends of the slider: the field's span, as the language gives it,
+    /// which a document's literal for the field is moved across too.
+    pub fn span(&self) -> (f32, f32) {
+        let spec = schema::LIGHTING.iter().find(|p| p.name.name() == self.name);
+        let bounds = spec.and_then(|p| p.bounds).unwrap_or_else(|| panic!("`{}` is a rig field with a span", self.name));
+        bounds.span()
+    }
+
     /// Where this field sits on its slider, 0 to 1.
     pub fn normalized(&self, rig: &Lighting) -> f32 {
-        ((self.get)(rig) - self.min) / (self.max - self.min)
+        let (min, max) = self.span();
+        ((self.get)(rig) - min) / (max - min)
     }
 
     /// Write the value a normalized position names.
     pub fn apply(&self, rig: &mut Lighting, normalized: f32) {
-        (self.set)(rig, self.min + normalized.clamp(0.0, 1.0) * (self.max - self.min));
+        let (min, max) = self.span();
+        (self.set)(rig, min + normalized.clamp(0.0, 1.0) * (max - min));
     }
 }
 
@@ -101,11 +107,6 @@ pub const PARAMS: [Param; 18] = [
         label: "AZIMUTH",
         unit: "deg",
         tab: Tab::Key,
-        // The whole circle. An azimuth near zero throws every shadow straight
-        // down the screen and reads as a uniform darkening rather than as
-        // relief, which is what the studio rig's -25 is off-axis to avoid.
-        min: -180.0,
-        max: 180.0,
         get: |l| l.key_azimuth_deg,
         set: |l, v| l.key_azimuth_deg = v,
     },
@@ -114,10 +115,6 @@ pub const PARAMS: [Param; 18] = [
         label: "ELEVATION",
         unit: "deg",
         tab: Tab::Key,
-        // 90 is head-on, which flattens every bevel and casts no shadow at
-        // all -- a thing worth being able to see rather than a range to guard.
-        min: 0.0,
-        max: 90.0,
         get: |l| l.key_elevation_deg,
         set: |l, v| l.key_elevation_deg = v,
     },
@@ -126,8 +123,6 @@ pub const PARAMS: [Param; 18] = [
         label: "INTENSITY",
         unit: "x",
         tab: Tab::Key,
-        min: 0.0,
-        max: 4.0,
         get: |l| l.key_intensity,
         set: |l, v| l.key_intensity = v,
     },
@@ -136,9 +131,6 @@ pub const PARAMS: [Param; 18] = [
         label: "SOFTNESS",
         unit: "deg",
         tab: Tab::Key,
-        // The sun is half a degree; a softbox close to the subject is tens.
-        min: 0.0,
-        max: 30.0,
         get: |l| l.key_softness_deg,
         set: |l, v| l.key_softness_deg = v,
     },
@@ -147,8 +139,6 @@ pub const PARAMS: [Param; 18] = [
         label: "SHADOW",
         unit: "x",
         tab: Tab::Key,
-        min: 0.0,
-        max: 1.0,
         get: |l| l.shadow_strength,
         set: |l, v| l.shadow_strength = v,
     },
@@ -157,10 +147,6 @@ pub const PARAMS: [Param; 18] = [
         label: "AMBIENT",
         unit: "x",
         tab: Tab::FillTone,
-        // Past 1 the fill exceeds the key and nothing reads as lit from
-        // anywhere.
-        min: 0.0,
-        max: 1.0,
         get: |l| l.ambient,
         set: |l, v| l.ambient = v,
     },
@@ -169,8 +155,6 @@ pub const PARAMS: [Param; 18] = [
         label: "EXPOSURE",
         unit: "x",
         tab: Tab::FillTone,
-        min: 0.0,
-        max: 4.0,
         get: |l| l.exposure,
         set: |l, v| l.exposure = v,
     },
@@ -179,10 +163,6 @@ pub const PARAMS: [Param; 18] = [
         label: "SPECULAR",
         unit: "x",
         tab: Tab::FillTone,
-        // 1 is the material's own response; above it is a diagnostic rather
-        // than a look.
-        min: 0.0,
-        max: 2.0,
         get: |l| l.specular,
         set: |l, v| l.specular = v,
     },
@@ -191,10 +171,6 @@ pub const PARAMS: [Param; 18] = [
         label: "RELIEF",
         unit: "x",
         tab: Tab::FillTone,
-        // 0 is the toolkit's central claim switched off: every normal faces
-        // front and what is left is what a painted UI would have had.
-        min: 0.0,
-        max: 2.0,
         get: |l| l.relief,
         set: |l, v| l.relief = v,
     },
@@ -203,8 +179,6 @@ pub const PARAMS: [Param; 18] = [
         label: "AO STRENGTH",
         unit: "x",
         tab: Tab::Occlusion,
-        min: 0.0,
-        max: 2.0,
         get: |l| l.ao_strength,
         set: |l, v| l.ao_strength = v,
     },
@@ -213,8 +187,6 @@ pub const PARAMS: [Param; 18] = [
         label: "AO RADIUS",
         unit: "px",
         tab: Tab::Occlusion,
-        min: 0.0,
-        max: 12.0,
         get: |l| l.ao_radius,
         set: |l, v| l.ao_radius = v,
     },
@@ -223,8 +195,6 @@ pub const PARAMS: [Param; 18] = [
         label: "BLOOM",
         unit: "x",
         tab: Tab::Occlusion,
-        min: 0.0,
-        max: 1.0,
         get: |l| l.bloom_strength,
         set: |l, v| l.bloom_strength = v,
     },
@@ -233,10 +203,6 @@ pub const PARAMS: [Param; 18] = [
         label: "THRESHOLD",
         unit: "x",
         tab: Tab::Occlusion,
-        // 1 is where no ordinary albedo can reach, so only emitters and
-        // glints bloom. Below it, paint does.
-        min: 0.0,
-        max: 4.0,
         get: |l| l.bloom_threshold,
         set: |l, v| l.bloom_threshold = v,
     },
@@ -245,8 +211,6 @@ pub const PARAMS: [Param; 18] = [
         label: "BLOOM RADIUS",
         unit: "px",
         tab: Tab::Occlusion,
-        min: 0.0,
-        max: 64.0,
         get: |l| l.bloom_radius,
         set: |l, v| l.bloom_radius = v,
     },
@@ -255,10 +219,6 @@ pub const PARAMS: [Param; 18] = [
         label: "SWEEP",
         unit: "x",
         tab: Tab::Studio,
-        // Multiples of the ambient. Past about 8 a glossy surface's
-        // reflection of the room rivals the key's own highlight.
-        min: 0.0,
-        max: 8.0,
         get: |l| l.studio_sweep,
         set: |l, v| l.studio_sweep = v,
     },
@@ -267,8 +227,6 @@ pub const PARAMS: [Param; 18] = [
         label: "FLOOR",
         unit: "x",
         tab: Tab::Studio,
-        min: 0.0,
-        max: 4.0,
         get: |l| l.studio_floor,
         set: |l, v| l.studio_floor = v,
     },
@@ -277,10 +235,6 @@ pub const PARAMS: [Param; 18] = [
         label: "CARD",
         unit: "x",
         tab: Tab::Studio,
-        // 0 is a black flag behind the camera, and a polished flat face
-        // goes black with it.
-        min: 0.0,
-        max: 4.0,
         get: |l| l.studio_card,
         set: |l, v| l.studio_card = v,
     },
@@ -289,10 +243,6 @@ pub const PARAMS: [Param; 18] = [
         label: "HORIZON",
         unit: "deg",
         tab: Tab::Studio,
-        // Negative brings the sweep over the camera, and every flat face
-        // into it.
-        min: -45.0,
-        max: 45.0,
         get: |l| l.studio_horizon_deg,
         set: |l, v| l.studio_horizon_deg = v,
     },

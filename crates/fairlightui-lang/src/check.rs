@@ -2249,6 +2249,8 @@ pub fn declared(t: &ast::TypeExpr) -> Ty {
         },
         // Opaque inside its component: what it is, is the caller's.
         ast::TypeKind::Var(_) => Ty::Unknown,
+        // Where it is usefully moved is the editor's, and holds nothing.
+        ast::TypeKind::Spanned(of, ..) => declared(of),
         ast::TypeKind::Call(n, args) => Ty::Tagged(n.clone(), args.iter().map(declared).collect()),
         ast::TypeKind::Lit(text) => Ty::Lit(text.clone()),
         ast::TypeKind::List(each) => Ty::List(Box::new(declared(each))),
