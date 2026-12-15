@@ -226,6 +226,7 @@ impl Sidebar {
         let f = &s.pages.finish;
         m.set("f_title", text(&f.title));
         m.set("f_picked", Value::Bool(f.picked));
+        m.set("f_finish", Value::Bool(f.finish));
         m.set("f_colour", Value::colour(f.colour));
         m.set("f_hex", text(&f.hex));
         m.set("f_albedo", text(&f.albedo));

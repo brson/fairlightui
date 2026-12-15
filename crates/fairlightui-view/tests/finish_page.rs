@@ -372,12 +372,12 @@ fn a_line_chosen_in_the_browser_is_the_finish_pages_pick() {
         .position(|w| &*w.name == "stack" && w.rect.is_some_and(|r| r.contains(Point::new(120.0, 50.0))))
         .expect("the red patch");
     browser.select(red);
-    host.picker.choose(&host.scene, browser.selected_key());
+    host.picker.choose(&host.scene, browser.selected_ident());
     assert_eq!(host.view().hex, "#f33535");
 
     let off = Point::new(-10.0, -10.0);
     assert!(!browser.pick(&host.scene, off));
-    assert_eq!(browser.selected_key(), None);
+    assert_eq!(browser.selected_ident(), None);
     host.picker.pick(&host.scene, off);
     assert!(!host.view().picked);
 }
@@ -894,4 +894,45 @@ fn a_picked_elements_properties_are_edited_in_the_finishs_place() {
     let v = host.view();
     assert_eq!(v.prop, 0);
     assert_eq!(v.hex, "#4b4b4b");
+}
+
+/// An element that painted nothing where it was clicked is picked there
+/// all the same, by its box: a click between a row's children picks the
+/// row, whose properties are listed and edited as any picked element's, and
+/// which has no finish to show.
+#[test]
+fn a_row_is_picked_between_its_children_and_its_gap_edited() {
+    let path = file_of("row", LAYOUT);
+    let mut host = Host::open(&path);
+    let between = Point::new(90.0, 50.0);
+    host.picker.pick(&host.scene, between);
+    let v = host.view();
+    assert!(v.picked && !v.finish, "{}", v.title);
+    assert!(v.title.starts_with("ROW  "), "{}", v.title);
+    let names: Vec<&str> = v.props.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["pin", "gap"], "no finish listed");
+    assert_eq!(v.prop, 0, "the first property shown, having no finish");
+
+    // The browser picks the same row there.
+    let mut browser = fairlightui_view::browser::Browser::open().unwrap();
+    browser.observe(&host.scene);
+    assert!(browser.pick(&host.scene, between));
+    let o = &host.scene.sources.as_ref().unwrap().outline;
+    assert_eq!(&*o.written[browser.selected().unwrap()].name, "row");
+
+    host.press("gap");
+    let v = host.view();
+    assert_eq!(v.prop, 1);
+    assert_eq!((v.sliders[0].lo, v.sliders[0].hi), (0.0, 48.0), "the schema's span for a gap");
+    host.drag("VALUE", 40.0);
+    host.press("COMMIT");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("gap = 20px") && text.contains("gap = "), "{text}");
+    assert!(text.contains("pin = 20px"), "{text}");
+
+    // Outside the row, the scene painted, and is picked with its finish.
+    host.picker.pick(&host.scene, Point::new(5.0, 5.0));
+    let v = host.view();
+    assert!(v.finish && v.title.starts_with("SCENE"), "{}", v.title);
+    assert_eq!(v.props[0].name, "finish");
 }

@@ -599,11 +599,14 @@ the next to be useful.
   lighting page's field slider uses too). `schema::COMMON` gives a span to
   every property that is one length or ratio (`gap`, `radius`, `padding`,
   `elevation`, `grow`, `dim` and the rest); `literal::field_span` reads one
-  for a page. Not done: an element drawn with no finish cannot be picked,
-  so a `row` that paints nothing is not reached; `w`, `h` and the other
-  dimensions, a pixel count or a share of the parent, have no span; a pair,
-  `size = (40px, 10px)`, has no slider of its own; and an element's own
-  properties beyond `COMMON` (a text's `size`) have no spans.
+  for a page. A click picks the innermost element under it
+  (`hit::element_at`): what painted there, or an element inside that one
+  whose box holds the point, so a click between a `row`'s children picks
+  the row, which the page shows with no finish. Not done: `w`, `h` and
+  the other dimensions, a pixel count or a share of the parent, have no
+  span; a pair, `size = (40px, 10px)`, has no slider of its own; and an
+  element's own properties beyond `COMMON` (a text's `size`) have no
+  spans.
 
   Where a slider over a literal runs is declared, not guessed, where the
   literal is written for a place that says: `schema::Bounds` on a property's

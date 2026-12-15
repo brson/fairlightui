@@ -1043,7 +1043,7 @@ it wider, up to two and a half times as wide as it opens; its controls take
 the room, and the window will not shrink past a canvas beside it.
 
 **The finish page** (FINISH at the top of the sidebar, or `F`) edits a
-picked element where it is written. Click a surface on the canvas, which
+picked element where it is written. Click an element on the canvas, which
 picks it rather than pressing it, and the page shows its finish: the albedo
 as a light, a hex, L*, C* and hue, eight-bit sRGB and linear; its emission;
 its material; and what the finish was made of, as a tree down to every
@@ -1067,8 +1067,10 @@ chosen literal's slider, and, where it is one number made of arithmetic, a
 slider of its own, named for the property, which moves the chosen literal to
 whatever makes the property what the slider asks: `radius = unit * 1.5`
 dragged to 10.9px writes `let unit = 7.243px`. `finish`, the first in the
-list, goes back. Only an element drawn with a finish can be picked, so a
-`row` that paints nothing is not; and a width or a height, which may be a
+list, goes back. A click picks the innermost element under it, even one
+that painted nothing there, so a click between a `row`'s children picks the
+row, whose `gap` and `padding` are then listed; such an element has no
+finish, and its first property is shown. A width or a height, which may be a
 pixel count or a share of the parent, gets a slider about its value rather
 than one across a span.
 

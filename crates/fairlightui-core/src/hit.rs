@@ -3,6 +3,7 @@
 use crate::display::{Cmd, DisplayList, SemanticEntry};
 use crate::geom::{Point, Rect};
 use crate::node::Id;
+use crate::source::Outline;
 
 /// What was found under a point.
 #[derive(Clone, PartialEq, Debug)]
@@ -70,6 +71,23 @@ pub fn drawn_at(list: &DisplayList, p: Point) -> Option<&Cmd> {
         }
     }
     found
+}
+
+/// The innermost element written under `p`, by its index in `o`'s
+/// elements: the one that painted there, or one inside it that painted
+/// nothing there, such as a `row` between its children.
+///
+/// An element's box is where it was laid out, and one inside what painted
+/// at `p` is in front of it. Where nothing painted, it is the innermost
+/// box about `p`.
+pub fn element_at(o: &Outline, list: &DisplayList, p: Point) -> Option<usize> {
+    let painted = drawn_at(list, p).and_then(Cmd::key).and_then(|k| o.of(k));
+    let inside = o.written.iter().rposition(|w| w.rect.is_some_and(|r| r.contains(p)));
+    match (painted, inside) {
+        (Some(a), Some(b)) if o.ancestry(b).any(|i| i == a) => Some(b),
+        (Some(a), _) => Some(a),
+        (None, b) => b,
+    }
 }
 
 #[cfg(test)]

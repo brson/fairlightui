@@ -14,7 +14,7 @@ rig of its own, so it stays legible with the scene's switched right off.
 SCHEME draws the scene and the sidebar light or dark, or as the window
 system asks, which is where it starts unless --scheme said otherwise.
 
-FINISH turns the sidebar to the finish page: click a surface in the scene
+FINISH turns the sidebar to the finish page: click an element in the scene
 and the page shows its finish -- the albedo as a hex, L*, C* and hue,
 sRGB and linear, its emission and its material -- and what it was made
 of, through any `let`s, `defs`, loops and arithmetic, down to each
@@ -24,6 +24,8 @@ is usefully moved, and each number the material's definition writes.
 The element's other properties are listed below, each shown in the
 finish's place when chosen; one made of arithmetic has a slider of its
 own, which moves the chosen literal to whatever makes it what is asked.
+A click picks the innermost element under it, so one between a row's
+children picks the row, which has no finish but its gap and the rest.
 
 LIGHTING turns it to the document's own rig: each field, as the
 document's `lighting` block writes it or, where it does not, as the

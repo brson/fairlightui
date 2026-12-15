@@ -272,10 +272,10 @@ impl App for Overlay {
             },
             BROWSER => {
                 let browser = self.browser.get_mut();
-                let was = browser.selected_key();
+                let was = browser.selected_ident();
                 browser.apply(action);
                 // A line chosen in the tree is the finish page's pick too.
-                let now = browser.selected_key();
+                let now = browser.selected_ident();
                 if now != was
                     && let Some(scene) = &self.scene
                 {

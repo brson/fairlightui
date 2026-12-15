@@ -67,12 +67,13 @@ model {
   // was pressed from its binding, and the slot itself is never read.
   act: str = ""
 
-  // The finish page: what was picked and where it is written, its albedo
-  // as a light and as a literal, what the albedo is in other terms, its
-  // emission and material, and a slider for each literal that can be
-  // rewritten, the albedo's first.
-  f_title: str = "click a surface in the scene to pick it"
+  // The finish page: what was picked and where it is written, whether its
+  // finish is shown, its albedo as a light and as a literal, what the
+  // albedo is in other terms, its emission and material, and a slider for
+  // each literal that can be rewritten, the albedo's first.
+  f_title: str = "click the scene to pick what is there"
   f_picked: bool = false
+  f_finish: bool = false
   f_colour: colour = #000000
   f_hex: str = "#000000"
   f_albedo: str = ""
@@ -95,8 +96,8 @@ model {
   // could be, and which it is; -1 when it is not one.
   f_mats: [str] = [""]
   f_mat: int = -1
-  // The picked element's properties, its finish first, and which is shown:
-  // 0 for the finish, and another's tree and sliders in the finish's place.
+  // The picked element's properties, its finish first where it drew one,
+  // and which is shown: another's tree and sliders go in the finish's place.
   f_props: [{ name: str, value: str }] = [{ name = "finish", value = "" }]
   f_prop: int = 0
 
@@ -277,7 +278,7 @@ scene {
                   content = model.f_title; size = label; weight = 700; tracking = 0.8px
                   finish = { albedo = theme.text_label.albedo }
                 }
-                if model.f_picked and model.f_prop == 0 {
+                if model.f_finish {
                   // The albedo as a light, since the sidebar is lit by a rig of
                   // its own and would shade it as paint.
                   row {
@@ -351,7 +352,7 @@ scene {
                     }
                   }
                 }
-                if model.f_picked and model.f_prop == 0 {
+                if model.f_finish {
                   text {
                     content = model.f_readout; size = label * 0.95
                     finish = { albedo = theme.text_label.albedo }
@@ -373,8 +374,8 @@ scene {
                     }
                   }
                 }
-                // Every property of the picked element, the finish first,
-                // each a switch that shows it in the finish's place.
+                // Every property of the picked element, the finish first
+                // where it drew one, each a switch that shows it in the finish's place.
                 if model.f_picked {
                   for (i, p) in model.f_props {
                     row {

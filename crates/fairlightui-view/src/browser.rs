@@ -24,7 +24,7 @@ use fairlightui_core::display::Cmd;
 use fairlightui_core::finish::Finish;
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Rect};
-use fairlightui_core::hit::drawn_at;
+use fairlightui_core::hit::element_at;
 use fairlightui_core::node::{Id, Key};
 use fairlightui_core::scene::Scene;
 use fairlightui_core::source::{Derived, How};
@@ -59,7 +59,7 @@ pub fn path() -> PathBuf {
 
 /// An element as it is known from one frame to the next: the key of its own
 /// box and its name. See [`Outline::find`].
-type Ident = (Key, Arc<str>);
+pub type Ident = (Key, Arc<str>);
 
 /// One line of the tree, as the document draws it.
 #[derive(Clone, PartialEq, Debug)]
@@ -347,9 +347,10 @@ impl Browser {
         self.outline()?.find(*key, name)
     }
 
-    /// The key of the selected element's own box, if anything is selected.
-    pub fn selected_key(&self) -> Option<Key> {
-        self.selected.as_ref().map(|(key, _)| *key)
+    /// The selected element as a frame knows it, by its own box's key and
+    /// its name, if anything is selected.
+    pub fn selected_ident(&self) -> Option<Ident> {
+        self.selected.clone()
     }
 
     /// Select element `i` of the outline.
@@ -375,11 +376,11 @@ impl Browser {
         self.reveal = true;
     }
 
-    /// Select whatever was drawn at `at`, in the scene's units, and bring
-    /// it into view. Returns whether anything was; where nothing was, the
-    /// selection is let go of.
+    /// Select the innermost element under `at`, in the scene's units (see
+    /// [`element_at`]), and bring it into view. Returns whether anything
+    /// was; where nothing was, the selection is let go of.
     pub fn pick(&mut self, scene: &Scene, at: Point) -> bool {
-        let i = drawn_at(&scene.display, at).and_then(|c| c.key()).and_then(|key| self.outline()?.of(key));
+        let i = self.outline().and_then(|o| element_at(o, &scene.display, at));
         let Some(i) = i else {
             self.selected = None;
             return false;

@@ -277,7 +277,7 @@ impl Inspector {
         self.shown && !self.collapsed
     }
 
-    /// Whether a click on the scene picks a surface for the finish page.
+    /// Whether a click on the scene picks an element for the finish page.
     pub fn is_picking(&self) -> bool {
         self.open() && self.mode == Mode::Finish
     }
