@@ -128,26 +128,81 @@ fn a_component_prop_leads_to_the_callers_argument() {
 }
 
 /// Completeness, held against the language: rewrite each literal the
-/// derivations name, one at a time, and every property it is not a leaf of
-/// keeps its value.
+/// document holds to any use, a leaf or not, one at a time, and every
+/// property it is not a leaf of keeps its value.
 #[test]
 fn a_literal_that_is_no_leaf_cannot_change_a_property() {
-    let written = outline(DOC, "complete");
-    let mut literals: Vec<(u32, u32, String)> = written
-        .iter()
-        .flat_map(|w| w.props.iter().filter_map(|f| f.derived.clone()))
-        .flat_map(|d| d.literals().into_iter().filter(|s| s.file.ends_with("doc.fui")).map(|s| (s.start, s.end, s.text.to_string())).collect::<Vec<_>>())
+    assert!(no_leaf_changes(DOC, "complete") > 50);
+    // A counted loop's element is its start and its place, and a model
+    // slot's element is the model's, chosen by an index written here.
+    let counted = "model {\n  xs: [number] = [1, 2, 3, 4, 5, 6, 7, 8]\n}\nlet a = 3\nscene {\n  size = (100px, 40px)\n  row {\n    for i in a .. a + 2 { stack { size = (10px * i, 10px); finish = { albedo = #102030 } } }\n    stack { size = (10px * model.xs[1], 10px) }\n  }\n}\n";
+    assert!(no_leaf_changes(counted, "complete-counted") > 4);
+}
+
+/// Every number written in `doc`, with its unit, where it starts and ends;
+/// none in a comment or a string, which these documents have none of.
+fn numbers(doc: &str) -> Vec<(u32, u32, String)> {
+    let b = doc.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let after_word = i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_' || b[i - 1] == b'#');
+        if !b[i].is_ascii_digit() || after_word {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < b.len() && (b[i].is_ascii_digit() || (b[i] == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit))) {
+            i += 1;
+        }
+        while i < b.len() && b[i].is_ascii_alphabetic() {
+            i += 1;
+        }
+        out.push((start as u32, i as u32, doc[start..i].to_string()));
+    }
+    out
+}
+
+/// Rewrite each literal of `doc` that a use of it is held to, and check
+/// that every property it is not a leaf of keeps its value: how many were.
+fn no_leaf_changes(doc: &str, name: &str) -> usize {
+    use fairlightui_lang::literal::placed;
+
+    let path = dir(name).join("doc.fui");
+    std::fs::write(&path, doc).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    hosted.set_sources(true);
+    let sources = frame(&mut hosted).sources.expect("asked for");
+    let o = &sources.outline;
+    let written = o.written.clone();
+    let mut literals: Vec<(u32, u32, String)> = placed(o)
+        .into_iter()
+        .filter(|(s, _)| s.file.ends_with("doc.fui"))
+        .map(|(s, _)| (s.start, s.end, s.text.to_string()))
         .collect();
+    // And every number written, which no use may reach: a literal no
+    // derivation names is the one a derivation missing a part misses.
+    literals.extend(numbers(doc));
+    // But not a model slot's default: a read of the model is the model's,
+    // which only starts as it.
+    let model = doc.find("model {").map(|a| (a, a + doc[a..].find("\n}\n").expect("a model block ends")));
+    literals.retain(|(start, ..)| !model.is_some_and(|(a, b)| (a..b).contains(&(*start as usize))));
     literals.sort();
     literals.dedup();
-    assert!(literals.len() >= 8, "{literals:?}");
+    assert!(literals.len() >= 4, "{literals:?}");
     let mut checked = 0;
     for (start, end, text) in &literals {
-        // Another value of the same kind, its unit kept: `100px` is `7px`.
+        // Another value of the same kind, its unit kept: `100px` is `7px`,
+        // and a boolean the other.
         let unit = text.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-');
-        let now = if text.starts_with('#') { "#abcdef".to_string() } else { format!("7{unit}") };
-        let edited = format!("{}{now}{}", &DOC[..*start as usize], &DOC[*end as usize..]);
-        let after = outline(&edited, "complete-edited");
+        let now = match text.as_str() {
+            "true" => "false".to_string(),
+            "false" => "true".to_string(),
+            t if t.starts_with('#') => "#abcdef".to_string(),
+            _ => format!("7{unit}"),
+        };
+        let edited = format!("{}{now}{}", &doc[..*start as usize], &doc[*end as usize..]);
+        let after = outline(&edited, &format!("{name}-edited"));
         if after.len() != written.len() {
             // The edit turned an `if` and changed what was built.
             continue;
@@ -160,12 +215,12 @@ fn a_literal_that_is_no_leaf_cannot_change_a_property() {
                     checked += 1;
                     // The value as the explanation describes it, which a
                     // finish's paint is part of, as the outline's is not.
-                    assert_eq!(d.value, e.value, "`{text}` is no leaf of `{}` of a `{}`, and changed it", f.name, w.name);
+                    assert_eq!(d.value, e.value, "`{text}` is no leaf of `{}` of a `{}`, and changed it:\n{edited}", f.name, w.name);
                 }
             }
         }
     }
-    assert!(checked > 50, "only {checked} checked");
+    checked
 }
 
 /// Each literal a finish was made of has the place it was written for,
@@ -381,6 +436,25 @@ fn an_instances_props_are_placed_by_their_declared_types() {
         [own("#102030", Place::Colour), own("1", Place::Fraction), own("2", Place::Number(Unit::None)), own("3", Place::Open)],
         "the fraction a number, the whole one held whole, and the box's own `grow` as the schema says"
     );
+}
+
+/// A prop an instance is given that its component does not declare, a
+/// typo the check refuses and a lenient load keeps, is made for nothing:
+/// its literal is placed and spanned as one no place says anything of.
+#[test]
+fn an_instances_misspelt_prop_is_made_for_nothing() {
+    use fairlightui_lang::literal::{Place, placed, spans};
+
+    let dir = dir("misspelt");
+    std::fs::write(dir.join("swatch.fui"), SWATCH).unwrap();
+    let doc = "use \"swatch.fui\" as swatch\nscene {\n  size = (40px, 10px)\n  row { swatch { tint = #102030; tnit = 3.5 } }\n}\n";
+    std::fs::write(dir.join("doc.fui"), doc).unwrap();
+    let mut hosted = Hosted::new(Document::open(dir.join("doc.fui")).unwrap());
+    hosted.set_sources(true);
+    let sources = frame(&mut hosted).sources.expect("asked for");
+    let place = placed(&sources.outline).into_iter().find(|(s, _)| &*s.text == "3.5").map(|(_, p)| p);
+    assert_eq!(place, Some(Place::Open));
+    assert!(!spans(&sources.outline).iter().any(|(s, _)| &*s.text == "3.5"));
 }
 
 /// The place of each literal `text` binds to a name, by the name.
@@ -801,6 +875,15 @@ fn a_solved_span_keeps_what_it_feeds_within_its_place() {
         ("lighting { key_azimuth = -30deg + 20deg }", "20deg", "key_azimuth"),
         ("let t = 0.3\nlighting { exposure = if t > 0.2 { t * 4 } else { 9 } }", "0.3", "exposure"),
         ("lighting { exposure = max(1.2 * 2, 0.5) }", "1.2", "exposure"),
+        // An `or` and an `and` their left sides settle.
+        ("let a = 1\nlighting { exposure = if a > 0 or a < -5 { a * 2 } else { 1.0 } }", "1", "exposure"),
+        ("let a = 7\nlighting { exposure = if a > 5 and a < 10 { 2.5 } else { 1.0 } }", "7", "exposure"),
+        // A field the read does not take, which refuses past 1.
+        ("let base = 0.7\nlighting { exposure = ({ a = base * 2, b = [1][floor(base)] }).a }", "0.7", "exposure"),
+        ("let base = 0.7\nlighting { exposure = [base * 2, 1 / (1 - floor(base))][0] }", "0.7", "exposure"),
+        // A model slot, read as it is and not as it is shown.
+        ("model {\n  k: number = 0.0123456\n}\nlighting { exposure = 100 * model.k }", "100", "exposure"),
+        ("model {\n  k: number = 0.0004\n}\nlighting { exposure = 1000 * model.k }", "1000", "exposure"),
     ];
     for (i, (top, text, field)) in cases.iter().enumerate() {
         let doc = format!("{top}\nscene {{ size = (10px, 10px) }}\n");
@@ -815,14 +898,11 @@ fn a_solved_span_keeps_what_it_feeds_within_its_place() {
                 false => format!("{x}{unit}"),
             };
             let moved = doc.replacen(text, &written, 1);
-            let path = dir(&name).join("moved.fui");
-            std::fs::write(&path, &moved).unwrap();
-            let mut hosted = Hosted::new(Document::open(&path).unwrap_or_else(|e| panic!("{e}\n{moved}")));
-            let rig = frame(&mut hosted).lighting;
-            let (got, (a, b)) = match *field {
-                "exposure" => (rig.exposure, (0.0, 4.0)),
-                "ao_radius" => (rig.ao_radius, (0.0, 12.0)),
-                "key_azimuth" => (rig.key_azimuth_deg, (-180.0, 180.0)),
+            let got = field_made(&name, &moved, field);
+            let (a, b) = match *field {
+                "exposure" => (0.0, 4.0),
+                "ao_radius" => (0.0, 12.0),
+                "key_azimuth" => (-180.0, 180.0),
                 other => panic!("{other}"),
             };
             assert!((a - 1e-3..=b + 1e-3).contains(&got), "`{text}` at {x} of {lo}..{hi} makes {field} {got}:\n{moved}");
@@ -845,6 +925,35 @@ fn a_span_is_written_as_two_numbers_in_the_numbers_type() {
     }
     // A tagged value is still one.
     assert!(matches!(parse_type("bevel(px)").unwrap().kind, TypeKind::Call(..)));
+}
+
+/// What the rig field `field` comes to in a frame of `doc`, which must make
+/// it: a field that refuses falls back to the rig's default, which may be
+/// any number a test asks of it.
+fn field_made(name: &str, doc: &str, field: &str) -> f32 {
+    use fairlightui_core::source::UseOf;
+
+    let path = dir(name).join("moved.fui");
+    std::fs::write(&path, doc).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap_or_else(|e| panic!("{e}\n{doc}")));
+    hosted.set_sources(true);
+    let scene = frame(&mut hosted);
+    let sources = scene.sources.expect("asked for");
+    let o = &sources.outline;
+    let d = o
+        .uses
+        .iter()
+        .rev()
+        .find_map(|u| matches!(&u.of, UseOf::Rig(n) if &**n == field).then_some(&u.derived))
+        .unwrap_or_else(|| panic!("no `{field}` in {doc}"));
+    assert!(!d.value.starts_with("will not read"), "`{field}` {}:\n{doc}", d.value);
+    let rig = scene.lighting;
+    match field {
+        "exposure" => rig.exposure,
+        "ao_radius" => rig.ao_radius,
+        "key_azimuth" => rig.key_azimuth_deg,
+        other => panic!("{other}"),
+    }
 }
 
 /// The rig field `field`'s derivation in `doc`, and the site of the literal
@@ -883,6 +992,11 @@ fn solving_for_a_field_moves_the_literal_to_what_makes_it() {
         ("lighting { key_azimuth = -30deg + 20deg }", "20deg", "key_azimuth"),
         ("let t = 0.3\nlighting { exposure = if t > 0.2 { t * 4 } else { 9 } }", "0.3", "exposure"),
         ("lighting { exposure = max(1.2 * 2, 0.5) }", "1.2", "exposure"),
+        // A field the read does not take, which refuses past 1.
+        ("let base = 0.7\nlighting { exposure = ({ a = base * 2, b = [1][floor(base)] }).a }", "0.7", "exposure"),
+        // A model slot, read as it is and not as it is shown.
+        ("model {\n  k: number = 0.0123456\n}\nlighting { exposure = 100 * model.k }", "100", "exposure"),
+        ("model {\n  k: number = 0.0004\n}\nlighting { exposure = 1000 * model.k }", "1000", "exposure"),
     ];
     for (i, (top, text, field)) in cases.iter().enumerate() {
         let doc = format!("{top}\nscene {{ size = (10px, 10px) }}\n");
@@ -892,24 +1006,20 @@ fn solving_for_a_field_moves_the_literal_to_what_makes_it() {
         let written: f32 = text.trim_end_matches(|c: char| c.is_ascii_alphabetic()).parse().unwrap();
         assert_eq!(replay::solve(&d, &site, now), Some(written), "GetPut of `{text}` in `{top}`");
         let unit = text.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-');
-        for target in [now * 0.8, now * 0.95, now * 1.05, now * 1.25] {
+        for target in [now * 0.8, now * 0.95, now * 1.05, now * 1.25, now * 1.6] {
             let x = replay::solve(&d, &site, target).unwrap_or_else(|| panic!("`{text}` in `{top}` solves for nothing"));
             let moved = doc.replacen(text, &format!("{x}{unit}"), 1);
-            let path = dir(&name).join("moved.fui");
-            std::fs::write(&path, &moved).unwrap();
-            let rig = frame(&mut Hosted::new(Document::open(&path).unwrap_or_else(|e| panic!("{e}\n{moved}")))).lighting;
-            let got = match *field {
-                "exposure" => rig.exposure,
-                "ao_radius" => rig.ao_radius,
-                "key_azimuth" => rig.key_azimuth_deg,
-                other => panic!("{other}"),
-            };
-            // `max` keeps 0.5 below 0.5, and the `if` takes the other arm
-            // at or below 0.8: as near as any number comes.
-            let reachable = !(top.contains("max(") && target < 0.5) && !(top.contains("if t") && target <= 0.8);
+            let got = field_made(&name, &moved, field);
+            // `max` keeps 0.5 below 0.5, the `if` takes the other arm at or
+            // below 0.8, and the record refuses at 2 or more: as near as any
+            // number comes.
+            let reachable = !(top.contains("max(") && target < 0.5)
+                && !(top.contains("if t") && target <= 0.8)
+                && !(top.contains("floor") && target >= 2.0);
             if reachable {
                 assert!((got - target).abs() <= 1e-3 * target.abs().max(1.0), "`{text}` solved for {target} is {x}, making {field} {got}:\n{moved}");
             }
         }
     }
 }
+

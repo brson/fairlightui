@@ -5,11 +5,14 @@
 //! by evaluating the operator or the call over names bound to its parts made
 //! again, so a replay cannot disagree with a frame about what `lerp` or `*`
 //! does. A part no literal fed, read from the model or the host, is read
-//! back from what the derivation says it came to, which is rounded to
-//! thousandths. A decision the edit would change, an `if` taken the other
-//! way or an element read by an index the edit moved, is not made again,
-//! and neither is anything the derivation does not say how to make: either
-//! is no value, which is where a solve stops.
+//! back from what the derivation says it came to, which it writes exactly.
+//! A decision the edit would change, an `if` taken the other way or an
+//! element read by an index the edit moved, is not made again; nor is a
+//! read whose other elements or fields, which a frame makes all the same,
+//! the edit makes refuse; nor anything the derivation does not say how to
+//! make: each is no value, which is where a solve stops. A refusal outside
+//! what the derivation makes again, in a `let` nothing it reads reads, is
+//! not seen.
 //!
 //! See `botdocs/plan-derivations.md`, phase 3.
 
@@ -27,7 +30,7 @@ use crate::value::Value;
 /// What `d` comes to with the literal at `at` written as `now`, if the edit
 /// leaves every decision `d` made as it was.
 pub fn replay(d: &Derived, at: &Site, now: &Value) -> Option<Value> {
-    if !reaches(d, at) {
+    if !touches(d, at) {
         return made(d);
     }
     let again = |p: &Derived| replay(p, at, now);
@@ -37,18 +40,33 @@ pub fn replay(d: &Derived, at: &Site, now: &Value) -> Option<Value> {
             Some(now.clone())
         }
         How::Name => again(&d.parts[0]),
-        // The element or field read, unless the edit is of what chose it, or
-        // the read could not say which it was and keeps the container.
-        How::Chosen => match d.parts[1..].iter().any(|p| reaches(p, at)) || d.parts[0].value != d.value {
-            true => None,
-            false => again(&d.parts[0]),
-        },
-        // The arm taken, while the test still takes it.
+        // The element or field read, while what chose it chooses it still,
+        // and the elements and fields it did not read, which are made all
+        // the same, are made still; unless the read could not say which it
+        // was and keeps the container.
+        How::Chosen => {
+            if d.parts[0].value != d.value {
+                return None;
+            }
+            for p in d.parts[1..].iter().filter(|p| touches(p, at)) {
+                if !again(p)?.equals(&read(&p.value)?) {
+                    return None;
+                }
+            }
+            if !d.untaken.iter().all(|u| still(u, at, now)) {
+                return None;
+            }
+            again(&d.parts[0])
+        }
+        // The arm taken, while the test still takes it; and an `and` or an
+        // `or` its left side settled, which has no arm, that side, while it
+        // still settles it.
         How::Decided => {
             let test = again(&d.parts[0])?;
-            match test.as_bool()? == (*d.parts[0].value == *"true") {
-                true => again(&d.parts[1]),
-                false => None,
+            match (test.as_bool()? == (*d.parts[0].value == *"true"), d.parts.get(1)) {
+                (true, Some(arm)) => again(arm),
+                (true, None) => Some(test),
+                (false, _) => None,
             }
         }
         How::Op(_) | How::Call(_) => applied(d, d.parts.iter().map(|p| again(p)).collect::<Option<_>>()?),
@@ -56,12 +74,28 @@ pub fn replay(d: &Derived, at: &Site, now: &Value) -> Option<Value> {
     }
 }
 
-/// Whether the literal at `at` is one `d` was made of, by the parts that
-/// made it, which is all a replay makes again.
-fn reaches(d: &Derived, at: &Site) -> bool {
+/// Whether the literal at `at` is one `d` was made of, or one an element
+/// or a field it read did not take but made all the same: what a replay
+/// makes again, or makes sure is made still.
+fn touches(d: &Derived, at: &Site) -> bool {
     match &d.how {
         How::Literal(site) => same(site, at),
-        _ => d.parts.iter().any(|p| reaches(p, at)),
+        How::Chosen => d.parts.iter().chain(&d.untaken).any(|p| touches(p, at)),
+        _ => d.parts.iter().any(|p| touches(p, at)),
+    }
+}
+
+/// Whether `u`, an element or a field a read did not take, is still made
+/// with the literal at `at` written as `now`: a frame makes every element
+/// of the list it reads one of, and every field of the record, and one
+/// that refuses refuses the read. An element of a container an `if` did
+/// not make is held to this too, though no frame makes it; a replay is no
+/// worse for saying less.
+fn still(u: &Derived, at: &Site, now: &Value) -> bool {
+    match &u.how {
+        _ if !touches(u, at) => true,
+        How::List | How::Record(_) | How::Made => u.parts.iter().all(|p| still(p, at, now)),
+        _ => replay(u, at, now).is_some(),
     }
 }
 
@@ -77,7 +111,12 @@ fn made(d: &Derived) -> Option<Value> {
             Some(p) if p.value == d.value => made(p),
             _ => read(&d.value),
         },
-        How::Decided => made(&d.parts[1]),
+        // The arm taken, or the side that settled an `and` or an `or`; an
+        // `if` whose test came to no boolean came to nothing.
+        How::Decided => match d.parts.get(1) {
+            Some(arm) => made(arm),
+            None => made(&d.parts[0]).filter(|v| v.as_bool().is_some()),
+        },
         How::Op(_) | How::Call(_) => applied(d, d.parts.iter().map(|p| made(p)).collect::<Option<_>>()?),
         How::Input | How::Made => read(&d.value),
         _ => None,

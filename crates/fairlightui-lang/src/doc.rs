@@ -2398,14 +2398,22 @@ impl<'p> Pass<'p> {
                         ast::Over::Each(e) => self.explain(e, env),
                         ast::Over::Count(..) => None,
                     };
+                    // A count's start, explained once, which each element
+                    // is made from.
+                    let start = match seq {
+                        ast::Over::Count(a, _) => self.explain(a, env),
+                        ast::Over::Each(_) => None,
+                    };
                     match seq {
                         ast::Over::Each(_) => {
                             if let Some(derived) = &list {
                                 self.said.uses.borrow_mut().push(Use { of: UseOf::Each, derived: derived.clone() });
                             }
                         }
-                        ast::Over::Count(a, b) => {
-                            self.used(UseOf::Count, a, env);
+                        ast::Over::Count(_, b) => {
+                            if let Some(start) = &start {
+                                self.said.uses.borrow_mut().push(Use { of: UseOf::Count, derived: start.clone() });
+                            }
                             self.used(UseOf::Count, b, env);
                         }
                     }
@@ -2433,11 +2441,12 @@ impl<'p> Pass<'p> {
                                 }
                                 #[cfg(feature = "formal")]
                                 crate::formal::held(seq.site(), binding, &v);
-                                let how = match (&list, seq) {
+                                let how = match (&list, &start) {
                                     (Some(list), _) => Some(explain::element(list, i, &v)),
-                                    // A count's element is its place.
-                                    (None, ast::Over::Count(..)) if self.said.sources.get() => Some(explain::place(binding, i)),
-                                    (None, _) => None,
+                                    // A count's element is its start and its
+                                    // place.
+                                    (None, Some(start)) => Some(explain::counted(binding, start, i, &v)),
+                                    (None, None) => None,
                                 };
                                 env.push_explained(binding, v, how);
                                 // A repetition is where it is in the list,

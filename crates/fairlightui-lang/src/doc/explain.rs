@@ -28,11 +28,13 @@ use crate::value::Value;
 
 use super::{Program, shown};
 
-/// What a value is, as an explanation shows it: as the browser does, and a
-/// finish by its paint and light and a record by its fields, which the
-/// browser leaves to its own panes.
+/// What a value is, as an explanation shows it: as the browser does, but a
+/// number exactly, and a finish by its paint and light and a record by its
+/// fields, which the browser leaves to its own panes.
 fn described(v: &Value) -> String {
     match v {
+        // Exactly, for a replay to read back; a page rounds it to show it.
+        Value::Num(x, u) => format!("{}{}", crate::value::exact_num(*x), u.as_str()),
         Value::Finish(f, _) => {
             let [r, g, b, _] = f.solid().to_srgb8();
             let mut s = format!("albedo #{r:02x}{g:02x}{b:02x}");
@@ -134,7 +136,12 @@ pub(super) fn explain(prog: &Program, e: &Expr, env: &Env<'_>) -> Arc<Derived> {
             }
             chosen(&node, &container, element, Vec::new(), others)
         }
-        ExprKind::Index(base, _) if reads_model(base, env) => node(How::Input, Vec::new()),
+        // An element of a model slot, or a slot by a computed name: the
+        // model's, chosen by the index written here.
+        ExprKind::Index(base, i) if reads_model(base, env) => {
+            let element = node(How::Input, Vec::new());
+            chosen(&node, &element, Some(element.clone()), vec![sub(i)], Vec::new())
+        }
         ExprKind::Index(base, i) => {
             let index = sub(i);
             let container = sub(base);
@@ -192,7 +199,7 @@ fn definition(prog: &Program, id: MaterialId) -> Arc<Derived> {
 }
 
 /// Whether `base` indexed is a model slot read by a computed name, or an
-/// element of one, which is the model's and no literal's.
+/// element of one, which is the model's, and only the index a literal's.
 fn reads_model(base: &Expr, env: &Env<'_>) -> bool {
     let model = |e: &Expr| matches!(&e.kind, ExprKind::Name(r) if r == "model") && env.get("model").is_none();
     model(base) || matches!(&base.kind, ExprKind::Field(root, _) if model(root))
@@ -305,6 +312,19 @@ pub(super) fn element(list: &Arc<Derived>, n: usize, value: &crate::value::Value
         how: How::Chosen,
         parts: std::iter::once(made).chain(deciders).collect(),
         untaken,
+    })
+}
+
+/// How element `i` of a counted loop, `value`, was made: the count's
+/// `start`, plus its place.
+pub(super) fn counted(name: &str, start: &Arc<Derived>, i: usize, value: &Value) -> Arc<Derived> {
+    Arc::new(Derived {
+        written: Arc::from(name),
+        value: Arc::from(described(value)),
+        bare: value.is_bare(),
+        how: How::Op(Arc::from("+")),
+        parts: vec![start.clone(), place(name, i)],
+        untaken: Vec::new(),
     })
 }
 

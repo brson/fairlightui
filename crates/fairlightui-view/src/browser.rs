@@ -128,7 +128,7 @@ fn made_of(out: &mut Vec<Line>, d: &Derived) {
             let note = match &part.how {
                 How::Literal(site) | How::Material { at: site, .. } => site.place(),
                 _ if part.value == part.written => String::new(),
-                _ => part.value.to_string(),
+                _ => crate::literals::rounded(&part.value),
             };
             out.push(Line::field(format!("{indent}{kind}"), &*part.written, note));
             walk(out, part, depth + 1, seen, left, cut);

@@ -365,6 +365,16 @@ impl Value {
 }
 
 /// Trim a float to something a legend would show.
+/// `v` written as exactly as reads back as it: whole where it is, and
+/// otherwise in as many places as it takes, which a derivation says a
+/// number came to in, for a replay to read back.
+pub fn exact_num(v: f32) -> String {
+    match v.fract() == 0.0 && v.abs() < 1e9 {
+        true => format!("{}", v as i64),
+        false => format!("{v}"),
+    }
+}
+
 pub fn format_num(v: f32) -> String {
     if v.fract() == 0.0 && v.abs() < 1e9 {
         format!("{}", v as i64)

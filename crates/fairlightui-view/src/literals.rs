@@ -23,7 +23,10 @@ use fairlightui_core::color::Color;
 use fairlightui_core::paint_kind::Albedo;
 use fairlightui_core::source::{Derived, How, Outline, Site, SourceEdit};
 use fairlightui_lang::literal::{Literal, Place, read_as_is};
+use fairlightui_lang::ast::ExprKind;
+use fairlightui_lang::parse::parse_expr;
 use fairlightui_lang::replay;
+use fairlightui_lang::value::{Value, format_num};
 use fairlightui_lang::unit::Unit;
 
 /// The most lines a tree takes, past which the rest is counted.
@@ -226,7 +229,7 @@ fn made_of(d: &Arc<Derived>, whole: bool, leaves: &[Site], others: &[usize]) -> 
             }
             How::Input => ("input".into(), None),
             _ if d.value == d.written => (String::new(), None),
-            _ => (d.value.to_string(), None),
+            _ => (rounded(&d.value), None),
         };
         out.push(Made { depth, written: d.written.to_string(), note, leaf });
         // A material's definition is its sliders', below the tree.
@@ -524,7 +527,17 @@ pub struct Line {
 pub fn listed(d: &Derived) -> String {
     match d.how {
         How::Literal(_) => d.written.to_string(),
-        _ => d.value.to_string(),
+        _ => rounded(&d.value),
+    }
+}
+
+/// What a derivation says a value came to, as a page shows it: a number,
+/// which it says exactly, to thousandths, and anything else as it says.
+pub fn rounded(value: &str) -> String {
+    match parse_expr(value).map(|e| e.kind) {
+        Ok(ExprKind::Num(v, u)) => format!("{}{}", format_num(v), u.as_str()),
+        Ok(ExprKind::Unary("-", x)) if let ExprKind::Num(v, u) = x.kind => format!("-{}{}", format_num(v), u.as_str()),
+        _ => value.to_string(),
     }
 }
 
@@ -557,12 +570,24 @@ pub fn own_slider(label: &str, d: &Derived, (lo, hi): (f32, f32)) -> Slider {
 /// The edit the value `d`'s own slider, across `(lo, hi)`, moved to
 /// `normalized`, makes of the literal at `site`: written as what makes `d`
 /// come to there, or as near as it comes, if that changes what is written.
+///
+/// A number is written to as few places as keep what `d` comes to within a
+/// ten-thousandth of the slider of where the solve put it, and never fewer
+/// than the slider's own steps, or else exactly: a literal `d` multiplies
+/// by a thousand is written finer than one it adds.
 pub fn solve_edit(d: &Derived, site: &Site, (lo, hi): (f32, f32), normalized: f32) -> Option<SourceEdit> {
     let target = lo + normalized.clamp(0.0, 1.0) * (hi - lo);
     let x = replay::solve(d, site, target)?;
     let new = match Literal::read(&site.text) {
         Literal::Int(_) => Literal::Int(x.round() as i64),
-        Literal::Num(_, unit) => Literal::Num(step(x, &site.text), unit),
+        Literal::Num(_, unit) => {
+            let made = |v: f32| replay::replay(d, site, &Value::Num(v, unit)).and_then(|v| v.quantity()).map(|(y, _)| y);
+            let solved = made(x).expect("a solve lands where the replay makes a number");
+            let fine = (Literal::decimals(&site.text).max(3)..=9)
+                .map(|n| to_places(x, n))
+                .find(|v| made(*v).is_some_and(|y| (y - solved).abs() <= (hi - lo) * 1e-4));
+            Literal::Num(fine.unwrap_or(x), unit)
+        }
         other => unreachable!("a number is solved for, not {other:?}"),
     };
     let text = new.write(&site.text);
@@ -573,8 +598,13 @@ pub fn solve_edit(d: &Derived, site: &Site, (lo, hi): (f32, f32), normalized: f3
 /// `written` was, so that a slider let go where it was taken writes what
 /// was there.
 pub fn step(v: f32, written: &str) -> f32 {
-    let scale = 10f32.powi(Literal::decimals(written).max(3) as i32);
-    (v * scale).round() / scale
+    to_places(v, Literal::decimals(written).max(3))
+}
+
+/// `v` rounded to `n` places after the point.
+fn to_places(v: f32, n: usize) -> f32 {
+    let scale = 10f64.powi(n as i32);
+    ((v as f64 * scale).round() / scale) as f32
 }
 
 // -- colour ----------------------------------------------------------------

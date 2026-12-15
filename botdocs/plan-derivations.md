@@ -236,7 +236,12 @@ Over the calculus, in Lean, as a second model beside the check pass's:
 4. **Local edits.** Where an edit to leaf `l` leaves every `if` and loop
    going the way it went (the *trace validity* of Perera et al.),
    re-evaluating the edited program is replaying `d` with `l` changed. What
-   lets a drag be previewed without a reparse.
+   lets a drag be previewed without a reparse. What is proved
+   (`local_edits`) is the half that says the two agree where both make a
+   value; that the replay succeeds wherever the decisions hold is not, and
+   neither replay nor theorem says the edited program still makes a value:
+   one may refuse in a `let` the value never reads, which only the reload
+   finds.
 5. **The lens laws** of solving. PutGet: solve for target `v`, re-evaluate,
    and get `v`. GetPut: solving for the present value changes nothing. Over
    ℚ, with sRGB's transfer function an opaque monotone bijection stated as
@@ -351,9 +356,11 @@ the next to be useful.
   literal written otherwise, each operator and function applied by the
   evaluator itself (`eval` of the operator over names bound to the parts
   made again), a read of the model or the host read back from what the
-  derivation says it came to (rounded to thousandths), and nothing where
-  the edit would change a decision: an `if` taken the other way, an element
-  read by an index the edit moved. `replay::span` steps out from where the
+  derivation says it came to (which it writes exactly, and a page rounds
+  to show), and nothing where the edit would change a decision: an `if`
+  taken the other way, an element read by an index the edit moved, or an
+  element or a field the read did not take but the frame makes all the
+  same refusing (`{ a = base * 2, b = [1][floor(base)] }.a`). `replay::span` steps out from where the
   literal is written, doubling, and halves back, to where what it feeds
   leaves the place's span or a decision changes; a side that never does
   ends where the slider's guess would. `literal::spans` uses it for every
@@ -377,11 +384,15 @@ the next to be useful.
   Not done: a field's own slider on the finish page, whose properties are
   colours, which solving one number at a time does not reach; the
   heuristics for which literal absorbs a change, which is the one chosen;
-  and any proof. A replay reads what is not a literal at the precision a
-  derivation shows it, which only moves where a span ends or a solve lands
-  by a thousandth. Solving a span costs about 2.4 ms a scene on the
+  and any proof. A replay sees no refusal outside the expression it makes
+  again, such as a `let` nothing it reads reads. A solved literal is
+  written to as few places as keep what it feeds within a ten-thousandth of
+  the slider (`literals::solve_edit`), which `tests/solve_edit.rs` holds to
+  a frame. Solving a span costs about 2.4 ms a scene on the
   compressor, in release, beside 3.7 ms placing its literals and a 6 ms
-  frame.
+  frame; measured again on a busier machine after a replay learned to see
+  a read's other elements and fields refuse, 3.7 ms, where the replay
+  before it took 4.7 ms on the same tree.
 - **Phase 4, first cut done.** The language explains each property the
   browser is told of (`source::Field::derived`, a `source::Derived` tree),
   in `crates/fairlightui-lang/src/doc/explain.rs`. Rather than put a

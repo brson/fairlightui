@@ -95,13 +95,17 @@ impl Literal {
         }
     }
 
-    /// How many digits `text`, a number, was written with after its point.
+    /// How many places after the point `text`, a number, was written to:
+    /// its digits after the point, and as many more as an exponent moves
+    /// them, so `2.5e-4` is written to five.
     pub fn decimals(text: &str) -> usize {
         let text = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
-        match text.split_once('.') {
-            Some((_, f)) => f.chars().take_while(char::is_ascii_digit).count(),
-            None => 0,
-        }
+        let (mantissa, exponent) = match text.split_once(['e', 'E']) {
+            Some((m, e)) => (m, e.parse::<i64>().expect("an exponent is a whole number")),
+            None => (text, 0),
+        };
+        let fraction = mantissa.split_once('.').map_or(0, |(_, f)| f.len() as i64);
+        (fraction - exponent).max(0) as usize
     }
 }
 
@@ -165,10 +169,12 @@ pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
                     want.map_or(At::Nothing, At::Want)
                 }
                 (None, Some(t)) => declared(t),
-                // A property of the instance's own box, `pin` or `w`.
+                // A property of the instance's own box, `pin` or `w`; or one
+                // misspelt, which the check refuses and a lenient load keeps,
+                // and which is made for nothing, as a built-in element's is.
                 (None, None) => {
                     let common = schema::COMMON.iter().find(|p| p.name.name() == &*f.name);
-                    At::Want(common.unwrap_or_else(|| panic!("`{}`'s prop `{}` is neither declared nor common", w.name, f.name)).want)
+                    common.map_or(At::Nothing, |p| At::Want(p.want))
                 }
             };
             let mut each = Vec::new();
@@ -710,5 +716,8 @@ mod tests {
         assert_eq!(Literal::decimals("20px"), 0);
         assert_eq!(Literal::decimals("1.25deg"), 2);
         assert_eq!(Literal::decimals("2"), 0);
+        assert_eq!(Literal::decimals("2.5e-4"), 5);
+        assert_eq!(Literal::decimals("1.25e1px"), 1);
+        assert_eq!(Literal::decimals("1.5E2"), 0);
     }
 }
