@@ -182,13 +182,13 @@ pub struct Sources {
 }
 
 /// Where the rig the scene was lit by is written, past what the outline's
-/// [`UseOf::Rig`] uses say of the fields the document writes.
+/// [`UseOf::Rig`] uses say of how each field was made: by the document, or
+/// by the prelude where the document does not write it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Rig {
-    /// Each field the prelude gives, by the name a `lighting` block gives
-    /// it, and where the prelude writes it for the scheme the scene was
-    /// built in: what a field the document does not write is.
-    pub prelude: Vec<(Arc<str>, Site)>,
+    /// The fields the document writes, by the name a `lighting` block gives
+    /// each, for the scheme the scene was built in.
+    pub written: Vec<Arc<str>>,
     /// Where a field the document does not write would be written.
     pub insert: Insertion,
 }
@@ -378,7 +378,8 @@ pub enum UseOf {
     Each,
     /// A `for`'s `key`.
     Key,
-    /// A field of the `lighting` block, by its name.
+    /// A field of the rig, by the name a `lighting` block gives it: as the
+    /// document writes it, or as the prelude does where it does not.
     Rig(Arc<str>),
     /// A name, or a theme's entry, read where this frame built nothing: the
     /// arm of an `if` not taken, the body of a `for` that repeated nothing.

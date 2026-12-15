@@ -400,13 +400,17 @@ fn places(dir: &std::path::Path, text: &str) -> (Vec<(usize, Place)>, Vec<u32>) 
     let mut hosted = Hosted::new(Document::open(&path).unwrap_or_else(|e| panic!("{e}\n{text}")));
     hosted.set_sources(true);
     let sources = hosted.frame(0.0, &mut FixedMetrics::default()).sources.expect("asked for");
+    // The prelude's rig, which every frame is lit by, is held where the
+    // prelude writes it, which the test did not write and does not ask of.
     let base = |file: &str| match () {
-        _ if file.ends_with("/d.fui") => DEFS,
-        _ if file.ends_with("/part.fui") => PART,
-        _ if file.ends_with("/doc.fui") => 0,
+        _ if file.ends_with("/d.fui") => Some(DEFS),
+        _ if file.ends_with("/part.fui") => Some(PART),
+        _ if file.ends_with("/doc.fui") => Some(0),
+        _ if file == fairlightui_lang::files::PRELUDE_PATH => None,
         _ => panic!("a literal in {file}, which the test did not write"),
     };
-    let given = placed(&sources.outline).into_iter().map(|(s, p)| (base(&s.file) + s.start as usize, p)).collect();
+    let given =
+        placed(&sources.outline).into_iter().filter_map(|(s, p)| Some((base(&s.file)? + s.start as usize, p))).collect();
     let built = sources.outline.written.iter().filter(|w| w.file.ends_with("/doc.fui")).map(|w| w.line).collect();
     (given, built)
 }

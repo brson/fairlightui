@@ -25,9 +25,10 @@ host's has no literal to rewrite, and the page says so.
 
 LIGHTING turns it to the document's own rig: each field, as the
 document's `lighting` block writes it or, where it does not, as the
-prelude does. The chosen field's literals are rewritten as the finish
-page's are; OVERRIDE HERE writes the prelude's value for a field the
-document does not write into its `lighting` block, to be moved after.
+prelude does. The chosen field's literals are rewritten where they are
+written, as the finish page's are, the prelude's in the prelude; OVERRIDE
+HERE writes the prelude's value for a field the document does not write
+into its `lighting` block, so it is the document's alone.
 Both pages' edits are drafts until COMMIT.
 
 RIG SCENE shows the scene's own rig and follows it; touching any slider

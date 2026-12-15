@@ -5,9 +5,11 @@
 //! makes it, or, where the block does not write it, what the prelude does.
 //! The field chosen shows what it was made of as a tree, as the finish page
 //! shows a finish, each literal a switch, and the chosen literal's sliders
-//! rewrite it ([`crate::literals`]). A field the document does not write has
-//! OVERRIDE HERE instead, which writes the prelude's value for it into the
-//! document's `lighting` block, where it can be changed after.
+//! rewrite it where it is written ([`crate::literals`]): in the document,
+//! or in the prelude, which every document that does not write the field
+//! reads, as the finish page edits a theme role. A field the document does
+//! not write has OVERRIDE HERE too, which writes the prelude's value for it
+//! into the document's `lighting` block, so it is the document's alone.
 //!
 //! The rig the sidebar's RIG page moves is the viewer's, written nowhere
 //! until PRINT RIG; this one is the document's, and its edits are drafts
@@ -16,8 +18,9 @@
 use std::sync::Arc;
 
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{Derived, Drafted, How, Insertion, Revision, Site, SourceEdit, UseOf};
+use fairlightui_core::source::{Derived, Drafted, How, Insertion, Revision, SourceEdit, UseOf};
 use fairlightui_lang::literal::placed;
+use fairlightui_lang::schema;
 
 use crate::literals::{Chooser, Made, Slider, Tree};
 use crate::picker::drafted;
@@ -31,8 +34,8 @@ pub struct View {
     pub fields: Vec<Line>,
     /// The field chosen, by its index in `fields`.
     pub field: Option<usize>,
-    /// Whether the document writes the chosen field, so that it can be
-    /// changed; one it does not can be overridden.
+    /// Whether the document writes the chosen field; one it does not can be
+    /// overridden.
     pub written: bool,
     /// Where the chosen field is written.
     pub from: String,
@@ -60,19 +63,14 @@ pub struct Line {
     pub written: bool,
 }
 
-/// Where one field of the rig is written.
-#[derive(Clone, Debug)]
-enum From {
-    /// In the document, made as the tree says.
-    Document(Arc<Derived>, Tree),
-    /// In the prelude, here, which the document does not write over.
-    Prelude(Site),
-}
-
+/// One field of the rig, and how it was made.
 #[derive(Clone, Debug)]
 struct Row {
     name: Arc<str>,
-    from: From,
+    derived: Arc<Derived>,
+    tree: Tree,
+    /// Whether the document writes it, rather than the prelude.
+    written: bool,
 }
 
 #[derive(Default)]
@@ -103,30 +101,23 @@ impl LightingPage {
         self.drafted = sources.drafted;
         let o = &sources.outline;
         let placed = placed(o);
-        // The last use of a name is the one that counts, as a field a
-        // scheme's block writes over the shared block's.
-        let written = |name: &str| {
-            o.uses.iter().rev().find_map(|u| match &u.of {
-                UseOf::Rig(n) if **n == *name => Some(u.derived.clone()),
-                _ => None,
+        // In the order the schema has the fields, each as the last use of
+        // its name made it, as a field a scheme's block writes over the
+        // shared block's. `normalize`, which the prelude does not give, is
+        // listed only where the document writes it.
+        self.rows = schema::LIGHTING
+            .iter()
+            .filter_map(|p| {
+                let name = p.name.name();
+                let derived = o.uses.iter().rev().find_map(|u| match &u.of {
+                    UseOf::Rig(n) if **n == *name => Some(u.derived.clone()),
+                    _ => None,
+                })?;
+                let tree = Tree::of(&derived, true, o, &placed, None);
+                let written = sources.rig.written.iter().any(|w| **w == *name);
+                Some(Row { name: Arc::from(name), derived, tree, written })
             })
-        };
-        let row = |name: &Arc<str>, prelude: Option<&Site>| {
-            let from = match (written(name), prelude) {
-                (Some(d), _) => From::Document(d.clone(), Tree::of(&d, true, o, &placed, None)),
-                (None, Some(site)) => From::Prelude(site.clone()),
-                (None, None) => unreachable!("only a field the prelude gives, or one the document writes, is listed"),
-            };
-            Row { name: name.clone(), from }
-        };
-        let mut rows: Vec<Row> = sources.rig.prelude.iter().map(|(name, site)| row(name, Some(site))).collect();
-        // `normalize`, which the prelude does not give, where the document
-        // writes it.
-        let normalize: Arc<str> = Arc::from("normalize");
-        if written(&normalize).is_some() {
-            rows.push(row(&normalize, None));
-        }
-        self.rows = rows;
+            .collect();
         self.insert = Some(sources.rig.insert.clone());
         if let Some(tree) = tree(&self.rows, self.field.as_ref()) {
             self.chooser.follow(tree, None);
@@ -178,8 +169,8 @@ impl LightingPage {
     /// draft, unless one is waiting for the scene that has it.
     pub fn override_here(&mut self) -> Option<SourceEdit> {
         let row = &self.rows[self.chosen_row()?];
-        let From::Prelude(site) = &row.from else { panic!("only a field the document does not write is overridden") };
-        let edit = self.insert.take()?.edit(&row.name, &site.text);
+        assert!(!row.written, "only a field the document does not write is overridden");
+        let edit = self.insert.take()?.edit(&row.name, &row.derived.written);
         self.sent(&edit);
         Some(edit)
     }
@@ -205,10 +196,7 @@ impl LightingPage {
     fn moved(&mut self, edit: &SourceEdit) {
         self.chooser.after(edit);
         for r in &mut self.rows {
-            match &mut r.from {
-                From::Document(_, tree) => tree.after(edit),
-                From::Prelude(site) => *site = site.after(edit),
-            }
+            r.tree.after(edit);
         }
         // An insertion where the edit was is not one any more: it waits for
         // the scene, as one after an override does.
@@ -226,20 +214,16 @@ impl LightingPage {
         let Some(chosen) = self.chosen_row() else {
             return View { title: "waiting for a scene that says where its rig is written".into(), drafted, ..View::default() };
         };
+        // A literal as it is written, and anything else as what it came to.
         let fields = self
             .rows
             .iter()
-            .map(|r| match &r.from {
-                // A literal as it is written, as the prelude's is, and
-                // anything else as what it came to.
-                From::Document(d, _) => {
-                    let value = match d.how {
-                        How::Literal(_) => d.written.to_string(),
-                        _ => d.value.to_string(),
-                    };
-                    Line { name: r.name.to_string(), value, written: true }
-                }
-                From::Prelude(site) => Line { name: r.name.to_string(), value: site.text.to_string(), written: false },
+            .map(|r| {
+                let value = match r.derived.how {
+                    How::Literal(_) => r.derived.written.to_string(),
+                    _ => r.derived.value.to_string(),
+                };
+                Line { name: r.name.to_string(), value, written: r.written }
             })
             .collect();
         let title = match &self.insert {
@@ -247,26 +231,18 @@ impl LightingPage {
             None => "LIGHTING".into(),
         };
         let row = &self.rows[chosen];
-        let (written, from, made, shown) = match &row.from {
-            From::Document(d, tree) => {
-                let from = match &d.how {
-                    How::Literal(site) => format!("{} = {}  {}", row.name, d.written, site.place()),
-                    _ => format!("{} = {}", row.name, d.written),
-                };
-                (true, from, tree.made.clone(), self.chooser.shown(tree, None))
-            }
-            From::Prelude(site) => {
-                let from = format!("{} = {}  {}, which the document does not write over", row.name, site.text, site.place());
-                (false, from, Vec::new(), Default::default())
-            }
+        let from = match row.written {
+            true => format!("{} = {}", row.name, row.derived.written),
+            false => format!("{} = {}, the prelude's, for every document that does not write it", row.name, row.derived.written),
         };
+        let shown = self.chooser.shown(&row.tree, None);
         View {
             title,
             fields,
             field: Some(chosen),
-            written,
+            written: row.written,
             from,
-            made,
+            made: row.tree.made.clone(),
             chosen: shown.chosen,
             sliders: shown.sliders,
             flag: shown.flag,
@@ -282,10 +258,7 @@ fn chosen_row(rows: &[Row], field: Option<&Arc<str>>) -> Option<usize> {
     named.or((!rows.is_empty()).then_some(0))
 }
 
-/// The chosen field's tree, when the document writes it.
+/// The chosen field's tree.
 fn tree<'a>(rows: &'a [Row], field: Option<&Arc<str>>) -> Option<&'a Tree> {
-    match &rows[chosen_row(rows, field)?].from {
-        From::Document(_, tree) => Some(tree),
-        From::Prelude(_) => None,
-    }
+    Some(&rows[chosen_row(rows, field)?].tree)
 }

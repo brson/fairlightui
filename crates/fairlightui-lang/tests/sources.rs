@@ -355,25 +355,31 @@ fn a_rig_field_where_there_is_no_block_goes_in_one_above_the_scene() {
     assert_eq!(now, "lighting dark { ambient = 0.3 }\nlighting {\n  exposure = 2.0\n}\n\nscene { size = (10px, 10px) }\n");
 }
 
-/// What a field the document does not write is, is where the prelude writes
-/// it, every field but `normalize`, which it does not.
+/// Every field of the rig is made where it is written: one the document
+/// writes there, and one it does not of the literal the prelude writes, so
+/// either is edited as a theme role is.
 #[test]
-fn every_rig_field_the_prelude_gives_is_where_it_writes_it() {
+fn every_rig_field_is_made_where_it_is_written() {
+    use fairlightui_core::source::{How, UseOf};
     use fairlightui_lang::schema::{self, Prop};
 
     let path = dir("prelude-rig").join("doc.fui");
-    std::fs::write(&path, "scene { size = (10px, 10px) }\n").unwrap();
+    std::fs::write(&path, "lighting { ambient = 0.3 }\nscene { size = (10px, 10px) }\n").unwrap();
     let mut hosted = Hosted::new(Document::open(&path).unwrap());
     hosted.set_sources(true);
     let scene = frame(&mut hosted);
-    let rig = &sources(&scene).rig;
-    let names: Vec<&str> = rig.prelude.iter().map(|(n, _)| &**n).collect();
-    let all: Vec<&str> = schema::LIGHTING.iter().filter(|p| p.name != Prop::Normalize).map(|p| p.name.name()).collect();
-    assert_eq!(names, all);
-    for (name, site) in &rig.prelude {
-        assert!(site.file.ends_with("prelude.fui"), "`{name}` is written in {}", site.file);
-        assert!(!matches!(literal::Literal::read(&site.text), literal::Literal::Str(_)), "`{name}` is {}", site.text);
+    let s = sources(&scene);
+    assert_eq!(s.rig.written.iter().map(|n| &**n).collect::<Vec<_>>(), ["ambient"]);
+    let mut fields: Vec<&str> = Vec::new();
+    for u in &s.outline.uses {
+        let UseOf::Rig(name) = &u.of else { continue };
+        let How::Literal(site) = &u.derived.how else { panic!("`{name}` is made of {}", u.derived.written) };
+        let file = if &**name == "ambient" { "doc.fui" } else { "prelude.fui" };
+        assert!(site.file.ends_with(file), "`{name}` is written in {}", site.file);
+        fields.push(name);
     }
-    let exposure = rig.prelude.iter().find(|(n, _)| &**n == "exposure").unwrap();
-    assert_eq!(&*exposure.1.text, "1.0");
+    fields.sort();
+    let mut all: Vec<&str> = schema::LIGHTING.iter().filter(|p| p.name != Prop::Normalize).map(|p| p.name.name()).collect();
+    all.sort();
+    assert_eq!(fields, all, "each once");
 }

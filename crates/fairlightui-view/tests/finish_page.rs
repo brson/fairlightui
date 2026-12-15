@@ -706,6 +706,7 @@ fn the_lighting_page_lists_each_field_where_it_is_written() {
     let v = host.lighting.view();
     assert!(v.written);
     assert_eq!(v.from, "key_intensity = 0.5 * 2");
+    assert!(v.made.iter().all(|m| !m.note.starts_with("prelude")), "{:?}", v.made);
     let leaves: Vec<&str> = v.made.iter().filter(|m| m.leaf.is_some()).map(|m| m.written.as_str()).collect();
     assert_eq!(leaves, ["0.5", "2"]);
     assert_eq!(v.chosen, Some(0));
@@ -718,8 +719,8 @@ fn a_field_the_document_does_not_write_is_overridden_and_then_moved() {
     host.press("exposure");
     let v = host.lighting.view();
     assert!(!v.written);
-    assert!(v.from.contains("prelude.fui:"), "{}", v.from);
-    assert!(v.sliders.is_empty(), "the prelude's is not moved here");
+    assert!(v.from.contains("the prelude's"), "{}", v.from);
+    assert!(v.made[0].note.starts_with("prelude.fui:"), "{:?}", v.made);
 
     host.press("OVERRIDE HERE");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), LIT, "drafted, not yet written");
@@ -772,3 +773,24 @@ fn the_two_pages_follow_each_others_edits() {
     assert!(host.scene.lighting.ambient < ambient, "the lighting page stopped following");
 }
 
+/// A field the document does not write is the prelude's, edited where the
+/// prelude writes it, as a theme role is on the finish page: drafted, and
+/// never committed here, since that would write the prelude every document
+/// reads.
+#[test]
+fn a_field_the_document_does_not_write_is_moved_in_the_prelude() {
+    let (path, mut host) = lit("lighting-prelude", LIT);
+    host.press("exposure");
+    assert!(!host.lighting.view().written);
+    host.drag("VALUE", -60.0);
+    let exposure = host.scene.lighting.exposure;
+    assert!(exposure < 1.0, "{exposure}");
+    let v = host.lighting.view();
+    assert!(!v.written, "still the prelude's: {v:?}");
+    assert_eq!(v.fields.iter().find(|f| f.name == "exposure").unwrap().value.parse::<f32>().unwrap(), exposure);
+    assert_eq!(v.drafted, "1 uncommitted step");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), LIT, "the document is not what changed");
+    host.press("REVERT");
+    assert_eq!(host.scene.lighting.exposure, 1.0);
+    assert_eq!(host.lighting.view().drafted, "nothing uncommitted");
+}

@@ -142,16 +142,18 @@ struct Program {
     material_defs: Vec<(MaterialId, usize, usize)>,
 }
 
-/// How each entry of the prelude's theme and palette was made, under one
-/// scheme, beside the values [`Program`] keeps.
+/// How each entry of the prelude's theme and palette, and each field of its
+/// rig, was made, under one scheme, beside the values [`Program`] keeps.
 #[derive(Clone)]
 struct PreludeExplained {
     theme: Rc<Vec<Option<Arc<Derived>>>>,
     palette: Rc<Vec<Option<Arc<Derived>>>>,
+    /// By the name a `lighting` block gives the field.
+    lighting: Vec<(Arc<str>, Arc<Derived>)>,
 }
 
 impl Program {
-    /// How the prelude's theme and palette were made under `scheme`,
+    /// How the prelude's theme, palette and rig were made under `scheme`,
     /// explained the first time anything asks.
     ///
     /// Each entry is explained in the scope it was evaluated in at load: the
@@ -186,7 +188,9 @@ impl Program {
                 palette_explained.push(Some(how.clone()));
                 env.push_explained(name, v.clone(), Some(how));
             }
-            PreludeExplained { theme: Rc::new(theme_explained), palette: Rc::new(palette_explained) }
+            let lighting =
+                view.lighting.iter().map(|p| (Arc::from(p.name.as_str()), explain::explain(self, &p.value, &env))).collect();
+            PreludeExplained { theme: Rc::new(theme_explained), palette: Rc::new(palette_explained), lighting }
         })
     }
 
@@ -1305,9 +1309,9 @@ impl Document {
         Sources { edits: 0, drafted: Drafted::default(), picked, outline, rig: self.rig_sources() }
     }
 
-    /// Where the rig a frame is lit by is written: each field as the prelude
-    /// writes it in the scheme in force, and where the document's `lighting`
-    /// block takes a field it does not write.
+    /// Where the rig a frame is lit by is written: which fields the
+    /// document writes in the scheme in force, and where its `lighting`
+    /// block takes one it does not.
     ///
     /// That is a line of its own below the last field of the block written
     /// for every scheme, after anything said at the end of its line, or
@@ -1318,9 +1322,7 @@ impl Document {
         let site = |module: usize, start: usize, end: usize| {
             self.site(Lit::at(module, Span { start, end })).expect("a span of the module's own source")
         };
-        let pm = self.prog.prelude;
-        let prelude =
-            self.prog.view(pm, self.scheme).lighting.iter().map(|p| (Arc::from(p.name.as_str()), site(pm, p.value.span.start, p.value.span.end))).collect();
+        let written = self.prog.view(0, self.scheme).lighting.iter().map(|p| Arc::from(p.name.as_str())).collect();
         let doc = &self.prog.modules[0];
         let src = doc.src.as_str();
         let line_start = |at: usize| src[..at].rfind('\n').map_or(0, |i| i + 1);
@@ -1341,7 +1343,7 @@ impl Document {
                 Insertion { at: site(0, at, at), before: "lighting {\n  ".into(), after: "\n}\n\n".into() }
             }
         };
-        Rig { prelude, insert }
+        Rig { written, insert }
     }
 
     /// Where `lit` is, in its module's file.
@@ -2144,6 +2146,16 @@ impl<'p> Pass<'p> {
     /// said it.
     fn rig(&self, env: &Env<'_>) -> Lighting {
         let mut rig = self.prog.prelude_rig[env.scheme().index()];
+        // What the prelude makes of a field the document does not write is
+        // read too, as a theme role is, so it is edited where it is written.
+        if self.said.sources.get() {
+            let written = self.prog.view(0, env.scheme()).lighting.iter().map(|p| p.name.as_str()).collect::<Vec<_>>();
+            for (name, derived) in &self.prog.prelude_explained(env.scheme()).lighting {
+                if !written.contains(&&**name) {
+                    self.said.uses.borrow_mut().push(Use { of: UseOf::Rig(name.clone()), derived: derived.clone() });
+                }
+            }
+        }
         let (fields, normalize) = self.rig_fields(0, env);
         for (prop, x) in fields {
             set_rig_field(&mut rig, prop, x);

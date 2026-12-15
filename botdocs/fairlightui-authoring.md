@@ -1065,11 +1065,14 @@ document's own rig where it is written, as the finish page edits a finish.
 Each field of the rig is a line: what the document's `lighting` block
 makes it, or, marked `prelude`, what the prelude does where the block does
 not write it. The chosen field, at the top, shows what it was made of, down
-to each literal, and its sliders rewrite the chosen literal. A field the
-document does not write has OVERRIDE HERE, which writes the prelude's value
-for it into the document's `lighting` block: on a line of its own below the
-block's last field, or in a block of its own above the scene where there is
-none. Not the RIG page's rig, which is the viewer's and is written nowhere
+to each literal, and its sliders rewrite the chosen literal where it is
+written: a field the document does not write is edited in
+`uilib/prelude.fui`, as a theme role is on the finish page, which changes
+every document that leaves it to the prelude. Such a field has OVERRIDE
+HERE too, which writes the prelude's value for it into the document's
+`lighting` block instead, so moving it changes this document alone: on a
+line of its own below the block's last field, or in a block of its own
+above the scene where there is none. Not the RIG page's rig, which is the viewer's and is written nowhere
 until PRINT RIG.
 
 Edits are drafts. They are drawn at once and kept in memory, and no file

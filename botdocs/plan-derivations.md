@@ -534,9 +534,12 @@ the next to be useful.
 
 - **Phase 7, the rig done; layout numbers not started.** The lighting
   page (`crates/fairlightui-view/src/lighting_page.rs`) lists each field of
-  the rig: the document's, from the outline's `UseOf::Rig` uses, or the
-  prelude's, which `Sources::rig` says where it writes, for the scheme the
-  frame was built in. The chosen field's tree and its literals' sliders
+  the rig, each from the outline's `UseOf::Rig` uses: the document's, or,
+  where it does not write one, the prelude's, which the pass explains as it
+  does a theme role (`PreludeExplained::lighting`), so a prelude field is a
+  tree of the prelude's literal and is edited there, as the finish page
+  edits the prelude's theme. `Sources::rig` says which fields the document
+  writes. The chosen field's tree and its literals' sliders
   are the finish page's, factored out into
   `crates/fairlightui-view/src/literals.rs` (`Tree`, `Chooser`), which both
   pages now use. *Override here* is an insertion
@@ -551,8 +554,7 @@ the next to be useful.
   `fairlightui-lang/tests/sources.rs` holds where an insertion lands.
 
   Not done: `normalize` is listed only where the document writes it, since
-  the prelude does not; a field the prelude writes is overridden, not
-  edited in the prelude, though the finish page edits the prelude's theme.
+  the prelude does not.
   A field only another scheme's block writes is the prelude's in this one,
   and its override goes in the shared block, which that scheme's block
   still writes over there.
