@@ -689,3 +689,34 @@ fn a_literal_is_held_to_the_type_of_a_default_made() {
         .collect();
     assert_eq!(places, [("1".to_string(), Place::Whole)]);
 }
+
+/// The places of the literals written `text` in `doc.fui`, from a frame that
+/// says where things were.
+fn places_of(name: &str, doc: &str, text: &str) -> Vec<fairlightui_lang::literal::Place> {
+    let path = dir(name).join("doc.fui");
+    std::fs::write(&path, doc).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    hosted.set_sources(true);
+    let sources = frame(&mut hosted).sources.expect("asked for");
+    fairlightui_lang::literal::placed(&sources.outline)
+        .into_iter()
+        .filter(|(s, _)| s.text.as_ref() == text)
+        .map(|(_, p)| p)
+        .collect()
+}
+
+#[test]
+fn a_literal_is_held_to_a_finish_in_a_palette_entry_nothing_reads() {
+    use fairlightui_lang::literal::Place;
+
+    let doc = "palette {\n  accent = { albedo = mix(#000000, #ffffff, 0.625) }\n}\nscene {\n  size = (40px, 10px)\n}\n";
+    assert_eq!(places_of("palette-unread", doc, "0.625"), [Place::Fraction]);
+}
+
+#[test]
+fn a_literal_is_held_to_a_finish_in_a_theme_entry_nothing_reads() {
+    use fairlightui_lang::literal::Place;
+
+    let doc = "theme {\n  bg_panel = { albedo = mix(#000000, #ffffff, 0.625) }\n}\nscene {\n  size = (40px, 10px)\n}\n";
+    assert_eq!(places_of("theme-unread", doc, "0.625"), [Place::Fraction]);
+}
