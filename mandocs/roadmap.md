@@ -12,6 +12,7 @@
 - uilib
 - slidedeck/streaming overlay
 - svg and sprite tools
+- investigate supporting Okhsv and Okhsl
 
 
 ## Punted
