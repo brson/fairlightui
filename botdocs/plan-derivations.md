@@ -346,7 +346,25 @@ the next to be useful.
   replay, local edits, congruence of replay on leaves and of `elements` and
   `keys` on shape, and completeness. Not in the model: components (a `let`
   around a body, not modelled apart) and the resolution law.
-- **Phase 3**, solving, is left until the editing (phase 6) needs it.
+- **Phase 3, begun: ranges carried backward, by replay.** No local
+  inverses yet. `fairlightui_lang::replay` makes a derivation again with one
+  literal written otherwise, each operator and function applied by the
+  evaluator itself (`eval` of the operator over names bound to the parts
+  made again), a read of the model or the host read back from what the
+  derivation says it came to (rounded to thousandths), and nothing where
+  the edit would change a decision: an `if` taken the other way, an element
+  read by an index the edit moved. `replay::span` steps out from where the
+  literal is written, doubling, and halves back, to where what it feeds
+  leaves the place's span or a decision changes; a side that never does
+  ends where the slider's guess would. `literal::spans` uses it for every
+  number below an operator or a function under a place with a span, so
+  `exposure = base * 2` slides `base` from 0 to 2. `tests/explain.rs`
+  `a_solved_span_keeps_what_it_feeds_within_its_place` holds the replay to
+  the evaluator: each literal is written at nine points across its solved
+  span and a frame built of each, whose field must be within the place's.
+  Not done: solving for a target value (the property's own slider), the
+  lens laws, and any proof; a replay reads what is not a literal at the
+  precision a derivation shows it, which only moves where a span ends.
 - **Phase 4, first cut done.** The language explains each property the
   browser is told of (`source::Field::derived`, a `source::Derived` tree),
   in `crates/fairlightui-lang/src/doc/explain.rs`. Rather than put a
@@ -566,11 +584,10 @@ the next to be useful.
   fields' spans and fractions, which the finish page's read, are the
   schema's; `MATERIAL_FRACTIONS` and the two pages' own tables are gone.
   `literal::spans` follows each property and use down through names, reads
-  and `if`s to its literals, as the places walk does, and stops at an
-  operator or a function: a literal written for two places is slid across
-  both, from the lower low to the higher high. Elsewhere the slider is still
-  guessed from the value. Carrying a span back through arithmetic is
-  solving, phase 3, by replaying the derivation and bisecting.
+  and `if`s to its literals, as the places walk does, and solves for the
+  rest through arithmetic (phase 3, below): a literal written for two places
+  is slid across both, from the lower low to the higher high. Elsewhere the
+  slider is still guessed from the value.
   A field only another scheme's block writes is the prelude's in this one,
   and its override goes in the shared block, which that scheme's block
   still writes over there.

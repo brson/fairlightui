@@ -773,14 +773,61 @@ fn a_literal_is_moved_across_the_span_its_place_says() {
 }
 
 #[test]
-fn a_span_is_not_carried_through_arithmetic_and_two_are_joined() {
-    // `base * 2` is usefully from 0 to 4, which says nothing of `base` or
-    // `2` without solving.
+fn a_span_is_solved_through_arithmetic_and_two_are_joined() {
+    // `base * 2` is usefully from 0 to 4, so `base` from 0 to 2, and the 2,
+    // a whole number, from 0 to 5 while `base` is 0.7.
     let doc = "let base = 0.7\nlighting { exposure = base * 2 }\nscene { size = (10px, 10px) }\n";
-    assert!(spans_of("span-op", doc, None, "0.7").is_empty());
+    let [(lo, hi)] = spans_of("span-op", doc, None, "0.7")[..] else { panic!() };
+    assert!(lo.abs() < 1e-3 && (hi - 2.0).abs() < 1e-3, "{lo}..{hi}");
+    assert_eq!(spans_of("span-op", doc, None, "2"), [(0.0, 5.0)]);
     // Read where 0 to 1 is useful and where 0 to 4 is: either.
     let doc = "let k = 0.6\nlighting { ambient = k; exposure = k }\nscene { size = (10px, 10px) }\n";
     assert_eq!(spans_of("span-both", doc, None, "0.6"), [(0.0, 4.0)]);
+}
+
+/// A literal moved anywhere across the span solved for it keeps what it
+/// feeds within the place's, as the evaluator makes it: the replay is held
+/// to a frame, case by case, at points across each literal's span.
+#[test]
+fn a_solved_span_keeps_what_it_feeds_within_its_place() {
+    let cases = [
+        ("let base = 0.7\nlighting { exposure = base * 2 }", "0.7", "exposure"),
+        ("lighting { exposure = 0.5 + 0.25 * 3 }", "0.25", "exposure"),
+        ("lighting { exposure = lerp(1, 3, 0.4) }", "0.4", "exposure"),
+        ("lighting { exposure = lerp(1, 3, 0.4) }", "3", "exposure"),
+        ("lighting { exposure = clamp(2.5 - 1, 0, 3) }", "2.5", "exposure"),
+        ("lighting { exposure = 6 / 2.5 }", "2.5", "exposure"),
+        ("lighting { ao_radius = 3px * 1.5 }", "3px", "ao_radius"),
+        ("lighting { key_azimuth = -30deg + 20deg }", "20deg", "key_azimuth"),
+        ("let t = 0.3\nlighting { exposure = if t > 0.2 { t * 4 } else { 9 } }", "0.3", "exposure"),
+        ("lighting { exposure = max(1.2 * 2, 0.5) }", "1.2", "exposure"),
+    ];
+    for (i, (top, text, field)) in cases.iter().enumerate() {
+        let doc = format!("{top}\nscene {{ size = (10px, 10px) }}\n");
+        let name = format!("span-solved-{i}");
+        let [(lo, hi)] = spans_of(&name, &doc, None, text)[..] else { panic!("`{text}` in `{top}` has no one span") };
+        let unit = text.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-');
+        let whole = unit.is_empty() && !text.contains('.');
+        for k in 0..=8 {
+            let x = lo + (hi - lo) * k as f32 / 8.0;
+            let written = match whole {
+                true => format!("{}", x.round() as i64),
+                false => format!("{x}{unit}"),
+            };
+            let moved = doc.replacen(text, &written, 1);
+            let path = dir(&name).join("moved.fui");
+            std::fs::write(&path, &moved).unwrap();
+            let mut hosted = Hosted::new(Document::open(&path).unwrap_or_else(|e| panic!("{e}\n{moved}")));
+            let rig = frame(&mut hosted).lighting;
+            let (got, (a, b)) = match *field {
+                "exposure" => (rig.exposure, (0.0, 4.0)),
+                "ao_radius" => (rig.ao_radius, (0.0, 12.0)),
+                "key_azimuth" => (rig.key_azimuth_deg, (-180.0, 180.0)),
+                other => panic!("{other}"),
+            };
+            assert!((a - 1e-3..=b + 1e-3).contains(&got), "`{text}` at {x} of {lo}..{hi} makes {field} {got}:\n{moved}");
+        }
+    }
 }
 
 #[test]

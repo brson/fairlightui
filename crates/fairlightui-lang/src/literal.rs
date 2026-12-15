@@ -17,6 +17,7 @@ use crate::check::form_wants;
 use crate::env::{colour_function, measured_args};
 use crate::check::{Ty, UnitOf};
 use crate::parse::{parse_expr, parse_type};
+use crate::replay;
 use crate::schema::{self, Want};
 use crate::unit::Unit;
 
@@ -224,12 +225,14 @@ pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
 /// a rig field's span, a material field's fraction, a colour function's
 /// fraction, a prop declared `number(0..2)`.
 ///
-/// It is followed through names, the element or field a read chose, and
-/// both arms of an `if`, which give the literal as it is; not through an
-/// operator or a function, past which the place's span says nothing of the
-/// literal without solving for it. A literal written for two places is
-/// moved across both, from the lower of their lows to the higher of their
-/// highs, since a span is where moving it is useful and not a limit.
+/// A literal the place reads as it is, through names, the element or field
+/// a read chose, and both arms of an `if`, takes the place's span. One that
+/// feeds it through an operator or a function takes as much as keeps what
+/// it feeds within the span and every decision as it was, solved by making
+/// the derivation again with the literal moved ([`replay::span`]). A
+/// literal written for two places is moved across both, from the lower of
+/// their lows to the higher of their highs, since a span is where moving it
+/// is useful and not a limit.
 pub fn spans(o: &Outline) -> Vec<(Site, (f32, f32))> {
     let mut out: Vec<(Site, (f32, f32))> = Vec::new();
     for w in &o.written {
@@ -293,33 +296,31 @@ fn into_declared(text: &str) -> Into {
 }
 
 fn spanned(d: &Derived, into: Into, out: &mut Vec<(Site, (f32, f32))>) {
+    let add = |out: &mut Vec<(Site, (f32, f32))>, site: &Site, (lo, hi): (f32, f32)| match out.iter_mut().find(|(s, _)| same(s, site)) {
+        Some((_, (a, b))) => (*a, *b) = (a.min(lo), b.max(hi)),
+        None => out.push((site.clone(), (lo, hi))),
+    };
+    if let Into::Span(lo, hi) = into {
+        let mut direct = Vec::new();
+        read_as_is(d, &mut direct);
+        for site in &direct {
+            add(out, site, (lo, hi));
+        }
+        for site in d.literals().into_iter().filter(|s| !direct.iter().any(|t| same(s, t))) {
+            if let Some(span) = replay::span(d, site, (lo, hi)) {
+                add(out, site, span);
+            }
+        }
+        // What is below it says where else its parts go: a colour
+        // function's fraction, a material's fields.
+        return spanned(d, Into::Nothing, out);
+    }
     let parts = |out: &mut Vec<(Site, (f32, f32))>, each: &dyn Fn(usize) -> Into| {
         for (i, p) in d.parts.iter().enumerate() {
             spanned(p, each(i), out);
         }
     };
     match &d.how {
-        How::Literal(site) => {
-            if let Into::Span(lo, hi) = into {
-                match out.iter_mut().find(|(s, _)| same(s, site)) {
-                    Some((_, (a, b))) => (*a, *b) = (a.min(lo), b.max(hi)),
-                    None => out.push((site.clone(), (lo, hi))),
-                }
-            }
-        }
-        How::Name => parts(out, &|_| into),
-        How::Chosen => {
-            parts(out, &|i| if i == 0 { into } else { Into::Nothing });
-            for u in &d.untaken {
-                spanned(u, into, out);
-            }
-        }
-        How::Decided => {
-            parts(out, &|i| if i == 0 { Into::Nothing } else { into });
-            for u in &d.untaken {
-                spanned(u, into, out);
-            }
-        }
         How::Record(keys) => parts(out, &|i| match into {
             Into::Fields(fields) => fields.iter().find(|p| p.name.name() == &*keys[i]).map_or(Into::Nothing, into_spec),
             _ => Into::Nothing,
@@ -333,6 +334,31 @@ fn spanned(d: &Derived, into: Into, out: &mut Vec<(Site, (f32, f32))>) {
             None => parts(out, &|_| Into::Nothing),
         },
         _ => parts(out, &|_| Into::Nothing),
+    }
+}
+
+/// The literals `d` is as it is: itself, through names, the element or field
+/// a read chose, and either arm of an `if`.
+fn read_as_is(d: &Derived, out: &mut Vec<Site>) {
+    match &d.how {
+        How::Literal(site) => out.push(site.clone()),
+        How::Name => {
+            for p in &d.parts {
+                read_as_is(p, out);
+            }
+        }
+        How::Chosen => {
+            read_as_is(&d.parts[0], out);
+            for u in &d.untaken {
+                read_as_is(u, out);
+            }
+        }
+        How::Decided => {
+            for p in d.parts[1..].iter().chain(&d.untaken) {
+                read_as_is(p, out);
+            }
+        }
+        _ => {}
     }
 }
 

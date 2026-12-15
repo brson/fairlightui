@@ -17,6 +17,7 @@ pub mod literal;
 pub mod parse;
 pub mod check;
 pub mod props;
+pub mod replay;
 pub mod schema;
 pub mod unit;
 pub mod value;
