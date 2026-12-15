@@ -38,7 +38,7 @@ line, and writes one answer per line to stdout, in order:
                            holds edited; see `Fairlight/Places.lean`)
 {"unread": [[[N, V], …], [[N, V], …], E, E']}  →  bool
                           (unread, of the names as `widens` has them: whether
-                           E' is inert or E' is E edited for nothing, so that
+                           E' is inert or E' is E edited for a factor, so that
                            a `let` nothing reads, bound to E', refuses only
                            where it did)
 {"derive": E}          →  [V, [span, …]] | null

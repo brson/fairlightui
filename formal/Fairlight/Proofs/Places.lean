@@ -1302,6 +1302,8 @@ theorem unread_sound {env env' : List (String × Value)} {e e' : Expr}
   rcases h with h | h
   · obtain ⟨v, hv⟩ := inert_ok env' e' h _ hr
     cases hv
-  · exact widened_same hS h _ hr
+  · obtain ⟨o, ho, r⟩ := widens_sim hS _ e e' h _ hr
+    cases o <;> simp only [ORel] at r
+    exact ho
 
 end Fairlight

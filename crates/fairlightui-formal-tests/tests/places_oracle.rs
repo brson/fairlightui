@@ -604,9 +604,10 @@ fn every_place_the_rust_gives_is_one_the_proof_covers() {
         text.push_str("  }\n}\n");
         // A third of the documents bind a name nothing reads, which is made
         // all the same, and refuses the document where it refuses: of what
-        // a property is made, which may read a list by index, or only of
-        // literals, lists, records and names, which none of the names are
-        // bound to anything but, and which the Rust leaves free. Written after
+        // a property is made, which may read a list by index, and which the
+        // Rust walks as a factor, or only of literals, lists, records and
+        // names, which none of the names are bound to anything but, and which
+        // the Rust leaves free. Written after
         // the scene, so that leaving out one that will not load moves no
         // offset.
         if g.rng.random_range(0..3) == 0 {

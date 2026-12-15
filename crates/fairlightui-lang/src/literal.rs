@@ -138,8 +138,9 @@ pub enum Place {
 /// So is what is made where it is bound, read or not, since a scope that
 /// cannot make it refuses: a palette's or a theme's entry to a finish, a
 /// prop's default to the type declared, and a `let` that nothing else
-/// reads to what it is. A `let` something does read is held there, through
-/// the name, which holds everything in it that could refuse.
+/// reads as a factor, the widest place there is, so that it is still made.
+/// A `let` something does read is held there, through the name, which
+/// holds everything in it that could refuse.
 pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
     let mut out: Vec<(Site, Place)> = Vec::new();
     let mut add = |each: Vec<(Site, Place)>| {
@@ -205,7 +206,11 @@ pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
             UseOf::Finish => At::Want(Want::Finish),
             UseOf::Default(t) => declared(t),
             UseOf::Bound if covered(&u.derived, &read) => continue,
-            UseOf::Bound => At::Nothing,
+            // What nothing reads may become anything, so long as it is
+            // made: a factor is the widest place the walk has, so a whole
+            // number nothing else holds may be made bare, and what keeps it
+            // made, an index, is held as it is.
+            UseOf::Bound => At::Want(Want::Ratio),
         };
         let mut each = Vec::new();
         walk(&u.derived, at, &mut each);

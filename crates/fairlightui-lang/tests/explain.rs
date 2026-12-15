@@ -720,3 +720,19 @@ fn a_literal_is_held_to_a_finish_in_a_theme_entry_nothing_reads() {
     let doc = "theme {\n  bg_panel = { albedo = mix(#000000, #ffffff, 0.625) }\n}\nscene {\n  size = (40px, 10px)\n}\n";
     assert_eq!(places_of("theme-unread", doc, "0.625"), [Place::Fraction]);
 }
+
+/// What a `let` nothing reads is made of may become anything that is still
+/// made: the elements of the list it indexes may be made bare, and the
+/// index may not, nor an element something else reads as a count.
+#[test]
+fn a_let_nothing_reads_holds_only_what_keeps_it_made() {
+    use fairlightui_lang::literal::Place;
+    use fairlightui_lang::unit::Unit;
+
+    let doc = "let xs = [3, 4]\nlet a = 1\nlet u = xs[a] * 5\nscene {\n  size = (40px, 10px)\n  stack { size = (10px, 10px); grow = a }\n}\n";
+    assert_eq!(places_of("unread-elements", doc, "3"), [Place::Number(Unit::None)]);
+    assert_eq!(places_of("unread-elements", doc, "5"), [Place::Number(Unit::None)]);
+    assert_eq!(places_of("unread-elements", doc, "1"), [Place::Open]);
+    let doc = "let xs = [3, 4]\nlet a = 1\nlet u = xs[a] * 5\nscene {\n  size = (40px, 10px)\n  stack { size = (10px, 10px); grow = a; seed = xs[0] }\n}\n";
+    assert_eq!(places_of("read-element", doc, "3"), [Place::Open]);
+}

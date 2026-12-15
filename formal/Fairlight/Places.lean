@@ -283,9 +283,14 @@ def Expr.inertFields : List (String × Expr) → Bool
 end
 
 /-- Whether an edit `e'` of what a `let` nothing reads is bound to is one a
-scope can still make: one no run of which refuses, or one made for nothing,
-every run of which is a run of `e` (`unread_sound`). -/
+scope can still make: one no run of which refuses, or one made for a
+factor, which refuses only where `e` did (`unread_sound`).
+
+What nothing reads may become anything, so long as it is made: a factor is
+the widest place the walk has, any whole number in it that nothing would
+refuse bare may be made bare, and an index into it, or a name it reads, is
+held to what keeps it made. -/
 def unread (env env' : List (String × Value)) (e e' : Expr) : Bool :=
-  e'.inert || widens env env' .nothing e e'
+  e'.inert || widens env env' (.want .ratio) e e'
 
 end Fairlight

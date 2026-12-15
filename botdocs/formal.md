@@ -658,18 +658,23 @@ through the name, which holds everything in it that could refuse; the walk
 counts one read where its derivation is walked, or where it is a literal, or
 a list, a record or a name every part of which is, since a read of a
 container's element leaves the container out of its derivation. One
-nothing reads is held as it is, unless it is made only of literals, lists,
-records and names, which nothing in can refuse. The model has that as
-`Expr.inert`, whose runs `inert_ok` proves never refuse, and `unread`, an
-edit that is inert or made for nothing, of which `unread_sound` proves a
-run refuses only where a run of the original did. The generator binds
+nothing reads may become anything that is still made, so it is walked as a
+factor, the widest place the walk has: a whole number in it, or in a list
+it indexes, may be made bare, and the index is held as it is. One made only
+of literals, lists, records and names, which nothing in can refuse, is not
+held at all. The model has that as `Expr.inert`, whose runs `inert_ok`
+proves never refuse, and `unread`, an edit that is inert or `widens` at a
+factor, of which `unread_sound` proves, from `widens_sim`, a run refuses
+only where a run of the original did. The generator binds
 `let u` after the scene in a third of the documents, made as a property's
 value is, and asks the oracle's `unread` of it; dropping the hold is caught
 in fifty seeds. A definitions module's names are not held so, since one
-that refuses is left out alone. The hold is more than it need be: a `let`
-nothing reads, made of an index read, holds every element of the list,
-where only the index could make it refuse; an `At` for what may become
-anything but refuse, in the model and the walk, would free them.
+that refuses is left out alone. Walked as a factor, a `let` nothing reads
+holds no more than a property of a number with no unit would: a list or a
+record written in it, which nothing makes, still holds its parts, which an
+`At` for what may become anything, in the model and the walk, would free.
+At 500 seeds, 825 whole numbers go bare, 54 of them in containers bound to
+names, where holding the `let` as it is made 771 and 46.
 
 ## What it found
 

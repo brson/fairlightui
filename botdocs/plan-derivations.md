@@ -520,11 +520,11 @@ the next to be useful.
   What is made where it is bound is held, read or not (`UseOf::Finish`,
   `Default` and `Bound`): a palette's or a theme's entry to a finish, a
   prop's default to the type declared, and a `let` that nothing else reads
-  as it is, unless it is made only of literals, lists, records and names.
+  as a factor, the widest place the walk has, so that it is still made,
+  unless it is made only of literals, lists, records and names.
 
-  Gaps: that last hold is more than it need be, since a `let` nothing reads
-  may become anything but must not refuse, and holding it as it is holds
-  what its value is made of as well as what could make it refuse. Bare
+  Gaps: a list or a record written in a `let` nothing reads holds its
+  parts, as one in a factor does, though nothing makes it. Bare
   words such as `vertical` are inputs to the
   explanation, not literals, so they get no editor, which matters only once
   an editor shows properties other than a finish.
