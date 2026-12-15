@@ -1066,7 +1066,11 @@ Each field of the rig is a line: what the document's `lighting` block
 makes it, or, marked `prelude`, what the prelude does where the block does
 not write it. The chosen field, at the top, shows what it was made of, down
 to each literal, and its sliders rewrite the chosen literal where it is
-written: a field the document does not write is edited in
+written, each across where its place says it is usefully moved. A field
+made of arithmetic has a slider of its own too, named for the field, which
+moves the chosen literal to whatever makes the field what the slider asks:
+`key_intensity = 0.5 * 2` dragged to 1.76 writes `0.88 * 2`. A field the
+document does not write is edited where the prelude writes it, in
 `uilib/prelude.fui`, as a theme role is on the finish page, which changes
 every document that leaves it to the prelude. Such a field has OVERRIDE
 HERE too, which writes the prelude's value for it into the document's

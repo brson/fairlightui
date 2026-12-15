@@ -139,17 +139,9 @@ fn same(a: &Site, b: &Site) -> bool {
 /// where `d` is not in the span as written, the edit makes nothing, or the
 /// number can go nowhere.
 pub fn span(d: &Derived, at: &Site, (lo, hi): (f32, f32)) -> Option<(f32, f32)> {
-    let (x0, whole, unit) = match Literal::read(&at.text) {
-        Literal::Int(n) => (n as f32, true, crate::unit::Unit::None),
-        Literal::Num(v, u) => (v, false, u),
-        _ => return None,
-    };
-    let value = |x: f32| match whole {
-        true => Value::Int(x.round() as i64),
-        false => Value::Num(x, unit),
-    };
+    let (x0, whole, unit) = number(at)?;
     let within = |x: f32| {
-        replay(d, at, &value(x)).and_then(|v| v.quantity()).is_some_and(|(y, _)| (lo..=hi).contains(&y))
+        replay(d, at, &value(x, whole, unit)).and_then(|v| v.quantity()).is_some_and(|(y, _)| (lo..=hi).contains(&y))
     };
     if !within(x0) {
         return None;
@@ -188,4 +180,95 @@ pub fn span(d: &Derived, at: &Site, (lo, hi): (f32, f32)) -> Option<(f32, f32)> 
     };
     let (a, b) = (end(-1.0), end(1.0));
     (b - a > scale * 1e-3).then_some((a, b))
+}
+
+/// The number to write at `at` for `d`, which it feeds, to come to
+/// `target`, every decision as it was: found by stepping out from where it
+/// is written toward the target, doubling while it comes nearer and halving
+/// where a step would change a decision, and halving back once past it.
+/// Where nothing it could be within those decisions comes to the target,
+/// the nearest the search found; `None` where `d` is not made again as
+/// written, or the number does not move it.
+///
+/// So solving for what `d` comes to now gives what is written (GetPut), and
+/// a frame made with what it gives comes to the target where any number
+/// does (PutGet), which `tests/explain.rs` holds of the evaluator.
+pub fn solve(d: &Derived, at: &Site, target: f32) -> Option<f32> {
+    let (x0, whole, unit) = number(at)?;
+    let f = |x: f32| replay(d, at, &value(x, whole, unit)).and_then(|v| v.quantity()).map(|(y, _)| y);
+    let y0 = f(x0)?;
+    let scale = x0.abs().max(1.0);
+    if (y0 - target).abs() <= f32::EPSILON * target.abs().max(1.0) {
+        return Some(x0);
+    }
+    // Which way moves it toward the target.
+    let probe = if whole { 1.0 } else { scale * 1e-3 };
+    let toward = |x: f32| f(x).is_some_and(|y| (y - y0).signum() == (target - y0).signum() && y != y0);
+    let dir = match (toward(x0 + probe), toward(x0 - probe)) {
+        (true, _) => 1.0,
+        (false, true) => -1.0,
+        (false, false) => return None,
+    };
+    let miss = |y: f32| (y - target).abs();
+    let (mut good, mut at_good) = (x0, y0);
+    let mut step = if whole { 1.0 } else { scale / 8.0 };
+    // A step that changes a decision, or comes no nearer, is halved and
+    // taken again, so the search stops at a decision only where it must.
+    let least = if whole { 1.0 } else { scale * 1e-6 };
+    let mut past = None;
+    for _ in 0..96 {
+        let x = good + dir * step;
+        match f(x) {
+            Some(y) if (y - target).signum() != (at_good - target).signum() => {
+                past = Some(x);
+                break;
+            }
+            Some(y) if miss(y) < miss(at_good) => {
+                (good, at_good) = (x, y);
+                step *= 2.0;
+            }
+            _ if step / 2.0 < least => break,
+            _ => step /= 2.0,
+        }
+    }
+    let Some(mut bad) = past else { return Some(good) };
+    for _ in 0..48 {
+        let mid = (good + bad) / 2.0;
+        let mid = if whole { mid.round() } else { mid };
+        if mid == good || mid == bad {
+            break;
+        }
+        let Some(y) = f(mid) else { break };
+        match (y - target).signum() == (at_good - target).signum() {
+            true => (good, at_good) = (mid, y),
+            false => bad = mid,
+        }
+    }
+    // Of the two either side of the target, the nearer.
+    match f(bad) {
+        Some(y) if miss(y) < miss(at_good) => Some(bad),
+        _ => Some(good),
+    }
+}
+
+/// The number written at `at`, whether it is whole, and its unit.
+fn number(at: &Site) -> Option<(f32, bool, crate::unit::Unit)> {
+    match Literal::read(&at.text) {
+        Literal::Int(n) => Some((n as f32, true, crate::unit::Unit::None)),
+        Literal::Num(v, u) => Some((v, false, u)),
+        _ => None,
+    }
+}
+
+/// `x` as the literal it replaces would be: whole, or in its unit.
+fn value(x: f32, whole: bool, unit: crate::unit::Unit) -> Value {
+    match whole {
+        true => Value::Int(x.round() as i64),
+        false => Value::Num(x, unit),
+    }
+}
+
+/// What `d` came to, as a number, made again from what it was made of.
+pub fn quantity(d: &Derived) -> Option<(f32, crate::unit::Unit)> {
+    made(d)?.quantity()
 }

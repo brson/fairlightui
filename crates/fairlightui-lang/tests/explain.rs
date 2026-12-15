@@ -846,3 +846,70 @@ fn a_span_is_written_as_two_numbers_in_the_numbers_type() {
     // A tagged value is still one.
     assert!(matches!(parse_type("bevel(px)").unwrap().kind, TypeKind::Call(..)));
 }
+
+/// The rig field `field`'s derivation in `doc`, and the site of the literal
+/// written `text` in it.
+fn rig_use(name: &str, doc: &str, field: &str, text: &str) -> (std::sync::Arc<fairlightui_core::source::Derived>, fairlightui_core::source::Site) {
+    use fairlightui_core::source::UseOf;
+
+    let path = dir(name).join("doc.fui");
+    std::fs::write(&path, doc).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    hosted.set_sources(true);
+    let sources = frame(&mut hosted).sources.expect("asked for");
+    let d = sources
+        .outline
+        .uses
+        .iter()
+        .find_map(|u| matches!(&u.of, UseOf::Rig(n) if &**n == field).then(|| u.derived.clone()))
+        .unwrap_or_else(|| panic!("no `{field}` in {doc}"));
+    let site = d.literals().into_iter().find(|s| &*s.text == text).unwrap_or_else(|| panic!("no `{text}` in {}", d.written)).clone();
+    (d, site)
+}
+
+/// The lens laws of solving, held to the evaluator: solving for what a
+/// field comes to gives back what is written (GetPut), and a frame made with
+/// what solving for a target gives comes to the target (PutGet).
+#[test]
+fn solving_for_a_field_moves_the_literal_to_what_makes_it() {
+    use fairlightui_lang::replay;
+
+    let cases = [
+        ("let base = 0.7\nlighting { exposure = base * 2 }", "0.7", "exposure"),
+        ("lighting { exposure = 0.5 + 0.25 * 3 }", "0.25", "exposure"),
+        ("lighting { exposure = lerp(1, 3, 0.4) }", "0.4", "exposure"),
+        ("lighting { exposure = 6 / 2.5 }", "2.5", "exposure"),
+        ("lighting { ao_radius = 3px * 1.5 }", "3px", "ao_radius"),
+        ("lighting { key_azimuth = -30deg + 20deg }", "20deg", "key_azimuth"),
+        ("let t = 0.3\nlighting { exposure = if t > 0.2 { t * 4 } else { 9 } }", "0.3", "exposure"),
+        ("lighting { exposure = max(1.2 * 2, 0.5) }", "1.2", "exposure"),
+    ];
+    for (i, (top, text, field)) in cases.iter().enumerate() {
+        let doc = format!("{top}\nscene {{ size = (10px, 10px) }}\n");
+        let name = format!("solve-{i}");
+        let (d, site) = rig_use(&name, &doc, field, text);
+        let (now, _) = replay::quantity(&d).expect("a number");
+        let written: f32 = text.trim_end_matches(|c: char| c.is_ascii_alphabetic()).parse().unwrap();
+        assert_eq!(replay::solve(&d, &site, now), Some(written), "GetPut of `{text}` in `{top}`");
+        let unit = text.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-');
+        for target in [now * 0.8, now * 0.95, now * 1.05, now * 1.25] {
+            let x = replay::solve(&d, &site, target).unwrap_or_else(|| panic!("`{text}` in `{top}` solves for nothing"));
+            let moved = doc.replacen(text, &format!("{x}{unit}"), 1);
+            let path = dir(&name).join("moved.fui");
+            std::fs::write(&path, &moved).unwrap();
+            let rig = frame(&mut Hosted::new(Document::open(&path).unwrap_or_else(|e| panic!("{e}\n{moved}")))).lighting;
+            let got = match *field {
+                "exposure" => rig.exposure,
+                "ao_radius" => rig.ao_radius,
+                "key_azimuth" => rig.key_azimuth_deg,
+                other => panic!("{other}"),
+            };
+            // `max` keeps 0.5 below 0.5, and the `if` takes the other arm
+            // at or below 0.8: as near as any number comes.
+            let reachable = !(top.contains("max(") && target < 0.5) && !(top.contains("if t") && target <= 0.8);
+            if reachable {
+                assert!((got - target).abs() <= 1e-3 * target.abs().max(1.0), "`{text}` solved for {target} is {x}, making {field} {got}:\n{moved}");
+            }
+        }
+    }
+}

@@ -338,8 +338,9 @@ fn spanned(d: &Derived, into: Into, out: &mut Vec<(Site, (f32, f32))>) {
 }
 
 /// The literals `d` is as it is: itself, through names, the element or field
-/// a read chose, and either arm of an `if`.
-fn read_as_is(d: &Derived, out: &mut Vec<Site>) {
+/// a read chose, and either arm of an `if`. Any other `d` was made of feeds
+/// it through an operator or a function.
+pub fn read_as_is(d: &Derived, out: &mut Vec<Site>) {
     match &d.how {
         How::Literal(site) => out.push(site.clone()),
         How::Name => {

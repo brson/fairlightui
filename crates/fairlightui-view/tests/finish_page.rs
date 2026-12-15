@@ -710,7 +710,7 @@ fn the_lighting_page_lists_each_field_where_it_is_written() {
     let leaves: Vec<&str> = v.made.iter().filter(|m| m.leaf.is_some()).map(|m| m.written.as_str()).collect();
     assert_eq!(leaves, ["0.5", "2"]);
     assert_eq!(v.chosen, Some(0));
-    assert_eq!(v.sliders.len(), 1);
+    assert_eq!(v.sliders.len(), 2, "the literal's, and the field's own");
 }
 
 #[test]
@@ -796,4 +796,37 @@ fn a_field_the_document_does_not_write_is_moved_in_the_prelude() {
     host.press("REVERT");
     assert_eq!(host.scene.lighting.exposure, 1.0);
     assert_eq!(host.lighting.view().drafted, "nothing uncommitted");
+}
+
+/// A field made of arithmetic has a slider of its own, over the field's
+/// span, which moves the chosen literal to whatever makes the field what
+/// it asks.
+#[test]
+fn a_fields_own_slider_solves_for_the_chosen_literal() {
+    let (path, mut host) = lit("lighting-solve", LIT);
+    host.press("key_intensity");
+    let v = host.lighting.view();
+    let labels: Vec<&str> = v.sliders.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(labels, ["VALUE", "KEY_INTENSITY"]);
+    let field = &v.sliders[1];
+    assert_eq!((field.lo, field.hi), (0.0, 4.0));
+    assert!((field.at - 0.25).abs() < 1e-6, "1 of 0 to 4: {}", field.at);
+
+    host.drag("KEY_INTENSITY", 50.0);
+    let intensity = host.scene.lighting.key_intensity;
+    assert!(intensity > 1.0, "{intensity}");
+    host.press("COMMIT");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let written: f32 = text
+        .split("key_intensity = ")
+        .nth(1)
+        .and_then(|s| s.split(" * 2").next())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| panic!("the 2 is kept and the 0.5 rewritten:\n{text}"));
+    assert!((written * 2.0 - intensity).abs() < 1e-5, "{written} * 2 is not {intensity}");
+
+    // A field written as a literal has no slider but the literal's.
+    host.press("ambient");
+    let labels: Vec<String> = host.lighting.view().sliders.iter().map(|s| s.label.clone()).collect();
+    assert_eq!(labels, ["VALUE"]);
 }

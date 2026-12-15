@@ -18,11 +18,11 @@
 use std::sync::Arc;
 
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{Derived, Drafted, How, Insertion, Revision, SourceEdit, UseOf};
-use fairlightui_lang::literal::{placed, spans};
-use fairlightui_lang::schema;
+use fairlightui_core::source::{Derived, Drafted, How, Insertion, Revision, Site, SourceEdit, UseOf};
+use fairlightui_lang::literal::{Literal, placed, read_as_is, spans};
+use fairlightui_lang::{replay, schema};
 
-use crate::literals::{Chooser, Made, Slider, Tree};
+use crate::literals::{Chooser, Made, Slider, Tree, same, step};
 use crate::picker::drafted;
 
 /// What the page shows, all of it, so two equal ones draw the same.
@@ -147,10 +147,30 @@ impl LightingPage {
     }
 
     /// Slider `i` of [`View::sliders`] moved to `normalized`: the edit it
-    /// makes, if it changes what is written, for the app to draft.
+    /// makes, if it changes what is written, for the app to draft. The
+    /// chosen literal's come first, and then the field's own, which moves
+    /// the chosen literal to whatever makes the field what it asks.
     pub fn set(&mut self, i: usize, normalized: f32) -> Option<SourceEdit> {
-        let tree = tree(&self.rows, self.field.as_ref())?;
-        let (_, edit) = self.chooser.set(tree, None, i, normalized)?;
+        let row = &self.rows[self.chosen_row()?];
+        let literal = self.chooser.sliders(&row.tree, None);
+        let edit = match i < literal {
+            true => self.chooser.set(&row.tree, None, i, normalized)?.1,
+            false => {
+                let (site, (lo, hi)) = solved(row, &self.chooser).expect("the field has a slider only when it is solved for");
+                let target = lo + normalized.clamp(0.0, 1.0) * (hi - lo);
+                let x = replay::solve(&row.derived, &site, target)?;
+                let new = match Literal::read(&site.text) {
+                    Literal::Int(_) => Literal::Int(x.round() as i64),
+                    Literal::Num(_, unit) => Literal::Num(step(x, &site.text), unit),
+                    other => unreachable!("a number is solved for, not {other:?}"),
+                };
+                let text = new.write(&site.text);
+                if text == *site.text {
+                    return None;
+                }
+                site.edit(text)
+            }
+        };
         self.sent(&edit);
         Some(edit)
     }
@@ -236,6 +256,24 @@ impl LightingPage {
             false => format!("{} = {}, the prelude's, for every document that does not write it", row.name, row.derived.written),
         };
         let shown = self.chooser.shown(&row.tree, None);
+        let mut sliders = shown.sliders;
+        if let Some((_, (lo, hi))) = solved(row, &self.chooser) {
+            let (now, _) = replay::quantity(&row.derived).expect("a field solved for is a number");
+            let spec = schema::LIGHTING.iter().find(|p| p.name.name() == &*row.name).expect("a rig field");
+            let unit = match spec.want {
+                schema::Want::Angle => "deg",
+                schema::Want::Length => "px",
+                _ => "",
+            };
+            sliders.push(Slider {
+                label: row.name.to_uppercase(),
+                unit: unit.into(),
+                lo,
+                hi,
+                literal: false,
+                at: ((now - lo) / (hi - lo)).clamp(0.0, 1.0),
+            });
+        }
         View {
             title,
             fields,
@@ -244,7 +282,7 @@ impl LightingPage {
             from,
             made: row.tree.made.clone(),
             chosen: shown.chosen,
-            sliders: shown.sliders,
+            sliders,
             flag: shown.flag,
             drafted,
         }
@@ -261,4 +299,23 @@ fn chosen_row(rows: &[Row], field: Option<&Arc<str>>) -> Option<usize> {
 /// The chosen field's tree.
 fn tree<'a>(rows: &'a [Row], field: Option<&Arc<str>>) -> Option<&'a Tree> {
     Some(&rows[chosen_row(rows, field)?].tree)
+}
+
+/// The chosen literal of `row`, where the field is solved for it, and the
+/// field's span: where the literal is a number that feeds the field through
+/// an operator or a function, and the field is a number with a span, which
+/// its own slider runs across.
+fn solved(row: &Row, chooser: &Chooser) -> Option<(Site, (f32, f32))> {
+    let site = &row.tree.leaves[chooser.chosen(&row.tree, None)?];
+    if !matches!(Literal::read(&site.text), Literal::Int(_) | Literal::Num(..)) {
+        return None;
+    }
+    let mut as_is = Vec::new();
+    read_as_is(&row.derived, &mut as_is);
+    if as_is.iter().any(|s| same(s, site)) {
+        return None;
+    }
+    let spec = schema::LIGHTING.iter().find(|p| p.name.name() == &*row.name)?;
+    replay::quantity(&row.derived)?;
+    Some((site.clone(), spec.bounds?.span()))
 }

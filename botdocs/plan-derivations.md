@@ -362,9 +362,26 @@ the next to be useful.
   `a_solved_span_keeps_what_it_feeds_within_its_place` holds the replay to
   the evaluator: each literal is written at nine points across its solved
   span and a frame built of each, whose field must be within the place's.
-  Not done: solving for a target value (the property's own slider), the
-  lens laws, and any proof; a replay reads what is not a literal at the
-  precision a derivation shows it, which only moves where a span ends.
+  `replay::solve` finds where the chosen literal makes what it feeds come
+  to a target, stepping toward it, doubling while it comes nearer, halving
+  where a step would change a decision, and halving back once past it, or
+  the nearest it found where nothing reaches it. The lighting page gives a
+  field made of arithmetic a slider of its own over the field's span, which
+  moves the chosen literal so: `key_intensity = 0.5 * 2` dragged to 1.76
+  writes `0.88 * 2`. `tests/explain.rs`
+  `solving_for_a_field_moves_the_literal_to_what_makes_it` holds the lens
+  laws to the evaluator: GetPut, that solving for what a field comes to
+  gives what is written, and PutGet, that a frame made with what solving
+  for a target gives comes to it, where any number does.
+
+  Not done: a field's own slider on the finish page, whose properties are
+  colours, which solving one number at a time does not reach; the
+  heuristics for which literal absorbs a change, which is the one chosen;
+  and any proof. A replay reads what is not a literal at the precision a
+  derivation shows it, which only moves where a span ends or a solve lands
+  by a thousandth. Solving a span costs about 2.4 ms a scene on the
+  compressor, in release, beside 3.7 ms placing its literals and a 6 ms
+  frame.
 - **Phase 4, first cut done.** The language explains each property the
   browser is told of (`source::Field::derived`, a `source::Derived` tree),
   in `crates/fairlightui-lang/src/doc/explain.rs`. Rather than put a
