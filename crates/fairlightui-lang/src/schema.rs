@@ -432,6 +432,10 @@ pub const ROLES: &[&str] = &[
 // ---------------------------------------------------------------------------
 
 /// In `build.rs`'s order, which is layout, paint, relief, semantics.
+///
+/// A number that is one length or ratio has a span, where an editor's slider
+/// over it runs; one that is a pixel count or a share of the parent, `w`,
+/// has none, since a span says nothing of which.
 pub const COMMON: &[PropSpec] = &[
     prop(Prop::W, Want::Dim, Default_::Layout),
     prop(Prop::H, Want::Dim, Default_::Layout),
@@ -441,30 +445,30 @@ pub const COMMON: &[PropSpec] = &[
     prop(Prop::MaxW, Want::Dim, Default_::Layout),
     prop(Prop::MaxH, Want::Dim, Default_::Layout),
     prop(Prop::At, Want::Pair, Default_::None),
-    prop(Prop::Pin, Want::Edges, Default_::None),
+    prop(Prop::Pin, Want::Edges, Default_::None).spanned(0.0, 48.0),
     prop(Prop::PinX, Want::Pair, Default_::None),
-    prop(Prop::Margin, Want::Edges, Default_::None),
-    prop(Prop::Padding, Want::Edges, Default_::None),
-    prop(Prop::Gap, Want::Length, Default_::Length(0.0)),
+    prop(Prop::Margin, Want::Edges, Default_::None).spanned(0.0, 48.0),
+    prop(Prop::Padding, Want::Edges, Default_::None).spanned(0.0, 48.0),
+    prop(Prop::Gap, Want::Length, Default_::Length(0.0)).spanned(0.0, 48.0),
     prop(Prop::Align, Want::OneOf(ALIGNS), Default_::Name("stretch")),
     prop(Prop::Justify, Want::OneOf(JUSTIFIES), Default_::Name("start")),
-    prop(Prop::Grow, Want::Ratio, Default_::Ratio(0.0)),
-    prop(Prop::Shrink, Want::Ratio, Default_::Ratio(0.0)),
+    prop(Prop::Grow, Want::Ratio, Default_::Ratio(0.0)).spanned(0.0, 4.0),
+    prop(Prop::Shrink, Want::Ratio, Default_::Ratio(0.0)).spanned(0.0, 4.0),
     prop(Prop::Basis, Want::Dim, Default_::Layout),
     prop(Prop::AlignSelf, Want::OneOf(ALIGNS), Default_::Layout),
     prop(Prop::Wrap, Want::Bool, Default_::Bool(false)),
-    prop(Prop::Aspect, Want::Ratio, Default_::None),
+    prop(Prop::Aspect, Want::Ratio, Default_::None).spanned(0.25, 4.0),
     prop(Prop::Square, Want::Bool, Default_::Bool(false)),
-    prop(Prop::PlaceX, Want::Ratio, Default_::None),
-    prop(Prop::PlaceY, Want::Ratio, Default_::None),
+    prop(Prop::PlaceX, Want::Ratio, Default_::None).spanned(0.0, 1.0),
+    prop(Prop::PlaceY, Want::Ratio, Default_::None).spanned(0.0, 1.0),
     prop(Prop::Clip, Want::Bool, Default_::Bool(false)),
     prop(Prop::Visible, Want::Bool, Default_::Bool(true)),
     prop(Prop::Finish, Want::Finish, Default_::None),
-    prop(Prop::Radius, Want::Corners, Default_::Length(0.0)),
+    prop(Prop::Radius, Want::Corners, Default_::Length(0.0)).spanned(0.0, 32.0),
     prop(Prop::Border, Want::Outline, Default_::None),
-    prop(Prop::Elevation, Want::Length, Default_::Length(0.0)),
+    prop(Prop::Elevation, Want::Length, Default_::Length(0.0)).spanned(-8.0, 8.0),
     prop(Prop::Profile, Want::Profile, Default_::Name("flat")),
-    prop(Prop::Dim, Want::Ratio, Default_::Ratio(1.0)),
+    prop(Prop::Dim, Want::Ratio, Default_::Ratio(1.0)).spanned(0.0, 1.0),
     prop(Prop::Seed, Want::Int, Default_::None),
     prop(Prop::Transition, Want::Motion, Default_::None),
     // No default: everything the transition beside it moves.

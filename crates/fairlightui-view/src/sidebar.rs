@@ -64,6 +64,9 @@ pub enum Intent {
     Flag(bool),
     /// The finish's material named by this of the page's names instead.
     Material(usize),
+    /// The picked element's property shown in the finish's place, by its
+    /// index in the finish page's list, the finish itself at 0.
+    Prop(usize),
     /// A revision of the viewed source that is not an edit: a slider's
     /// gesture beginning, ending or abandoned on a page that rewrites the
     /// document, or its undo, redo, revert and commit.
@@ -252,6 +255,9 @@ impl Sidebar {
         m.set("f_flag", Value::int(f.flag.map_or(-1, i64::from)));
         m.set("f_mats", Value::List(f.names.iter().map(|n| text(n)).collect()));
         m.set("f_mat", Value::int(f.named.map_or(-1, |i| i as i64)));
+        let props = f.props.iter().map(|p| record(&[("name", text(&p.name)), ("value", text(&p.value))]));
+        m.set("f_props", Value::List(props.collect()));
+        m.set("f_prop", Value::int(f.prop as i64));
 
         let l = &s.pages.lighting;
         m.set("l_title", text(&l.title));
@@ -435,6 +441,7 @@ impl Sidebar {
             (_, "f_leaf", _) => return Some(Intent::Literal(num()? as usize)),
             (_, "f_flag", _) => return Some(Intent::Flag(num()? == 1.0)),
             (_, "f_mat", _) => return Some(Intent::Material(num()? as usize)),
+            (_, "f_prop", _) => return Some(Intent::Prop(num()? as usize)),
             (_, "l_field", _) => return Some(Intent::Field(num()? as usize)),
             (_, "l_leaf", _) => return Some(Intent::RigLiteral(num()? as usize)),
             (_, "l_flag", _) => return Some(Intent::RigFlag(num()? == 1.0)),

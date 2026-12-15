@@ -137,6 +137,7 @@ impl Host {
                         }
                     }
                     Intent::Literal(leaf) => self.picker.choose_literal(leaf),
+                    Intent::Prop(i) => self.picker.choose_prop(i),
                     Intent::Material(i) => {
                         if let Some(edit) = self.picker.name_material(i) {
                             self.finish_edit(edit, true);
@@ -829,4 +830,68 @@ fn a_fields_own_slider_solves_for_the_chosen_literal() {
     host.press("ambient");
     let labels: Vec<String> = host.lighting.view().sliders.iter().map(|s| s.label.clone()).collect();
     assert_eq!(labels, ["VALUE"]);
+}
+
+const LAYOUT: &str = r#"let unit = 4px
+
+scene {
+  size = (200px, 100px)
+  finish = { albedo = #000000 }
+  row {
+    pin = 20px; gap = 20px
+    stack { w = 60px; radius = unit * 1.5; elevation = 2px; finish = { albedo = #4b4b4b } }
+    stack { w = 60px; finish = { albedo = #f33535 } }
+  }
+}
+"#;
+
+/// The picked element's other properties are listed below its finish, and
+/// one shown in the finish's place is edited as a rig field is: its
+/// literals slid across their spans, and one made of arithmetic by a slider
+/// of its own.
+#[test]
+fn a_picked_elements_properties_are_edited_in_the_finishs_place() {
+    let path = file_of("layout", LAYOUT);
+    let mut host = Host::open(&path);
+    host.picker.pick(&host.scene, Point::new(40.0, 50.0));
+    let v = host.view();
+    let names: Vec<&str> = v.props.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["finish", "w", "radius", "elevation"]);
+    assert_eq!(v.prop, 0);
+    assert_eq!(v.props[2].value, "6px");
+
+    // A literal: slid across the schema's span for an elevation.
+    host.picker.choose_prop(3);
+    let v = host.view();
+    assert_eq!(v.prop, 3);
+    let labels: Vec<&str> = v.sliders.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(labels, ["VALUE"], "a literal's alone, and no material's");
+    assert_eq!((v.sliders[0].lo, v.sliders[0].hi), (-8.0, 8.0));
+
+    // Arithmetic: the chosen literal, `unit`'s 4px, solved for by the
+    // radius's own slider.
+    host.press("radius");
+    let v = host.view();
+    assert_eq!(v.prop, 2);
+    let labels: Vec<&str> = v.sliders.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(labels, ["VALUE", "RADIUS"]);
+    let radius = &v.sliders[1];
+    assert_eq!((radius.lo, radius.hi, radius.unit.as_str()), (0.0, 32.0, "px"));
+    host.drag("RADIUS", 40.0);
+    host.press("COMMIT");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let unit: f32 = text
+        .strip_prefix("let unit = ")
+        .and_then(|s| s.split("px").next())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| panic!("{text}"));
+    assert!(unit > 4.0, "{text}");
+    assert!(text.contains("radius = unit * 1.5"), "the 1.5 is kept:\n{text}");
+    assert_eq!(host.view().props[2].value, format!("{}px", fairlightui_lang::value::format_num(unit * 1.5)));
+
+    // And back to the finish, with its swatch and its material's sliders.
+    host.press("finish");
+    let v = host.view();
+    assert_eq!(v.prop, 0);
+    assert_eq!(v.hex, "#4b4b4b");
 }

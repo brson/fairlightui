@@ -567,7 +567,7 @@ the next to be useful.
   Rough edges: strings are shown but not edited; a shared literal says how
   many it feeds and not which.
 
-- **Phase 7, the rig done; layout numbers not started.** The lighting
+- **Phase 7, first cut done.** The lighting
   page (`crates/fairlightui-view/src/lighting_page.rs`) lists each field of
   the rig, each from the outline's `UseOf::Rig` uses: the document's, or,
   where it does not write one, the prelude's, which the pass explains as it
@@ -590,6 +590,20 @@ the next to be useful.
 
   Not done: `normalize` is listed only where the document writes it, since
   the prelude does not.
+
+  Layout numbers: the finish page lists every other property the picked
+  element was given below its finish, each a switch that shows it in the
+  finish's place, with its tree, its chosen literal's sliders, and, where it
+  is one number made of arithmetic, a slider of its own that solves for the
+  chosen literal (`literals::solved`, `own_slider`, `solve_edit`, which the
+  lighting page's field slider uses too). `schema::COMMON` gives a span to
+  every property that is one length or ratio (`gap`, `radius`, `padding`,
+  `elevation`, `grow`, `dim` and the rest); `literal::field_span` reads one
+  for a page. Not done: an element drawn with no finish cannot be picked,
+  so a `row` that paints nothing is not reached; `w`, `h` and the other
+  dimensions, a pixel count or a share of the parent, have no span; a pair,
+  `size = (40px, 10px)`, has no slider of its own; and an element's own
+  properties beyond `COMMON` (a text's `size`) have no spans.
 
   Where a slider over a literal runs is declared, not guessed, where the
   literal is written for a place that says: `schema::Bounds` on a property's

@@ -18,11 +18,12 @@
 use std::sync::Arc;
 
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{Derived, Drafted, How, Insertion, Revision, Site, SourceEdit, UseOf};
-use fairlightui_lang::literal::{Literal, placed, read_as_is, spans};
-use fairlightui_lang::{replay, schema};
+use fairlightui_core::source::{Derived, Drafted, Insertion, Revision, SourceEdit, UseOf};
+use fairlightui_lang::literal::{placed, spans};
+use fairlightui_lang::schema;
 
-use crate::literals::{Chooser, Made, Slider, Tree, same, step};
+pub use crate::literals::Line;
+use crate::literals::{Chooser, Made, Slider, Tree, listed, own_slider, solve_edit, solved};
 use crate::picker::drafted;
 
 /// What the page shows, all of it, so two equal ones draw the same.
@@ -49,18 +50,6 @@ pub struct View {
     pub flag: Option<bool>,
     /// How many edits are drafted and not yet written.
     pub drafted: String,
-}
-
-/// One field of the rig, as the page lists it.
-#[derive(Clone, PartialEq, Debug)]
-pub struct Line {
-    /// As a `lighting` block names it.
-    pub name: String,
-    /// The literal it is written as, or what it came to where it is not
-    /// one.
-    pub value: String,
-    /// Whether the document writes it, rather than the prelude.
-    pub written: bool,
 }
 
 /// One field of the rig, and how it was made.
@@ -156,19 +145,9 @@ impl LightingPage {
         let edit = match i < literal {
             true => self.chooser.set(&row.tree, None, i, normalized)?.1,
             false => {
-                let (site, (lo, hi)) = solved(row, &self.chooser).expect("the field has a slider only when it is solved for");
-                let target = lo + normalized.clamp(0.0, 1.0) * (hi - lo);
-                let x = replay::solve(&row.derived, &site, target)?;
-                let new = match Literal::read(&site.text) {
-                    Literal::Int(_) => Literal::Int(x.round() as i64),
-                    Literal::Num(_, unit) => Literal::Num(step(x, &site.text), unit),
-                    other => unreachable!("a number is solved for, not {other:?}"),
-                };
-                let text = new.write(&site.text);
-                if text == *site.text {
-                    return None;
-                }
-                site.edit(text)
+                let (site, span) = solved(&row.derived, &row.tree, &self.chooser, span_of(row))
+                    .expect("the field has a slider only when it is solved for");
+                solve_edit(&row.derived, &site, span, normalized)?
             }
         };
         self.sent(&edit);
@@ -235,17 +214,7 @@ impl LightingPage {
             return View { title: "waiting for a scene that says where its rig is written".into(), drafted, ..View::default() };
         };
         // A literal as it is written, and anything else as what it came to.
-        let fields = self
-            .rows
-            .iter()
-            .map(|r| {
-                let value = match r.derived.how {
-                    How::Literal(_) => r.derived.written.to_string(),
-                    _ => r.derived.value.to_string(),
-                };
-                Line { name: r.name.to_string(), value, written: r.written }
-            })
-            .collect();
+        let fields = self.rows.iter().map(|r| Line { name: r.name.to_string(), value: listed(&r.derived), written: r.written }).collect();
         let title = match &self.insert {
             Some(i) => format!("LIGHTING  {}", i.at.file.rsplit(['/', '\\']).next().unwrap_or(&i.at.file)),
             None => "LIGHTING".into(),
@@ -257,22 +226,8 @@ impl LightingPage {
         };
         let shown = self.chooser.shown(&row.tree, None);
         let mut sliders = shown.sliders;
-        if let Some((_, (lo, hi))) = solved(row, &self.chooser) {
-            let (now, _) = replay::quantity(&row.derived).expect("a field solved for is a number");
-            let spec = schema::LIGHTING.iter().find(|p| p.name.name() == &*row.name).expect("a rig field");
-            let unit = match spec.want {
-                schema::Want::Angle => "deg",
-                schema::Want::Length => "px",
-                _ => "",
-            };
-            sliders.push(Slider {
-                label: row.name.to_uppercase(),
-                unit: unit.into(),
-                lo,
-                hi,
-                literal: false,
-                at: ((now - lo) / (hi - lo)).clamp(0.0, 1.0),
-            });
+        if let Some((_, span)) = solved(&row.derived, &row.tree, &self.chooser, span_of(row)) {
+            sliders.push(own_slider(&row.name, &row.derived, span));
         }
         View {
             title,
@@ -301,21 +256,7 @@ fn tree<'a>(rows: &'a [Row], field: Option<&Arc<str>>) -> Option<&'a Tree> {
     Some(&rows[chosen_row(rows, field)?].tree)
 }
 
-/// The chosen literal of `row`, where the field is solved for it, and the
-/// field's span: where the literal is a number that feeds the field through
-/// an operator or a function, and the field is a number with a span, which
-/// its own slider runs across.
-fn solved(row: &Row, chooser: &Chooser) -> Option<(Site, (f32, f32))> {
-    let site = &row.tree.leaves[chooser.chosen(&row.tree, None)?];
-    if !matches!(Literal::read(&site.text), Literal::Int(_) | Literal::Num(..)) {
-        return None;
-    }
-    let mut as_is = Vec::new();
-    read_as_is(&row.derived, &mut as_is);
-    if as_is.iter().any(|s| same(s, site)) {
-        return None;
-    }
-    let spec = schema::LIGHTING.iter().find(|p| p.name.name() == &*row.name)?;
-    replay::quantity(&row.derived)?;
-    Some((site.clone(), spec.bounds?.span()))
+/// Where the rig field `row` is usefully moved.
+fn span_of(row: &Row) -> Option<(f32, f32)> {
+    schema::LIGHTING.iter().find(|p| p.name.name() == &*row.name)?.bounds.map(|b| b.span())
 }

@@ -1043,22 +1043,34 @@ it wider, up to two and a half times as wide as it opens; its controls take
 the room, and the window will not shrink past a canvas beside it.
 
 **The finish page** (FINISH at the top of the sidebar, or `F`) edits a
-document's colours and materials in place. Click a surface on the canvas,
-which picks it rather than pressing it, and the page shows its finish: the
-albedo as a light, a hex, L*, C* and hue, eight-bit sRGB and linear; its
-emission; its material; and where each is written. That is the literal
-itself, followed back through every `let`, `defs` entry, list, loop and
-theme role, so a patch of `swatches/colors.fui` drawn with
-`colors.gray3_dark` names `gray3_static = #4b4b4b`, not the alias. The
-sliders rewrite that literal, which reloads and redraws: the
-albedo by CIE L*, C* and hue, held to what reflectance allows, and every
-number the material's `materials` entry writes as a literal. Editing a
-colour an alias reads edits everything else that reads it, which is the
-point of the alias. A colour made by arithmetic (`face.albedo * 1.4`), a
-gradient, a host's model value, or a number written as an expression has
-no literal to rewrite, and the page says so. A theme role is written in the
-prelude, so picking an unthemed control and moving its sliders edits
-`uilib/prelude.fui`.
+picked element where it is written. Click a surface on the canvas, which
+picks it rather than pressing it, and the page shows its finish: the albedo
+as a light, a hex, L*, C* and hue, eight-bit sRGB and linear; its emission;
+its material; and what the finish was made of, as a tree down to every
+literal that fed it, through every `let`, `defs` entry, list, loop, prop and
+theme role, each literal a switch. So a patch of `swatches/colors.fui` drawn
+with `colors.gray3_dark` leads to `gray3_static = #4b4b4b`, not the alias,
+and `albedo = base * 1.4` to `base` and to `1.4`. The first sliders rewrite
+the chosen literal, which reloads and redraws: a colour by CIE L*, C* and
+hue, held to what reflectance allows; a number across where its place says
+it is usefully moved, or across a range about it; a boolean by TRUE and
+FALSE; a material's name by the names in scope. Below them are a slider for
+each number the material's `materials` entry writes. Editing a literal an
+alias reads edits everything else that reads it, which is the point of the
+alias, and the tree says how many other elements it reaches. A theme role is
+written in the prelude, so picking an unthemed control and moving its
+sliders edits `uilib/prelude.fui`.
+
+Below the finish, every other property the picked element was given is
+listed, each a switch that shows it in the finish's place: its tree, its
+chosen literal's slider, and, where it is one number made of arithmetic, a
+slider of its own, named for the property, which moves the chosen literal to
+whatever makes the property what the slider asks: `radius = unit * 1.5`
+dragged to 10.9px writes `let unit = 7.243px`. `finish`, the first in the
+list, goes back. Only an element drawn with a finish can be picked, so a
+`row` that paints nothing is not; and a width or a height, which may be a
+pixel count or a share of the parent, gets a slider about its value rather
+than one across a span.
 
 **The lighting page** (LIGHTING at the top of the sidebar) edits the
 document's own rig where it is written, as the finish page edits a finish.

@@ -95,6 +95,10 @@ model {
   // could be, and which it is; -1 when it is not one.
   f_mats: [str] = [""]
   f_mat: int = -1
+  // The picked element's properties, its finish first, and which is shown:
+  // 0 for the finish, and another's tree and sliders in the finish's place.
+  f_props: [{ name: str, value: str }] = [{ name = "finish", value = "" }]
+  f_prop: int = 0
 
   // The lighting page: where the document's rig is written, each field
   // with what it is, the one chosen, where that is written and whether the
@@ -273,7 +277,7 @@ scene {
                   content = model.f_title; size = label; weight = 700; tracking = 0.8px
                   finish = { albedo = theme.text_label.albedo }
                 }
-                if model.f_picked {
+                if model.f_picked and model.f_prop == 0 {
                   // The albedo as a light, since the sidebar is lit by a rig of
                   // its own and would shade it as paint.
                   row {
@@ -297,6 +301,8 @@ scene {
                     content = model.f_albedo; size = label * 0.95
                     finish = { albedo = theme.text_label.albedo }
                   }
+                }
+                if model.f_picked {
                   // What it was made of, each literal a switch that chooses
                   // it for the sliders below.
                   for (i, m) in model.f_made {
@@ -344,6 +350,8 @@ scene {
                       }
                     }
                   }
+                }
+                if model.f_picked and model.f_prop == 0 {
                   text {
                     content = model.f_readout; size = label * 0.95
                     finish = { albedo = theme.text_label.albedo }
@@ -361,6 +369,21 @@ scene {
                       lib_stacked_slider {
                         id = (fparam, i); slot = model.f_vals[i]
                         label = p.label; unit = p.unit; range = { lo = p.lo, hi = p.hi }
+                      }
+                    }
+                  }
+                }
+                // Every property of the picked element, the finish first,
+                // each a switch that shows it in the finish's place.
+                if model.f_picked {
+                  for (i, p) in model.f_props {
+                    row {
+                      h = line; gap = tight; align = stretch
+
+                      lib_switch { id = (fprop, i); w = 50pct; h = line; slot = model.f_prop; value = i; label = p.name }
+                      text {
+                        content = p.value; grow = 1; size = label * 0.85; valign = center; align = right; overflow = elide
+                        finish = { albedo = theme.text_label.albedo }
                       }
                     }
                   }

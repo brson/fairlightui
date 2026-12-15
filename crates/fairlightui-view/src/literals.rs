@@ -22,7 +22,8 @@ use std::sync::Arc;
 use fairlightui_core::color::Color;
 use fairlightui_core::paint_kind::Albedo;
 use fairlightui_core::source::{Derived, How, Outline, Site, SourceEdit};
-use fairlightui_lang::literal::{Literal, Place};
+use fairlightui_lang::literal::{Literal, Place, read_as_is};
+use fairlightui_lang::replay;
 use fairlightui_lang::unit::Unit;
 
 /// The most lines a tree takes, past which the rest is counted.
@@ -504,6 +505,68 @@ impl Chooser {
         }
         shown
     }
+}
+
+/// One of the values a page lists, each a switch that chooses it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Line {
+    /// What it is called: a rig field, a property.
+    pub name: String,
+    /// The literal it is written as, or what it came to where it is not
+    /// one.
+    pub value: String,
+    /// Whether the document writes it, rather than the prelude.
+    pub written: bool,
+}
+
+/// What a page lists the value `d` as: a literal as it is written, and
+/// anything else as what it came to.
+pub fn listed(d: &Derived) -> String {
+    match d.how {
+        How::Literal(_) => d.written.to_string(),
+        _ => d.value.to_string(),
+    }
+}
+
+/// The literal a value's own slider moves, and the slider's span: the
+/// literal chosen in the value's tree, where it is a number that feeds the
+/// value through an operator or a function, and the value is a number with
+/// a span. A value its literal is as it is needs no slider but the
+/// literal's.
+pub fn solved(d: &Derived, tree: &Tree, chooser: &Chooser, span: Option<(f32, f32)>) -> Option<(Site, (f32, f32))> {
+    let site = &tree.leaves[chooser.chosen(tree, None)?];
+    if !matches!(Literal::read(&site.text), Literal::Int(_) | Literal::Num(..)) {
+        return None;
+    }
+    let mut as_is = Vec::new();
+    read_as_is(d, &mut as_is);
+    if as_is.iter().any(|s| same(s, site)) {
+        return None;
+    }
+    replay::quantity(d)?;
+    Some((site.clone(), span?))
+}
+
+/// The value `d`'s own slider, named `label`, across `(lo, hi)`, where `d`
+/// is now.
+pub fn own_slider(label: &str, d: &Derived, (lo, hi): (f32, f32)) -> Slider {
+    let (now, unit) = replay::quantity(d).expect("a value with a slider of its own is a number");
+    Slider { label: label.to_uppercase(), unit: unit.as_str().into(), lo, hi, literal: true, at: ((now - lo) / (hi - lo)).clamp(0.0, 1.0) }
+}
+
+/// The edit the value `d`'s own slider, across `(lo, hi)`, moved to
+/// `normalized`, makes of the literal at `site`: written as what makes `d`
+/// come to there, or as near as it comes, if that changes what is written.
+pub fn solve_edit(d: &Derived, site: &Site, (lo, hi): (f32, f32), normalized: f32) -> Option<SourceEdit> {
+    let target = lo + normalized.clamp(0.0, 1.0) * (hi - lo);
+    let x = replay::solve(d, site, target)?;
+    let new = match Literal::read(&site.text) {
+        Literal::Int(_) => Literal::Int(x.round() as i64),
+        Literal::Num(_, unit) => Literal::Num(step(x, &site.text), unit),
+        other => unreachable!("a number is solved for, not {other:?}"),
+    };
+    let text = new.write(&site.text);
+    (text != *site.text).then(|| site.edit(text))
 }
 
 /// `v` rounded to the slider's steps, of a thousandth, or as finely as

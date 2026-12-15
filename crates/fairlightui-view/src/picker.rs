@@ -34,12 +34,12 @@ use fairlightui_core::hit::drawn_at;
 use fairlightui_core::material::Material;
 use fairlightui_core::node::Key;
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{Drafted, MaterialSource, Revision, Site, SourceEdit};
+use fairlightui_core::source::{Derived, Drafted, MaterialSource, Revision, Site, SourceEdit};
 use fairlightui_lang::literal::{self, Literal, placed};
 use fairlightui_lang::schema::{self, Prop, Want};
 use fairlightui_lang::unit::Unit;
 
-use crate::literals::{Chooser, Made, Slider, Tree, lab, step};
+use crate::literals::{Chooser, Line, Made, Slider, Tree, lab, listed, own_slider, solve_edit, solved, step};
 
 /// A material field the page can move, and how its slider shows it.
 ///
@@ -143,6 +143,11 @@ pub struct View {
     /// of the materials it could be, and which it is.
     pub names: Vec<String>,
     pub named: Option<usize>,
+    /// The picked element's properties, its finish first, each a switch.
+    pub props: Vec<Line>,
+    /// Which of `props` the page shows: the finish, at 0, or another, whose
+    /// tree and sliders are shown in the finish's place.
+    pub prop: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -156,6 +161,18 @@ struct Pick {
     material: Option<(MaterialSource, Material)>,
     /// What the finish was made of.
     tree: Tree,
+    /// Every other property the element was given, as written.
+    props: Vec<Property>,
+}
+
+/// One property of the picked element but its finish.
+#[derive(Clone, Debug)]
+struct Property {
+    name: Arc<str>,
+    derived: Arc<Derived>,
+    tree: Tree,
+    /// Where it is usefully moved, where it is one number and its place says.
+    span: Option<(f32, f32)>,
 }
 
 impl Pick {
@@ -166,6 +183,9 @@ impl Pick {
             *s = s.after(edit);
         }
         self.tree.after(edit);
+        for p in &mut self.props {
+            p.tree.after(edit);
+        }
         if let Some((m, _)) = &mut self.material {
             m.at = m.at.after(edit);
             for (_, _, s) in &mut m.fields {
@@ -190,9 +210,12 @@ impl Pick {
 pub struct Picker {
     key: Option<Key>,
     pick: Option<Pick>,
-    /// Which literal of the finish the first sliders rewrite: the one asked
-    /// for, or else the albedo's.
+    /// Which literal of what is shown the first sliders rewrite: the one
+    /// asked for, or else, of the finish, the albedo's.
     chooser: Chooser,
+    /// The property shown in the finish's place, by name; the finish while
+    /// `None`.
+    prop: Option<Arc<str>>,
     /// How many revisions have been sent, by this page or another.
     sent: u64,
     /// Where the app's drafts stood, as of the last scene built after
@@ -210,6 +233,7 @@ impl Picker {
     pub fn choose(&mut self, scene: &Scene, key: Option<Key>) {
         self.key = key;
         self.pick = None;
+        self.prop = None;
         self.chooser.forget();
         self.observe(scene);
     }
@@ -218,8 +242,19 @@ impl Picker {
     /// lines' [`Made::leaf`].
     pub fn choose_literal(&mut self, leaf: usize) {
         let Some(pick) = &self.pick else { return };
-        self.chooser.ask(&pick.tree, leaf);
-        self.chooser.follow(&pick.tree, pick.albedo.as_ref());
+        let (tree, prefer) = shown(pick, self.prop.as_ref());
+        self.chooser.ask(tree, leaf);
+        self.chooser.follow(tree, prefer);
+    }
+
+    /// Show property `i` of [`View::props`] in the finish's place: the
+    /// finish itself at 0.
+    pub fn choose_prop(&mut self, i: usize) {
+        let Some(pick) = &self.pick else { return };
+        self.prop = i.checked_sub(1).map(|i| pick.props[i].name.clone());
+        self.chooser.forget();
+        let (tree, prefer) = shown(pick, self.prop.as_ref());
+        self.chooser.follow(tree, prefer);
     }
 
     /// A revision this page did not make was sent: an edit by another
@@ -262,7 +297,23 @@ impl Picker {
         let material = derived.as_deref().and_then(|d| literal::material(d, &table.name)).map(|m| (m, table.clone()));
         // What each literal is written for, of every use the document shows:
         // a literal named elsewhere too is held to those places as well.
-        let tree = derived.map(|d| Tree::of(&d, false, o, &placed(o), &literal::spans(o), element)).unwrap_or_default();
+        let (placed, spans) = (placed(o), literal::spans(o));
+        let tree = derived.map(|d| Tree::of(&d, false, o, &placed, &spans, element)).unwrap_or_default();
+        let props = element
+            .map(|w| {
+                let written = &o.written[w];
+                written
+                    .props
+                    .iter()
+                    .filter(|f| &*f.name != "finish")
+                    .filter_map(|f| {
+                        let derived = f.derived.clone()?;
+                        let tree = Tree::of(&derived, true, o, &placed, &spans, element);
+                        Some(Property { name: f.name.clone(), derived, tree, span: literal::field_span(written, f) })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let pick = Pick {
             element: made.element.clone(),
             at: made.at.clone(),
@@ -271,8 +322,14 @@ impl Picker {
             emission: made.emission.clone(),
             material,
             tree,
+            props,
         };
-        self.chooser.follow(&pick.tree, pick.albedo.as_ref());
+        // A property no longer written is not shown.
+        if self.prop.as_ref().is_some_and(|n| !pick.props.iter().any(|p| p.name == *n)) {
+            self.prop = None;
+        }
+        let (tree, prefer) = shown(&pick, self.prop.as_ref());
+        self.chooser.follow(tree, prefer);
         self.pick = Some(pick);
     }
 
@@ -280,6 +337,19 @@ impl Picker {
     /// makes, if it changes what is written, for the app to draft.
     pub fn set(&mut self, i: usize, normalized: f32) -> Option<SourceEdit> {
         let pick = self.pick.as_mut()?;
+        // Another property: the chosen literal's sliders, and then its own.
+        if let Some(prop) = property(pick, self.prop.as_ref()) {
+            let edit = match i < self.chooser.sliders(&prop.tree, None) {
+                true => self.chooser.set(&prop.tree, None, i, normalized)?.1,
+                false => {
+                    let (site, span) = solved(&prop.derived, &prop.tree, &self.chooser, prop.span)
+                        .expect("a property has a slider of its own only when it is solved for");
+                    solve_edit(&prop.derived, &site, span, normalized)?
+                }
+            };
+            self.sent(&edit);
+            return Some(edit);
+        }
         let literal = self.chooser.sliders(&pick.tree, pick.albedo.as_ref());
         let edit = if i < literal {
             let (new, edit) = self.chooser.set(&pick.tree, pick.albedo.as_ref(), i, normalized)?;
@@ -328,7 +398,8 @@ impl Picker {
     /// what is written, for the app to draft.
     pub fn flag(&mut self, on: bool) -> Option<SourceEdit> {
         let pick = self.pick.as_ref()?;
-        let edit = self.chooser.flag(&pick.tree, pick.albedo.as_ref(), on)?;
+        let (tree, prefer) = shown(pick, self.prop.as_ref());
+        let edit = self.chooser.flag(tree, prefer, on)?;
         self.sent(&edit);
         Some(edit)
     }
@@ -338,7 +409,8 @@ impl Picker {
     /// draft.
     pub fn name_material(&mut self, i: usize) -> Option<SourceEdit> {
         let pick = self.pick.as_ref()?;
-        let edit = self.chooser.name(&pick.tree, pick.albedo.as_ref(), i)?;
+        let (tree, prefer) = shown(pick, self.prop.as_ref());
+        let edit = self.chooser.name(tree, prefer, i)?;
         self.sent(&edit);
         Some(edit)
     }
@@ -367,8 +439,20 @@ impl Picker {
             };
             return View { title, drafted, ..View::default() };
         };
-        let shown = self.chooser.shown(&p.tree, p.albedo.as_ref());
+        let (tree, prefer) = shown(p, self.prop.as_ref());
+        let shown = self.chooser.shown(tree, prefer);
         let mut sliders = shown.sliders;
+        let prop = property(p, self.prop.as_ref());
+        let finish = Line { name: "finish".into(), value: p.at.text.to_string(), written: true };
+        let props = std::iter::once(finish)
+            .chain(p.props.iter().map(|q| Line { name: q.name.to_string(), value: listed(&q.derived), written: true }))
+            .collect();
+        let at = prop.map_or(0, |q| 1 + p.props.iter().position(|r| r.name == q.name).expect("shown"));
+        if let Some(q) = prop {
+            if let Some((_, span)) = solved(&q.derived, &q.tree, &self.chooser, q.span) {
+                sliders.push(own_slider(&q.name, &q.derived, span));
+            }
+        }
         let colour = p.finish.solid();
         let [r, g, b, _] = colour.to_srgb8();
         let lab = lab(colour);
@@ -398,7 +482,8 @@ impl Picker {
             Some((m, _)) => format!("MATERIAL {}  {}", m.name, m.at.place()),
             None => "MATERIAL the prelude's default".into(),
         };
-        for (at, f) in p.fields() {
+        // A material's sliders are the finish's, and not another property's.
+        for (at, f) in p.fields().into_iter().filter(|_| prop.is_none()) {
             let v = p.material.as_ref().expect("it has fields").0.fields[at].1;
             let (lo, hi) = f.bounds();
             sliders.push(Slider {
@@ -421,13 +506,30 @@ impl Picker {
             emission,
             material,
             drafted,
-            made: p.tree.made.clone(),
+            made: tree.made.clone(),
             chosen: shown.chosen,
             sliders,
             flag: shown.flag,
             names: shown.names,
             named: shown.named,
+            props,
+            prop: at,
         }
+    }
+}
+
+/// The property `prop` names of `pick`, unless that is the finish.
+fn property<'a>(pick: &'a Pick, prop: Option<&Arc<str>>) -> Option<&'a Property> {
+    let name = prop?;
+    Some(pick.props.iter().find(|p| p.name == *name).expect("a property shown is one the element was given"))
+}
+
+/// The tree the page shows of `pick`, and the literal it prefers there: the
+/// finish's and its albedo's, or another property's.
+fn shown<'a>(pick: &'a Pick, prop: Option<&Arc<str>>) -> (&'a Tree, Option<&'a Site>) {
+    match property(pick, prop) {
+        Some(p) => (&p.tree, None),
+        None => (&pick.tree, pick.albedo.as_ref()),
     }
 }
 

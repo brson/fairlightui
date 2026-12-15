@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use fairlightui_core::source::{Derived, How, MaterialSource, Outline, Site, UseOf};
+use fairlightui_core::source::{Derived, Field, How, MaterialSource, Outline, Site, UseOf, Written};
 
 use crate::ast::ExprKind;
 use crate::check::form_wants;
@@ -236,18 +236,10 @@ pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
 pub fn spans(o: &Outline) -> Vec<(Site, (f32, f32))> {
     let mut out: Vec<(Site, (f32, f32))> = Vec::new();
     for w in &o.written {
-        let spec = match w.component {
-            Some(_) => None,
-            None => Some(schema::element_spec(&w.name).unwrap_or_else(|| panic!("`{}` is a built-in element", w.name))),
-        };
         for f in &w.props {
-            let Some(d) = &f.derived else { continue };
-            let into = match (spec, &f.declared) {
-                (Some(s), _) => s.props().into_iter().find(|p| p.name.name() == &*f.name).map_or(Into::Nothing, |p| into_spec(&p)),
-                (None, Some(t)) => into_declared(t),
-                (None, None) => schema::COMMON.iter().find(|p| p.name.name() == &*f.name).map_or(Into::Nothing, into_spec),
-            };
-            spanned(d, into, &mut out);
+            if let Some(d) = &f.derived {
+                spanned(d, into_field(w, f), &mut out);
+            }
         }
     }
     for u in &o.uses {
@@ -260,6 +252,29 @@ pub fn spans(o: &Outline) -> Vec<(Site, (f32, f32))> {
         spanned(&u.derived, into, &mut out);
     }
     out
+}
+
+/// Where the property `f` of the element `w` is usefully moved, where it is
+/// one number and its place says: what its element's schema says, or the
+/// type its component declares it, `number(0..2)`.
+pub fn field_span(w: &Written, f: &Field) -> Option<(f32, f32)> {
+    match into_field(w, f) {
+        Into::Span(lo, hi) => Some((lo, hi)),
+        Into::Fields(_) | Into::Nothing => None,
+    }
+}
+
+/// What the property `f` of the element `w` is made for.
+fn into_field(w: &Written, f: &Field) -> Into {
+    let spec = match w.component {
+        Some(_) => None,
+        None => Some(schema::element_spec(&w.name).unwrap_or_else(|| panic!("`{}` is a built-in element", w.name))),
+    };
+    match (spec, &f.declared) {
+        (Some(s), _) => s.props().into_iter().find(|p| p.name.name() == &*f.name).map_or(Into::Nothing, |p| into_spec(&p)),
+        (None, Some(t)) => into_declared(t),
+        (None, None) => schema::COMMON.iter().find(|p| p.name.name() == &*f.name).map_or(Into::Nothing, into_spec),
+    }
 }
 
 /// What a part is made for, on the way down, as [`spans`] reads it.
