@@ -659,7 +659,7 @@ scene {
 | `steps` | a whole number, 2 or more: positions it stops at | `0`, continuous |
 | `travel` | `vertical(d)` or `horizontal(d)`, `d` a `px` length, `own`, or `own` less a `px` length | not draggable |
 | `wheel` | a bare number: one notch, as a fraction of the range | `0`, ignores the wheel |
-| `strokable` | flag: a drag from it repeats it along its row or column | `false` |
+| `strokable` | flag: a drag from it repeats it along its row or column, turning corners | `false` |
 | `cursor` | `arrow`, `pointer`, `text`, `resize_x` or `resize_y`: the pointer over the control, and while it is held | `arrow` |
 | `value` | (`row`, `column`, `stack`) what an activation writes to `bind` | not a button |
 | `alt_value` | (`row`, `column`, `stack`) what a right click writes | ignores the right click |
@@ -1204,7 +1204,7 @@ scene {
 | several boxes, one slot, a `value` each | a tab row or radio group |
 | `value = not model.x` | a toggle |
 | `alt_value` | what a right click writes |
-| `strokable` | acts on the press, and a drag writes the same payload to each box along its row or column that held what the first did |
+| `strokable` | acts on the press, and a drag writes the same payload to each box along its row or column, turning corners with the drag, that held what the first did |
 | `bind = model.cells[i]` | reads and writes element `i` of a list slot alone; out of range is reported and binds nothing |
 | no `bind` | not interactive: no `SET_VALUE` is declared, so the router will not grab it |
 

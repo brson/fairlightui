@@ -219,7 +219,7 @@ The router reads controls from the display list's `Semantics` plane; no
 control registers anything. Built: drag along a slider's declared travel or
 a knob's 200 px, grab-relative and measured from the press; shift for fine;
 wheel; click; right click as `AltActivate`; `steps`; `strokable` cells
-painted by a drag along a row or column; leave-the-window cancels;
+painted by a drag along rows and columns; leave-the-window cancels;
 hover and press handed to the document as `hovered` and `pressed`. Every
 gesture is `Begin`/`SetValue`/`End`/`Cancel`, ready for CLAP.
 

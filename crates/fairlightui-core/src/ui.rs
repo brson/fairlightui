@@ -114,7 +114,10 @@ pub enum Action {
     /// The stroke keeps to a line. Once the pointer leaves the first control,
     /// the larger of its two displacements picks a row or a column through
     /// that control's centre, and the pointer is read as its projection onto
-    /// it, so a hand that wanders does not paint the next row too.
+    /// it, so a hand that wanders does not paint the next row too. A stroke
+    /// can turn a corner: once the pointer is a whole control's breadth off
+    /// its line, it takes the other line through the last control it
+    /// reported, so a drag left and then down paints an L.
     StrokeOver { id: Id },
     /// A text field's text, as typed: on every change for a field that
     /// writes as it goes, and when it is let go of for one that does not.
@@ -207,6 +210,15 @@ enum Axis {
     Column,
 }
 
+impl Axis {
+    fn other(self) -> Axis {
+        match self {
+            Axis::Row => Axis::Column,
+            Axis::Column => Axis::Row,
+        }
+    }
+}
+
 /// A stroke in progress.
 #[derive(Clone, Copy, Debug)]
 struct Stroke {
@@ -214,12 +226,16 @@ struct Stroke {
     /// The control the stroke began on.
     first: Id,
     start: Point,
+    /// The control its line runs through: the first, or the one it last
+    /// turned at.
     rect: Rect,
     axis: Option<Axis>,
     /// Where the stroke was last read, on its axis.
     at: Point,
     /// The control it last reported, so standing still reports nothing.
     last: Id,
+    /// Where that control is, for a turn there.
+    last_rect: Rect,
 }
 
 impl Stroke {
@@ -230,6 +246,16 @@ impl Stroke {
             Some(Axis::Row) => Point::new(p.x, c.y),
             Some(Axis::Column) => Point::new(c.x, p.y),
             None => p,
+        }
+    }
+
+    /// Whether `p` is far enough off the line to turn onto the other one.
+    fn turns(&self, p: Point) -> bool {
+        let c = self.rect.center();
+        match self.axis {
+            Some(Axis::Row) => (p.y - c.y).abs() > self.rect.h,
+            Some(Axis::Column) => (p.x - c.x).abs() > self.rect.w,
+            None => false,
         }
     }
 }
@@ -976,7 +1002,7 @@ impl Ui {
     fn begin_stroke(&mut self, button: Button, id: Id, rect: Rect, at: Point) -> Vec<Action> {
         self.g.press = None;
         self.alt_press = None;
-        self.g.stroke = Some(Stroke { button, first: id, start: at, rect, axis: None, at, last: id });
+        self.g.stroke = Some(Stroke { button, first: id, start: at, rect, axis: None, at, last: id, last_rect: rect });
         let act = match button {
             Button::Right => Action::AltActivate { id },
             _ => Action::Activate { id },
@@ -994,14 +1020,32 @@ impl Ui {
     /// Carry the stroke to `p`, reporting each control it crosses.
     fn stroke_to(&mut self, p: Point, list: &DisplayList) -> Vec<Action> {
         let s = self.g.stroke.as_mut().expect("a stroke in progress");
-        if s.axis.is_none() {
-            if s.rect.contains(p) {
-                return Vec::new();
+        match s.axis {
+            None => {
+                if s.rect.contains(p) {
+                    return Vec::new();
+                }
+                let (dx, dy) = (p.x - s.start.x, p.y - s.start.y);
+                s.axis = Some(if dx.abs() >= dy.abs() { Axis::Row } else { Axis::Column });
+                s.at = s.project(s.start);
+                Self::stroke_along(s, p, list)
             }
-            let (dx, dy) = (p.x - s.start.x, p.y - s.start.y);
-            s.axis = Some(if dx.abs() >= dy.abs() { Axis::Row } else { Axis::Column });
-            s.at = s.project(s.start);
+            Some(axis) if s.turns(p) => {
+                // Finish along the line first, so the corner is the control
+                // nearest where the pointer left it.
+                let mut out = Self::stroke_along(s, p, list);
+                s.rect = s.last_rect;
+                s.axis = Some(axis.other());
+                s.at = s.rect.center();
+                out.extend(Self::stroke_along(s, p, list));
+                out
+            }
+            Some(_) => Self::stroke_along(s, p, list),
         }
+    }
+
+    /// Carry the stroke along its line to `p`'s projection onto it.
+    fn stroke_along(s: &mut Stroke, p: Point, list: &DisplayList) -> Vec<Action> {
         let to = s.project(p);
 
         // Sampled along the way rather than only where the pointer landed, so
@@ -1018,6 +1062,7 @@ impl Ui {
             let sem = &hit.entry.semantics;
             if hit.id != s.last && sem.actions.contains(Actions::ACTIVATE) && sem.control.stroke {
                 s.last = hit.id;
+                s.last_rect = hit.entry.rect;
                 out.push(Action::StrokeOver { id: hit.id });
             }
         }
@@ -1627,16 +1672,59 @@ mod tests {
         let l = grid();
         let mut ui = Ui::new();
         ui.event(Event::down(at(1, 0, 0.0, 0.0), 0.0), &l);
-        // Leaves sideways, so it is a row; then wanders a cell and a half
+        // Leaves sideways, so it is a row; then wanders most of a cell
         // down, which is still read as the row.
         let mut out = ui.event(Event::moved(at(1, 1, 0.0, 3.0), 0.1), &l);
-        out.extend(ui.event(Event::moved(at(2, 3, 0.0, 8.0), 0.2), &l));
+        out.extend(ui.event(Event::moved(at(2, 3, 0.0, -4.0), 0.2), &l));
         assert_eq!(
             out,
             vec![
                 Action::StrokeOver { id: cell(1, 1) },
                 Action::StrokeOver { id: cell(1, 2) },
                 Action::StrokeOver { id: cell(1, 3) },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stroke_turns_a_corner() {
+        let l = grid();
+        let mut ui = Ui::new();
+        ui.event(Event::down(at(0, 3, 0.0, 0.0), 0.0), &l);
+        // Left two cells, then down two, overshooting the corner a little.
+        let mut out = ui.event(Event::moved(at(0, 2, 0.0, 2.0), 0.1), &l);
+        out.extend(ui.event(Event::moved(at(0, 1, -3.0, 4.0), 0.2), &l));
+        out.extend(ui.event(Event::moved(at(1, 1, -5.0, 0.0), 0.3), &l));
+        out.extend(ui.event(Event::moved(at(2, 1, 2.0, 0.0), 0.4), &l));
+        // Then right again, at the bottom of the column.
+        out.extend(ui.event(Event::moved(at(2, 3, 0.0, 3.0), 0.5), &l));
+        assert_eq!(
+            out,
+            vec![
+                Action::StrokeOver { id: cell(0, 2) },
+                Action::StrokeOver { id: cell(0, 1) },
+                Action::StrokeOver { id: cell(1, 1) },
+                Action::StrokeOver { id: cell(2, 1) },
+                Action::StrokeOver { id: cell(2, 2) },
+                Action::StrokeOver { id: cell(2, 3) },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_fast_turn_does_not_cut_the_corner() {
+        let l = grid();
+        let mut ui = Ui::new();
+        ui.event(Event::down(at(0, 0, 0.0, 0.0), 0.0), &l);
+        ui.event(Event::moved(at(0, 1, 0.0, 0.0), 0.1), &l);
+        // One event from the row straight to two cells down and one across.
+        let out = ui.event(Event::moved(at(2, 2, 0.0, 0.0), 0.2), &l);
+        assert_eq!(
+            out,
+            vec![
+                Action::StrokeOver { id: cell(0, 2) },
+                Action::StrokeOver { id: cell(1, 2) },
+                Action::StrokeOver { id: cell(2, 2) },
             ]
         );
     }
