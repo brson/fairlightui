@@ -168,7 +168,7 @@ pub struct Picked {
 }
 
 /// What every node's finish in a scene was made from, by the node's key.
-#[derive(Clone, PartialEq, Debug, Default)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Sources {
     /// How many edits the producer had made when it built the scene, so an
     /// editor can tell a scene built before its last edit from one after.
@@ -178,6 +178,37 @@ pub struct Sources {
     pub picked: Vec<(Key, Picked)>,
     /// The elements the scene was built from, as written.
     pub outline: Outline,
+    pub rig: Rig,
+}
+
+/// Where the rig the scene was lit by is written, past what the outline's
+/// [`UseOf::Rig`] uses say of the fields the document writes.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Rig {
+    /// Each field the prelude gives, by the name a `lighting` block gives
+    /// it, and where the prelude writes it for the scheme the scene was
+    /// built in: what a field the document does not write is.
+    pub prelude: Vec<(Arc<str>, Site)>,
+    /// Where a field the document does not write would be written.
+    pub insert: Insertion,
+}
+
+/// Where a field of a block goes that the block does not write, and what
+/// goes either side of it: a line of its own below the block's last field,
+/// or a block of its own where there is none.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Insertion {
+    /// Where, as a site with nothing in it.
+    pub at: Site,
+    pub before: Arc<str>,
+    pub after: Arc<str>,
+}
+
+impl Insertion {
+    /// The edit that writes `name = value` there.
+    pub fn edit(&self, name: &str, value: &str) -> SourceEdit {
+        self.at.edit(format!("{}{name} = {value}{}", self.before, self.after))
+    }
 }
 
 /// One name and what it is, as a browser shows it: what is written, and

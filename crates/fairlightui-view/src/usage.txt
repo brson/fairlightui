@@ -23,6 +23,13 @@ drawn: the albedo by L*, C* and hue, and each number the material's
 definition writes as one. A colour made by arithmetic, a gradient, or a
 host's has no literal to rewrite, and the page says so.
 
+LIGHTING turns it to the document's own rig: each field, as the
+document's `lighting` block writes it or, where it does not, as the
+prelude does. The chosen field's literals are rewritten as the finish
+page's are; OVERRIDE HERE writes the prelude's value for a field the
+document does not write into its `lighting` block, to be moved after.
+Both pages' edits are drafts until COMMIT.
+
 RIG SCENE shows the scene's own rig and follows it; touching any slider
 adopts it and switches to RIG VIEWER. PRINT RIG writes what you dialled
 in as a `lighting` block, ready to paste into a .fui.
@@ -45,7 +52,7 @@ at 100% one scene pixel is one screen pixel, and on a desktop scaled past
   B     the browser: the scene's elements as a tree, and what the one
         selected was written as; while it is open, a click on the scene
         selects what is under it
-  F     the finish page, or back to the rig
+  F     the finish page, the lighting page, or back to the rig
   N     pixels on/off            P   print the rig
   T     scheme: system, light, dark
   H     height view: the elevation field, with contours, instead of

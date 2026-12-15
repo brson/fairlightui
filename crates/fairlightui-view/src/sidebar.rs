@@ -1,10 +1,11 @@
 //! The viewer's sidebar, drawn by a document.
 //!
-//! `inspector.fui` is a view of [`Inspector`] and the finish page's
-//! [`picker::View`], and nothing more. Before each frame its model is written
-//! from them; a gesture on it is read back as which control it was, by the
-//! slot the control is bound to, and turned into an [`Intent`] -- a
-//! [`Command`] for the inspector or a slider for the picker. The document
+//! `inspector.fui` is a view of [`Inspector`], the finish page's
+//! [`picker::View`] and the lighting page's [`lighting_page::View`], and
+//! nothing more. Before each frame its model is written from them; a gesture
+//! on it is read back as which control it was, by the slot the control is
+//! bound to, and turned into an [`Intent`] -- a [`Command`] for the
+//! inspector, or a slider or a switch for one of the pages. The document
 //! decides nothing, and what it would have stored is overwritten on the next
 //! frame.
 
@@ -26,7 +27,8 @@ use fairlightui_lang::{Scheme, Value};
 use crate::inspector::{Command, Inspector, Mode, Source, Tab};
 use crate::layout::{Dock, Edge};
 use crate::panel::{self, PanelDoc, Refresh, record, text};
-use crate::picker;
+use crate::literals::{Made, Slider};
+use crate::{lighting_page, picker};
 use crate::rig::{self, LAYERS, Layers, PARAMS, TINT};
 
 /// Where the document is.
@@ -62,10 +64,30 @@ pub enum Intent {
     Flag(bool),
     /// The finish's material named by this of the page's names instead.
     Material(usize),
-    /// A revision of the viewed source that is not an edit: a finish
-    /// slider's gesture beginning, ending or abandoned, or the finish page's
-    /// undo, redo, revert and commit.
+    /// A revision of the viewed source that is not an edit: a slider's
+    /// gesture beginning, ending or abandoned on a page that rewrites the
+    /// document, or its undo, redo, revert and commit.
     Revise(Revision),
+    /// The field of the rig the lighting page shows, chosen.
+    Field(usize),
+    /// The literal of the chosen field's tree the lighting page's sliders
+    /// rewrite, chosen.
+    RigLiteral(usize),
+    /// Slider `slider` of the lighting page moved to `normalized`.
+    Rig { slider: usize, normalized: f32 },
+    /// The lighting page's chosen literal, a boolean, set.
+    RigFlag(bool),
+    /// The lighting page's chosen field, which the document does not write,
+    /// written into its `lighting` block.
+    Override,
+}
+
+/// What the pages that rewrite the document show, which the sidebar draws
+/// beside the inspector's own.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Pages {
+    pub finish: picker::View,
+    pub lighting: lighting_page::View,
 }
 
 pub struct Sidebar {
@@ -97,7 +119,7 @@ struct Shown {
     ui: f32,
     width: f32,
     mode: Mode,
-    finish: picker::View,
+    pages: Pages,
     tab: Tab,
     source: Source,
     rig: Lighting,
@@ -173,9 +195,29 @@ impl Sidebar {
         let (lo, hi) = Inspector::widths();
         m.set("edge", Value::num(Inspector::edge(s.width)));
         m.set("edge_travel", Value::num(hi - lo));
-        m.set("mode", Value::int(if s.mode == Mode::Finish { 1 } else { 0 }));
+        let mode = match s.mode {
+            Mode::Rig => 0,
+            Mode::Finish => 1,
+            Mode::Lighting => 2,
+        };
+        m.set("mode", Value::int(mode));
+        let made = |lines: &[Made]| {
+            let lines = lines.iter().map(|l| {
+                // A literal is labelled as it is written now, which a drag
+                // moves before the scene that shows the tree again arrives.
+                let leaf = l.leaf.map_or(-1, |i| i as i64);
+                record(&[
+                    ("depth", Value::num(l.depth as f32)),
+                    ("written", text(&l.written)),
+                    ("note", text(&l.note)),
+                    ("leaf", Value::int(leaf)),
+                ])
+            });
+            Value::List(lines.collect())
+        };
+        let vals = |sliders: &[Slider]| Value::List(sliders.iter().map(|s| Value::num(s.at)).collect());
 
-        let f = &s.finish;
+        let f = &s.pages.finish;
         m.set("f_title", text(&f.title));
         m.set("f_picked", Value::Bool(f.picked));
         m.set("f_colour", Value::colour(f.colour));
@@ -185,7 +227,12 @@ impl Sidebar {
         m.set("f_readout", text(&f.readout));
         m.set("f_emission", text(&f.emission));
         m.set("f_material", text(&f.material));
-        m.set("f_drafted", text(&f.drafted));
+        // The drafts are the app's, which both pages say alike.
+        let drafted = match s.mode {
+            Mode::Lighting => &s.pages.lighting.drafted,
+            Mode::Rig | Mode::Finish => &f.drafted,
+        };
+        m.set("f_drafted", text(drafted));
         let params = f.sliders.iter().map(|s| {
             record(&[
                 ("label", text(&s.label)),
@@ -196,23 +243,34 @@ impl Sidebar {
             ])
         });
         m.set("f_params", Value::List(params.collect()));
-        m.set("f_vals", Value::List(f.sliders.iter().map(|s| Value::num(s.at)).collect()));
-        let made = f.made.iter().map(|l| {
-            // A literal is labelled as it is written now, which a drag moves
-            // before the scene that shows the tree again arrives.
-            let leaf = l.leaf.map_or(-1, |i| i as i64);
-            record(&[
-                ("depth", Value::num(l.depth as f32)),
-                ("written", text(&l.written)),
-                ("note", text(&l.note)),
-                ("leaf", Value::int(leaf)),
-            ])
-        });
-        m.set("f_made", Value::List(made.collect()));
+        m.set("f_vals", vals(&f.sliders));
+        m.set("f_made", made(&f.made));
         m.set("f_leaf", Value::int(f.chosen.map_or(-1, |i| i as i64)));
         m.set("f_flag", Value::int(f.flag.map_or(-1, i64::from)));
         m.set("f_mats", Value::List(f.names.iter().map(|n| text(n)).collect()));
         m.set("f_mat", Value::int(f.named.map_or(-1, |i| i as i64)));
+
+        let l = &s.pages.lighting;
+        m.set("l_title", text(&l.title));
+        let fields = l.fields.iter().map(|f| {
+            let value = match f.written {
+                true => f.value.clone(),
+                false => format!("{}  prelude", f.value),
+            };
+            record(&[("name", text(&f.name)), ("value", text(&value))])
+        });
+        m.set("l_fields", Value::List(fields.collect()));
+        m.set("l_field", Value::int(l.field.map_or(-1, |i| i as i64)));
+        m.set("l_written", Value::Bool(l.written));
+        m.set("l_from", text(&l.from));
+        m.set("l_made", made(&l.made));
+        m.set("l_leaf", Value::int(l.chosen.map_or(-1, |i| i as i64)));
+        m.set("l_flag", Value::int(l.flag.map_or(-1, i64::from)));
+        let params = l.sliders.iter().map(|s| {
+            record(&[("label", text(&s.label)), ("unit", text(&s.unit)), ("lo", Value::num(s.lo)), ("hi", Value::num(s.hi))])
+        });
+        m.set("l_params", Value::List(params.collect()));
+        m.set("l_vals", vals(&l.sliders));
 
         m.set("tab", Value::int(s.tab.index() as i64));
         m.set("source", Value::int(if s.source == Source::Viewer { 1 } else { 0 }));
@@ -255,12 +313,12 @@ impl Sidebar {
     pub fn scene(
         &mut self,
         insp: &Inspector,
-        finish: &picker::View,
+        pages: &Pages,
         window: LogicalSize,
         unit: ScaleFactor,
         metrics: &mut dyn TextMeasure,
     ) -> (&Scene, Fit) {
-        let shown = self.shown(insp, finish, window, unit);
+        let shown = self.shown(insp, pages, window, unit);
         if self.built.as_ref().is_none_or(|(was, ..)| *was != shown) {
             let (scene, dock) = self.build(&shown, insp, metrics);
             self.built = Some((shown, Arc::new(scene), dock));
@@ -271,12 +329,12 @@ impl Sidebar {
 
     /// Whether [`scene`](Self::scene) would build a scene other than the
     /// last, for a host that builds only when something changed.
-    pub fn stale(&self, insp: &Inspector, finish: &picker::View, window: LogicalSize, unit: ScaleFactor) -> bool {
-        let shown = self.shown(insp, finish, window, unit);
+    pub fn stale(&self, insp: &Inspector, pages: &Pages, window: LogicalSize, unit: ScaleFactor) -> bool {
+        let shown = self.shown(insp, pages, window, unit);
         self.built.as_ref().is_none_or(|(was, ..)| *was != shown)
     }
 
-    fn shown(&self, insp: &Inspector, finish: &picker::View, window: LogicalSize, unit: ScaleFactor) -> Shown {
+    fn shown(&self, insp: &Inspector, pages: &Pages, window: LogicalSize, unit: ScaleFactor) -> Shown {
         Shown {
             window,
             unit,
@@ -287,7 +345,7 @@ impl Sidebar {
             ui: insp.ui,
             width: insp.width,
             mode: insp.mode,
-            finish: finish.clone(),
+            pages: pages.clone(),
             tab: insp.tab,
             source: insp.source,
             rig: insp.rig,
@@ -342,7 +400,7 @@ impl Sidebar {
             // A finish slider's gesture is one step of the edits it makes.
             Action::Begin { id } | Action::End { id } | Action::Cancel { id } => {
                 let b = self.panel.doc.binding_of(id)?;
-                if b.slot != "f_vals" {
+                if b.slot != "f_vals" && b.slot != "l_vals" {
                     return None;
                 }
                 let cancel = matches!(action, Action::Cancel { .. });
@@ -360,6 +418,9 @@ impl Sidebar {
             (Action::SetValue { normalized, .. }, "f_vals", Some(slider)) => {
                 return Some(Intent::Finish { slider, normalized });
             }
+            (Action::SetValue { normalized, .. }, "l_vals", Some(slider)) => {
+                return Some(Intent::Rig { slider, normalized });
+            }
             (Action::SetValue { normalized, .. }, "edge", _) => Command::Edge(normalized),
             (Action::SetValue { .. }, slot, _) => {
                 panic!("`inspector.fui` drags a control bound to `{slot}`, which nothing answers")
@@ -371,7 +432,15 @@ impl Sidebar {
             (_, "f_leaf", _) => return Some(Intent::Literal(num()? as usize)),
             (_, "f_flag", _) => return Some(Intent::Flag(num()? == 1.0)),
             (_, "f_mat", _) => return Some(Intent::Material(num()? as usize)),
-            (_, "mode", _) => Command::Mode(if num()? == 0.0 { Mode::Rig } else { Mode::Finish }),
+            (_, "l_field", _) => return Some(Intent::Field(num()? as usize)),
+            (_, "l_leaf", _) => return Some(Intent::RigLiteral(num()? as usize)),
+            (_, "l_flag", _) => return Some(Intent::RigFlag(num()? == 1.0)),
+            (_, "mode", _) => Command::Mode(match num()? as usize {
+                0 => Mode::Rig,
+                1 => Mode::Finish,
+                2 => Mode::Lighting,
+                other => panic!("`inspector.fui` has a mode switch writing {other}, which nothing answers"),
+            }),
             (_, "source", _) => Command::Source(if num()? == 0.0 { Source::Scene } else { Source::Viewer }),
             (_, "layers", Some(i)) => Command::Layer(i),
             (_, "pixels", _) => Command::Pixels,
@@ -383,6 +452,7 @@ impl Sidebar {
                 other => panic!("`inspector.fui` has a scheme switch writing {other}, which nothing answers"),
             }),
             (_, "act", _) => match b.payload.as_ref() {
+                Some(Value::Str(name)) if name.as_str() == "override" => return Some(Intent::Override),
                 Some(Value::Str(name)) => match revision(name.as_str()) {
                     Some(revision) => return Some(Intent::Revise(revision)),
                     None => momentary(name.as_str()),
@@ -479,7 +549,7 @@ mod tests {
         for line in src.lines().filter(|l| l.contains("slot = model.act")) {
             let (_, after) = line.split_once("value = \"").expect("a momentary switch writes a name");
             let name = after.split('"').next().unwrap();
-            if revision(name).is_none() {
+            if name != "override" && revision(name).is_none() {
                 momentary(name);
             }
             names += 1;

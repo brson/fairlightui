@@ -43,7 +43,7 @@ use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
 use fairlightui_core::node::Id;
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::Revision;
+use fairlightui_core::source::{Revision, SourceEdit};
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_core::window::{LogicalRect, LogicalSize, ScaleFactor};
@@ -55,8 +55,9 @@ use fairlightui_lang::Scheme;
 use crate::browser::Browser;
 use crate::inspector::{Command, Inspector, Mode};
 use crate::mark::Mark;
+use crate::lighting_page::LightingPage;
 use crate::picker::Picker;
-use crate::sidebar::{Intent, Sidebar};
+use crate::sidebar::{Intent, Pages, Sidebar};
 
 /// The overlay's views, in the order they are drawn: the mark under the
 /// panels, so they cover it where they overlap the canvas.
@@ -113,10 +114,12 @@ fn told(window: Option<Size>) -> LogicalSize {
     LogicalSize::new(w.w, w.h)
 }
 
-/// The sidebar with the finish page's picker, the browser, and the mark.
+/// The sidebar with the finish page's picker and the lighting page, the
+/// browser, and the mark.
 struct Overlay {
     sidebar: RefCell<Sidebar>,
     picker: Picker,
+    lighting: LightingPage,
     browser: RefCell<Browser>,
     mark: RefCell<Mark>,
     inspector: Inspector,
@@ -144,6 +147,34 @@ impl Overlay {
         }
         let shown = browser.is_open() || self.inspector.is_picking();
         self.mark.get_mut().rect = browser.mark().filter(|_| shown);
+    }
+
+    /// What the pages that rewrite the document show.
+    fn pages(&self) -> Pages {
+        Pages { finish: self.picker.view(), lighting: self.lighting.view() }
+    }
+
+    /// Send an edit the finish page made, which the lighting page is told
+    /// of, as a revision it did not make.
+    fn finish_edit(&mut self, edit: SourceEdit) {
+        let revision = Revision::Edit(edit);
+        self.lighting.revised(&revision);
+        self.rewriter.revise(revision);
+    }
+
+    /// Send an edit the lighting page made, which the finish page is told
+    /// of.
+    fn lighting_edit(&mut self, edit: SourceEdit) {
+        let revision = Revision::Edit(edit);
+        self.picker.revised(&revision);
+        self.rewriter.revise(revision);
+    }
+
+    /// Close the gesture a switch is: one step to undo.
+    fn close(&mut self) {
+        self.picker.revised(&Revision::Close);
+        self.lighting.revised(&Revision::Close);
+        self.rewriter.revise(Revision::Close);
     }
 
     /// A click on the viewed scene, at `at` in its units, which selects
@@ -176,7 +207,7 @@ impl App for Overlay {
             SIDEBAR => {
                 let mut sidebar = self.sidebar.borrow_mut();
                 self.reloads.reloaded(sidebar.refresh());
-                sidebar.scene(&self.inspector, &self.picker.view(), self.window, ScaleFactor::ONE, metrics);
+                sidebar.scene(&self.inspector, &self.pages(), self.window, ScaleFactor::ONE, metrics);
                 sidebar.last().expect("just built").0.clone()
             }
             BROWSER => {
@@ -195,27 +226,45 @@ impl App for Overlay {
                 Some(Intent::Inspector(command)) => self.outbox.push(Box::new(command)),
                 Some(Intent::Finish { slider, normalized }) => {
                     if let Some(edit) = self.picker.set(slider, normalized) {
-                        self.rewriter.revise(Revision::Edit(edit));
+                        self.finish_edit(edit);
                     }
                 }
                 Some(Intent::Literal(leaf)) => self.picker.choose_literal(leaf),
                 // A switch is a gesture of its own, one step to undo.
                 Some(Intent::Material(i)) => {
                     if let Some(edit) = self.picker.name_material(i) {
-                        self.rewriter.revise(Revision::Edit(edit));
-                        self.picker.revised(&Revision::Close);
-                        self.rewriter.revise(Revision::Close);
+                        self.finish_edit(edit);
+                        self.close();
                     }
                 }
                 Some(Intent::Flag(on)) => {
                     if let Some(edit) = self.picker.flag(on) {
-                        self.rewriter.revise(Revision::Edit(edit));
-                        self.picker.revised(&Revision::Close);
-                        self.rewriter.revise(Revision::Close);
+                        self.finish_edit(edit);
+                        self.close();
+                    }
+                }
+                Some(Intent::Field(i)) => self.lighting.choose_field(i),
+                Some(Intent::RigLiteral(leaf)) => self.lighting.choose_literal(leaf),
+                Some(Intent::Rig { slider, normalized }) => {
+                    if let Some(edit) = self.lighting.set(slider, normalized) {
+                        self.lighting_edit(edit);
+                    }
+                }
+                Some(Intent::RigFlag(on)) => {
+                    if let Some(edit) = self.lighting.flag(on) {
+                        self.lighting_edit(edit);
+                        self.close();
+                    }
+                }
+                Some(Intent::Override) => {
+                    if let Some(edit) = self.lighting.override_here() {
+                        self.lighting_edit(edit);
+                        self.close();
                     }
                 }
                 Some(Intent::Revise(revision)) => {
                     self.picker.revised(&revision);
+                    self.lighting.revised(&revision);
                     self.rewriter.revise(revision);
                 }
                 None => {}
@@ -299,6 +348,7 @@ impl App for Overlay {
         let message = match message.downcast::<Watched>() {
             Ok(watched) => {
                 self.picker.observe(&watched.0);
+                self.lighting.observe(&watched.0);
                 self.browser.get_mut().observe(&watched.0);
                 self.scene = Some(watched.0);
                 self.changed();
@@ -316,7 +366,8 @@ impl App for Overlay {
         };
         match *message.downcast::<ToOverlay>().expect("a message for the overlay") {
             ToOverlay::Inspector(inspector) => {
-                let shown = self.sidebar.get_mut().stale(&inspector, &self.picker.view(), self.window, ScaleFactor::ONE)
+                let pages = self.pages();
+                let shown = self.sidebar.get_mut().stale(&inspector, &pages, self.window, ScaleFactor::ONE)
                     || inspector.ui != self.inspector.ui
                     || inspector.is_picking() != self.inspector.is_picking();
                 self.inspector = *inspector;
@@ -385,6 +436,7 @@ impl Panels {
                     Ok(Overlay {
                         sidebar: RefCell::new(Sidebar::open()?),
                         picker: Picker::default(),
+                        lighting: LightingPage::default(),
                         browser: RefCell::new(Browser::open()?),
                         mark: RefCell::new(Mark::open()?),
                         inspector,
@@ -508,9 +560,9 @@ impl Panels {
         }
     }
 
-    /// Whether the app has to say where its elements and finishes were
-    /// written, which costs every element built every frame.
+    /// Whether the app has to say where its elements, its finishes and its
+    /// rig were written, which costs every element built every frame.
     pub fn wants_sources(&self) -> bool {
-        self.inspector.mode == Mode::Finish || self.browsed
+        matches!(self.inspector.mode, Mode::Finish | Mode::Lighting) || self.browsed
     }
 }

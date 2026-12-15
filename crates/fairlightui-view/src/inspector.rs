@@ -105,6 +105,9 @@ pub enum Mode {
     /// The finish of a surface picked in the scene, changed where it is
     /// written; see [`crate::picker`].
     Finish,
+    /// The document's own rig, changed where it is written; see
+    /// [`crate::lighting_page`].
+    Lighting,
 }
 
 /// Where the rig being drawn comes from.
@@ -124,7 +127,7 @@ pub enum Command {
     Tab(Tab),
     NextTab,
     Mode(Mode),
-    /// From the rig to the finish page and back.
+    /// From the rig to the finish page, to the lighting page, and back.
     NextMode,
     Source(Source),
     /// Switch layer `i` of [`LAYERS`] off, or back on.
@@ -368,7 +371,8 @@ impl Inspector {
             Command::NextMode => {
                 self.mode = match self.mode {
                     Mode::Rig => Mode::Finish,
-                    Mode::Finish => Mode::Rig,
+                    Mode::Finish => Mode::Lighting,
+                    Mode::Lighting => Mode::Rig,
                 }
             }
             Command::Source(source) => self.source = source,
@@ -739,6 +743,9 @@ mod tests {
         press(&mut i, Command::Collapse);
         assert!(!i.is_picking(), "a folded sidebar's page does not take clicks");
         press(&mut i, Command::Collapse);
+        press(&mut i, Command::NextMode);
+        assert_eq!(i.mode, Mode::Lighting);
+        assert!(!i.is_picking(), "the lighting page picks nothing");
         press(&mut i, Command::NextMode);
         assert_eq!(i.mode, Mode::Rig);
     }

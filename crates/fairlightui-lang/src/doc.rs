@@ -17,7 +17,9 @@ use fairlightui_core::lighting::Lighting;
 use fairlightui_core::node::{Dim, Edges, Id, Node, NodeId, Paint, Tree};
 use fairlightui_core::semantics::Stop;
 use fairlightui_core::material::{Grain, Material, MaterialId, MaterialTable};
-use fairlightui_core::source::{Derived, Drafted, Field, How, Outline, Picked, Revision, Site, SourceEdit, Sources, Use, UseOf};
+use fairlightui_core::source::{
+    Derived, Drafted, Field, How, Insertion, Outline, Picked, Revision, Rig, Site, SourceEdit, Sources, Use, UseOf,
+};
 use fairlightui_core::source::Written as WrittenDown;
 use fairlightui_core::texture::{Pattern, SEED_MASK};
 use fairlightui_core::text::{Available, Str, TextMeasure, TextSpec};
@@ -1300,7 +1302,46 @@ impl Document {
             keys: (0..tree.len()).map(|i| tree.node(NodeId(i as u32)).key.unwrap_or(fairlightui_core::node::Key::ROOT)).collect(),
             uses: said.uses.take(),
         };
-        Sources { edits: 0, drafted: Drafted::default(), picked, outline }
+        Sources { edits: 0, drafted: Drafted::default(), picked, outline, rig: self.rig_sources() }
+    }
+
+    /// Where the rig a frame is lit by is written: each field as the prelude
+    /// writes it in the scheme in force, and where the document's `lighting`
+    /// block takes a field it does not write.
+    ///
+    /// That is a line of its own below the last field of the block written
+    /// for every scheme, after anything said at the end of its line, or
+    /// after a `;` where the field shares its line with what follows; and
+    /// where the document writes no such block, a block of its own, above
+    /// the scene.
+    fn rig_sources(&self) -> Rig {
+        let site = |module: usize, start: usize, end: usize| {
+            self.site(Lit::at(module, Span { start, end })).expect("a span of the module's own source")
+        };
+        let pm = self.prog.prelude;
+        let prelude =
+            self.prog.view(pm, self.scheme).lighting.iter().map(|p| (Arc::from(p.name.as_str()), site(pm, p.value.span.start, p.value.span.end))).collect();
+        let doc = &self.prog.modules[0];
+        let src = doc.src.as_str();
+        let line_start = |at: usize| src[..at].rfind('\n').map_or(0, |i| i + 1);
+        let insert = match doc.ast.shared.lighting.last() {
+            Some(p) => {
+                let indent = &src[line_start(p.name_span.start)..p.name_span.start];
+                let end = p.value.span.end;
+                let line_end = src[end..].find('\n').map_or(src.len(), |i| end + i);
+                let rest = src[end..line_end].trim();
+                match (indent.trim().is_empty(), rest.is_empty() || rest.starts_with("//")) {
+                    (true, true) => Insertion { at: site(0, line_end, line_end), before: format!("\n{indent}").into(), after: "".into() },
+                    _ => Insertion { at: site(0, end, end), before: "; ".into(), after: "".into() },
+                }
+            }
+            None => {
+                let scene = doc.ast.scene.as_ref().expect("a document a frame was built of has a scene");
+                let at = line_start(scene.span.start);
+                Insertion { at: site(0, at, at), before: "lighting {\n  ".into(), after: "\n}\n\n".into() }
+            }
+        };
+        Rig { prelude, insert }
     }
 
     /// Where `lit` is, in its module's file.

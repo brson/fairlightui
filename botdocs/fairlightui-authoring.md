@@ -1060,6 +1060,18 @@ no literal to rewrite, and the page says so. A theme role is written in the
 prelude, so picking an unthemed control and moving its sliders edits
 `uilib/prelude.fui`.
 
+**The lighting page** (LIGHTING at the top of the sidebar) edits the
+document's own rig where it is written, as the finish page edits a finish.
+Each field of the rig is a line: what the document's `lighting` block
+makes it, or, marked `prelude`, what the prelude does where the block does
+not write it. The chosen field, at the top, shows what it was made of, down
+to each literal, and its sliders rewrite the chosen literal. A field the
+document does not write has OVERRIDE HERE, which writes the prelude's value
+for it into the document's `lighting` block: on a line of its own below the
+block's last field, or in a block of its own above the scene where there is
+none. Not the RIG page's rig, which is the viewer's and is written nowhere
+until PRINT RIG.
+
 Edits are drafts. They are drawn at once and kept in memory, and no file
 is written until COMMIT, below the page. Each slider drag is one step:
 UNDO and REDO step through them, REVERT goes back to what was last
@@ -1092,7 +1104,7 @@ reloading, refused if the file no longer holds the text it replaces. See
 | `P` | print the rig |
 | `T` | scheme: system, light, dark |
 | `H` | the height view on and off |
-| `F` | the finish page, or back to the rig |
+| `F` | the finish page, the lighting page, or back to the rig |
 | `Tab` | next sidebar page |
 | ctrl-wheel, middle-drag | zoom, pan |
 

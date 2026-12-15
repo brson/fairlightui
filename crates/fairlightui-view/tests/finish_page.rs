@@ -1,6 +1,7 @@
 //! The finish page, end to end: pick a surface in a document's scene, drag a
 //! slider in the sidebar, and find the next scene drawn from the literal
-//! rewritten, and the file rewritten once committed.
+//! rewritten, and the file rewritten once committed. And the lighting page,
+//! which rewrites the document's rig the same way.
 //!
 //! Set `FAIRLIGHTUI_SHOT=/tmp/finish.ppm` to write the window the last test
 //! ends on, which is the way to look at the page without opening one.
@@ -20,8 +21,9 @@ use fairlightui_text::bundled;
 
 use fairlightui_view::document::DocumentApp;
 use fairlightui_view::inspector::{Inspector, Mode};
+use fairlightui_view::lighting_page::LightingPage;
 use fairlightui_view::picker::{Picker, View};
-use fairlightui_view::sidebar::{Intent, Sidebar};
+use fairlightui_view::sidebar::{Intent, Pages, Sidebar};
 use fairlightui_view::App;
 
 const DOC: &str = r#"defs colors {
@@ -61,7 +63,7 @@ fn file_of(name: &str, text: &str) -> PathBuf {
     path
 }
 
-/// The host's half: the app, the sidebar, its router and the picker.
+/// The host's half: the app, the sidebar, its router and the two pages.
 struct Host {
     app: DocumentApp,
     scene: Scene,
@@ -69,6 +71,7 @@ struct Host {
     sidebar: Sidebar,
     ui: Ui,
     picker: Picker,
+    lighting: LightingPage,
     metrics: fairlightui_text::Shaper,
 }
 
@@ -80,7 +83,10 @@ impl Host {
         let mut metrics = bundled::shaper();
         let scene = app.scene(0.0, &mut metrics);
         let insp = Inspector { mode: Mode::Finish, ..Inspector::default() };
-        Host { app, scene, insp, sidebar: Sidebar::open().unwrap(), ui: Ui::new(), picker: Picker::default(), metrics }
+        let (picker, lighting) = (Picker::default(), LightingPage::default());
+        let mut host = Host { app, scene, insp, sidebar: Sidebar::open().unwrap(), ui: Ui::new(), picker, lighting, metrics };
+        host.lighting.observe(&host.scene);
+        host
     }
 
     fn rebuild(&mut self) {
@@ -88,11 +94,16 @@ impl Host {
         assert!(said.is_empty(), "the app said {}", said.concat());
         self.scene = self.app.scene(0.0, &mut self.metrics);
         self.picker.observe(&self.scene);
+        self.lighting.observe(&self.scene);
+    }
+
+    fn pages(&self) -> Pages {
+        Pages { finish: self.picker.view(), lighting: self.lighting.view() }
     }
 
     fn chrome(&mut self) -> (Scene, fairlightui_core::fit::Fit) {
-        let view = self.picker.view();
-        let (s, fit) = self.sidebar.scene(&self.insp, &view, WINDOW, UNIT, &mut self.metrics as &mut dyn TextMeasure);
+        let pages = self.pages();
+        let (s, fit) = self.sidebar.scene(&self.insp, &pages, WINDOW, UNIT, &mut self.metrics as &mut dyn TextMeasure);
         (s.clone(), fit)
     }
 
@@ -104,44 +115,63 @@ impl Host {
             .semantics
             .iter()
             .find(|e| e.semantics.label.as_deref() == Some(label))
-            .unwrap_or_else(|| panic!("no control labelled {label} on the finish page"));
+            .unwrap_or_else(|| panic!("no control labelled {label} on the page"));
         fit.point(e.rect.center())
     }
 
-    /// Send each event to the sidebar as the viewer does, the picker's
-    /// sliders to the picker and its revisions to the app.
+    /// Send each event to the sidebar as the viewer does, each page's
+    /// sliders and switches to the page, and their revisions to the app and
+    /// to the page that did not make them.
     fn gesture(&mut self, events: impl IntoIterator<Item = Event>) -> usize {
         let mut edits = 0;
         for ev in events {
             let (chrome, fit) = self.chrome();
             self.ui.set_fit(fit);
-            for intent in self.ui.event(ev, &chrome.display).into_iter().filter_map(|a| self.sidebar.intent(a)) {
+            let intents: Vec<Intent> = self.ui.event(ev, &chrome.display).into_iter().filter_map(|a| self.sidebar.intent(a)).collect();
+            for intent in intents {
                 match intent {
                     Intent::Finish { slider, normalized } => {
                         if let Some(edit) = self.picker.set(slider, normalized) {
-                            self.app.revise(Revision::Edit(edit));
+                            self.finish_edit(edit, false);
                             edits += 1;
                         }
                     }
                     Intent::Literal(leaf) => self.picker.choose_literal(leaf),
                     Intent::Material(i) => {
                         if let Some(edit) = self.picker.name_material(i) {
-                            self.app.revise(Revision::Edit(edit));
-                            self.picker.revised(&Revision::Close);
-                            self.app.revise(Revision::Close);
+                            self.finish_edit(edit, true);
                             edits += 1;
                         }
                     }
                     Intent::Flag(on) => {
                         if let Some(edit) = self.picker.flag(on) {
-                            self.app.revise(Revision::Edit(edit));
-                            self.picker.revised(&Revision::Close);
-                            self.app.revise(Revision::Close);
+                            self.finish_edit(edit, true);
+                            edits += 1;
+                        }
+                    }
+                    Intent::Field(i) => self.lighting.choose_field(i),
+                    Intent::RigLiteral(leaf) => self.lighting.choose_literal(leaf),
+                    Intent::Rig { slider, normalized } => {
+                        if let Some(edit) = self.lighting.set(slider, normalized) {
+                            self.lighting_edit(edit, false);
+                            edits += 1;
+                        }
+                    }
+                    Intent::RigFlag(on) => {
+                        if let Some(edit) = self.lighting.flag(on) {
+                            self.lighting_edit(edit, true);
+                            edits += 1;
+                        }
+                    }
+                    Intent::Override => {
+                        if let Some(edit) = self.lighting.override_here() {
+                            self.lighting_edit(edit, true);
                             edits += 1;
                         }
                     }
                     Intent::Revise(revision) => {
                         self.picker.revised(&revision);
+                        self.lighting.revised(&revision);
                         self.app.revise(revision);
                     }
                     Intent::Inspector(command) => {
@@ -153,6 +183,32 @@ impl Host {
             self.rebuild();
         }
         edits
+    }
+
+    /// Send an edit the finish page made, a step of its own if `closed`.
+    fn finish_edit(&mut self, edit: fairlightui_core::source::SourceEdit, closed: bool) {
+        let revision = Revision::Edit(edit);
+        self.lighting.revised(&revision);
+        self.app.revise(revision);
+        if closed {
+            self.close();
+        }
+    }
+
+    /// Send an edit the lighting page made, a step of its own if `closed`.
+    fn lighting_edit(&mut self, edit: fairlightui_core::source::SourceEdit, closed: bool) {
+        let revision = Revision::Edit(edit);
+        self.picker.revised(&revision);
+        self.app.revise(revision);
+        if closed {
+            self.close();
+        }
+    }
+
+    fn close(&mut self) {
+        self.picker.revised(&Revision::Close);
+        self.lighting.revised(&Revision::Close);
+        self.app.revise(Revision::Close);
     }
 
     fn view(&self) -> View {
@@ -274,8 +330,7 @@ fn shoot(host: &Host) {
     let list = host.scene.display.fitted(fit);
     let atlas = fairlightui_view::text::atlas_for(&list);
     let mut sidebar = Sidebar::open().unwrap();
-    let view = host.picker.view();
-    let (chrome, cfit) = sidebar.scene(insp, &view, WINDOW, UNIT, &mut bundled::shaper());
+    let (chrome, cfit) = sidebar.scene(insp, &host.pages(), WINDOW, UNIT, &mut bundled::shaper());
     let chrome_list = chrome.display.fitted(cfit);
     let chrome_atlas = fairlightui_view::text::atlas_for(&chrome_list);
     let frame = |display, materials, lighting, glyphs| Frame {
@@ -610,3 +665,110 @@ fn a_finishs_material_is_chosen_by_name() {
     assert_eq!(host.view().named, Some(0));
     assert_eq!(roughness(&host), 1.0);
 }
+
+const LIT: &str = r#"lighting {
+  ambient = 0.3
+  key_intensity = 0.5 * 2
+}
+
+scene {
+  size = (200px, 100px)
+  finish = { albedo = #808080 }
+  stack { pin = 20px; finish = { albedo = #4b4b4b } }
+}
+"#;
+
+/// A host on the lighting page of `text`.
+fn lit(name: &str, text: &str) -> (PathBuf, Host) {
+    let path = file_of(name, text);
+    let mut host = Host::open(&path);
+    host.insp.mode = Mode::Lighting;
+    (path, host)
+}
+
+#[test]
+fn the_lighting_page_lists_each_field_where_it_is_written() {
+    let (_, mut host) = lit("lighting-list", LIT);
+    let v = host.lighting.view();
+    assert!(v.title.starts_with("LIGHTING  doc.fui"), "{}", v.title);
+    let field = |name: &str| v.fields.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("no `{name}` in {v:?}"));
+    assert!(field("ambient").written);
+    assert_eq!(field("ambient").value, "0.3");
+    assert!(field("key_intensity").written);
+    assert_eq!(field("key_intensity").value, "1");
+    assert!(!field("exposure").written);
+    assert_eq!(field("exposure").value, "1.0");
+    assert!(v.fields.iter().all(|f| f.name != "normalize"), "the document does not write it");
+
+    // A field written as an expression shows what it was made of, its first
+    // literal chosen.
+    host.press("key_intensity");
+    let v = host.lighting.view();
+    assert!(v.written);
+    assert_eq!(v.from, "key_intensity = 0.5 * 2");
+    let leaves: Vec<&str> = v.made.iter().filter(|m| m.leaf.is_some()).map(|m| m.written.as_str()).collect();
+    assert_eq!(leaves, ["0.5", "2"]);
+    assert_eq!(v.chosen, Some(0));
+    assert_eq!(v.sliders.len(), 1);
+}
+
+#[test]
+fn a_field_the_document_does_not_write_is_overridden_and_then_moved() {
+    let (path, mut host) = lit("lighting-override", LIT);
+    host.press("exposure");
+    let v = host.lighting.view();
+    assert!(!v.written);
+    assert!(v.from.contains("prelude.fui:"), "{}", v.from);
+    assert!(v.sliders.is_empty(), "the prelude's is not moved here");
+
+    host.press("OVERRIDE HERE");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), LIT, "drafted, not yet written");
+    let v = host.lighting.view();
+    assert!(v.written, "{v:?}");
+    assert_eq!(v.drafted, "1 uncommitted step");
+    assert_eq!(v.fields.iter().find(|f| f.name == "exposure").unwrap().value, "1.0");
+    assert_eq!(host.scene.lighting.exposure, 1.0, "the override is the prelude's value");
+
+    // Down: a bare number from 0 to 1 is slid across that, and 1 is its end.
+    host.drag("VALUE", -60.0);
+    let exposure = host.scene.lighting.exposure;
+    assert!(exposure < 1.0, "{exposure}");
+    host.press("COMMIT");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let written = text.split("exposure = ").nth(1).and_then(|s| s.lines().next()).unwrap_or_else(|| panic!("{text}"));
+    assert_eq!(written.parse::<f32>().unwrap(), exposure);
+    assert!(text.starts_with("lighting {\n  ambient = 0.3\n  key_intensity = 0.5 * 2\n  exposure = "), "{text}");
+
+    // Undone, it is the prelude's again.
+    host.press("UNDO");
+    host.press("UNDO");
+    let v = host.lighting.view();
+    assert!(!v.fields.iter().find(|f| f.name == "exposure").unwrap().written, "{v:?}");
+}
+
+/// Each page counts the revisions the other sends, so neither waits for a
+/// scene that will never come.
+#[test]
+fn the_two_pages_follow_each_others_edits() {
+    let (_, mut host) = lit("lighting-both", LIT);
+    host.picker.pick(&host.scene, Point::new(40.0, 50.0));
+    assert_eq!(host.view().hex, "#4b4b4b");
+    host.press("ambient");
+    host.drag("VALUE", 40.0);
+    let ambient = host.scene.lighting.ambient;
+    assert!(ambient > 0.3, "{ambient}");
+    assert!(host.view().picked, "the finish page lost its pick");
+    assert_eq!(host.view().drafted, "1 uncommitted step", "the finish page did not read the scene after the lighting page's edit");
+
+    host.insp.mode = Mode::Finish;
+    host.drag("L*", 40.0);
+    assert_ne!(host.view().hex, "#4b4b4b");
+    host.insp.mode = Mode::Lighting;
+    let v = host.lighting.view();
+    assert_eq!(v.drafted, "2 uncommitted steps", "the lighting page did not read the scene after the finish page's edit");
+    assert_eq!(v.drafted, host.view().drafted);
+    assert_eq!(v.fields.iter().find(|f| f.name == "ambient").unwrap().value, format!("{ambient}"));
+    host.drag("VALUE", -40.0);
+    assert!(host.scene.lighting.ambient < ambient, "the lighting page stopped following");
+}
+

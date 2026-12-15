@@ -319,3 +319,61 @@ fn the_outline_is_every_element_as_written_and_inside_what_it_is_written_in() {
     assert_eq!(o.find(o.key(&o.written[at]).unwrap(), "stack"), Some(at));
     assert_eq!(o.find(o.key(&o.written[at]).unwrap(), "pad"), Some(2));
 }
+
+/// The text of a document with the rig's field `name` given `value` where a
+/// frame of it says a field the document does not write goes.
+fn inserted(name: &str, text: &str, field: &str, value: &str) -> String {
+    let path = dir(name).join("doc.fui");
+    std::fs::write(&path, text).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    hosted.set_sources(true);
+    let edit = sources(&frame(&mut hosted)).rig.insert.edit(field, value);
+    edit.apply(text).expect("the file is as the frame read it")
+}
+
+#[test]
+fn a_rig_field_not_written_goes_below_the_last_one_written() {
+    let text = "lighting {\n  ambient = 0.3 // dim\n}\nscene { size = (10px, 10px) }\n";
+    let now = inserted("below", text, "exposure", "2.0");
+    assert_eq!(now, "lighting {\n  ambient = 0.3 // dim\n  exposure = 2.0\n}\nscene { size = (10px, 10px) }\n");
+    let text = "lighting { ambient = 0.3 }\nscene { size = (10px, 10px) }\n";
+    let now = inserted("beside", text, "exposure", "2.0");
+    assert_eq!(now, "lighting { ambient = 0.3; exposure = 2.0 }\nscene { size = (10px, 10px) }\n");
+    let text = "lighting {\n  ambient = 0.3 }\nscene { size = (10px, 10px) }\n";
+    let now = inserted("closed", text, "exposure", "2.0");
+    assert_eq!(now, "lighting {\n  ambient = 0.3; exposure = 2.0 }\nscene { size = (10px, 10px) }\n");
+}
+
+#[test]
+fn a_rig_field_where_there_is_no_block_goes_in_one_above_the_scene() {
+    let text = "let a = 1\n\nscene { size = (10px, 10px) }\n";
+    let now = inserted("no-block", text, "exposure", "2.0");
+    assert_eq!(now, "let a = 1\n\nlighting {\n  exposure = 2.0\n}\n\nscene { size = (10px, 10px) }\n");
+    // Not in a block for one scheme, which would light only that one.
+    let text = "lighting dark { ambient = 0.3 }\nscene { size = (10px, 10px) }\n";
+    let now = inserted("schemed", text, "exposure", "2.0");
+    assert_eq!(now, "lighting dark { ambient = 0.3 }\nlighting {\n  exposure = 2.0\n}\n\nscene { size = (10px, 10px) }\n");
+}
+
+/// What a field the document does not write is, is where the prelude writes
+/// it, every field but `normalize`, which it does not.
+#[test]
+fn every_rig_field_the_prelude_gives_is_where_it_writes_it() {
+    use fairlightui_lang::schema::{self, Prop};
+
+    let path = dir("prelude-rig").join("doc.fui");
+    std::fs::write(&path, "scene { size = (10px, 10px) }\n").unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    hosted.set_sources(true);
+    let scene = frame(&mut hosted);
+    let rig = &sources(&scene).rig;
+    let names: Vec<&str> = rig.prelude.iter().map(|(n, _)| &**n).collect();
+    let all: Vec<&str> = schema::LIGHTING.iter().filter(|p| p.name != Prop::Normalize).map(|p| p.name.name()).collect();
+    assert_eq!(names, all);
+    for (name, site) in &rig.prelude {
+        assert!(site.file.ends_with("prelude.fui"), "`{name}` is written in {}", site.file);
+        assert!(!matches!(literal::Literal::read(&site.text), literal::Literal::Str(_)), "`{name}` is {}", site.text);
+    }
+    let exposure = rig.prelude.iter().find(|(n, _)| &**n == "exposure").unwrap();
+    assert_eq!(&*exposure.1.text, "1.0");
+}

@@ -532,6 +532,31 @@ the next to be useful.
   Rough edges: strings are shown but not edited; a shared literal says how
   many it feeds and not which.
 
+- **Phase 7, the rig done; layout numbers not started.** The lighting
+  page (`crates/fairlightui-view/src/lighting_page.rs`) lists each field of
+  the rig: the document's, from the outline's `UseOf::Rig` uses, or the
+  prelude's, which `Sources::rig` says where it writes, for the scheme the
+  frame was built in. The chosen field's tree and its literals' sliders
+  are the finish page's, factored out into
+  `crates/fairlightui-view/src/literals.rs` (`Tree`, `Chooser`), which both
+  pages now use. *Override here* is an insertion
+  (`source::Insertion`, a `SourceEdit` of nothing) that the language works
+  out from the document's shared `lighting` block: below its last field,
+  after `; ` where that field shares its line, or a block of its own above
+  the scene; it writes the prelude's text, not the value in force, which
+  `normalize` rescales. The viewer's own rig, the RIG page, is unchanged:
+  an A/B against the document's, written nowhere until PRINT RIG. Each page
+  counts the revisions the other sends, or one would wait for a scene that
+  never comes. `tests/finish_page.rs` drives it end to end, and
+  `fairlightui-lang/tests/sources.rs` holds where an insertion lands.
+
+  Not done: `normalize` is listed only where the document writes it, since
+  the prelude does not; a field the prelude writes is overridden, not
+  edited in the prelude, though the finish page edits the prelude's theme.
+  A field only another scheme's block writes is the prelude's in this one,
+  and its override goes in the shared block, which that scheme's block
+  still writes over there.
+
 ## Risks and open questions
 
 - **Reuse.** An element reused from the last frame is not built and makes no

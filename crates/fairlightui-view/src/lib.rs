@@ -59,10 +59,14 @@
 //!   that change it.
 //! - [`rig`]: the tables of the rig's fields and layers, `--rig`, `--layers`
 //!   and PRINT RIG.
-//! - [`sidebar`]: `inspector.fui`, a view of the inspector and the finish
-//!   page, and what a gesture on it asks for.
+//! - [`sidebar`]: `inspector.fui`, a view of the inspector, the finish page
+//!   and the lighting page, and what a gesture on it asks for.
 //! - [`picker`]: the finish page: a surface picked in the scene, and edits to
 //!   where its finish was written.
+//! - [`lighting_page`]: the lighting page: the document's own rig, and edits
+//!   to where each field is written.
+//! - [`literals`]: what those two share: the tree of what a value was made
+//!   of, and the edits of the literal chosen in it.
 //! - [`browser`]: the scene's elements as a tree, and `browser.fui`.
 //! - [`panel`]: what the sidebar and the browser share.
 
@@ -72,6 +76,8 @@ pub mod compressor;
 pub mod gpu;
 mod headless;
 pub mod inspector;
+pub mod lighting_page;
+pub mod literals;
 pub mod mark;
 pub use fairlightui_host::layout;
 pub mod panel;

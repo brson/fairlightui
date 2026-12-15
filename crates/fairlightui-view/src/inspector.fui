@@ -1,5 +1,6 @@
 // The viewer's sidebar: the rig, the shading switches, the scheme and the
-// zoom; or, on the finish page, the finish of a surface picked in the scene.
+// zoom; or, on the finish page, the finish of a surface picked in the scene;
+// or, on the lighting page, the rig the document writes.
 //
 // A view and nothing else. The viewer owns the state -- `Inspector` in
 // `inspector.rs` -- and writes it into this model before every frame; a click
@@ -38,7 +39,7 @@ model {
   edge_travel: number = 336
   // Collapsed to the one switch that opens it again, drawn over the scene.
   collapsed: bool = false
-  // 0 for the rig, 1 for the finish page.
+  // 0 for the rig, 1 for the finish page, 2 for the lighting page.
   mode: int = 0
   // Which page: 0 shading, 1 key, 2 the key's colour, 3 fill and tone,
   // 4 occlusion and bloom, 5 the studio.
@@ -94,6 +95,20 @@ model {
   // could be, and which it is; -1 when it is not one.
   f_mats: [str] = [""]
   f_mat: int = -1
+
+  // The lighting page: where the document's rig is written, each field
+  // with what it is, the one chosen, where that is written and whether the
+  // document writes it, and what it was made of, as the finish page has it.
+  l_title: str = "LIGHTING"
+  l_fields: [{ name: str, value: str }] = [{ name = "ambient", value = "0.14  prelude" }]
+  l_field: int = 0
+  l_written: bool = false
+  l_from: str = ""
+  l_made: [{ depth: number, written: str, note: str, leaf: int }] = [{ depth = 0, written = "", note = "", leaf = -1 }]
+  l_leaf: int = -1
+  l_flag: int = -1
+  l_params: [{ label: str, unit: str, lo: number, hi: number }] = [{ label = "VALUE", unit = "", lo = 0, hi = 1 }]
+  l_vals: [number] = [0.5]
 }
 
 let pad = 8.4px
@@ -154,8 +169,91 @@ scene {
 
           lib_switch { id = mode_rig; grow = 1; h = row; slot = model.mode; value = 0; label = "RIG" }
           lib_switch { id = mode_finish; grow = 1; h = row; slot = model.mode; value = 1; label = "FINISH" }
+          lib_switch { id = mode_lighting; grow = 1; h = row; slot = model.mode; value = 2; label = "LIGHTING" }
         }
 
+        if model.mode == 2 {
+          // The lighting page: the chosen field of the rig, where it is
+          // written and what it was made of, its literals rewritten as the
+          // finish page's are, and then every field, each the document's or
+          // the prelude's. One the document does not write is written into
+          // its `lighting` block first.
+          lib_panel {
+            inset; clip; grow = 1
+
+            stack {
+              pin = 0px; scroll = vertical
+
+              column {
+                w = 100pct; padding = inner; gap = tight
+
+                text {
+                  content = model.l_title; size = label; weight = 700; tracking = 0.8px
+                  finish = { albedo = theme.text_label.albedo }
+                }
+                text {
+                  content = model.l_from; size = label * 0.95; overflow = elide
+                  finish = { albedo = theme.text_label.albedo }
+                }
+                if not model.l_written {
+                  lib_switch {
+                    id = l_override; w = 100pct; h = row; slot = model.act; value = "override"; active = false
+                    label = "OVERRIDE HERE"
+                  }
+                }
+                for (i, m) in model.l_made {
+                  row {
+                    h = line; gap = tight; align = stretch
+
+                    stack { w = m.depth * 6px }
+                    if m.leaf >= 0 {
+                      lib_switch {
+                        id = (lleaf, i); w = 60px; h = line
+                        slot = model.l_leaf; value = m.leaf; label = m.written
+                      }
+                    } else {
+                      text {
+                        content = m.written; grow = 1; size = label * 0.85; valign = center; overflow = elide
+                        finish = { albedo = theme.text_label.albedo }
+                      }
+                    }
+                    text {
+                      content = m.note; grow = 1; size = label * 0.85; valign = center; align = right; overflow = elide
+                      finish = { albedo = theme.text_label.albedo }
+                    }
+                  }
+                }
+                if model.l_flag >= 0 {
+                  row {
+                    h = row; gap = tight; align = stretch
+
+                    lib_switch { id = l_true; grow = 1; h = row; slot = model.l_flag; value = 1; label = "TRUE" }
+                    lib_switch { id = l_false; grow = 1; h = row; slot = model.l_flag; value = 0; label = "FALSE" }
+                  }
+                }
+                for (i, p) in model.l_params {
+                  lib_stacked_slider {
+                    id = (lparam, i); slot = model.l_vals[i]
+                    label = p.label; unit = p.unit; range = { lo = p.lo, hi = p.hi }
+                  }
+                }
+                // Every field, below the one chosen, which is what is moved,
+                // so that a long list scrolls and the controls do not.
+                for (i, f) in model.l_fields {
+                  row {
+                    h = line; gap = tight; align = stretch
+
+                    lib_switch { id = (lfield, i); w = 50pct; h = line; slot = model.l_field; value = i; label = f.name }
+                    text {
+                      content = f.value; grow = 1; size = label * 0.85; valign = center; align = right; overflow = elide
+                      finish = { albedo = theme.text_label.albedo }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
         if model.mode == 1 {
           // The finish page: a click on the scene picks a surface, and each
           // slider rewrites a literal in the file it was made from: drafted,
@@ -270,7 +368,10 @@ scene {
               }
             }
           }
-          // The drafts, outside the panel so a long page cannot clip them.
+        }
+        if model.mode >= 1 {
+          // The drafts, outside the panel so a long page cannot clip them,
+          // which both pages that rewrite the document make.
           text {
             content = model.f_drafted; size = label * 0.95
             finish = { albedo = theme.text_label.albedo }
