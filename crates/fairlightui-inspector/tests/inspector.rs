@@ -16,9 +16,27 @@ use fairlightui_core::prelude::*;
 use fairlightui_gpu::{Frame, GlyphAtlas, Image, Renderer};
 use fairlightui_text::bundled;
 
-use fairlightui_view::compressor;
-use fairlightui_view::sidebar::{Said, Sidebar};
-use fairlightui_view::inspector::{Command, Inspector, Mode, Source, Tab};
+use fairlightui_inspector::sidebar::{Said, Sidebar};
+use fairlightui_inspector::inspector::{Command, Inspector, Mode, Source, Tab};
+
+/// The compressor, the scene these tests draw the sidebar beside: one of
+/// the language's examples, read strictly and measured with the bundled
+/// font.
+mod compressor {
+    /// The scene's width and height, as the document's `scene` block
+    /// declares them.
+    pub const WIDTH: f32 = 840.0;
+    pub const HEIGHT: f32 = 340.0;
+
+    /// A frame of it at time `t`.
+    pub fn scene(t: f64) -> fairlightui_core::scene::Scene {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../fairlightui-lang/examples/compressor.fui");
+        let doc = fairlightui_lang::Document::open_strict(path).unwrap_or_else(|e| panic!("{e}"));
+        let scene = doc.scene(t, &mut fairlightui_text::bundled::shaper()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((scene.display.viewport.w, scene.display.viewport.h), (WIDTH, HEIGHT));
+        scene
+    }
+}
 
 /// The suite's one renderer, locked for the calling test.
 ///
@@ -91,10 +109,10 @@ fn window(insp: &Inspector, w: u32, h: u32) -> Option<Image> {
 
     let fit = insp.fit(natural, insp.canvas(size), ScaleFactor::ONE);
     let scene_list = scene.display.fitted(fit);
-    let scene_atlas = fairlightui_view::text::atlas_for(&scene_list);
+    let scene_atlas = fairlightui_host::text::atlas_for(&scene_list);
 
     let chrome = chrome(insp, size);
-    let chrome_atlas = fairlightui_view::text::atlas_for(&chrome.display);
+    let chrome_atlas = fairlightui_host::text::atlas_for(&chrome.display);
 
     fn frame<'a>(
         list: &'a DisplayList,
@@ -629,7 +647,7 @@ fn a_wider_sidebar_lays_its_controls_out_across_its_width() {
     for insp in [&narrow, &wide] {
         let chrome = chrome(insp, size);
         let e = chrome.display.semantics.iter().find(|e| e.semantics.label.as_deref() == Some("WIDTH")).expect("drawn");
-        let tall = size.h / fairlightui_view::panel::SCALE;
+        let tall = size.h / fairlightui_inspector::panel::SCALE;
         assert!(e.rect.x.abs() < 0.01 && e.rect.w < 10.0, "{:?}", e.rect);
         assert!(e.rect.y.abs() < 0.01 && (e.rect.h - tall).abs() < 0.01, "{:?} in {tall}", e.rect);
     }
@@ -637,8 +655,8 @@ fn a_wider_sidebar_lays_its_controls_out_across_its_width() {
 
 #[test]
 fn the_sidebar_document_says_nothing_is_wrong_with_it() {
-    let files = fairlightui_view::panel::files().unwrap();
-    let said = fairlightui_view::document::check_in(files, &fairlightui_view::sidebar::path(), fairlightui_lang::Mode::Complete);
+    let files = fairlightui_inspector::panel::files().unwrap();
+    let said = fairlightui_host::document::check_in(files, &fairlightui_inspector::sidebar::path(), fairlightui_lang::Mode::Complete);
     assert!(said.is_empty(), "{}", said.concat());
 }
 

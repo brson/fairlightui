@@ -463,7 +463,7 @@ the next to be useful.
   written as a literal, what it was made of, down to each literal and where
   it is written. Read-only, all of it open, bounded at 16 lines a property.
 - **Phase 6, first cut done: direct editing, no solving.** The finish page
-  (`crates/fairlightui-view/src/picker.rs`) shows what the picked finish
+  (`crates/fairlightui-inspector/src/picker.rs`) shows what the picked finish
   was made of, from the `finish` property's derivation in the outline,
   each literal a switch. The chosen literal gets the first sliders: L*, C*
   and hue for a `#rrggbb`, one VALUE slider for a number, its unit kept,
@@ -607,7 +607,7 @@ the next to be useful.
   edits the prelude's theme. `Sources::rig` says which fields the document
   writes. The chosen field's tree and its literals' sliders
   are the finish page's, factored out into
-  `crates/fairlightui-view/src/literals.rs` (`Tree`, `Chooser`), which both
+  `crates/fairlightui-inspector/src/literals.rs` (`Tree`, `Chooser`), which both
   pages now use. *Override here* is an insertion
   (`source::Insertion`, a `SourceEdit` of nothing) that the language works
   out from the document's shared `lighting` block: below its last field,

@@ -4,30 +4,24 @@ version.workspace = true
 authors.workspace = true
 edition.workspace = true
 repository.workspace = true
-description = "Viewer for fairlightui scenes: a window, or a PNG"
+description = "Viewer for fairlightui scenes: the desktop host dressed with the inspector"
 
 [dependencies]
-fairlightui-core = { workspace = true, features = ["serde"] }
-fairlightui-gpu.workspace = true
+fairlightui-core.workspace = true
+fairlightui-desktop.workspace = true
 fairlightui-host = { workspace = true, features = ["document"] }
+fairlightui-inspector.workspace = true
 fairlightui-lang.workspace = true
 fairlightui-text.workspace = true
-fairlightui-vio.workspace = true
-png = "0.18"
-postcard = { version = "1", features = ["alloc"] }
-pollster = "1.0"
-web-time = "1.1"
-wgpu = "30"
-winit = "0.30"
-
-[build-dependencies]
-fairlightui-vio.workspace = true
 
 [dev-dependencies]
+fairlightui-gpu.workspace = true
 # For `examples/glyphs/main.rs`; the viewer itself draws no icons.
 fairlightui-icons.workspace = true
 pollster = "1.0"
 rmx.workspace = true
+web-time = "1.1"
+wgpu = "30"
 
 # The generator's tests run with the suite. An example's unit tests are skipped
 # by `cargo test` unless it says otherwise.

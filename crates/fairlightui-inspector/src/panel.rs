@@ -21,12 +21,12 @@ pub fn scale(ui: f32) -> f32 {
     SCALE * ui
 }
 
-/// The panels' documents, embedded, as `crates/fairlightui-view/src/<name>`.
+/// The panels' documents, embedded, as `crates/fairlightui-inspector/src/<name>`.
 pub static FILES: fairlightui_vio::Table = include!(concat!(env!("OUT_DIR"), "/panels.rs"));
 
 /// Where a panel's document is: beside this file, among the resources.
 pub fn path(file: &str) -> PathBuf {
-    PathBuf::from("@res/crates/fairlightui-view/src").join(file)
+    PathBuf::from("@res/crates/fairlightui-inspector/src").join(file)
 }
 
 /// The files a panel is read from: the standard ones, with the panels among

@@ -1,4 +1,4 @@
-//! What winit reports, in the toolkit's terms, and the viewer's shortcuts.
+//! What winit reports, in the toolkit's terms, and the host's own keys.
 
 use fairlightui_core::interact::{Button, KeyName, Modifiers, PIXELS_PER_NOTCH};
 use fairlightui_core::semantics::Cursor;
@@ -6,19 +6,13 @@ use winit::event::{MouseButton, MouseScrollDelta};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::CursorIcon;
 
-use crate::inspector::Command;
 
-/// What a key does in the viewer while no text field has the keyboard.
+/// What a key does in the host while no text field has the keyboard, before
+/// any chrome is asked.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Shortcut {
     Exit,
-    /// Something for the sidebar's state, which only a viewer with a
-    /// sidebar answers.
-    Inspector(Command),
-    /// Open the browser, or fold it away.
-    Browser,
-    /// Between the lit picture and the elevation field it is lit from, with
-    /// or without a sidebar.
+    /// Between the lit picture and the elevation field it is lit from.
     HeightView,
 }
 
@@ -26,29 +20,11 @@ pub enum Shortcut {
 ///
 /// Letters are the same either case.
 pub fn shortcut(key: &Key) -> Option<Shortcut> {
-    let c = match key {
-        Key::Named(NamedKey::Escape) => return Some(Shortcut::Exit),
-        Key::Named(NamedKey::Tab) => return Some(Shortcut::Inspector(Command::NextTab)),
-        Key::Character(c) => c.to_ascii_lowercase(),
-        _ => return None,
-    };
-    let command = match c.as_str() {
-        "h" => return Some(Shortcut::HeightView),
-        "b" => return Some(Shortcut::Browser),
-        "-" | "_" => Command::Zoom(false),
-        "=" | "+" => Command::Zoom(true),
-        "0" => Command::ZoomFit,
-        "1" => Command::ZoomOne,
-        "n" => Command::Pixels,
-        "p" => Command::PrintRig,
-        "t" => Command::NextScheme,
-        // Hiding the sidebar gives the whole window to the scene, which is
-        // what a screenshot of the design wants.
-        "s" => Command::Hide,
-        "f" => Command::NextMode,
-        _ => return None,
-    };
-    Some(Shortcut::Inspector(command))
+    match key {
+        Key::Named(NamedKey::Escape) => Some(Shortcut::Exit),
+        Key::Character(c) if c.eq_ignore_ascii_case("h") => Some(Shortcut::HeightView),
+        _ => None,
+    }
 }
 
 /// The key a text field is told was pressed, if it is one a field answers.
@@ -115,40 +91,13 @@ mod tests {
     }
 
     #[test]
-    fn a_shortcut_letter_is_the_same_either_case() {
-        for c in ["h", "b", "n", "p", "t", "s", "f"] {
-            let upper = c.to_uppercase();
-            assert!(shortcut(&char(c)).is_some(), "{c} is no shortcut");
-            assert_eq!(shortcut(&char(c)), shortcut(&char(&upper)), "{c} and {upper} differ");
-        }
-    }
-
-    #[test]
-    fn zoom_keys_work_with_or_without_shift() {
-        let zoom = |up| Some(Shortcut::Inspector(Command::Zoom(up)));
-        assert_eq!(shortcut(&char("-")), zoom(false));
-        assert_eq!(shortcut(&char("_")), zoom(false));
-        assert_eq!(shortcut(&char("=")), zoom(true));
-        assert_eq!(shortcut(&char("+")), zoom(true));
-    }
-
-    #[test]
-    fn every_shortcut_the_help_lists_is_one() {
-        // `usage.txt` lists the keys in a table, two to a line, and then B, F
-        // and H on lines of their own.
-        let usage = include_str!("../usage.txt");
-        for key in ["0", "1", "S", "B", "F", "N", "P", "T", "H"] {
-            let listed = usage.lines().any(|l| l.split_whitespace().any(|w| w == key));
-            assert!(listed, "{key} is not in the help");
-            assert!(shortcut(&char(key)).is_some(), "the help lists {key}, which does nothing");
-        }
-        assert_eq!(shortcut(&Key::Named(NamedKey::Tab)), Some(Shortcut::Inspector(Command::NextTab)));
+    fn the_hosts_own_keys_are_escape_and_h_either_case() {
         assert_eq!(shortcut(&Key::Named(NamedKey::Escape)), Some(Shortcut::Exit));
-    }
-
-    #[test]
-    fn other_keys_are_not_shortcuts() {
-        assert_eq!(shortcut(&char("q")), None);
+        assert_eq!(shortcut(&char("h")), Some(Shortcut::HeightView));
+        assert_eq!(shortcut(&char("H")), Some(Shortcut::HeightView));
+        // Everything else is the chrome's to answer, or nobody's.
+        assert_eq!(shortcut(&char("b")), None);
+        assert_eq!(shortcut(&Key::Named(NamedKey::Tab)), None);
         assert_eq!(shortcut(&Key::Named(NamedKey::Enter)), None);
     }
 

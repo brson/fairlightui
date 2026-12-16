@@ -1,116 +1,151 @@
-//! Hosting a fairlightui application: a window, a PNG, or a scene file.
+//! The fairlightui viewer: the desktop host, `fairlightui-desktop`, dressed
+//! with the inspector, `fairlightui-inspector`.
 //!
-//! An application is an [`App`]: state, a function from that state to a
-//! [`Scene`], and a place to apply the
-//! [`Action`](fairlightui_core::ui::Action)s the
-//! toolkit emits. [`run`] supplies everything around it -- argument parsing,
-//! the window, the swapchain, the fit, the glyph atlas, the event routing --
-//! so a demo is the two functions that are actually about the UI:
+//! Neither knows the other. The desktop host draws whatever
+//! [`Chrome`] it is dressed with around the
+//! app it shows, and the inspector is chrome, written against
+//! `fairlightui-host` alone; this is where the two meet. It adds the
+//! inspector's flags to the host's -- `--inspector`, `--ui-scale`, `--rig`
+//! and `--layers` -- and [`run`] and [`run_with`], which host an app as
+//! `fairlightui_desktop`'s do, with the inspector beside it when asked for.
 //!
-//! ```no_run
-//! use fairlightui_core::prelude::*;
-//! use fairlightui_core::text::TextMeasure;
-//!
-//! struct Mine { gain: f32 }
-//!
-//! impl fairlightui_view::App for Mine {
-//!     fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
-//!         # unimplemented!()
-//!         // build, layout::solve, display::flatten, Scene::new
-//!     }
-//!     fn apply(&mut self, action: Action) {
-//!         if let Action::SetValue { normalized, .. } = action { self.gain = normalized }
-//!     }
-//!     // One look, light or dark.
-//!     fn scheme(&mut self, _scheme: fairlightui_view::Scheme) {}
-//! }
-//!
-//! fairlightui_view::run(|| Mine { gain: 0.5 });
-//! ```
-//!
-//! The app is made by a closure rather than handed over made, because it
-//! lives on a thread of its own: its scenes are built there, and the
-//! window's thread routes input to it and draws what it last built, so a
-//! transition or a scroll does not wait for a build. A document is not
-//! `Send`, so it has to be made where it lives.
-//!
-//! Every host built this way answers the same flags, so `--png` and `--frames`
-//! make any demo runnable in CI without a display server, and `--zoom` works
-//! on all of them.
-//!
-//! This exists as a library because the alternative was copying the window
-//! module, which includes a drop-order constraint that segfaults when it is
-//! got wrong (see `window::present::State`), and a copy is a copy of that too.
-//!
-//! # Layout
-//!
-//! - [`args`]: the flags every host answers.
-//! - `window`: the window host -- routing input between the scene and the
-//!   panels, placing the scene, and composing the frame.
-//! - `headless`: `--check`, `--dump` and `--png`, which need no window.
-//! - [`placement`]: where a scene is drawn and how it reaches the target.
-//! - [`gpu`]: reaching the GPU, and `--caps`.
-//! - [`scenefile`]: the `.flui` format, and [`SceneFile`], an app that is one.
+//! A demo app's `main` is `fairlightui_view::run(|| MyApp::new())`; see
+//! `fairlightui_desktop` for what an app is and what the host does with it.
 //!
 //! - [`compressor`]: the compressor, a fixture the tests and benchmarks draw.
-//!
-//! The viewer's panels, which the window host draws beside the scene when
-//! there is an inspector. Each is a document with Rust behind it, hosted as
-//! an app's is:
-//!
-//! - [`inspector`]: the viewer's own state -- the rig, the zoom, the
-//!   sidebar's page -- which the window keeps, and the
-//!   [`Command`](inspector::Command)s that change it.
-//! - [`rig`]: the tables of the rig's fields and layers, `--rig`, `--layers`
-//!   and PRINT RIG.
-//! - [`sidebar`]: `inspector.fui` and its pages, and the controllers behind
-//!   them, which show the inspector, the finish page and the lighting page
-//!   and say what a gesture on them asks for.
-//! - [`picker`]: the finish page's state: a surface picked in the scene, and
-//!   edits to where its finish was written.
-//! - [`lighting_page`]: the lighting page's state: the document's own rig,
-//!   and edits to where each field is written.
-//! - [`literals`]: what those two share: the tree of what a value was made
-//!   of, and the edits of the literal chosen in it.
-//! - [`browser`]: the scene's elements as a tree, `browser.fui`, and the
-//!   controller behind it.
-//! - [`scroll_list`]: the controller behind `scroll_list.fui`, the browser's
-//!   lists, of which only the lines in view are drawn.
-//! - [`mark`]: the browser's selection, outlined over the scene.
-//! - [`panel`]: what the panels share: where their documents are and the
-//!   scale they are drawn at.
-//! - `overlay`: the app that draws the sidebar, the browser and the mark
-//!   beside the viewed one, passes what one shows of another, and says what
-//!   they ask of the window; and `Panels`, the window's hold on it.
 
-pub mod args;
-pub mod browser;
 pub mod compressor;
-pub mod gpu;
-mod headless;
-pub mod inspector;
-pub mod lighting_page;
-pub mod literals;
-pub mod mark;
-mod overlay;
-pub mod panel;
-pub mod picker;
-pub mod placement;
-pub mod rig;
-pub mod scenefile;
-pub mod scroll_list;
-pub mod sidebar;
-mod window;
 
-pub use fairlightui_host::{App, NextFrame, Notice, Scene, Scheme, check, document, layout, text};
+pub use fairlightui_desktop::{App, NextFrame, Notice, Placement, Scene, SceneFile, Scheme, caps, check, document, layout, placement, scenefile, text};
 
-pub use args::{Args, FLAGS};
-pub use gpu::caps;
-pub use placement::Placement;
-pub use scenefile::SceneFile;
+use fairlightui_desktop::{Dress, Dressing};
+use fairlightui_host::chrome::Chrome;
+use fairlightui_inspector::Panels;
+use fairlightui_inspector::inspector::{DEFAULT_UI_SCALE, Inspector};
+use fairlightui_inspector::rig::RigFlags;
 
-use inspector::Inspector;
-use rig::RigFlags;
+/// The flags the viewer adds to the host's, for a `--help` message; see
+/// [`help`] for both.
+pub const FLAGS: &str = include_str!("flags.txt");
+
+/// Every flag the viewer answers: its own, then the host's.
+pub fn help() -> String {
+    format!("{FLAGS}{}", fairlightui_desktop::FLAGS)
+}
+
+/// What the flags parsed to: the host's, and the inspector's.
+///
+/// Derefs to the host's, which is most of them.
+#[derive(Clone, Debug)]
+pub struct Args {
+    pub host: fairlightui_desktop::Args,
+    /// Open with the control sidebar: the rig, the shading and the zoom.
+    ///
+    /// Three states rather than two. `None` is "not asked", which is what lets
+    /// the viewer binary default it on while `run` leaves it off for every
+    /// other host -- a demo that grew a second SHADING row without being asked
+    /// would be a surprise, and the showcase already has one.
+    ///
+    /// With the sidebar the window no longer rescales the scene as it is
+    /// resized: the zoom is a control, and resizing changes how much of the
+    /// scene you can see. `--no-inspector` is the viewer as it was.
+    pub inspector: Option<bool>,
+    /// How much bigger than its designed size the sidebar is drawn.
+    ///
+    /// On top of whatever the display already contributes: the chrome is laid
+    /// out in logical pixels and the window's scale factor multiplies them, so
+    /// this is not a substitute for system scaling but a preference about how
+    /// much room a tool's controls should take. Defaults to
+    /// `FAIRLIGHTUI_UI_SCALE`, which is where a machine-specific answer
+    /// belongs, the way `FAIRLIGHTUI_DISPLAY` is.
+    pub ui_scale: f32,
+    /// `--layers MASK`: one character per shading switch, `0` for off.
+    pub layers: Option<String>,
+    /// `--rig K=V,...`: rig fields by the names a `lighting` block uses.
+    ///
+    /// With `--layers`, the reason a look dialled in by hand is reproducible:
+    /// PRINT RIG writes the block, these two put it back, and `--png` needs no
+    /// display to render it. Applied whether or not there is a sidebar --
+    /// which is the point, since the headless path has no window at all.
+    pub rig: Option<String>,
+}
+
+impl std::ops::Deref for Args {
+    type Target = fairlightui_desktop::Args;
+
+    fn deref(&self) -> &Self::Target {
+        &self.host
+    }
+}
+
+impl std::ops::DerefMut for Args {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.host
+    }
+}
+
+impl Args {
+    /// Parse this process's arguments, printing `prelude` then every flag
+    /// and exiting on `--help`, and exiting with what was wrong on a flag
+    /// that cannot be read.
+    pub fn parse(prelude: &str) -> Args {
+        let a = Args::parse_from(std::env::args().skip(1), prelude).unwrap_or_else(|e| {
+            eprintln!("{e}\n\n{}", help());
+            std::process::exit(2);
+        });
+        a.from_environment()
+    }
+
+    /// Take what the flags left unsaid from the environment: the standing
+    /// preferences behind them, which a flag given wins over.
+    pub fn from_environment(mut self) -> Args {
+        self.host = self.host.from_environment();
+        if self.ui_scale == DEFAULT_UI_SCALE
+            && let Ok(v) = std::env::var("FAIRLIGHTUI_UI_SCALE")
+            && let Ok(v) = v.parse::<f32>()
+            && v > 0.0
+        {
+            self.ui_scale = v;
+        }
+        self
+    }
+
+    /// Parse `args`, refusing a flag whose value is missing or unreadable:
+    /// the inspector's here, and the rest as
+    /// [`fairlightui_desktop::Args::parse_from`] does.
+    pub fn parse_from(args: impl IntoIterator<Item = String>, prelude: &str) -> Result<Args, String> {
+        let (mut inspector, mut ui_scale, mut layers, mut rig) = (None, DEFAULT_UI_SCALE, None, None);
+        let mut rest = Vec::new();
+        let mut it = args.into_iter();
+        // The next argument as `flag`'s value. One that is itself a flag is
+        // the value having been left out, not a file named `--caps`.
+        fn value(flag: &str, it: &mut impl Iterator<Item = String>) -> Result<String, String> {
+            match it.next() {
+                Some(v) if !v.starts_with("--") => Ok(v),
+                _ => Err(format!("`{flag}` needs a value")),
+            }
+        }
+        while let Some(arg) = it.next() {
+            match arg.as_str() {
+                "--inspector" => inspector = Some(true),
+                "--no-inspector" => inspector = Some(false),
+                "--ui-scale" => {
+                    let v = value(&arg, &mut it)?;
+                    let v: f32 = v.parse().map_err(|_| format!("`{arg}` takes a number, and `{v}` is not one"))?;
+                    if v > 0.0 {
+                        ui_scale = v;
+                    }
+                }
+                "--layers" => layers = Some(value(&arg, &mut it)?),
+                "--rig" => rig = Some(value(&arg, &mut it)?),
+                _ => rest.push(arg),
+            }
+        }
+        let prelude = if prelude.is_empty() { FLAGS.to_string() } else { format!("{prelude}\n{FLAGS}") };
+        let host = fairlightui_desktop::Args::parse_from(rest, &prelude)?;
+        Ok(Args { host, inspector, ui_scale, layers, rig })
+    }
+}
 
 /// Host the app `make` makes, parsing this process's arguments.
 ///
@@ -125,38 +160,25 @@ pub fn run<A: App + 'static>(make: impl FnOnce() -> A + Send + 'static) {
     run_with(args, make);
 }
 
-/// Host the app `make` makes, with arguments already parsed.
+/// Host the app `make` makes, with arguments already parsed, with the
+/// inspector beside it if `--inspector` asked for it; as
+/// [`fairlightui_desktop::run_with`] otherwise.
 ///
-/// `make` is called once: on this thread for `--check`, `--dump` and
-/// `--png`, which need no window, and otherwise on the thread the app's
-/// scenes are built on, which is not this one.
-///
-/// Call this from `main` before starting a thread of your own: on WSL it sets
-/// an environment variable to reach the GPU, and that is only sound while the
-/// program is still single-threaded.
+/// The rig `--rig` and `--layers` describe lights the scene where there is
+/// no inspector, in a window and in a PNG, and seeds the inspector where
+/// there is one, which answers for itself from then on.
 pub fn run_with<A: App + 'static>(args: Args, make: impl FnOnce() -> A + Send + 'static) {
-    if args.caps {
-        caps();
-        return;
-    }
-    gpu::prefer_hardware_driver();
-
-    // The rig the flags asked for, read once and before anything renders.
     // Complaints go to stderr rather than stopping the program, which is the
     // judgment `--display` already makes about a flag out of a shell history.
     let (rig_flags, complaints) = RigFlags::parse(args.layers.as_deref(), args.rig.as_deref());
     for line in complaints {
         eprintln!("{line}");
     }
-
-    if args.check || args.dump.is_some() || args.png.is_some() {
-        return headless::run(&args, &rig_flags, make());
-    }
-
+    let mut dress = Dress::default();
     // `--zoom` is the opening zoom rather than only an opening size once
     // there is a control for it, and it is both: the window opens big enough
     // to show the scene at the zoom that was asked for.
-    let inspector = args.inspector.unwrap_or(false).then(|| {
+    if args.inspector.unwrap_or(false) {
         let mut insp = Inspector {
             zoom: args.zoom,
             pixels: args.pixels,
@@ -165,7 +187,36 @@ pub fn run_with<A: App + 'static>(args: Args, make: impl FnOnce() -> A + Send + 
             ..Inspector::default()
         };
         insp.seed(&rig_flags);
-        insp
-    });
-    window::run(args, make, inspector, rig_flags);
+        dress.chrome = Some(Box::new(move |d: Dressing<'_>| -> Box<dyn Chrome> {
+            // The viewer is not itself without its panels.
+            let panels = Panels::spawn(insp, d.viewed, d.start, d.scheme, d.wake).unwrap_or_else(|e| {
+                eprintln!("{e}");
+                std::process::exit(1);
+            });
+            Box::new(panels)
+        }));
+    }
+    dress.relight = Some(Box::new(move |lighting| rig_flags.applied(lighting)));
+    fairlightui_desktop::run_dressed(args.host, make, dress);
+}
+
+#[cfg(test)]
+mod tests {
+    use fairlightui_core::interact::{KeyName, KeyPress, Modifiers};
+    use fairlightui_inspector::overlay::keyed;
+
+    #[test]
+    fn every_inspector_key_the_help_lists_is_one() {
+        // `usage.txt` lists the keys in a table, two to a line, and then B, F
+        // and H on lines of their own. H is the host's, the height view.
+        let usage = include_str!("usage.txt");
+        for key in ["0", "1", "S", "B", "F", "N", "P", "T", "H"] {
+            let listed = usage.lines().any(|l| l.split_whitespace().any(|w| w == key));
+            assert!(listed, "{key} is not in the help");
+        }
+        for key in ['0', '1', 'S', 'B', 'F', 'N', 'P', 'T', '-', '='] {
+            let press = KeyPress { key: KeyName::Char(key), mods: Modifiers::default() };
+            assert!(keyed(press).is_some(), "the help lists {key}, which the inspector does not answer");
+        }
+    }
 }

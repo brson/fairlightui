@@ -593,7 +593,7 @@ view that returns the `Arc` it returned last is not published again.
 The viewer's overlay -- the sidebar with the finish page's picker, the
 browser, and the browser's selection mark -- is one app like any other, on
 fronts of its own, drawn as three views since its parts go to three places
-(`fairlightui-view/src/overlay.rs`). Asynchrony is worth its cost
+(`fairlightui-inspector/src/overlay.rs`). Asynchrony is worth its cost
 between the overlay and the viewed app, which is arbitrary and may be slow,
 and not between parts of the overlay, which share one purpose: what one
 part shows of another is a field. The window holds the views as a list of
@@ -639,7 +639,7 @@ what the docks leave, from those at its size that frame. So a resize moves
 the sidebar in the frame the window changes, while a change in what a panel
 shows -- a hover, a sash dragged wider, a tab -- arrives a frame late with
 the panel and the canvas moving together, as an app's content does. The
-mark (`fairlightui-view/src/mark.fui`) is anchored to the canvas, so it pans
+mark (`fairlightui-inspector/src/mark.fui`) is anchored to the canvas, so it pans
 and zooms in the frame the scene does without the window knowing what it
 is; it is told only how many scene units make a logical pixel, for the
 outline's width.
@@ -1151,7 +1151,7 @@ which is the point: the language is a front end, not a second toolkit.
   exposure: a dimmed light panel is still dark-on-light, so polarity lives in
   the albedos.
 - **The viewer's own chrome is a document.** Its sidebar is
-  `crates/fairlightui-view/src/inspector.fui`, with a component for each of
+  `crates/fairlightui-inspector/src/inspector.fui`, with a component for each of
   its pages, built from the same components. It decides nothing: the Rust
   behind each, controllers as an app's are, writes what the viewer keeps
   into it and turns a press on it into an action the inspector answers

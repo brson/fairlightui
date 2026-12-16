@@ -25,7 +25,7 @@ Everything but four crates, which are `publish = false`:
 A packaged crate has only what is under its own directory, so a crate that
 reads the repository's files at build time cannot publish. `uilib/` is a
 crate of its own, `fairlightui-uilib`, rooted at the library, so its files
-are inside it; `fairlightui-view` embeds its own panels from its `src/`. Both
+are inside it; `fairlightui-inspector` embeds its own panels from its `src/`. Both
 are read through `@res`; see `plan-vio.md`.
 
 Reading a file at run time by a path from `CARGO_MANIFEST_DIR` builds fine

@@ -1221,6 +1221,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "fairlightui-desktop"
+version = "0.1.0"
+dependencies = [
+ "fairlightui-core",
+ "fairlightui-gpu",
+ "fairlightui-host",
+ "fairlightui-text",
+ "png",
+ "pollster",
+ "postcard",
+ "web-time",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "fairlightui-formal-tests"
 version = "0.1.0"
 dependencies = [
@@ -1270,6 +1286,22 @@ name = "fairlightui-icons"
 version = "0.1.0"
 dependencies = [
  "fairlightui-core",
+]
+
+[[package]]
+name = "fairlightui-inspector"
+version = "0.1.0"
+dependencies = [
+ "fairlightui-core",
+ "fairlightui-gpu",
+ "fairlightui-host",
+ "fairlightui-lang",
+ "fairlightui-text",
+ "fairlightui-vio",
+ "pollster",
+ "rustmax",
+ "web-time",
+ "wgpu",
 ]
 
 [[package]]
@@ -1325,19 +1357,17 @@ name = "fairlightui-view"
 version = "0.1.0"
 dependencies = [
  "fairlightui-core",
+ "fairlightui-desktop",
  "fairlightui-gpu",
  "fairlightui-host",
  "fairlightui-icons",
+ "fairlightui-inspector",
  "fairlightui-lang",
  "fairlightui-text",
- "fairlightui-vio",
- "png",
  "pollster",
- "postcard",
  "rustmax",
  "web-time",
  "wgpu",
- "winit",
 ]
 
 [[package]]

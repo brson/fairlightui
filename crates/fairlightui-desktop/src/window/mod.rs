@@ -1,14 +1,14 @@
-//! An app's scene in a window, with the sidebar and the browser beside it
-//! when there is an inspector.
+//! An app's scene in a window, with chrome around it when the host was
+//! dressed with any.
 //!
 //! The app builds its scenes on a thread of its own, behind a [`Front`]; the
-//! window's thread routes input to it and draws what it last built. With an
-//! inspector there is another app in the window, the overlay, on a thread
-//! of its own and drawn as three views, each on a front of its own:
+//! window's thread routes input to it and draws what it last built. Chrome
+//! -- a viewer's panels -- is apps of its own, on threads of their own:
 //! [`Layers`](fairlightui_host::layers::Layers) over the app's scene, which
 //! the window places as their scenes anchor, draws bottom first, and routes
-//! the pointer to from the top down, without knowing which is which. Which
-//! layer is the sidebar, the browser or the mark is [`Panels`]' business.
+//! the pointer to from the top down, without knowing which is which. What
+//! they are, and where the scene goes among them, is the
+//! [`Chrome`]'s business.
 
 mod keys;
 mod monitor;
@@ -32,30 +32,25 @@ use winit::event::{KeyEvent, MouseScrollDelta, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorIcon, Theme, Window, WindowId};
 
-use crate::inspector::{Command, Inspector};
-use crate::rig::RigFlags;
 use crate::{App, Args, Placement, Scheme};
 
 use keys::Shortcut;
 use monitor::Opening;
-use crate::overlay::Panels;
+use crate::{Dress, Dressing};
+use fairlightui_core::lighting::Lighting;
+use fairlightui_host::chrome::Chrome;
 use fairlightui_host::layers::Drawing;
 use present::State;
 use stats::{Stages, Startup};
 
-/// What the app's thread and the panels' wake the event loop with: a scene
+/// What the app's thread and the chrome's wake the event loop with: a scene
 /// is ready.
 pub struct Built;
 
 
 /// Run the app `make` makes in a window, building its scenes on a thread of
-/// its own, with the panels around it if there is an `inspector`.
-pub fn run<A: App + 'static>(
-    args: Args,
-    make: impl FnOnce() -> A + Send + 'static,
-    inspector: Option<Inspector>,
-    rig_flags: RigFlags,
-) {
+/// its own, dressed with `dress`.
+pub fn run<A: App + 'static>(args: Args, make: impl FnOnce() -> A + Send + 'static, mut dress: Dress) {
     let event_loop = EventLoop::<Built>::with_user_event().build().expect("event loop");
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();
@@ -63,7 +58,7 @@ pub fn run<A: App + 'static>(
     // A scene that fills the window is laid out in what `--size` asks for
     // until the window opens and says again.
     let window = args.window();
-    let wake_panels = {
+    let wake_chrome = {
         let proxy = proxy.clone();
         move || {
             let _ = proxy.send_event(Built);
@@ -85,21 +80,17 @@ pub fn run<A: App + 'static>(
         },
         |notice| eprint!("{notice}"),
     );
-    // Opened while the app builds its first scene rather than after it.
-    // The viewer is not itself without its panels.
-    let panels = inspector.map(|i| {
-        Panels::spawn(i, &mut front, start, args.scheme.unwrap_or_default(), wake_panels).unwrap_or_else(|e| {
-            eprintln!("{e}");
-            std::process::exit(1);
-        })
+    // Made while the app builds its first scene rather than after it.
+    let chrome = dress.chrome.take().map(|make| {
+        make(Dressing { viewed: &mut front, start, scheme: args.scheme.unwrap_or_default(), wake: Box::new(wake_chrome) })
     });
     // The first scene decides how big the window opens.
     front.wait();
     let mut host = Host {
         args,
         front,
-        panels,
-        rig_flags,
+        chrome,
+        relight: dress.relight,
         state: None,
         start,
         cursor: DevicePoint::ZERO,
@@ -125,18 +116,17 @@ struct Host {
     /// The app, on a thread of its own, and what routes input to it and
     /// draws its scenes here.
     front: Front,
-    /// The inspector, and the sidebar and the browser on their thread, when
-    /// there is one.
+    /// What the host draws around the app's scene, which places it, when it
+    /// was dressed with any.
     ///
-    /// Their absence is the viewer as it was: the whole window is the scene
-    /// and resizing rescales it.
-    panels: Option<Panels>,
-    /// What `--layers` and `--rig` asked for.
+    /// Without it the whole window is the scene and resizing rescales it.
+    chrome: Option<Box<dyn Chrome>>,
+    /// What the scene is lit by, from its own, where there is no chrome to
+    /// say.
     ///
-    /// Only read where there are no panels: an inspector seeded from these
-    /// answers for itself from then on, and has to, or a slider would be
-    /// fighting a flag every frame.
-    rig_flags: RigFlags,
+    /// Only read where there is no chrome, which answers for itself, and
+    /// has to, or its controls would be fighting this every frame.
+    relight: Option<Box<dyn Fn(Lighting) -> Lighting>>,
     state: Option<State>,
     start: Instant,
     /// Where the pointer is, as winit reports it.
@@ -173,15 +163,15 @@ struct Host {
     /// What a frame is held for, the app's scene or a layer's; see
     /// [`Host::hold`].
     hold: Hold<Target>,
-    /// The sidebar asked the inspector for something since the last frame,
-    /// so the frame shows the sidebar's answer to what it is told of it.
+    /// The chrome was asked for something since the last frame, so the
+    /// frame shows its answer.
     answering: bool,
 }
 
 /// The window in logical pixels, and how many device pixels each is.
 ///
-/// The space the panels are laid out in and the cursor is reasoned about in.
-/// Winit reports the cursor in device pixels, so everything the panels are
+/// The space the chrome is laid out in and the cursor is reasoned about in.
+/// Winit reports the cursor in device pixels, so everything the chrome is
 /// asked about the pointer has to come back through `unit`.
 fn logical(state: &State) -> (LogicalSize, ScaleFactor) {
     let unit = ScaleFactor(state.window.scale_factor() as f32);
@@ -230,9 +220,9 @@ impl Host {
         self.choose_scheme();
     }
 
-    /// Tell the scene and the panels which scheme is in force: the sidebar's
-    /// choice where there is one, which `--scheme` seeded, and otherwise the
-    /// flag; failing both, the window system's.
+    /// Tell the scene and the chrome which scheme is in force: the chrome's
+    /// choice where there is chrome, and otherwise the flag; failing either,
+    /// the window system's.
     ///
     /// A system that says nothing gets the default.
     ///
@@ -240,8 +230,8 @@ impl Host {
     /// scheme again costs nothing, since a document that is already in it
     /// does nothing.
     fn choose_scheme(&mut self) {
-        let chosen = match &self.panels {
-            Some(p) => p.inspector.scheme,
+        let chosen = match &self.chrome {
+            Some(c) => c.scheme(),
             None => self.args.scheme,
         };
         let scheme = chosen.unwrap_or(match self.system {
@@ -250,8 +240,8 @@ impl Host {
             None => Scheme::default(),
         });
         self.front.scheme(scheme);
-        if let Some(p) = self.panels.as_mut() {
-            p.scheme(scheme);
+        if let Some(c) = self.chrome.as_mut() {
+            c.set_scheme(scheme);
         }
     }
 
@@ -282,10 +272,10 @@ impl Host {
             pointer: Pointer::MOUSE,
         };
         let (logical, unit) = logical(state);
-        let to = match &self.panels {
+        let to = match &self.chrome {
             None => Some(Target::Scene),
-            Some(p) => {
-                let layers = &p.layers;
+            Some(c) => {
+                let layers = c.layers();
                 let grab = layers.grab().map(Target::Layer);
                 let grab = grab.or_else(|| self.front.pane.ui.active().map(|_| Target::Scene));
                 let at = ev.pos.to_logical(unit);
@@ -322,7 +312,7 @@ impl Host {
     fn target_ref(&self, to: Target) -> &Front {
         match to {
             Target::Scene => &self.front,
-            Target::Layer(i) => self.panels.as_ref().expect("routed to a layer").layers.front(i),
+            Target::Layer(i) => self.chrome.as_ref().expect("routed to a layer").layers().front(i),
         }
     }
 
@@ -330,7 +320,7 @@ impl Host {
     fn target(&mut self, to: Target) -> &mut Front {
         match to {
             Target::Scene => &mut self.front,
-            Target::Layer(i) => self.panels.as_mut().expect("routed to a layer").layers.front_mut(i),
+            Target::Layer(i) => self.chrome.as_mut().expect("routed to a layer").layers_mut().front_mut(i),
         }
     }
 
@@ -359,10 +349,9 @@ impl Host {
         // it does not go through a router at all.
         if self.panning {
             let natural = natural(&self.front);
-            if let (Some(state), Some(p)) = (self.state.as_ref(), self.panels.as_mut()) {
+            if let (Some(state), Some(c)) = (self.state.as_ref(), self.chrome.as_mut()) {
                 let (logical, unit) = logical(state);
-                let canvas = p.layers.canvas(logical);
-                p.inspector.pan_by(was.to_logical(unit), to.to_logical(unit), natural, canvas);
+                c.pan(was.to_logical(unit), to.to_logical(unit), natural, logical);
             }
             self.redraw_later();
             return;
@@ -391,11 +380,11 @@ impl Host {
         // convention `Ui` implements and the one a user reaches for to get
         // out of a gesture.
         if button == Button::Middle
-            && let (Some(state), Some(p)) = (self.state.as_ref(), self.panels.as_ref())
+            && let (Some(state), Some(c)) = (self.state.as_ref(), self.chrome.as_ref())
         {
-            if pressed && p.layers.grab().is_none() && self.front.pane.ui.active().is_none() {
+            if pressed && c.layers().grab().is_none() && self.front.pane.ui.active().is_none() {
                 let (logical, unit) = logical(state);
-                if p.layers.canvas(logical).contains(self.cursor.to_logical(unit)) {
+                if c.layers().canvas(logical).contains(self.cursor.to_logical(unit)) {
                     self.panning = true;
                     return;
                 }
@@ -421,12 +410,12 @@ impl Host {
     /// steals nothing -- the router passes modifiers through and no control
     /// reads ctrl. Returns whether the notch was spent here.
     fn zoom_gesture(&mut self, dy: f32) -> bool {
-        let (Some(state), Some(p)) = (self.state.as_ref(), self.panels.as_mut()) else { return false };
+        let (Some(state), Some(c)) = (self.state.as_ref(), self.chrome.as_mut()) else { return false };
         let (logical, unit) = logical(state);
-        if dy == 0.0 || !p.layers.canvas(logical).contains(self.cursor.to_logical(unit)) {
+        if dy == 0.0 || !c.layers().canvas(logical).contains(self.cursor.to_logical(unit)) {
             return false;
         }
-        p.inspector.zoom_step(dy > 0.0);
+        c.zoom(dy > 0.0);
         true
     }
 
@@ -450,13 +439,17 @@ impl Host {
                     View::Height => View::Lit,
                 }
             }
-            Some(Shortcut::Browser) => {
-                if let Some(p) = self.panels.as_mut() {
-                    p.toggle_browser();
-                }
-            }
-            Some(Shortcut::Inspector(command)) => self.command(command),
-            None => {}
+            None => self.chrome_key(event),
+        }
+    }
+
+    /// A key that is not the host's, offered to the chrome.
+    fn chrome_key(&mut self, event: &KeyEvent) {
+        let (Some(state), Some(c)) = (self.state.as_ref(), self.chrome.as_mut()) else { return };
+        let Some(key) = keys::key_name(&event.logical_key) else { return };
+        let (logical, _) = logical(state);
+        if c.key(KeyPress { key, mods: self.mods }, natural(&self.front), logical) {
+            self.choose_scheme();
         }
     }
 
@@ -476,61 +469,43 @@ impl Host {
         changed
     }
 
-    /// One of the sidebar's commands, reached from the keyboard.
-    fn command(&mut self, command: Command) {
-        let (Some(state), Some(p)) = (self.state.as_ref(), self.panels.as_mut()) else { return };
+    /// Take the chrome's newest scenes, and do what it was asked.
+    fn take_chrome(&mut self) {
+        let (Some(state), Some(c)) = (self.state.as_ref(), self.chrome.as_mut()) else { return };
         let (logical, _) = logical(state);
-        let canvas = p.layers.canvas(logical);
-        p.command(command, natural(&self.front), canvas);
-        self.choose_scheme();
-    }
-
-    /// Take the panels' newest scenes, and do what their gestures asked: a
-    /// command to the inspector, or a finish slider's edit to the app.
-    fn take_panels(&mut self) {
-        let (Some(state), Some(p)) = (self.state.as_ref(), self.panels.as_mut()) else { return };
-        let commands = p.take();
-        if commands.is_empty() {
-            return;
+        if c.take(natural(&self.front), logical) {
+            self.answering = true;
+            self.choose_scheme();
         }
-        let (logical, _) = logical(state);
-        let natural = natural(&self.front);
-        self.answering = true;
-        for command in commands {
-            let canvas = p.layers.canvas(logical);
-            p.command(command, natural, canvas);
-        }
-        self.choose_scheme();
     }
 
     /// Whether to hold this frame for a scene that answers something one
     /// scene asked of another -- the app's with a finish slider's edit in
-    /// it, the sidebar's with the inspector it changed -- which is drawn
+    /// it, the chrome's with what it was asked -- which is drawn
     /// when every fence is reached or at
     /// [`PATIENCE`](fairlightui_host::hold::PATIENCE), whichever is first.
     ///
-    /// The first frame is not held but waits for the panels, since it shows
+    /// The first frame is not held but waits for the chrome, since it shows
     /// the window, and a wake would not come until the window was shown.
-    /// Nothing else holds a frame: a pan, a key or a resize draws the panels
+    /// Nothing else holds a frame: a pan, a key or a resize draws the chrome
     /// as last published.
     fn hold(&mut self, event_loop: &ActiveEventLoop, first: bool) -> bool {
         if first {
-            if let Some(p) = self.panels.as_mut() {
-                let commands = p.settle();
-                assert!(commands.is_empty(), "a gesture on the panels before they were drawn");
+            if let Some(c) = self.chrome.as_mut() {
+                c.settle();
             }
             return false;
         }
         self.hold.asked(Target::Scene, &mut self.front);
-        if let Some(p) = self.panels.as_mut() {
-            for (i, front) in p.layers.fronts_mut() {
+        if let Some(c) = self.chrome.as_mut() {
+            for (i, front) in c.layers_mut().fronts_mut() {
                 self.hold.asked(Target::Layer(i), front);
             }
         }
-        let (front, panels) = (&self.front, &self.panels);
+        let (front, chrome) = (&self.front, &self.chrome);
         let reached = |to, fence| match to {
             Target::Scene => front.reached(fence),
-            Target::Layer(i) => panels.as_ref().expect("held for a layer").layers.front(i).reached(fence),
+            Target::Layer(i) => chrome.as_ref().expect("held for a layer").layers().front(i).reached(fence),
         };
         match self.hold.until(Instant::now(), reached) {
             Some(until) => {
@@ -544,27 +519,26 @@ impl Host {
         }
     }
 
-    /// Draw a frame: the app's newest scene, placed, and the panels over it.
+    /// Draw a frame: the app's newest scene, placed, and the chrome over it.
     ///
-    /// The app's scene and the panels' were built on threads of their own,
-    /// the app's and the overlay's.
+    /// The app's scene and the chrome's were built on threads of their own.
     /// A transition on its way draws again without building anything.
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
-        self.take_panels();
+        self.take_chrome();
         let Some(state) = self.state.as_ref() else { return };
         let first = !state.shown;
         let t = self.start.elapsed().as_secs_f64();
         let target = DeviceSize::from_whole(state.swapchain.size());
         let (logical, unit) = logical(state);
-        if let Some(p) = self.panels.as_mut() {
-            p.layers.lay_out(logical, unit);
+        if let Some(c) = self.chrome.as_mut() {
+            c.layers_mut().lay_out(logical, unit);
         }
 
         // What a scene that fills the window is laid out in: the canvas
-        // between the panels, or the whole window.
-        let area = self.panels.as_ref().map_or(logical, |p| p.layers.canvas(logical).size());
+        // the chrome leaves, or the whole window.
+        let area = self.chrome.as_ref().map_or(logical, |c| c.layers().canvas(logical).size());
         self.front.window(area.as_scene());
-        let sources = self.panels.as_ref().is_some_and(Panels::wants_sources);
+        let sources = self.chrome.as_ref().is_some_and(|c| c.sources());
         if sources != self.sources {
             self.sources = sources;
             self.front.sources(sources);
@@ -574,45 +548,38 @@ impl Host {
             self.stages.built += 1;
         }
 
-        // Where the scene lands is the inspector's business when there is
-        // one: it holds the zoom and the pan, and knows how much of the
-        // window is canvas. Without one this is the fit the viewer always
-        // had, window-sized and centred.
+        // Where the scene lands is the chrome's business when there is
+        // chrome: it holds the zoom and the pan, and knows how much of the
+        // window is canvas. Without it this is the fit the viewer always had,
+        // window-sized and centred.
         let natural = natural(&self.front);
         let lighting = self.front.scene().expect("built before the window opened").lighting;
-        let (fit, area, lighting, pixels) = match self.panels.as_mut() {
-            Some(p) => {
-                let canvas = p.layers.canvas(logical);
-                let insp = &mut p.inspector;
-                // A wider sidebar needs a wider window to leave a canvas
-                // beside it.
-                let min = insp.min_window();
+        let (fit, area, lighting, pixels) = match self.chrome.as_mut() {
+            Some(c) => {
+                // Wider chrome needs a wider window to leave a canvas beside
+                // it.
+                let min = c.min_window();
                 if self.min_window != Some(min) {
                     self.min_window = Some(min);
                     let (w, h) = min.whole();
                     state.window.set_min_inner_size(Some(winit::dpi::LogicalSize::new(w, h)));
                 }
-                insp.unit = unit;
-                insp.observe(lighting);
-                // Every frame: a zoom-out or a resize moves the limit, so
-                // clamping only on a drag would leave a scene flung off an
-                // edge it was legal before.
-                insp.clamp_pan(natural, canvas);
-                (insp.fit(natural, canvas, unit), canvas.to_device(unit), insp.lighting(), insp.pixels)
+                let placed = c.place(natural, logical, unit, lighting);
+                (placed.fit, c.layers().canvas(logical).to_device(unit), placed.lighting, placed.pixels)
             }
             None => (
                 Fit::contain(natural, target),
                 DeviceRect::from_size(target),
-                self.rig_flags.applied(lighting),
+                self.relight.as_ref().map_or(lighting, |f| f(lighting)),
                 self.args.pixels,
             ),
         };
         let place = Placement::new(natural, fit, area, pixels);
 
-        if let Some(p) = self.panels.as_mut() {
-            p.tell(unit, place.fit);
+        if let Some(c) = self.chrome.as_mut() {
+            c.placed(unit, place.fit);
             if std::mem::take(&mut self.answering) {
-                let (to, fence) = p.answered();
+                let (to, fence) = c.answered();
                 self.hold.fence(to, fence);
             }
         }
@@ -634,7 +601,7 @@ impl Host {
             fit: place.drawn,
             glyphs: &mut pane.glyphs,
         };
-        let overlays = self.panels.as_mut().map_or_else(Vec::new, |p| p.layers.drawings(t));
+        let overlays = self.chrome.as_mut().map_or_else(Vec::new, |c| c.layers_mut().drawings(t));
         self.stages.animate += animating.elapsed();
         let composed = state.compose(self.args.gamma, self.args.view, drawn, &place, overlays, &mut self.stages);
 
@@ -670,7 +637,7 @@ impl Host {
         // A transition on its way draws again without building: the scene
         // it is moving towards is the one already built. Anything the app
         // asked for comes from its thread.
-        if self.front.pane.moving() || self.panels.as_ref().is_some_and(|p| p.layers.moving()) {
+        if self.front.pane.moving() || self.chrome.as_ref().is_some_and(|c| c.layers().moving()) {
             state.window.request_redraw();
         }
     }
@@ -691,11 +658,11 @@ impl ApplicationHandler<Built> for Host {
         if self.state.is_some() {
             return;
         }
-        // The scene decides its own half and the panels add their furniture,
+        // The scene decides its own half and the chrome adds its furniture,
         // so a scene still opens at the size it was designed for whether or
         // not there are controls beside it.
         let scene = LogicalSize::from_whole(self.args.target(natural(&self.front)));
-        let size = self.panels.as_ref().map_or(scene, |p| p.inspector.window(scene));
+        let size = self.chrome.as_ref().map_or(scene, |c| c.window(scene));
         let (w, h) = size.whole();
         // Hidden until the first frame is drawn into it, which is the better
         // part of half a second on Windows: an empty window that long reads
@@ -705,11 +672,10 @@ impl ApplicationHandler<Built> for Host {
             .with_visible(false)
             .with_title(self.front.title().to_string())
             .with_inner_size(winit::dpi::LogicalSize::new(w, h));
-        if let Some(p) = &self.panels {
-            // Otherwise the sidebar can be dragged into a shape it was not
-            // laid out for, and the clip on its body is all that stops the
-            // page spilling over the canvas.
-            let (mw, mh) = p.inspector.min_window().whole();
+        if let Some(c) = &self.chrome {
+            // Otherwise the chrome can be dragged into a shape it was not
+            // laid out for.
+            let (mw, mh) = c.min_window().whole();
             attrs = attrs.with_min_inner_size(winit::dpi::LogicalSize::new(mw, mh));
         }
         if let Some(spec) = self.args.display.as_deref() {
@@ -743,12 +709,12 @@ impl ApplicationHandler<Built> for Host {
         }
     }
 
-    /// A scene built on the app's thread or the panels', ready to draw.
+    /// A scene built on the app's thread or the chrome's, ready to draw.
     ///
-    /// The panels' is taken now rather than at the frame, so an edit or a
-    /// command one of their gestures asked for is made as soon as it can be.
+    /// The chrome's is taken now rather than at the frame, so what one of
+    /// its gestures asked for is done as soon as it can be.
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, _built: Built) {
-        self.take_panels();
+        self.take_chrome();
         self.redraw_later();
     }
 

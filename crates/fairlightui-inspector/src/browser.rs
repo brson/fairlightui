@@ -35,7 +35,7 @@ use fairlightui_core::window::{LogicalSize, ScaleFactor};
 use fairlightui_lang::literal;
 use fairlightui_lang::{Controller, Document, Hosted, Notice, Scheme, Scope, Value};
 
-use crate::layout::{Dock, Edge};
+use fairlightui_host::layout::{Dock, Edge};
 use crate::panel::{self, record, text};
 use crate::scroll_list::{self, ScrollList};
 

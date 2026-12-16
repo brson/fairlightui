@@ -35,7 +35,7 @@ fn a_flag_without_its_value_is_refused_rather_than_skipped() {
 fn timing_is_a_flag_and_off_unless_asked() {
     assert!(!args(&["panel.fui"]).timing);
     assert!(args(&["panel.fui", "--timing"]).timing);
-    assert!(fairlightui_view::FLAGS.contains("--timing"), "and `--help` says so");
+    assert!(fairlightui_view::help().contains("--timing"), "and `--help` says so");
 }
 
 #[test]
@@ -46,7 +46,7 @@ fn the_view_is_lit_unless_asked_for_the_heights() {
     assert_eq!(args(&["panel.fui", "--view", "lit"]).view, View::Lit);
     let e = try_args(&["--view", "normals"]).unwrap_err();
     assert!(e.contains("`--view` is `lit` or `height`"), "{e}");
-    assert!(fairlightui_view::FLAGS.contains("--view"), "and `--help` says so");
+    assert!(fairlightui_view::help().contains("--view"), "and `--help` says so");
 }
 
 #[test]

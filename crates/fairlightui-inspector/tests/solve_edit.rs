@@ -7,7 +7,7 @@ use std::sync::Arc;
 use fairlightui_core::source::{Derived, Site, UseOf};
 use fairlightui_core::text::FixedMetrics;
 use fairlightui_lang::{Document, Hosted};
-use fairlightui_view::literals::solve_edit;
+use fairlightui_inspector::literals::solve_edit;
 
 /// A frame of `doc`, written as `name`: the rig's exposure, and its
 /// derivation.

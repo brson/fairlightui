@@ -1661,7 +1661,7 @@ The other checked-in documents:
 | `crates/fairlightui-lang/examples/tiles.fui` | a 1920x1080 scene on a 30px module, placed by arithmetic on `at` and `size` |
 | `crates/fairlightui-view/examples/showcase/showcase.fui` | every capability on five pages -- one `if` chain on `model.page`, five `lib_button` tabs, every table a `for` over records -- with a RIG page of sliders and a SHADING row of switches driving the rig; its `main.rs` only writes a waveform into the model |
 | `crates/fairlightui-view/examples/nonogram/` | five documents and a Rust controller behind a component |
-| `crates/fairlightui-view/src/inspector.fui` | the viewer's own sidebar, a component for each page, each with Rust behind it |
+| `crates/fairlightui-inspector/src/inspector.fui` | the viewer's own sidebar, a component for each page, each with Rust behind it |
 | `swatches/*.fui` | sheets for looking at the library, controls, cylinders, elevation, motion and appearance; `library.fui` is every uilib component and prelude role, with no rig or theme of its own |
 
 `tests/documents.rs` parses, evaluates, lays out and drives the first three
@@ -2003,7 +2003,7 @@ route.
 **The window does not follow the scene's size.** It opens at the size of a
 frame built before it exists, and keeps it. The fit does follow: every frame
 re-reads the viewport of the newest scene built
-(`crates/fairlightui-view/src/window/mod.rs`), so a document saved at a new
+(`crates/fairlightui-desktop/src/window/mod.rs`), so a document saved at a new
 `size` is drawn at that size, in a window that may now be the wrong shape for
 it.
 

@@ -33,7 +33,7 @@ use fairlightui_lang::{BoundTo, Controller, Document, Hosted, Notice, Scheme, Sc
 
 use crate::browser::Ident;
 use crate::inspector::{Command, Inspector, Mode, Source, Tab};
-use crate::layout::{Dock, Edge};
+use fairlightui_host::layout::{Dock, Edge};
 use crate::lighting_page::LightingPage;
 use crate::literals::{Made, Slider};
 use crate::panel::{self, record, text};

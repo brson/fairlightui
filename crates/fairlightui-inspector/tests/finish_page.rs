@@ -19,11 +19,11 @@ use fairlightui_core::ui::Ui;
 use fairlightui_gpu::{Frame, Renderer};
 use fairlightui_text::bundled;
 
-use fairlightui_view::document::DocumentApp;
-use fairlightui_view::inspector::{Inspector, Mode};
-use fairlightui_view::picker::View;
-use fairlightui_view::sidebar::{Said, Sidebar};
-use fairlightui_view::App;
+use fairlightui_host::document::DocumentApp;
+use fairlightui_inspector::inspector::{Inspector, Mode};
+use fairlightui_inspector::picker::View;
+use fairlightui_inspector::sidebar::{Said, Sidebar};
+use fairlightui_host::App;
 
 const DOC: &str = r#"defs colors {
   let gray = #4b4b4b
@@ -253,10 +253,10 @@ fn shoot(host: &mut Host) {
     let insp = &host.insp;
     let fit = insp.fit(host.scene.viewport(), insp.canvas(WINDOW), UNIT);
     let list = host.scene.display.fitted(fit);
-    let atlas = fairlightui_view::text::atlas_for(&list);
+    let atlas = fairlightui_host::text::atlas_for(&list);
     let (chrome, cfit) = host.chrome();
     let chrome_list = chrome.display.fitted(cfit);
-    let chrome_atlas = fairlightui_view::text::atlas_for(&chrome_list);
+    let chrome_atlas = fairlightui_host::text::atlas_for(&chrome_list);
     let frame = |display, materials, lighting, glyphs| Frame {
         display,
         materials,
@@ -286,7 +286,7 @@ fn shoot(host: &mut Host) {
 fn a_line_chosen_in_the_browser_is_the_finish_pages_pick() {
     let path = file("browsed");
     let mut host = Host::open(&path);
-    let mut browser = fairlightui_view::browser::Browser::open().unwrap();
+    let mut browser = fairlightui_inspector::browser::Browser::open().unwrap();
     browser.observe(&host.scene);
     let o = &host.scene.sources.as_ref().unwrap().outline;
     let red = o
@@ -837,7 +837,7 @@ fn a_row_is_picked_between_its_children_and_its_gap_edited() {
     assert_eq!(v.prop, 0, "the first property shown, having no finish");
 
     // The browser picks the same row there.
-    let mut browser = fairlightui_view::browser::Browser::open().unwrap();
+    let mut browser = fairlightui_inspector::browser::Browser::open().unwrap();
     browser.observe(&host.scene);
     assert!(browser.pick(&host.scene, between));
     let o = &host.scene.sources.as_ref().unwrap().outline;

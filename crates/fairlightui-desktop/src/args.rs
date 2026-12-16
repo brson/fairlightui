@@ -24,7 +24,7 @@ pub struct Args {
     /// `--check`: load the scene, build one frame, say what is wrong with it
     /// and exit, non-zero if anything was. No window and no GPU.
     pub check: bool,
-    /// `--complete`: `--check` loads with [`fairlightui_lang::Mode::Complete`].
+    /// `--complete`: `--check` loads with the language's `Mode::Complete`.
     pub complete: bool,
     pub caps: bool,
     /// Multiple of the scene's natural size.
@@ -74,28 +74,6 @@ pub struct Args {
     ///
     /// [`OOTF_UNITY`]: fairlightui_core::output::OOTF_UNITY
     pub gamma: f32,
-    /// Open with the control sidebar: the rig, the shading and the zoom.
-    ///
-    /// Three states rather than two. `None` is "not asked", which is what lets
-    /// the viewer binary default it on while `run` leaves it off for every
-    /// other host -- a demo that grew a second SHADING row without being asked
-    /// would be a surprise, and the showcase already has one.
-    ///
-    /// With the sidebar the window no longer rescales the scene as it is
-    /// resized: the zoom is a control, and resizing changes how much of the
-    /// scene you can see. `--no-inspector` is the viewer as it was.
-    pub inspector: Option<bool>,
-    /// `--layers MASK`: one character per shading switch, `0` for off.
-    pub layers: Option<String>,
-    /// How much bigger than its designed size the sidebar is drawn.
-    ///
-    /// On top of whatever the display already contributes: the chrome is laid
-    /// out in logical pixels and the window's scale factor multiplies them, so
-    /// this is not a substitute for system scaling but a preference about how
-    /// much room a tool's controls should take. Defaults to
-    /// `FAIRLIGHTUI_UI_SCALE`, which is where a machine-specific answer
-    /// belongs, the way `FAIRLIGHTUI_DISPLAY` is.
-    pub ui_scale: f32,
     /// `--pixels`: draw the scene at 1:1 and enlarge it, nearest-neighbour, rather
     /// than drawing it again at the zoom.
     ///
@@ -106,13 +84,6 @@ pub struct Args {
     /// Waits for the GPU after every frame to measure it, so the frames it
     /// times are not the frames it would draw; see `Renderer::measure`.
     pub timing: bool,
-    /// `--rig K=V,...`: rig fields by the names a `lighting` block uses.
-    ///
-    /// With `--layers`, the reason a look dialled in by hand is reproducible:
-    /// PRINT RIG writes the block, these two put it back, and `--png` needs no
-    /// display to render it. Applied whether or not there is a sidebar --
-    /// which is the point, since the headless path has no window at all.
-    pub rig: Option<String>,
     /// `--scheme light|dark`: draw in this one whatever the window system asks
     /// for.
     ///
@@ -148,12 +119,8 @@ impl Default for Args {
             display: None,
             sdr: false,
             gamma: fairlightui_core::output::OOTF_UNITY,
-            inspector: None,
-            layers: None,
-            rig: None,
             pixels: false,
             timing: false,
-            ui_scale: crate::inspector::DEFAULT_UI_SCALE,
             scheme: None,
             view: View::Lit,
         }
@@ -165,22 +132,20 @@ impl Args {
     /// exiting on `--help`, and exiting with what was wrong on a flag that
     /// cannot be read.
     pub fn parse(prelude: &str) -> Args {
-        let mut a = Args::parse_from(std::env::args().skip(1), prelude).unwrap_or_else(|e| {
+        let a = Args::parse_from(std::env::args().skip(1), prelude).unwrap_or_else(|e| {
             eprintln!("{e}\n\n{FLAGS}");
             std::process::exit(2);
         });
-        // The flag wins; the variable is the standing preference behind it.
-        if a.display.is_none() {
-            a.display = std::env::var("FAIRLIGHTUI_DISPLAY").ok().filter(|s| !s.is_empty());
+        a.from_environment()
+    }
+
+    /// Take what the flags left unsaid from the environment: the standing
+    /// preferences behind them, which a flag given wins over.
+    pub fn from_environment(mut self) -> Args {
+        if self.display.is_none() {
+            self.display = std::env::var("FAIRLIGHTUI_DISPLAY").ok().filter(|s| !s.is_empty());
         }
-        if a.ui_scale == crate::inspector::DEFAULT_UI_SCALE
-            && let Ok(v) = std::env::var("FAIRLIGHTUI_UI_SCALE")
-            && let Ok(v) = v.parse::<f32>()
-            && v > 0.0
-        {
-            a.ui_scale = v;
-        }
-        a
+        self
     }
 
     /// Parse `args`, refusing a flag whose value is missing or unreadable.
@@ -215,16 +180,6 @@ impl Args {
                 "--caps" => a.caps = true,
                 "--sdr" => a.sdr = true,
                 "--pixels" => a.pixels = true,
-                "--inspector" => a.inspector = Some(true),
-                "--no-inspector" => a.inspector = Some(false),
-                "--ui-scale" => {
-                    let v: f32 = number(&arg, &mut it)?;
-                    if v > 0.0 {
-                        a.ui_scale = v;
-                    }
-                }
-                "--layers" => a.layers = Some(value(&arg, &mut it)?),
-                "--rig" => a.rig = Some(value(&arg, &mut it)?),
                 "--view" => {
                     let v = value(&arg, &mut it)?;
                     a.view = match v.as_str() {

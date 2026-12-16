@@ -6,11 +6,10 @@ use fairlightui_core::output::OutputTransform;
 use fairlightui_core::window::{DeviceRect, DeviceSize};
 use fairlightui_gpu::{Frame, Renderer};
 
-use crate::rig::RigFlags;
-use crate::{App, Args, Notice, Placement, text};
+use crate::{App, Args, Dress, Notice, Placement, text};
 
 /// Run `app` as `args` asks, which is one of `--check`, `--dump` and `--png`.
-pub fn run(args: &Args, rig_flags: &RigFlags, mut app: impl App) {
+pub fn run(args: &Args, dress: &Dress, mut app: impl App) {
     let mut metrics = fairlightui_text::bundled::shaper();
     if args.check {
         let said = crate::check(&mut app, &mut metrics);
@@ -57,10 +56,10 @@ pub fn run(args: &Args, rig_flags: &RigFlags, mut app: impl App) {
         display: &display,
         materials: &scene.materials,
         // The chrome is a live instrument and has no business in a picture
-        // of a panel, so a PNG is the scene alone -- at the rig the flags
-        // describe, which is what makes a look reproducible without a
-        // display to dial it in on.
-        lighting: rig_flags.applied(scene.lighting).scaled(place.drawn.scale),
+        // of a panel, so a PNG is the scene alone -- lit as the host was
+        // dressed to light it, which is what makes a look reproducible
+        // without a display to dial it in on.
+        lighting: dress.relit(scene.lighting).scaled(place.drawn.scale),
         // A file is not a display, so there is no headroom to spend and
         // nothing to anchor to.
         transform: OutputTransform::Sdr,

@@ -47,7 +47,7 @@ jobs:
       - name: Test with embedded resources
         env:
           FAIRLIGHTUI_RESOURCES: embedded
-        run: cargo test --no-fail-fast -p fairlightui-lang -p fairlightui-host -p fairlightui-view -p fairlightui-gen
+        run: cargo test --no-fail-fast -p fairlightui-lang -p fairlightui-host -p fairlightui-desktop -p fairlightui-inspector -p fairlightui-view -p fairlightui-gen
       # The plugin-window tests read `DISPLAY` and skip without one, so they
       # run again under Xvfb, as `just test-plugin-window` runs them.
       - name: Test plugin windows

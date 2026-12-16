@@ -1,0 +1,19 @@
+[package]
+name = "fairlightui-desktop"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "fairlightui on the desktop: an app in a window, or a PNG"
+
+[dependencies]
+fairlightui-core = { workspace = true, features = ["serde"] }
+fairlightui-gpu.workspace = true
+fairlightui-host = { workspace = true, features = ["document"] }
+fairlightui-text.workspace = true
+png = "0.18"
+postcard = { version = "1", features = ["alloc"] }
+pollster = "1.0"
+web-time = "1.1"
+wgpu = "30"
+winit = "0.30"

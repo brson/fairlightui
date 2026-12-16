@@ -11,7 +11,7 @@ default:
 # what an installed build reads; see `botdocs/plan-vio.md`.
 test:
     cargo test --all
-    FAIRLIGHTUI_RESOURCES=embedded cargo test -p fairlightui-lang -p fairlightui-host -p fairlightui-view -p fairlightui-gen
+    FAIRLIGHTUI_RESOURCES=embedded cargo test -p fairlightui-lang -p fairlightui-host -p fairlightui-desktop -p fairlightui-inspector -p fairlightui-view -p fairlightui-gen
     just test-formal-short
 
 # A short run of `test-formal`, where Lean is installed, so that a change to

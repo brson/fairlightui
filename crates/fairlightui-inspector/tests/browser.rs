@@ -19,7 +19,7 @@ use fairlightui_core::window::{DevicePoint, LogicalRect, LogicalSize, ScaleFacto
 use fairlightui_gpu::{Frame, Renderer};
 use fairlightui_lang::{Document, Hosted};
 use fairlightui_text::bundled;
-use fairlightui_view::browser::Browser;
+use fairlightui_inspector::browser::Browser;
 
 const W: f32 = 1200.0;
 const H: f32 = 640.0;
@@ -242,7 +242,7 @@ fn the_browser_draws_over_the_scene_and_marks_the_selection() {
     let r = fit.rect(b.mark().expect("a box"));
     assert!(r.x >= b.panel_w(1.0), "the mark is under the browser: {r:?}");
     // The mark is in the scene's units, drawn with the scene's fit.
-    let mut marker = fairlightui_view::mark::Mark::open().unwrap_or_else(|e| panic!("{e}"));
+    let mut marker = fairlightui_inspector::mark::Mark::open().unwrap_or_else(|e| panic!("{e}"));
     marker.rect = b.mark();
     marker.px = 1.0 / fit.scale;
     let mark = marker.scene(&mut bundled::shaper());
@@ -258,9 +258,9 @@ fn the_browser_draws_over_the_scene_and_marks_the_selection() {
     let scene_list = scene.display.fitted(fit);
     let chrome_list = chrome.display.fitted(cfit);
     let mark_list = mark.display.fitted(fit);
-    let atlas = fairlightui_view::text::atlas_for(&scene_list);
-    let mark_atlas = fairlightui_view::text::atlas_for(&mark_list);
-    let chrome_atlas = fairlightui_view::text::atlas_for(&chrome_list);
+    let atlas = fairlightui_host::text::atlas_for(&scene_list);
+    let mark_atlas = fairlightui_host::text::atlas_for(&mark_list);
+    let chrome_atlas = fairlightui_host::text::atlas_for(&chrome_list);
     let frame = |display, materials, lighting, glyphs| Frame {
         display,
         materials,

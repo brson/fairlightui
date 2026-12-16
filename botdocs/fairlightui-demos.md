@@ -141,6 +141,18 @@ looks at them first, as `fairlightui-view` looks at `Args::scene`. Call
 either before starting a thread of your own: on WSL it sets an environment
 variable to reach the GPU.
 
+Three crates make this. `fairlightui-desktop` is the host: the winit
+window, the PNG, the flags. `fairlightui-inspector` is the viewer's
+sidebar, browser and mark, written against `fairlightui-host` alone and
+knowing no window library. `fairlightui-view` ties them: its `run` and
+`run_with` are `fairlightui_desktop::run_dressed` with the inspector as the
+host's chrome when `--inspector` asks for it, and its flags are the
+inspector's added to the host's. The host knows the inspector only as
+`fairlightui_host::chrome::Chrome` -- the layers it draws, where the scene
+goes among them and how it is lit, the keys it takes, its scheme, and the
+frames held for its answers -- so a host may be dressed with other chrome,
+or none, through `fairlightui_desktop::Dress`.
+
 The app is made by a closure because, in a window, it lives on a thread of
 its own (`fairlightui_host::Front`): its scenes are built there, and the
 window's thread routes input, springs transitions and scrolls towards the
@@ -196,7 +208,7 @@ What the router emits, from `fairlightui_core::ui::Action`:
 A window can show more than one app, each on a `Front` of its own: the
 viewer's overlay -- the sidebar, the browser and the selection mark -- is an
 app over the one it shows, written against nothing but what follows
-(`fairlightui-view/src/overlay.rs` is the worked example).
+(`fairlightui-inspector/src/overlay.rs` is the worked example).
 
 **One app, several places** is an app of several views: `App::views` says
 how many, and `App::view_scene`, `view_apply`, `view_pointer`, `view_focus`
@@ -540,7 +552,7 @@ routes input to it, the scheduling of frames an app asks for, the animator
 and the glyph atlas. The web page, with no threads, uses the `Editor`,
 which does the same on one. What differs is the window around it:
 
-| | `fairlightui-view` | `fairlightui-baseview` | `fairlightui-web` |
+| | `fairlightui-desktop` | `fairlightui-baseview` | `fairlightui-web` |
 | --- | --- | --- | --- |
 | window | owned, with winit's event loop | a child of `parent`, or its own, driven by baseview's callbacks | a canvas the page owns, driven by animation frames |
 | a frame asked for by time | the build thread's timer, then a user event | the build thread's timer, then a `WindowWaker` | a timer, then an animation frame |
@@ -664,9 +676,11 @@ for `--release`:
 | `fairlightui_host::{Message, Link, Rewriter, Capture, Watched, Clicked, Fence}` | apps reaching each other by capabilities, and frames held for their answers (§3.1) |
 | `fairlightui_view::run(make)` | parse this process's arguments and host the app `make` makes |
 | `fairlightui_view::run_with(args, make)` | the same, arguments already parsed |
-| `fairlightui_view::Args::parse(prelude)` | parse, printing `prelude` and `FLAGS` on `--help` |
+| `fairlightui_view::Args::parse(prelude)` | parse, printing `prelude` and every flag on `--help` |
 | `fairlightui_view::Args::parse_from(iter, prelude)` | parse a list, `Err` on a bad flag |
-| `fairlightui_view::FLAGS` | the flags' help text |
+| `fairlightui_view::help()` | every flag's help text: the viewer's, then the host's |
+| `fairlightui_desktop::run_dressed(args, make, dress)` | host the app dressed with `Dress`: the chrome around it, and how a scene is lit where there is none |
+| `fairlightui_host::chrome::Chrome` | what a host draws around its app, and the say it has in where the app's scene goes |
 | `fairlightui_view::caps()` | what `--caps` prints |
 | `fairlightui_view::SceneFile::open(path)` | an `App` that is a `.flui` |
 | `fairlightui_host::document::DocumentApp::open(path)` | an `App` that is a `.fui`, reloaded on save; the `document` feature, re-exported as `fairlightui_view::document` |

@@ -1,6 +1,6 @@
 //! What every fairlightui host shares.
 //!
-//! A host is a window around an [`App`]. `fairlightui-view` owns its window
+//! A host is a window around an [`App`]. `fairlightui-desktop` owns its window
 //! and runs winit's event loop; `fairlightui-baseview` is handed a window by a
 //! plugin host and is driven by baseview's callbacks; `fairlightui-web` draws
 //! into a page's canvas and is driven by the browser's animation frames. What
@@ -27,6 +27,8 @@
 //! - [`layers`], apps over the one a window shows: placed, hit-tested,
 //!   drawn and routed to without knowing which is which.
 //! - [`hold`], holding a frame until a scene answers what another asked.
+//! - [`chrome`], what a host draws around the app it shows -- a viewer's
+//!   panels -- and the say it has in where the app's scene goes.
 //! - [`text`], the glyph atlas.
 //! - [`document`], with the `document` feature: a `.fui` file as an app.
 //!
@@ -34,6 +36,7 @@
 //! events into [`Event`]s, the swapchain, and when to ask the window system
 //! for a frame.
 
+pub mod chrome;
 #[cfg(feature = "document")]
 pub mod document;
 pub mod held;

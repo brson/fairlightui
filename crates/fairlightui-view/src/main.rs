@@ -13,7 +13,7 @@
 //! See `botdocs/fairlightui-demos.md`.
 
 use fairlightui_view::document::DocumentApp;
-use fairlightui_view::{Args, FLAGS, SceneFile};
+use fairlightui_view::{Args, SceneFile};
 
 /// `--check` on a file: say what is wrong with it, or that nothing is, and
 /// return the exit status. Neither kind of file needs a window or a GPU.
@@ -50,7 +50,7 @@ fn main() {
     {
         std::process::exit(check(path, args.complete));
     }
-    match args.scene.take() {
+    match args.host.scene.take() {
         // `.fui` is what you write, `.flui` is what the renderer eats. One is
         // a document that is evaluated every frame; the other is an already
         // flattened scene.
@@ -62,7 +62,7 @@ fn main() {
         }),
         Some(path) => fairlightui_view::run_with(args, move || SceneFile::open(&path)),
         None => {
-            eprintln!("fairlightui-view: no file to look at\n\n{}\n{FLAGS}", include_str!("usage.txt"));
+            eprintln!("fairlightui-view: no file to look at\n\n{}\n{}", include_str!("usage.txt"), fairlightui_view::help());
             std::process::exit(2);
         }
     }

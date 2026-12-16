@@ -2,7 +2,7 @@
 //! drawn by one app beside the one the viewer shows, on a [`Front`] of its
 //! own like any app.
 //!
-//! [`Overlay`] is one state -- the [`Sidebar`] with its pages, the
+//! `Overlay` is one state -- the [`Sidebar`] with its pages, the
 //! [`Browser`], and the [`Mark`] -- drawn as three
 //! [views](App::views), since its parts go to three places: the sidebar
 //! docked against the window's right edge, the browser against its left,
@@ -28,9 +28,10 @@
 //! line chosen in the tree is the finish page's pick too. The mark outlines
 //! it while either is open.
 //!
-//! The window's thread keeps the [`Inspector`], which places the scene every
-//! frame and which the pan, the zoom and the keys change directly, and tells
-//! the overlay of it and of the zoom. No frame waits for the overlay but the
+//! [`Panels`] is the overlay as the host holds it: the host's
+//! [`Chrome`], which the host's thread keeps with the [`Inspector`]. The
+//! inspector places the scene every frame, the pan, the zoom and the keys
+//! change it directly, and the overlay is told of it and of the zoom. No frame waits for the overlay but the
 //! first, which settles on scenes built from everything it was told before
 //! it, and those the overlay or the window asked to be answered.
 
@@ -41,11 +42,14 @@ use web_time::Instant;
 
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
+use fairlightui_core::interact::{KeyName, KeyPress};
+use fairlightui_core::lighting::Lighting;
 use fairlightui_core::node::Id;
 use fairlightui_core::scene::Scene;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
-use fairlightui_core::window::{LogicalRect, LogicalSize, ScaleFactor};
+use fairlightui_core::window::{LogicalPoint, LogicalSize, ScaleFactor};
+use fairlightui_host::chrome::{Chrome, Placed};
 use fairlightui_host::layers::{Layer, Layers, Target};
 use fairlightui_host::layout::{self, Anchor};
 use fairlightui_host::{App, Capture, Clicked, Fence, Front, Message, NextFrame, Notice, RELOAD_POLL, Rewriter, Watched};
@@ -332,13 +336,14 @@ impl App for Overlay {
     }
 }
 
-/// The viewer's overlay as layers, and the inspector it is a view of.
+/// The viewer's overlay as layers, and the inspector it shows: the chrome a
+/// viewer draws around the scene.
 ///
-/// Which layer is which is known here and nowhere else: the window draws,
+/// Which layer is which is known here and nowhere else: the host draws,
 /// places and routes to them as it would any layers.
 pub struct Panels {
-    pub inspector: Inspector,
-    pub layers: Layers,
+    inspector: Inspector,
+    layers: Layers,
     /// The layer of the sidebar's view, through which the overlay is told
     /// things; any of its views would do.
     sidebar: usize,
@@ -348,10 +353,46 @@ pub struct Panels {
     zoomed: Option<f32>,
 }
 
+/// What a key pressed means to the inspector, while no text field has the
+/// keyboard.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Keyed {
+    Command(Command),
+    /// Open the browser, or fold it away.
+    Browser,
+}
+
+/// What `key` means to the inspector, if it means anything.
+///
+/// Letters are the same either case.
+pub fn keyed(key: KeyPress) -> Option<Keyed> {
+    let c = match key.key {
+        KeyName::Tab => return Some(Keyed::Command(Command::NextTab)),
+        KeyName::Char(c) => c.to_ascii_lowercase(),
+        _ => return None,
+    };
+    let command = match c {
+        'b' => return Some(Keyed::Browser),
+        '-' | '_' => Command::Zoom(false),
+        '=' | '+' => Command::Zoom(true),
+        '0' => Command::ZoomFit,
+        '1' => Command::ZoomOne,
+        'n' => Command::Pixels,
+        'p' => Command::PrintRig,
+        't' => Command::NextScheme,
+        // Hiding the sidebar gives the whole window to the scene, which is
+        // what a screenshot of the design wants.
+        's' => Command::Hide,
+        'f' => Command::NextMode,
+        _ => return None,
+    };
+    Some(Keyed::Command(command))
+}
+
 impl Panels {
-    /// Start the overlay on a thread of its own, drawing in `scheme` and
-    /// counting time from `start`, and return once its documents have
-    /// opened, or say why one did not.
+    /// Start the overlay showing `inspector` on a thread of its own, drawing
+    /// in `scheme` and counting time from `start`, and return once its
+    /// documents have opened, or say why one did not.
     ///
     /// It is granted the `viewed` app's scenes and clicks, and the right to
     /// edit its source.
@@ -420,25 +461,13 @@ impl Panels {
         })
     }
 
+    /// The inspector, as the window's thread keeps it.
+    pub fn inspector(&self) -> &Inspector {
+        &self.inspector
+    }
+
     fn overlay(&mut self) -> &mut Front {
         self.layers.front_mut(self.sidebar)
-    }
-
-    /// Take the overlay's newest scenes, and the commands the sidebar asked
-    /// of the window since last time.
-    pub fn take(&mut self) -> Vec<Command> {
-        self.layers.take();
-        self.heard()
-    }
-
-    /// Wait for the overlay's scenes built from everything it has been told,
-    /// and take them.
-    ///
-    /// For the first frame, which shows the window and so cannot be held
-    /// for a wake that would only come once it is shown.
-    pub fn settle(&mut self) -> Vec<Command> {
-        self.layers.settle();
-        self.heard()
     }
 
     /// What the overlay has said since last time: the sidebar's commands,
@@ -459,19 +488,52 @@ impl Panels {
         commands
     }
 
-    /// A fence the frame should be held for until the overlay has answered
-    /// everything it was sent: what the window did with its commands.
-    pub fn answered(&mut self) -> (Target, Fence) {
-        (Target::Layer(self.sidebar), self.overlay().fence())
+    /// Apply one command to the inspector, printing what it asks to be.
+    fn command(&mut self, command: Command, natural: Size, window: LogicalSize) {
+        let canvas = self.layers.canvas(window);
+        if let Some(line) = self.inspector.apply(command, natural, canvas) {
+            print!("{line}");
+        }
+    }
+}
+
+impl Chrome for Panels {
+    fn layers(&self) -> &Layers {
+        &self.layers
+    }
+
+    fn layers_mut(&mut self) -> &mut Layers {
+        &mut self.layers
+    }
+
+    fn window(&self, scene: LogicalSize) -> LogicalSize {
+        self.inspector.window(scene)
+    }
+
+    fn min_window(&self) -> LogicalSize {
+        self.inspector.min_window()
+    }
+
+    /// Where the inspector's zoom and pan put the scene in the canvas, lit
+    /// by the rig it shows.
+    fn place(&mut self, natural: Size, window: LogicalSize, unit: ScaleFactor, lighting: Lighting) -> Placed {
+        let canvas = self.layers.canvas(window);
+        let insp = &mut self.inspector;
+        insp.unit = unit;
+        insp.observe(lighting);
+        // Every frame: a zoom-out or a resize moves the limit, so clamping
+        // only on a drag would leave a scene flung off an edge it was legal
+        // before.
+        insp.clamp_pan(natural, canvas);
+        Placed { fit: insp.fit(natural, canvas, unit), lighting: insp.lighting(), pixels: insp.pixels }
     }
 
     /// Tell the overlay what it shows of the window's thread, where it has
     /// changed: the inspector, and the zoom of the canvas, which draws the
-    /// viewed scene at `canvas` with `unit` device pixels to each logical
-    /// one.
-    pub fn tell(&mut self, unit: ScaleFactor, canvas: Fit) {
-        self.layers.follow(canvas);
-        let zoomed = unit.get() / canvas.scale;
+    /// viewed scene with `fit` at `unit` device pixels to each logical one.
+    fn placed(&mut self, unit: ScaleFactor, fit: Fit) {
+        self.layers.follow(fit);
+        let zoomed = unit.get() / fit.scale;
         if self.zoomed != Some(zoomed) {
             self.zoomed = Some(zoomed);
             self.overlay().message(Box::new(ToOverlay::Zoomed(zoomed)));
@@ -483,26 +545,77 @@ impl Panels {
         }
     }
 
-    /// Draw the overlay in `scheme`, as the scene is.
-    pub fn scheme(&mut self, scheme: Scheme) {
+    fn pan(&mut self, from: LogicalPoint, to: LogicalPoint, natural: Size, window: LogicalSize) {
+        let canvas = self.layers.canvas(window);
+        self.inspector.pan_by(from, to, natural, canvas);
+    }
+
+    fn zoom(&mut self, up: bool) {
+        self.inspector.zoom_step(up);
+    }
+
+    fn key(&mut self, key: KeyPress, natural: Size, window: LogicalSize) -> bool {
+        match keyed(key) {
+            Some(Keyed::Command(command)) => self.command(command, natural, window),
+            Some(Keyed::Browser) => self.overlay().message(Box::new(ToOverlay::ToggleBrowser)),
+            None => return false,
+        }
+        true
+    }
+
+    fn scheme(&self) -> Option<Scheme> {
+        self.inspector.scheme
+    }
+
+    fn set_scheme(&mut self, scheme: Scheme) {
         self.overlay().scheme(scheme);
     }
 
-    /// Open the browser, or fold it to its switch: the key that does.
-    pub fn toggle_browser(&mut self) {
-        self.overlay().message(Box::new(ToOverlay::ToggleBrowser));
-    }
-
-    /// Apply one command to the inspector, printing what it asks to be.
-    pub fn command(&mut self, command: Command, natural: Size, canvas: LogicalRect) {
-        if let Some(line) = self.inspector.apply(command, natural, canvas) {
-            print!("{line}");
-        }
-    }
-
-    /// Whether the app has to say where its elements, its finishes and its
-    /// rig were written, which costs every element built every frame.
-    pub fn wants_sources(&self) -> bool {
+    fn sources(&self) -> bool {
         matches!(self.inspector.mode, Mode::Finish | Mode::Lighting) || self.browsed
+    }
+
+    fn take(&mut self, natural: Size, window: LogicalSize) -> bool {
+        self.layers.take();
+        let commands = self.heard();
+        let asked = !commands.is_empty();
+        for command in commands {
+            self.command(command, natural, window);
+        }
+        asked
+    }
+
+    fn settle(&mut self) {
+        self.layers.settle();
+        let commands = self.heard();
+        assert!(commands.is_empty(), "a gesture on the panels before they were drawn");
+    }
+
+    /// The sidebar's layer, and a fence it reaches once the overlay has
+    /// answered everything it was sent: what the window did with its
+    /// commands.
+    fn answered(&mut self) -> (Target, Fence) {
+        (Target::Layer(self.sidebar), self.overlay().fence())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fairlightui_core::interact::Modifiers;
+
+    fn press(key: KeyName) -> Option<Keyed> {
+        keyed(KeyPress { key, mods: Modifiers::default() })
+    }
+
+    #[test]
+    fn the_inspectors_keys_are_its_commands_and_the_browser() {
+        assert_eq!(press(KeyName::Tab), Some(Keyed::Command(Command::NextTab)));
+        assert_eq!(press(KeyName::Char('S')), Some(Keyed::Command(Command::Hide)));
+        assert_eq!(press(KeyName::Char('+')), Some(Keyed::Command(Command::Zoom(true))));
+        assert_eq!(press(KeyName::Char('b')), Some(Keyed::Browser));
+        // The host's own keys are not the inspector's.
+        assert_eq!(press(KeyName::Escape), None);
+        assert_eq!(press(KeyName::Char('h')), None);
     }
 }

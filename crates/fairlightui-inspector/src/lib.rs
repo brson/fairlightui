@@ -1,0 +1,52 @@
+//! The fairlightui viewer's inspector: the sidebar, the browser and the
+//! selection mark a viewer draws around the scene it shows.
+//!
+//! Each is a fairlightui document with Rust behind it, hosted as any app's
+//! is, and the three are one app, the overlay, drawn as three views. What it
+//! needs of the host it is drawn in is in `fairlightui_host`: fronts to run
+//! on, layers to be drawn as, and [`Chrome`](fairlightui_host::chrome::Chrome),
+//! by which it places the viewed scene, lights it, takes its keys and holds
+//! frames for its answers. [`Panels`] is that chrome. Nothing here knows the
+//! window library a host is written on.
+//!
+//! # Layout
+//!
+//! - [`overlay`]: the app that draws the sidebar, the browser and the mark
+//!   beside the viewed one, passes what one shows of another, and says what
+//!   they ask of the window; and [`Panels`], the host's hold on it, which is
+//!   its chrome.
+//! - [`inspector`]: the viewer's own state -- the rig, the zoom, the
+//!   sidebar's page -- which the host's thread keeps, and the
+//!   [`Command`](inspector::Command)s that change it.
+//! - [`rig`]: the tables of the rig's fields and layers, `--rig`, `--layers`
+//!   and PRINT RIG.
+//! - [`sidebar`]: `inspector.fui` and its pages, and the controllers behind
+//!   them, which show the inspector, the finish page and the lighting page
+//!   and say what a gesture on them asks for.
+//! - [`picker`]: the finish page's state: a surface picked in the scene, and
+//!   edits to where its finish was written.
+//! - [`lighting_page`]: the lighting page's state: the document's own rig,
+//!   and edits to where each field is written.
+//! - [`literals`]: what those two share: the tree of what a value was made
+//!   of, and the edits of the literal chosen in it.
+//! - [`browser`]: the scene's elements as a tree, `browser.fui`, and the
+//!   controller behind it.
+//! - [`scroll_list`]: the controller behind `scroll_list.fui`, the browser's
+//!   lists, of which only the lines in view are drawn.
+//! - [`mark`]: the browser's selection, outlined over the scene.
+//! - [`panel`]: what the panels share: where their documents are and the
+//!   scale they are drawn at.
+
+pub mod browser;
+pub mod inspector;
+pub mod lighting_page;
+pub mod literals;
+pub mod mark;
+pub mod overlay;
+pub mod panel;
+pub mod picker;
+pub mod rig;
+pub mod scroll_list;
+pub mod sidebar;
+
+pub use overlay::Panels;

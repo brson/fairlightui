@@ -6,7 +6,7 @@ edition.workspace = true
 repository.workspace = true
 description = "What every fairlightui host shares: the App trait, and the editor between input and a scene"
 
-# No window library: `fairlightui-view` brings winit and `fairlightui-baseview`
+# No window library: `fairlightui-desktop` brings winit and `fairlightui-baseview`
 # brings baseview, and each needs only this from the other.
 [dependencies]
 fairlightui-core.workspace = true
