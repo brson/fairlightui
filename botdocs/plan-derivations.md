@@ -384,7 +384,8 @@ the next to be useful.
   for a target gives comes to it, where any number does.
 
   Not done: a field's own slider on the finish page, whose properties are
-  colours, which solving one number at a time does not reach; the
+  colours, which solving one number at a time does not reach (see "Solving
+  for a colour" below); the
   heuristics for which literal absorbs a change, which is the one chosen;
   and any proof (law 4 is held to the replay by test; see phase 4). A replay sees no refusal outside the expression it makes
   again, such as a `let` nothing it reads reads. A solved literal is
@@ -679,6 +680,27 @@ the next to be useful.
 - **Which literal absorbs a change** is a matter of taste Sketch-n-Sketch
   found hard. The nearest editable leaf, with the user's choice remembered
   per property, is the starting point.
+- **Solving for a colour.** The colour functions, `oklch`, `mix`,
+  `lighten`, `darken`, `saturate` and `desaturate`, round what they make to
+  eight-bit sRGB (`Color::oklch`), so each is a step function of its
+  numbers, flat between steps, on which `replay::solve`'s doubling and
+  halving stalls. They round on purpose, and were left so when
+  `linear_rgb` gave every colour an exact spelling: `lighten(c, 0)` and
+  `saturate(c, 0)` are `c` and an `oklch` written to enough places is its
+  hex literal exactly, under the language's exact `==` on colours, which
+  the OKLab round trip in `f32` is not; a colour at the albedo ceiling,
+  `#f3dc30`, is not a hair over it, which `Albedo::coerced` would warn of
+  and clamp; and what they make is a hex colour the picker and the colour
+  sliders show and edit as written. Unrounded results would buy a fade
+  that does not step, which no document animates (none of the 37 calls in
+  the checked-in documents moves its fraction with time), and no rounding
+  piled up through a chain of them. So when a colour is solved for, the
+  solver wants the unrounded functions: most likely a variant of each
+  that only a replay applies, leaving documents rounded, rather than
+  dropping the rounding everywhere, which would also mean comparing the
+  identities above within a tolerance and putting a colour at the ceiling
+  through `Albedo::coerced`. Revisit as well if a document animates a
+  colour function and its steps show.
 
 ## Decisions
 
