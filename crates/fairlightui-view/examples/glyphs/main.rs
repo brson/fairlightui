@@ -4,24 +4,23 @@
 //!     cargo run --release -p fairlightui-view --example glyphs -- --png /tmp/g.png
 //!
 //! `glyphs.fui` is all of what is drawn. A document cannot list a library,
-//! so before each frame this reads which tab, page and pick the document's
-//! controls have chosen and writes back the page on show -- seventy names, or
-//! seventy emoji and their code points -- with how many there are, which page
-//! this is, and the picked one's name and what it is made of.
+//! so the document's own controller reads which tab, page and pick its
+//! controls have chosen and writes back the page on show -- seventy names,
+//! or seventy emoji and their code points -- with how many there are, which
+//! page this is, and the picked one's name and what it is made of: when it
+//! starts, and after each intent.
 //!
 //! `GLYPHS_TAB=emoji`, `GLYPHS_PAGE=3`, `GLYPHS_PICK=rocket` (an icon's name,
 //! or an emoji's code point in hex) and `GLYPHS_FINISH=2` choose the starting
 //! state, which is what lets `--png` capture any of it without a display. The
 //! document is reloaded when it is saved, and keeps its settings.
 
-use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use fairlightui_core::node::Id;
-use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
-use fairlightui_lang::{Document, Hosted, Model, Value};
+use fairlightui_lang::{Controller, Document, Hosted, Scope, Value};
+use fairlightui_view::document::DocumentApp;
 
 const PER_PAGE: usize = 70;
 const FINISHES: usize = 4;
@@ -96,7 +95,7 @@ impl Libraries {
 
     /// Read the tab, page and pick the controls chose, and write the page on
     /// show and the picked item.
-    fn show(&self, model: &mut Model) {
+    fn show(&self, model: &mut Scope<'_>) {
         let tab = num(model, "tab") as usize;
         let pages = self.pages(tab);
         let at = list(model, "at")[tab].as_num().expect("a page position is a number");
@@ -120,7 +119,7 @@ impl Libraries {
 
     /// The starting state the environment asks for, written over the
     /// document's. `var` is the environment, passed in for a test's sake.
-    fn start(&self, model: &mut Model, var: impl Fn(&str) -> Option<String>) {
+    fn start(&self, model: &mut Scope<'_>, var: impl Fn(&str) -> Option<String>) {
         let tab = usize::from(var("GLYPHS_TAB").as_deref() == Some("emoji"));
         model.set("tab", Value::int(tab as i64));
         let mut pick = [self.find(0, "audio-waveform").unwrap_or(0), 0];
@@ -142,13 +141,13 @@ impl Libraries {
     }
 }
 
-fn num(model: &Model, slot: &str) -> f32 {
-    model.get(slot).and_then(Value::as_num).unwrap_or_else(|| panic!("`{slot}` is a number"))
+fn num(model: &Scope<'_>, slot: &str) -> f32 {
+    model.get(slot).as_num().unwrap_or_else(|| panic!("`{slot}` is a number"))
 }
 
-fn list(model: &Model, slot: &str) -> Arc<[Value]> {
+fn list(model: &Scope<'_>, slot: &str) -> Arc<[Value]> {
     match model.get(slot) {
-        Some(Value::List(xs)) => xs.clone(),
+        Value::List(xs) => xs.clone(),
         _ => panic!("`{slot}` is a list"),
     }
 }
@@ -157,54 +156,45 @@ fn record<const N: usize>(fields: [(&str, Value); N]) -> Value {
     Value::Record(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
 }
 
-struct Glyphs {
+/// The environment, which says what to start on: `std::env::var`, or a
+/// test's.
+type Env = Box<dyn Fn(&str) -> Option<String>>;
+
+/// The document's own controller: the libraries, and the starting state the
+/// environment asks for, which only its first start writes, so a reload
+/// keeps the place.
+struct Shown {
     libraries: Libraries,
-    hosted: RefCell<Hosted>,
+    var: Option<Env>,
 }
 
-impl Glyphs {
-    fn new(path: PathBuf, var: impl Fn(&str) -> Option<String>) -> Glyphs {
-        let mut doc = Document::open(&path).unwrap_or_else(|e| {
-            eprintln!("{e}");
-            std::process::exit(1);
-        });
-        let libraries = Libraries::new();
-        libraries.start(&mut doc.model, var);
-        Glyphs { libraries, hosted: RefCell::new(Hosted::new(doc)) }
+impl Controller for Shown {
+    fn start(&mut self, scope: &mut Scope<'_>) {
+        if let Some(var) = self.var.take() {
+            self.libraries.start(scope, var);
+        }
+        self.libraries.show(scope);
+    }
+
+    fn apply(&mut self, scope: &mut Scope<'_>, _action: Action) {
+        self.libraries.show(scope);
     }
 }
 
-impl fairlightui_view::App for Glyphs {
-    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
-        let mut hosted = self.hosted.borrow_mut();
-        hosted.reload_if_changed(|old, new| new.model.carry(&old.model));
-        self.libraries.show(&mut hosted.doc.model);
-        hosted.frame(t, metrics)
-    }
+/// `doc` with the libraries behind it, starting as `var`, the environment,
+/// says.
+fn glyphs(doc: Document, var: impl Fn(&str) -> Option<String> + 'static) -> DocumentApp {
+    let mut var: Option<Env> = Some(Box::new(var));
+    let mut hosted = Hosted::new(doc);
+    hosted.control_root(move |_| Box::new(Shown { libraries: Libraries::new(), var: var.take() }));
+    DocumentApp::hosting(hosted).titled("fairlightui glyphs").carrying()
+}
 
-    fn apply(&mut self, action: Action) {
-        self.hosted.borrow_mut().apply(action);
-    }
-
-    fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
-        self.hosted.borrow().doc.pointer(hover, pressed);
-    }
-
-    fn scheme(&mut self, scheme: fairlightui_view::Scheme) {
-        self.hosted.get_mut().set_scheme(scheme);
-    }
-
-    fn title(&self) -> &str {
-        "fairlightui glyphs"
-    }
-
-    fn generation(&self) -> u64 {
-        self.hosted.borrow().generation()
-    }
-
-    fn notices(&self) -> Vec<fairlightui_view::Notice> {
-        self.hosted.borrow_mut().take_notices()
-    }
+fn open(path: PathBuf) -> Document {
+    Document::open(&path).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1);
+    })
 }
 
 fn path() -> PathBuf {
@@ -212,7 +202,7 @@ fn path() -> PathBuf {
 }
 
 fn main() {
-    fairlightui_view::run(|| Glyphs::new(path(), |k| std::env::var(k).ok()));
+    fairlightui_view::run(|| glyphs(open(path()), |k| std::env::var(k).ok()));
 }
 
 #[cfg(test)]
@@ -221,23 +211,31 @@ mod tests {
     // The router has no fit, so the window's pixels are the scene's.
     use fairlightui_core::window::DevicePoint;
     use fairlightui_core::interact::Event;
+    use fairlightui_core::node::Id;
+    use fairlightui_lang::Model;
     use fairlightui_core::ui::Ui;
     use fairlightui_view::App as _;
 
-    fn glyphs() -> Glyphs {
-        Glyphs::new(path(), |_| None)
+    type Glyphs = DocumentApp;
+
+    fn opened() -> Glyphs {
+        glyphs(open(path()), |_| None)
     }
 
     fn frame(g: &Glyphs) -> fairlightui_core::scene::Scene {
         g.scene(0.0, &mut fairlightui_text::bundled::shaper())
     }
 
+    fn model(g: &Glyphs) -> std::cell::Ref<'_, Model> {
+        std::cell::Ref::map(g.hosted(), |h| &h.doc.model)
+    }
+
     fn num_of(g: &Glyphs, slot: &str) -> f32 {
-        num(&g.hosted.borrow().doc.model, slot)
+        model(g).get(slot).and_then(Value::as_num).unwrap_or_else(|| panic!("`{slot}` is a number"))
     }
 
     fn text_of(g: &Glyphs, slot: &str) -> String {
-        match g.hosted.borrow().doc.model.get(slot) {
+        match model(g).get(slot) {
             Some(Value::Str(s)) => s.as_str().to_string(),
             other => panic!("`{slot}` holds {other:?}"),
         }
@@ -269,22 +267,33 @@ mod tests {
     /// write `items` the type it says.
     #[test]
     fn every_tab_and_finish_draws_without_a_complaint() {
-        let mut doc = Document::open_complete(path()).unwrap_or_else(|e| panic!("{e}"));
-        let libraries = Libraries::new();
-        libraries.start(&mut doc.model, |_| None);
-        for tab in [0, 1] {
+        for tab in ["icons", "emoji"] {
             for finish in 0..FINISHES {
-                doc.model.set("tab", Value::int(tab));
-                doc.model.set("finish", Value::int(finish as i64));
-                libraries.show(&mut doc.model);
-                doc.scene(0.0, &mut fairlightui_text::bundled::shaper()).unwrap_or_else(|e| panic!("tab {tab}, finish {finish}: {e}"));
+                let doc = Document::open_complete(path()).unwrap_or_else(|e| panic!("{e}"));
+                let g = glyphs(doc, move |k| match k {
+                    "GLYPHS_TAB" => Some(tab.into()),
+                    "GLYPHS_FINISH" => Some(finish.to_string()),
+                    _ => None,
+                });
+                frame(&g);
+                assert_eq!(g.hosted().error(), None, "tab {tab}, finish {finish}");
+                assert_eq!(num_of(&g, "finish"), finish as f32);
             }
         }
     }
 
+    /// Nothing in it moves, so it asks for a frame only to see whether the
+    /// file was saved, not at every refresh.
+    #[test]
+    fn standing_still_it_waits() {
+        let g = opened();
+        frame(&g);
+        assert!(matches!(g.next_frame(0.0), fairlightui_view::NextFrame::After(_)));
+    }
+
     #[test]
     fn the_page_slider_stops_on_pages_from_the_first_to_the_last() {
-        let mut g = glyphs();
+        let mut g = opened();
         let track = rect_of(&g, Id::new("page/hit"));
         assert!(track.w > 100.0, "the page slider's travel is {}px wide", track.w);
         let y = track.y + track.h / 2.0;
@@ -295,7 +304,10 @@ mod tests {
         gesture(&mut g, &mut ui, &[Event::down(from, 0.0), Event::moved(third, 0.1), Event::up(third, 0.2)]);
         frame(&g);
         let pages = num_of(&g, "pages");
-        let at = list(&g.hosted.borrow().doc.model, "at")[0].as_num().unwrap();
+        let at = match model(&g).get("at") {
+            Some(Value::List(at)) => at[0].as_num().unwrap(),
+            other => panic!("`at` holds {other:?}"),
+        };
         assert_eq!(at * (pages - 1.0), (at * (pages - 1.0)).round(), "the slider rests between pages, at {at}");
 
         let to = DevicePoint::new(track.x + track.w, y);
@@ -306,7 +318,7 @@ mod tests {
 
     #[test]
     fn prev_and_next_turn_the_page_and_stop_at_the_ends() {
-        let mut g = glyphs();
+        let mut g = opened();
         let mut ui = Ui::new();
         frame(&g);
         click(&mut g, &mut ui, Id::new("prev/hit"));
@@ -321,7 +333,7 @@ mod tests {
 
     #[test]
     fn clicking_a_cell_picks_its_glyph_and_each_tab_keeps_its_place() {
-        let mut g = glyphs();
+        let mut g = opened();
         let mut ui = Ui::new();
         frame(&g);
         click(&mut g, &mut ui, Id::new("next/hit"));
@@ -341,7 +353,7 @@ mod tests {
 
     #[test]
     fn the_environment_picks_the_tab_the_glyph_and_its_page() {
-        let g = Glyphs::new(path(), |k| match k {
+        let g = glyphs(open(path()), |k| match k {
             "GLYPHS_TAB" => Some("emoji".into()),
             "GLYPHS_PICK" => Some("1f680".into()),
             "GLYPHS_FINISH" => Some("2".into()),

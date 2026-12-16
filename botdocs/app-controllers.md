@@ -49,6 +49,24 @@ So an app is a document, its controllers, and one line to host it:
 `DocumentApp::hosting(hosted)`. Everything a host asks of an app is
 answered once, in `DocumentApp`.
 
+## Which examples are hosted so
+
+`nonogram` (a component's controller) and `glyphs` (the document's own,
+which writes the page of a library on show) are `DocumentApp::hosting`.
+Four are not, each for a reason a controller cannot meet:
+
+- `showcase` and `mixer` write the model at every frame, from the clock:
+  a waveform, and meters an audio engine drives.
+- `finish` changes the scene built, setting the material it edits in the
+  scene's table.
+- `typography` measures the paragraph drawn, with the frame's text
+  metrics, and builds the frame again with the numbers.
+
+Each answers `next_frame` itself: `finish` waits on the file, and the other
+three draw at every refresh, as their documents read `t`. `typography`'s
+does at every page, since the `let` its animated readout is in is made at
+every frame whether the page draws it or not.
+
 ## What is still an `App` of one's own
 
 A model written before every frame whatever happened -- the mixer's
