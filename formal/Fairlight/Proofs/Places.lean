@@ -372,7 +372,7 @@ theorem evalBin_wid (op : String) (hop : arith4 op) {a a' b b' : Value} (ha : a.
 
 /-- An operator's outcomes, of two values. -/
 def step (op : String) (a b : Value) : List (Outcome Value) :=
-  .ofOption (evalBin op a b) :: if overflows op a b then [.past] else []
+  .ofOption (evalBin op a b) :: if overflows op a b || scales op a b then [.past] else []
 
 theorem overflows_wid {op : String} {a a' b b' : Value} (ha : a.wid a') (hb : b.wid b')
     (h : overflows op a' b' = true) : a' = a ∧ b' = b := by
@@ -381,6 +381,11 @@ theorem overflows_wid {op : String} {a a' b b' : Value} (ha : a.wid a') (hb : b.
   have e1 : a' = .int := by cases a' <;> simp_all
   have e2 : b' = .int := by cases b' <;> simp_all
   exact ⟨e1 ▸ (ha.int e1).symm ▸ rfl, e2 ▸ (hb.int e2).symm ▸ rfl⟩
+
+theorem scales_wid {op : String} {a a' b b' : Value} (ha : a.wid a') (hb : b.wid b')
+    (h : scales op a' b' = true) : scales op a b = true := by
+  rcases ha with rfl | ⟨rfl, rfl⟩ <;> rcases hb with rfl | ⟨rfl, rfl⟩ <;>
+    simp_all [scales, Value.isFactor, Value.quantity, Value.scaled]
 
 theorem step_sim {R : Value → Value → Prop} {op : String} {a a' b b' : Value}
     (ha : a.wid a') (hb : b.wid b') (h : OptRel R (evalBin op a b) (evalBin op a' b')) :
@@ -392,10 +397,13 @@ theorem step_sim {R : Value → Value → Prop} {op : String} {a a' b b' : Value
     revert h; cases evalBin op a b <;> cases evalBin op a' b' <;> simp [OptRel, ORel]
   · split at ho'
     · next hv =>
-      obtain ⟨rfl, rfl⟩ := overflows_wid ha hb hv
+      have hv' : (overflows op a b || scales op a b) = true := by
+        rcases Bool.or_eq_true _ _ ▸ hv with hv | hv
+        · obtain ⟨rfl, rfl⟩ := overflows_wid ha hb hv; simp [hv]
+        · simp [scales_wid ha hb hv]
       simp only [List.mem_singleton] at ho'
       subst ho'
-      exact ⟨.past, by simp [step, hv], trivial⟩
+      exact ⟨.past, by simp [step, hv'], trivial⟩
     · simp at ho'
 
 theorem step_eq {R : Value → Value → Prop} (hR : ∀ v, R v v) {op : String} {a a' b b' : Value}

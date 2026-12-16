@@ -1898,7 +1898,14 @@ pub(crate) fn binary_values(op: &str, a: Value, b: Value, span: Span) -> Result<
     }
 
     // Each of these scales by a plain number, a factor: a colour times a
-    // length is nothing.
+    // length is nothing. Nor is a colour scaled below none, nor endlessly:
+    // a factor below 0 or endless, `1 / 0`, or `0 / 0`, is refused.
+    let amount = |k: f32| -> Result<f32, Diag> {
+        match k >= 0.0 && k.is_finite() {
+            true => Ok(k),
+            false => Err(Diag::new(span, format!("a colour scales by a factor that is not less than 0 and is finite, found {k}"))),
+        }
+    };
     //
     // Scaling a finish scales its *light* and leaves its paint alone:
     // `theme.accent * 0.35` is the same lamp turned down, and a lens is
@@ -1907,12 +1914,12 @@ pub(crate) fn binary_values(op: &str, a: Value, b: Value, span: Span) -> Result<
     if op == "*"
         && let (Value::Finish(f, lits), Some(k)) = (&a, factor(&b))
     {
-        return Ok(Value::Finish(f.with_emission(f.emission.scale(k)), FinishLits::scaled(lits)));
+        return Ok(Value::Finish(f.with_emission(f.emission.scale(amount(k)?)), FinishLits::scaled(lits)));
     }
     if op == "*"
         && let (Some(k), Value::Finish(f, lits)) = (factor(&a), &b)
     {
-        return Ok(Value::Finish(f.with_emission(f.emission.scale(k)), FinishLits::scaled(lits)));
+        return Ok(Value::Finish(f.with_emission(f.emission.scale(amount(k)?)), FinishLits::scaled(lits)));
     }
     // A colour scales too, which is how a light is written from a hue: the
     // `emission` field takes the light itself, so `#4fc3f7 * 6` is an
@@ -1920,12 +1927,12 @@ pub(crate) fn binary_values(op: &str, a: Value, b: Value, span: Span) -> Result<
     if op == "*"
         && let (Value::Colour(c, _), Some(k)) = (&a, factor(&b))
     {
-        return Ok(Value::colour(c.scale(k)));
+        return Ok(Value::colour(c.scale(amount(k)?)));
     }
     if op == "*"
         && let (Some(k), Value::Colour(c, _)) = (factor(&a), &b)
     {
-        return Ok(Value::colour(c.scale(k)));
+        return Ok(Value::colour(c.scale(amount(k)?)));
     }
     // A gradient is an albedo as a colour is, and scales as one, stop by
     // stop, so `face.albedo * 1.4` is a lighter face whichever it holds.
@@ -1940,6 +1947,7 @@ pub(crate) fn binary_values(op: &str, a: Value, b: Value, span: Span) -> Result<
         && let [angle @ Value::Num(_, u), Value::Colour(from, _), Value::Colour(to, _)] = &args[..]
         && *u == Unit::Deg
     {
+        let k = amount(k)?;
         return Ok(Value::Call(tag.clone(), Arc::from([angle.clone(), Value::colour(from.scale(k)), Value::colour(to.scale(k))])));
     }
     // Concatenation, so a label can be built without an interpolation.
@@ -2228,8 +2236,27 @@ mod tests {
     fn a_colour_scales_by_a_plain_number_alone() {
         assert!(matches!(ev("#ff0000 * 2"), Value::Colour(..)));
         assert!(matches!(ev("0.5 * #ff0000"), Value::Colour(..)));
+        assert!(matches!(ev("#ff0000 * 0"), Value::Colour(..)));
         assert!(!err("#ff0000 * 2px").message.is_empty());
         assert!(!err("2deg * #ff0000").message.is_empty());
+    }
+
+    /// A colour and a gradient scale by a factor not below 0 and not
+    /// endless: neither is less than none, or endless. A finish's light is
+    /// `tests/documents.rs`'s, which has a theme.
+    #[test]
+    fn a_colour_is_not_scaled_below_none_or_endlessly() {
+        for scaled in [
+            "#ff0000 * -1",
+            "-0.5 * #ff0000",
+            "#ff0000 * (1 / 0)",
+            "#ff0000 * (0 / 0)",
+            "linear(90deg, #ff0000, #0000ff) * -1",
+            "-1 * linear(90deg, #ff0000, #0000ff)",
+        ] {
+            let said = err(scaled).message;
+            assert!(said.contains("scales by a factor that is not less than 0 and is finite"), "{scaled}: {said}");
+        }
     }
 
     /// A chroma is finite: an endless one, which a division by nothing makes, is

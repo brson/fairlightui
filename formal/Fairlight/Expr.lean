@@ -377,6 +377,21 @@ some magnitudes. -/
 def overflows (op : String) (a b : Value) : Bool :=
   (a matches .int) && (b matches .int) && ["+", "-", "*"].contains op
 
+/-- What scales by a factor: a colour, a finish, whose light it scales, and
+a gradient. -/
+def Value.scaled : Value → Bool
+  | .colour => true
+  | .finish => true
+  | .call "linear" _ => true
+  | _ => false
+
+/-- Whether `a op b` may scale a colour, a finish's light or a gradient by a
+factor, which `env::binary_values` refuses below 0 or endless. Of a gradient
+of no angle, which is no gradient and is refused all the same, it says so
+too. -/
+def scales (op : String) (a b : Value) : Bool :=
+  op == "*" && ((a.scaled && b.isFactor) || (a.isFactor && b.scaled))
+
 /-- Each part's outcomes, one from each, in order, made into one: the
 values, or the first part's failure. -/
 def outcomesOfList : List (List (Outcome α)) → List (Outcome (List α))
@@ -528,7 +543,7 @@ def evalAll (env : List (String × Value)) : Expr → List (Outcome Value)
           .ok .bool :: (evalAll env b).flatMap (·.bind fun vb => if vb matches .bool then [.ok .bool] else [.refused])
         else [.refused]
       else (evalAll env b).flatMap (·.bind fun vb =>
-        .ofOption (evalBin op va vb) :: if overflows op va vb then [.past] else []))
+        .ofOption (evalBin op va vb) :: if overflows op va vb || scales op va vb then [.past] else []))
   | .cond c a b => ((evalAll env c).flatMap (·.bind fun vc => if vc matches .bool then evalAll env a ++ evalAll env b else [.refused]))
   | .entry root k => [.ofOption (env.lookup (entryName root k))]
   | .slotAt i => ((evalAll env i).flatMap (·.bind fun v => match v with

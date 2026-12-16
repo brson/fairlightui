@@ -53,11 +53,17 @@ pub fn binary(op: Binary, a: &Value, b: &Value) -> Result<Data, String> {
         return Ok(Data::Bool(a.equals(b) == (op == Binary::Eq)));
     }
     if op == Binary::Mul {
+        // A colour scales by a factor not below 0 and finite, as the
+        // language's does.
+        let amount = |k: f32| match k >= 0.0 && k.is_finite() {
+            true => Ok(k),
+            false => Err(format!("a colour scales by a factor that is not less than 0 and is finite, found {k}")),
+        };
         if let (Data::Colour(c), Some((k, Unit::None))) = (&a.data, b.quantity()) {
-            return Ok(Data::Colour(c.scale(k)));
+            return Ok(Data::Colour(c.scale(amount(k)?)));
         }
         if let (Some((k, Unit::None)), Data::Colour(c)) = (a.quantity(), &b.data) {
-            return Ok(Data::Colour(c.scale(k)));
+            return Ok(Data::Colour(c.scale(amount(k)?)));
         }
     }
     if op == Binary::Add

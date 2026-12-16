@@ -598,6 +598,27 @@ impl Gen {
                 let (src, ast) = self.expr(depth - 1, vars);
                 (fmt!("{op} ({src})"), json!({ "unary": [op, ast] }))
             }
+            // Now and then a colour or a gradient scaled, which is refused
+            // by a factor below 0, as the model has no magnitude to tell.
+            13 if self.rng.random_range(0..3) == 0 => {
+                let (a, aa) = match self.rng.random_range(0..3) {
+                    0 => ("#102030".to_string(), json!("hex")),
+                    1 => (
+                        "linear(90deg, #102030, #405060)".to_string(),
+                        json!({ "tag": ["linear", [{ "num": "deg" }, "hex", "hex"]] }),
+                    ),
+                    _ => self.expr(depth - 1, vars),
+                };
+                let (b, ba) = match self.rng.random_range(0..3) {
+                    0 => ("(- (2.0))".to_string(), json!({ "unary": ["-", { "num": "none" }] })),
+                    1 => self.number(),
+                    _ => self.expr(depth - 1, vars),
+                };
+                match self.rng.random_range(0..2) {
+                    0 => (fmt!("({a} * {b})"), json!({ "binary": ["*", aa, ba] })),
+                    _ => (fmt!("({b} * {a})"), json!({ "binary": ["*", ba, aa] })),
+                }
+            }
             13 | 14 => {
                 let op = self.pick(OPS);
                 let (a, aa) = self.expr(depth - 1, vars);

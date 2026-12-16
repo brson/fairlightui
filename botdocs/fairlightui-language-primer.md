@@ -502,7 +502,8 @@ CSS Color 4's gamut mapping. So a hex literal written as `oklch` to enough
 places is exactly that literal, and `lighten(c, 0)` and `saturate(c, 0)` are
 `c`. A colour given to one is no brighter than white: make the colour, then
 scale it into a light, `lighten(c, 0.1) * 6`. Otherwise a colour only scales
-by a bare number, `c * 0.5`, and compares with `==`.
+by a bare number, `c * 0.5`, not below 0 and not endless, and compares with
+`==`.
 
 A call to any other name is a **tagged value**, which the receiving property
 interprets. These are all of them:

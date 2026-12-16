@@ -235,7 +235,9 @@ or whole, and every arithmetic and comparison operator:
 
 Whole-number arithmetic past an `i64` fails, which `evalBin`, having no
 magnitudes, does not have: the one way an operator on numbers fails that no
-type says. The expression model has it, as an outcome of its own (below).
+type says. The expression model has it, as an outcome of its own (below),
+and so too a colour, a finish's light or a gradient scaled by a factor
+below 0 or endless (`scales`), which is refused.
 The proofs split into the finitely many cases the units make and
 compute each: `binTy` and `evalBin` match on string literals, which leaves
 Lean without equations to rewrite them by, and a concrete case needs none.
@@ -273,7 +275,8 @@ a number is, so `evalAll` has both arms of every `if`, both ways of every
 `and` and `or`, every element of a list indexed, and a sum of whole numbers
 and its overflow. An outcome is a value, a refusal, or `past`: refused for
 a magnitude, which no type says, an index past the end or below zero, a
-whole number past an `i64`, a count or a number of places past its bound,
+whole number past an `i64`, a colour scaled below none or endlessly, a
+count or a number of places past its bound,
 or `floor` or `round` of what no `i64` holds, such as the root of a negative number. The text `fixed` and
 `signed` write is a number's digits, which the model does not have: theirs
 is any string, given as the empty one. How long `fill` makes a list is its

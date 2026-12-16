@@ -353,6 +353,14 @@ fn error(src: &str) -> String {
     }
 }
 
+#[test]
+fn a_finish_is_not_lit_below_none() {
+    for scaled in ["theme.accent * -0.5", "-1 * theme.accent", "theme.accent * (1 / 0)"] {
+        let e = error(&format!("scene {{ size = (10px, 10px); stack {{ size = (4px, 4px); finish = {scaled} }} }}"));
+        assert!(e.contains("scales by a factor that is not less than 0 and is finite"), "{scaled}: {e}");
+    }
+}
+
 /// The scene, plus whatever the evaluator had to repair to draw it.
 fn warnings(src: &str) -> String {
     let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
