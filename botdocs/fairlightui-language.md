@@ -1686,7 +1686,7 @@ suffix and two tokens' adjacency are read off spans.
 | type | crate | does |
 | --- | --- | --- |
 | `Document` | lang | the parsed files; `scene(t, metrics)`, `apply(action)`, `pointer(hover, pressed)`, `set_scheme`, `binding_of(id)`; `model` is public |
-| `Hosted` | lang | a `Document` plus the last good scene and the controllers; `control(file, factory)`, `control_root(factory)`, `frame`, `reload`, `back` |
+| `Hosted` | lang | a `Document` plus the last good scene and the controllers; `control(file, factory)`, `control_root(factory)`, `tell`, `frame`, `reload`, `back` |
 | `DocumentApp` | host | `Hosted` as an `App`, for any host; `DocumentApp::hosting(hosted)` for one with controllers set |
 
 ```rust
@@ -1716,6 +1716,7 @@ hosted.control("board.fui", |path| Box::new(Board::new(/* ... */)));
 | `start` | before the instance's first frame, and after a reload, which starts the model over: write what it shows |
 | `apply` | on every intent on a control inside the instance, after the document has applied the binding |
 | `changed` | when a slot the instance reads (not `out`) was written by something other than this controller |
+| `laid_out` | after every frame built, with the scene: what only the layout knows, as how many lines of a list fit; a write that changes a slot builds the frame once more |
 
 Each gets a `Scope`, which reads and writes the instance's slots by the
 component's short names (`get`, `set`), names its controls

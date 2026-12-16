@@ -3823,13 +3823,15 @@ fn is_self(e: &ast::Expr) -> bool {
 /// One is made for each instance with an `id`, when it is first drawn, and
 /// lives as long as the document is hosted: an instance behind an `if` that
 /// goes and comes back finds the controller it had, as it finds its slots.
-/// One behind the document ([`Hosted::control_root`]) is made with the
-/// first frame, and its scope is the document's own model: what belongs to
-/// the whole app rather than to one component, as which screen is shown.
+/// One behind the document ([`Hosted::control_root`]) is made and started
+/// when it is put there, and its scope is the document's own model: what
+/// belongs to the whole app rather than to one component, as which screen is
+/// shown.
 ///
 /// It hears of its instance three ways: `start`, `apply` for an intent on a
 /// control inside it, and `changed` for a slot it reads that something else
-/// wrote. The last is how instances talk to each other: a header's NEW
+/// wrote. And it sees where its instance was laid out, by `laid_out`, and
+/// what its host tells it, by [`Hosted::tell`]. The last is how instances talk to each other: a header's NEW
 /// button writes `model.fresh`, which the board was passed, and the board's
 /// controller is told.
 pub trait Controller: Any {
@@ -3869,6 +3871,21 @@ pub trait Controller: Any {
         let _ = scope;
         false
     }
+
+    /// The frame just built, laid out: where the instance's controls landed,
+    /// for what only the layout knows, as how many lines of a list fit.
+    ///
+    /// Called on the controllers of the instances drawn, after every frame
+    /// that builds. Where what they write changes a slot, the frame is built
+    /// once more with it, and that one is what is seen, so nothing is shown
+    /// laid out for a size it no longer has. It is built once more and no
+    /// more: what that frame changes waits for the next.
+    ///
+    /// Find a control by its id, `scope.id("list")`, among
+    /// `scene.display.semantics`; its rect is in the document's units.
+    fn laid_out(&mut self, scope: &mut Scope<'_>, scene: &fairlightui_core::scene::Scene) {
+        let _ = (scope, scene);
+    }
 }
 
 /// One instance's part of the model, by the names its component uses.
@@ -3888,6 +3905,8 @@ pub struct Scope<'m> {
     /// What the controller has to say, for the host to take with the
     /// document's own notices.
     said: &'m mut Vec<Notice>,
+    /// Set by a write that changes what a slot holds.
+    moved: &'m mut bool,
 }
 
 impl<'m> Scope<'m> {
@@ -3935,8 +3954,10 @@ impl<'m> Scope<'m> {
                 ),
                 crate::env::STORED,
             );
+            *self.moved |= !s.read(self.model).equals(&v);
             s.store(self.model, v);
         } else {
+            *self.moved |= !s.read(self.model).equals(&v);
             s.write(self.model, v);
         }
         self.wrote.push(s.key());
@@ -4029,6 +4050,9 @@ pub struct Hosted {
     sources: bool,
     /// How many revisions [`Hosted::revise`] has been asked for.
     edits: u64,
+    /// Whether a controller's write has changed a slot since this was last
+    /// cleared, which is how a frame knows its layout moved something.
+    moved: bool,
     /// What the document is read through: the files it was opened from,
     /// with the edits made since the last commit drafted over them.
     drafts: Arc<DraftFs>,
@@ -4050,6 +4074,7 @@ impl Hosted {
             notices: Vec::new(),
             sources: false,
             edits: 0,
+            moved: false,
             drafts: Arc::new(DraftFs::new(doc.source.clone())),
             history: History::default(),
             doc,
@@ -4211,14 +4236,50 @@ impl Hosted {
     }
 
     /// Put a controller behind the document itself, whose scope is the
-    /// document's own model, made with the first frame and started then and
-    /// after each reload, as an instance's is.
+    /// document's own model, made and started now, and started again after
+    /// each reload, as an instance's is.
+    ///
+    /// Made now rather than with the first frame, since the document's own
+    /// slots are known before anything is drawn, so a host can
+    /// [`tell`](Self::tell) it something at once.
     ///
     /// It hears every intent on a control no instance's controller does,
     /// and is asked to go back after every instance's.
     pub fn control_root(&mut self, make: impl FnMut(&str) -> Box<dyn Controller> + 'static) {
         assert!(self.root.is_none(), "a document has one controller of its own");
-        self.root = Some(Box::new(make));
+        let mut make: Factory = Box::new(make);
+        let controller = make("");
+        self.root = Some(make);
+        let key = self.doc.prog.modules[0].key.clone();
+        let slots = self.doc.root_slots();
+        let i = self.controllers.len();
+        self.controllers.push(Controlled { path: String::new(), key, stopped: false, slots, drawn: true, controller });
+        self.step(|h, wrote| h.start(&[i], wrote));
+    }
+
+    /// Tell the controller at `path`, `""` for the document's own, something
+    /// from outside the document: what another part of the app saw, or a
+    /// click it took. `f` runs as an intent's controller does, and what it
+    /// writes is passed on to whoever reads it.
+    ///
+    /// `None` where the controller is stopped, as one that panicked in a
+    /// document loaded to be edited is until the next reload. Panics when
+    /// there is no controller there yet, or it is not a `T`: an instance's
+    /// is made when the instance is first drawn.
+    pub fn tell<T: Controller, R>(&mut self, path: &str, f: impl FnOnce(&mut T, &mut Scope<'_>) -> R) -> Option<R> {
+        let i = self
+            .controllers
+            .iter()
+            .position(|c| c.path.trim_end_matches('/') == path)
+            .unwrap_or_else(|| panic!("no controller at `{path}` to tell"));
+        let mut out = None;
+        self.step(|h, wrote| {
+            h.with(i, wrote, |c, scope| {
+                let c = (c as &mut dyn Any).downcast_mut::<T>().unwrap_or_else(|| panic!("the controller at `{path}` is another type"));
+                out = Some(f(c, scope));
+            })
+        });
+        out
     }
 
     /// The system asked to go back: ask the controllers of the instances
@@ -4431,6 +4492,14 @@ impl Hosted {
             self.doc.warnings.borrow_mut().rollback(mark);
             scene = self.doc.scene(t, metrics);
         }
+        // And again where the controllers' reading of its layout changed
+        // what it shows, which the frame seen is then laid out with.
+        if let Ok(s) = &scene
+            && self.laid_out(s)
+        {
+            self.doc.warnings.borrow_mut().rollback(mark);
+            scene = self.doc.scene(t, metrics);
+        }
         self.report(scene.as_ref().err().cloned());
         match scene {
             Ok(mut s) => {
@@ -4469,17 +4538,10 @@ impl Hosted {
         }
         // The document's own, first, so an instance's start sees what it
         // wrote.
-        if let Some(make) = &mut self.root {
+        if self.root.is_some() {
             let slots = self.doc.root_slots();
-            match self.controllers.iter_mut().find(|c| c.path.is_empty()) {
-                Some(c) => c.slots = slots,
-                None => {
-                    let controller = make("");
-                    let key = self.doc.prog.modules[0].key.clone();
-                    new.push(self.controllers.len());
-                    self.controllers.push(Controlled { path: String::new(), key, stopped: false, slots, drawn: true, controller });
-                }
-            }
+            let c = self.controllers.iter_mut().find(|c| c.path.is_empty()).expect("made when it was put there");
+            c.slots = slots;
         }
         for s in seen {
             if let Some(c) = self.controllers.iter_mut().find(|c| c.path == s.path) {
@@ -4504,6 +4566,22 @@ impl Hosted {
         }
         self.step(|h, wrote| h.start(&new, wrote));
         true
+    }
+
+    /// Show the controllers of the instances drawn where `scene` laid them
+    /// out, and say whether what they wrote changed anything.
+    fn laid_out(&mut self, scene: &fairlightui_core::scene::Scene) -> bool {
+        let drawn: Vec<usize> = (0..self.controllers.len()).filter(|&i| self.controllers[i].drawn).collect();
+        if drawn.is_empty() {
+            return false;
+        }
+        self.moved = false;
+        self.step(|h, wrote| {
+            for i in drawn {
+                h.with(i, wrote, |c, scope| c.laid_out(scope, scene));
+            }
+        });
+        self.moved
     }
 
     fn start(&mut self, which: &[usize], wrote: &mut Vec<(usize, String)>) {
@@ -4563,7 +4641,14 @@ impl Hosted {
             return;
         }
         let mut mine = Vec::new();
-        let mut scope = Scope { model: &mut self.doc.model, prefix: &c.path, slots: &c.slots, wrote: &mut mine, said: &mut self.notices };
+        let mut scope = Scope {
+            model: &mut self.doc.model,
+            prefix: &c.path,
+            slots: &c.slots,
+            wrote: &mut mine,
+            said: &mut self.notices,
+            moved: &mut self.moved,
+        };
         if strict {
             f(c.controller.as_mut(), &mut scope);
         } else {

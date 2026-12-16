@@ -29,8 +29,8 @@ itself is no instance.
 
 - **A controller behind the document itself.**
   `Hosted::control_root(make)` puts one behind the document, whose scope is
-  the document's own `model` block, path `""`. It is made with the first
-  frame, started before any instance's and again after each reload, made
+  the document's own `model` block, path `""`. It is made and started when
+  it is put there, started before any instance's and again after each reload, made
   again by the reload after a panic stopped it, and hears every intent on
   a control that no instance's controller does: the end of the walk up the
   instance paths that `Hosted::apply` already did.
@@ -49,6 +49,38 @@ So an app is a document, its controllers, and one line to host it:
 `DocumentApp::hosting(hosted)`. Everything a host asks of an app is
 answered once, in `DocumentApp`.
 
+## The viewer's browser
+
+The browser (`browser.rs`, `browser.fui`) is the first host with
+controllers of more than one type, and more than one of a type: a `Tree`
+behind the document itself, which keeps what the viewed scene was built
+from, what is open and what is selected, and a `ScrollList` behind each of
+its two lists (`scroll_list.rs`, `scroll_list.fui`), which keeps where the
+list is scrolled to and how many lines fit. What is open, how wide it is
+and where the sash is are the document's own slots, written by its
+controls and carried across a reload. It was a hand-written state with a
+`PanelDoc`, which wrote some forty slots before every build and read every
+click back by the name of the slot it was bound to.
+
+It needed two things controllers did not have:
+
+- **Where things landed.** How many lines fit is known only once the list
+  is laid out. `Controller::laid_out(scope, scene)` is shown every frame
+  built; a write that changes a slot builds the frame once more, and no
+  more, so nothing is seen laid out for a size it no longer has.
+  `Scope::set` notes whether a write changed what the slot held.
+- **Being told.** The viewed scene's outline and a click on the canvas come
+  from outside the document. `Hosted::tell::<T, _>(path, f)` runs `f` on a
+  controller as an intent's would be, so what it writes is passed on. For
+  the document's own to be told before anything is drawn, it is now made
+  when `control_root` is called rather than with the first frame.
+
+The overlay still holds the browser as a `Browser`, which caches the
+scene it built until something it was told, the pointer, the window or a
+reload changes it: the overlay draws three views and asks for each at
+every poll, which `DocumentApp`, one document to one `App`, does not
+cover.
+
 ## Which examples are hosted so
 
 `nonogram` (a component's controller) and `glyphs` (the document's own,
@@ -60,7 +92,8 @@ Four are not, each for a reason a controller cannot meet:
 - `finish` changes the scene built, setting the material it edits in the
   scene's table.
 - `typography` measures the paragraph drawn, with the frame's text
-  metrics, and builds the frame again with the numbers.
+  metrics, and builds the frame again with the numbers. `laid_out` may now
+  meet it, if what it measures can be read from the scene.
 
 Each answers `next_frame` itself: `finish` waits on the file, and the other
 three draw at every refresh, as their documents read `t`. `typography`'s

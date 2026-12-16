@@ -1825,3 +1825,112 @@ fn a_documents_own_controller_stopped_is_made_again_by_a_reload() {
     frame_texts(&mut h);
     assert_eq!(*made.borrow(), 2, "made again");
 }
+
+/// A box that says how tall its caller made it, which only the layout knows.
+const MEASURED: &str = r#"
+model { tall: number = 0; seen: number = 0 }
+scene {
+  size = (40px, 40px)
+  stack {
+    stack { id = area; bind = model.seen; role = slider; pin = 0px }
+    text { content = "{model.tall}" }
+  }
+}
+"#;
+
+/// Reads how tall `area` was laid out, and counts how many times it is
+/// shown a layout.
+struct Measure(Rc<RefCell<usize>>);
+
+impl Controller for Measure {
+    fn start(&mut self, _: &mut Scope<'_>) {}
+
+    fn laid_out(&mut self, scope: &mut Scope<'_>, scene: &fairlightui_core::scene::Scene) {
+        *self.0.borrow_mut() += 1;
+        let id = scope.id("area");
+        let area = scene.display.semantics.iter().find(|e| e.id == Some(id)).expect("drawn").rect;
+        scope.set("tall", Value::num(area.h));
+    }
+}
+
+/// A controller reads where its instance was laid out, and the frame seen
+/// is built again with what it wrote, so nothing is shown laid out for a
+/// size it no longer has; a frame it writes nothing new in is built once.
+#[test]
+fn the_frame_seen_is_built_with_what_a_controller_made_of_its_layout() {
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"measured.fui\" as measured\nmodel { h: number = 30 }\nscene { size = (100px, 100px); measured { id = m; size = (40px, model.h * 1px) } }\n"),
+        ("measured.fui", MEASURED),
+    ]);
+    let mut h = Hosted::new(open(&main));
+    let shown = Rc::new(RefCell::new(0));
+    let count = shown.clone();
+    h.control(main.parent().unwrap().join("measured.fui"), move |_| Box::new(Measure(count.clone())));
+    assert_eq!(frame_texts(&mut h), ["30"], "measured before it is seen");
+    assert_eq!(frame_texts(&mut h), ["30"]);
+    let before = *shown.borrow();
+    h.doc.model.set("h", Value::num(50.0));
+    assert_eq!(frame_texts(&mut h), ["50"], "and again when its caller resizes it");
+    assert_eq!(*shown.borrow(), before + 1, "shown the layout it changed, and not the one built with that");
+}
+
+/// Twice what it is passed.
+const DOUBLED: &str = r#"
+model { in n: number = 0; out twice: number = 0 }
+scene { size = (10px, 10px) }
+"#;
+
+struct Double;
+
+impl Controller for Double {
+    fn start(&mut self, scope: &mut Scope<'_>) {
+        self.changed(scope, "n");
+    }
+
+    fn changed(&mut self, scope: &mut Scope<'_>, _: &str) {
+        let n = scope.get("n").as_num().unwrap();
+        scope.set("twice", Value::num(2.0 * n));
+    }
+}
+
+/// What the document's own controller keeps, which its host tells it.
+#[derive(Default)]
+struct Kept(f32);
+
+impl Controller for Kept {
+    fn start(&mut self, scope: &mut Scope<'_>) {
+        scope.set("n", Value::num(self.0));
+    }
+}
+
+/// The document's own controller is made when it is put there, so its host
+/// can tell it something before anything is drawn; and what it writes when
+/// told is heard by whoever reads it, as an intent's writes are.
+#[test]
+fn a_host_tells_a_controller_and_whoever_reads_what_it_writes_hears() {
+    let (_dir, main) = files(&[
+        (
+            "main.fui",
+            "use \"doubled.fui\" as doubled\nmodel { n: number = 0; twice: number = 0 }\n\
+             scene { size = (100px, 100px); column { doubled { id = d; n = model.n; twice = model.twice }; text { content = \"{model.n} {model.twice}\" } } }\n",
+        ),
+        ("doubled.fui", DOUBLED),
+    ]);
+    let mut h = Hosted::new(open(&main));
+    h.control(main.parent().unwrap().join("doubled.fui"), |_| Box::new(Double));
+    h.control_root(|_| Box::new(Kept::default()));
+    let told = h.tell::<Kept, _>("", |k, scope| {
+        k.0 = 2.0;
+        scope.set("n", Value::num(k.0));
+        "told"
+    });
+    assert_eq!(told, Some("told"));
+    assert_eq!(frame_texts(&mut h), ["2 4"], "told before the first frame, and the instance started with it");
+    h.tell::<Kept, _>("", |k, scope| {
+        k.0 = 3.0;
+        scope.set("n", Value::num(k.0));
+    });
+    assert_eq!(frame_texts(&mut h), ["3 6"], "heard by the instance");
+    h.reload(open(&main)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(frame_texts(&mut h), ["3 6"], "what it was told is its own, written again");
+}

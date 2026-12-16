@@ -91,7 +91,7 @@ fn labels(b: &mut Browser, scene: &Scene) -> Vec<String> {
 fn opened() -> (Browser, Scene) {
     let scene = scene();
     let mut b = Browser::open().unwrap_or_else(|e| panic!("{e}"));
-    b.collapsed = false;
+    b.set_open(true);
     b.observe(&scene);
     (b, scene)
 }
@@ -100,7 +100,7 @@ fn opened() -> (Browser, Scene) {
 fn the_browser_starts_collapsed_to_a_switch_at_the_top_left() {
     let scene = scene();
     let mut b = Browser::open().unwrap_or_else(|e| panic!("{e}"));
-    assert!(b.collapsed && !b.is_open() && b.panel_w(1.0) == 0.0);
+    assert!(!b.is_open() && !b.is_open() && b.panel_w(1.0) == 0.0);
     assert_eq!(labels(&mut b, &scene), ["SHOW BROWSER"]);
     let at = centre_of(&mut b, &scene, "SHOW BROWSER", 0);
     assert!(at.x < 40.0 && at.y < 40.0, "{at:?}");
@@ -110,7 +110,7 @@ fn the_browser_starts_collapsed_to_a_switch_at_the_top_left() {
     // same place.
     assert_eq!(centre_of(&mut b, &scene, "HIDE BROWSER", 0), at);
     click(&mut b, &scene, "HIDE BROWSER", 0);
-    assert!(b.collapsed);
+    assert!(!b.is_open());
 }
 
 #[test]
@@ -215,8 +215,10 @@ fn the_tree_scrolls_by_its_scrollbar_and_shows_only_what_fits() {
         (n, tree)
     };
     let (n, tree) = rows(&mut b);
-    assert!(n as f32 <= tree.h / 16.0 + 0.01, "{n} lines in a list {} tall", tree.h);
-    assert!(n > 4, "only {n} lines");
+    // As many as fit, which the list reads from where it was laid out:
+    // more than it would guess.
+    assert_eq!(n, (tree.h / 16.0).floor() as usize, "{n} lines in a list {} tall", tree.h);
+    assert!(n > 8, "only {n} lines");
 
     let first = |b: &mut Browser| labels(b, &scene).into_iter().find(|l| !["HIDE BROWSER", "PICK", "TREE"].contains(&l.as_str())).unwrap();
     // To the top, then to the bottom, by the scrollbar's slot.
@@ -335,7 +337,7 @@ fn a_property_says_what_it_was_made_of() {
     hosted.set_sources(true);
     let scene = hosted.frame(0.0, &mut bundled::shaper());
     let mut b = Browser::open().unwrap_or_else(|e| panic!("{e}"));
-    b.collapsed = false;
+    b.set_open(true);
     b.observe(&scene);
     let o = &scene.sources.as_ref().unwrap().outline;
     b.select(o.written.iter().position(|w| &*w.name == "stack").expect("the stack"));

@@ -1,12 +1,13 @@
 // The viewer's browser: the viewed scene's elements as a tree, and what the
 // one selected was written as.
 //
-// A view and nothing else, as the sidebar is. The viewer owns the state --
-// `Browser` in `browser.rs` -- and writes it into this model before every
-// frame; a click here is read back as which control it was. Only the lines
-// in view are written: the host keeps where each list is scrolled to and
-// hands over that many, so a scene of thousands of elements costs a
-// screenful. How many fit is read back from where the lists were laid out.
+// The Rust behind it is `browser.rs`: a controller behind the document
+// itself, which keeps what the viewed scene was built from, what is open
+// and what is selected, and writes the lines in view; and one behind each
+// list, `scroll_list.rs`, which keeps where it is scrolled to and how many
+// lines fit. Only the lines in view are written, so a scene of thousands of
+// elements costs a screenful. The viewer writes `h`, and reads whether the
+// browser is open and how wide it is from here.
 //
 // Drawn at ten sevenths of its size, times `--ui-scale`, in the sidebar's
 // units, and lit by the prelude's rig and in its theme.
@@ -15,23 +16,20 @@ use uilib/panel as lib_panel
 use uilib/switch as lib_switch
 use uilib/toggle as lib_toggle
 use uilib/sash as lib_sash
-use uilib/scrollbar as lib_scrollbar
 use uilib/tree_row as lib_tree_row
 use uilib/field_row as lib_field_row
 use uilib/float_switch as lib_float_switch
+use "scroll_list.fui" as scroll_list
 
-// All written by the host. What is here is what opening this file on its
-// own shows.
+// What opening this file on its own shows. The viewer starts it collapsed.
 model {
-  // The window's height and the browser's width, in this file's units.
+  // The window's height, in this file's units, which the viewer writes.
   h: number = 0
-  w: number = 0
   // Folded away to the switch that opens it.
   collapsed: bool = false
   // The right edge, as the sash holds it: 0 at the narrowest and 1 at the
-  // widest, over `edge_travel`.
+  // widest.
   edge: number = 0
-  edge_travel: number = 336
   // The info panel's share of the height the two panels split, as the sash
   // between them holds it, rising as it is dragged up.
   split: number = 0.5
@@ -46,28 +44,28 @@ model {
     { depth = 2, open = 0, label = "stack", note = "#knob", selected = true },
     { depth = 2, open = 1, label = "lib_meter", note = "#out", selected = false },
   ]
-  // Each list's scrollbar: the slot, 1 at the top, how much is in view, the
-  // groove's length in this file's units, and a wheel notch.
-  tree_top: number = 1
-  tree_shown: number = 1
-  tree_track: number = 100
-  tree_wheel: number = 0.05
+  // Each list's lines: how many there are, how tall each is, the first in
+  // view and how many fit, as `scroll_list.fui` takes them.
+  tree_count: int = 4
+  tree_line: number = 16
+  tree_first: int = 0
+  tree_room: int = 8
   // The selected element's lines in view.
   lines: [{ heading: bool, name: str, value: str, note: str }] = [
     { heading = true, name = "PROPS", value = "", note = "" },
     { heading = false, name = "size", value = "(20px, 20px)", note = "" },
     { heading = false, name = "finish", value = "theme.accent", note = "" },
   ]
-  info_top: number = 1
-  info_shown: number = 1
-  info_track: number = 100
-  info_wheel: number = 0.05
+  info_count: int = 3
+  info_line: number = 14
+  info_first: int = 0
+  info_room: int = 8
   // What is selected and where it is written.
   title: str = "stack"
   place: str = "doc.fui:16"
 
   // Where a tree line writes its index when its line is pressed, and when
-  // its chevron is. The host reads which from the binding.
+  // its chevron is, which the controller hears and sets back to -1.
   sel: int = -1
   toggle: int = -1
 }
@@ -78,14 +76,16 @@ let gap = 7px
 let tight = 3.5px
 let row = 18.2px
 let label = 10px
-let line_h = 14px
-let tree_row_h = 16px
+let line_h = model.info_line * 1px
+let tree_row_h = model.tree_line * 1px
 let sash_h = 7px
-// The narrowest it is, which is what it opens at.
+// The narrowest it is, which is what it opens at, and how much wider the
+// sash makes it: `NARROWEST` and `WIDEST` in `browser.rs`.
 let min_w = 224px
+let travel = 1.5 * min_w
 // The shortest it is drawn: a few lines of each list.
 let min_h = 2 * pad + row + gap + sash_h + 2 * (4 * tree_row_h + 2 * inner) + 2 * row
-let width = max(model.w * 1px, min_w)
+let width = min_w + model.edge * travel
 let height = max(model.h * 1px, min_h)
 // What the two panels split between them, and the tree's share.
 let shared = height - 2 * pad - row - gap - sash_h
@@ -128,29 +128,15 @@ scene {
         lib_panel {
           inset; clip; h = tree_h
 
-          row {
-            pin = inner; gap = tight
+          scroll_list {
+            id = tree; label = "TREE"; pin = inner
+            count = model.tree_count; line = model.tree_line; first = model.tree_first; room = model.tree_room
 
-            // The list is a control of its own, under its lines, for the
-            // wheel: it takes a notch wherever the pointer is over the list.
-            stack {
-              id = tree_list; bind = model.tree_top; role = slider; label = "TREE"; wheel = model.tree_wheel
-              grow = 1; clip
-
-              column {
-                pin_x = (0px, 0px); gap = 0px
-
-                for (i, r) in model.rows {
-                  lib_tree_row {
-                    id = (line, i); w = 100pct; h = tree_row_h; select = model.sel; toggle = model.toggle; index = i
-                    depth = r.depth; open = r.open; label = r.label; note = r.note; selected = r.selected
-                  }
-                }
+            for (i, r) in model.rows {
+              lib_tree_row {
+                id = (line, i); w = 100pct; h = tree_row_h; select = model.sel; toggle = model.toggle; index = i
+                depth = r.depth; open = r.open; label = r.label; note = r.note; selected = r.selected
               }
-            }
-            lib_scrollbar {
-              id = tree_bar; h = 100pct; slot = model.tree_top; label = "TREE SCROLL"
-              shown = model.tree_shown; track = model.tree_track * 1px; wheel = model.tree_wheel
             }
           }
         }
@@ -180,24 +166,12 @@ scene {
                 finish = { albedo = theme.text_label.albedo }
               }
             }
-            row {
-              grow = 1; gap = tight
+            scroll_list {
+              id = info; label = "INFO"; grow = 1
+              count = model.info_count; line = model.info_line; first = model.info_first; room = model.info_room
 
-              stack {
-                id = info_list; bind = model.info_top; role = slider; label = "INFO"; wheel = model.info_wheel
-                grow = 1; clip
-
-                column {
-                  pin_x = (0px, 0px); gap = 0px
-
-                  for l in model.lines {
-                    lib_field_row { w = 100pct; h = line_h; name = l.name; value = l.value; note = l.note; heading = l.heading }
-                  }
-                }
-              }
-              lib_scrollbar {
-                id = info_bar; h = 100pct; slot = model.info_top; label = "INFO SCROLL"
-                shown = model.info_shown; track = model.info_track * 1px; wheel = model.info_wheel
+              for l in model.lines {
+                lib_field_row { w = 100pct; h = line_h; name = l.name; value = l.value; note = l.note; heading = l.heading }
               }
             }
           }
@@ -206,7 +180,7 @@ scene {
 
       // The right edge, dragged to make the browser wider or narrower.
       lib_sash {
-        id = edge; slot = model.edge; travel = model.edge_travel * 1px; label = "WIDTH"
+        id = edge; slot = model.edge; travel = travel; label = "WIDTH"
         at = (width - 5px, 0px); w = 5px; h = 100pct
       }
     }

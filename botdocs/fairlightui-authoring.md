@@ -1143,9 +1143,10 @@ does, and opens folded.
 How it works: while it is open the document builds every element every
 frame, as for the finish page, and puts an `Outline` on the scene's
 `Sources`: each element as written, inside what it is written in, with the
-nodes it built and its box. The lists are virtual: `browser.rs` writes only
-the lines in view into `browser.fui`, and reads back how many fit from
-where the document laid its lists out. The outline over the scene is an app
+nodes it built and its box. The lists are virtual: a controller behind
+`browser.fui` itself writes only the lines in view, and one behind each of
+its lists, `scroll_list.fui`, reads how many fit from where the document
+laid it out, after the frame, and keeps where it is scrolled to. The outline over the scene is an app
 of its own, `mark.fui`, drawn in the scene's units over the canvas, so it
 pans and zooms with it; the browser tells it the selection.
 

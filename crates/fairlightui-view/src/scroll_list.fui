@@ -1,0 +1,68 @@
+// A list with a scrollbar beside it, of which only the lines in view are
+// drawn: its caller writes those lines, from `first`, as many as `room` says
+// fit, so a list of thousands costs a screenful.
+//
+//     use "scroll_list.fui" as scroll_list
+//     scroll_list {
+//       id = tree; label = "TREE"; grow = 1
+//       count = model.count; line = model.line; first = model.first; room = model.room
+//       for (i, r) in model.rows { lib_tree_row { … } }
+//     }
+//
+// The Rust behind it, `scroll_list.rs`, reads how tall the list was laid
+// out and writes how many lines fit, keeps `first` within the list, and
+// turns the scrollbar and the wheel into `first`. Opened without it, the list
+// shows from its first line and does not scroll. Its caller may move `first`
+// too, to bring a line into view.
+//
+// The lines are its body, built in the caller's scope, so a control in one is
+// the caller's, as it would be written out in place.
+
+use uilib/scrollbar as lib_scrollbar
+
+props {
+  label: str = "LIST"
+}
+
+model {
+  // How many lines there are, and how tall each is, in this file's units.
+  in count: int = 0
+  in line: number = 16
+  // The first line in view.
+  first: int = 0
+  // How many lines fit.
+  out room: int = 8
+
+  // The scrollbar: where it is, 1 at the top; how much of the list is in
+  // view; the groove's length, in this file's units; and a wheel notch, as
+  // a share of the whole.
+  top: number = 1
+  shown: number = 1
+  track: number = 100
+  wheel: number = 0.05
+}
+
+scene {
+  size = (160px, 100px)
+
+  row {
+    pin = 0px; gap = 3.5px
+
+    // The list is a control of its own, under its lines, for the wheel: it
+    // takes a notch wherever the pointer is over the list.
+    stack {
+      id = list; bind = model.top; role = slider; label = label; wheel = model.wheel
+      grow = 1; clip
+
+      column {
+        pin_x = (0px, 0px); gap = 0px
+
+        children
+      }
+    }
+    lib_scrollbar {
+      id = bar; h = 100pct; slot = model.top; label = "{label} SCROLL"
+      shown = model.shown; track = model.track * 1px; wheel = model.wheel
+    }
+  }
+}

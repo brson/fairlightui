@@ -361,9 +361,16 @@ is first drawn, and the controller lives as long as the document is hosted.
 When Rust belongs to the whole app -- which screen is shown, what is saved,
 where back goes -- put one behind the document itself with
 `Hosted::control_root(make)`. Its scope is the document's own `model`
-block, its path is `""`, it is made with the first frame and started
+block, its path is `""`, it is made and started when it is put there,
 before any instance's, and it hears every intent on a control that no
 instance's controller does.
+
+What happens outside the document -- the scene another part of the app
+drew, a click it took -- reaches a controller by
+`Hosted::tell::<T, _>(path, |controller, scope| ...)`, which runs as an
+intent's controller does: what it writes is heard by whoever reads it. It
+is `None` where the controller is stopped, and panics where there is none
+yet, as an instance's before its first frame.
 
 A die, and a button that rolls it:
 
@@ -415,6 +422,7 @@ a slot set to the value it already holds tells nobody.
 | `start(scope)` | required | before the instance's first frame, and after each reload |
 | `apply(scope, action)` | ignores it | an intent on a control inside the instance, after the document applied its binding; a control in a nested instance with no controller comes here too |
 | `changed(scope, slot)` | ignores it | a slot the instance reads holds something new that this controller did not write; never for an `out` slot |
+| `laid_out(scope, scene)` | ignores it | after every frame built, for the instances drawn: where their controls landed, as `scene.display.semantics` has them by `scope.id(..)`; a write that changes a slot builds the frame once more, and that is the one seen |
 | `back(scope) -> bool` | goes nowhere | the system's back, as Android's button: asked of the controllers of the instances drawn, innermost first, and the document's own last, until one goes somewhere; where none does, the host does what the system would |
 
 | `Scope` | what |

@@ -85,6 +85,7 @@ pub mod picker;
 pub mod placement;
 pub mod rig;
 pub mod scenefile;
+pub mod scroll_list;
 pub mod sidebar;
 mod window;
 

@@ -99,6 +99,15 @@ impl Reloads {
         }
     }
 
+    /// What a document hosted with its controllers said, and whether it
+    /// was reloaded.
+    fn heard(&self, reloaded: bool, said: Vec<Notice>) {
+        if reloaded {
+            self.generation.set(self.generation.get() + 1);
+        }
+        self.said.borrow_mut().extend(said);
+    }
+
     fn refused(&self, name: &str, scheme: Scheme, e: String) {
         self.said.borrow_mut().push(Notice::Fault(format!("{name}: will not draw {scheme}\n{e}\n")));
     }
@@ -212,8 +221,10 @@ impl App for Overlay {
             }
             BROWSER => {
                 let mut browser = self.browser.borrow_mut();
-                self.reloads.reloaded(browser.refresh());
+                let generation = browser.generation();
+                browser.refresh();
                 browser.scene(self.window, ScaleFactor::ONE, self.inspector.ui, metrics);
+                self.reloads.heard(browser.generation() != generation, browser.take_notices());
                 browser.last().expect("just built").0.clone()
             }
             _ => unreachable!("three views"),
@@ -309,9 +320,8 @@ impl App for Overlay {
         if let Err(e) = self.sidebar.get_mut().scheme(scheme) {
             self.reloads.refused("sidebar", scheme, e);
         }
-        if let Err(e) = self.browser.get_mut().scheme(scheme) {
-            self.reloads.refused("browser", scheme, e);
-        }
+        // Said with what it says when it is next drawn.
+        self.browser.get_mut().scheme(scheme);
         if let Err(e) = self.mark.get_mut().scheme(scheme) {
             self.reloads.refused("mark", scheme, e);
         }
@@ -378,7 +388,7 @@ impl App for Overlay {
             ToOverlay::Zoomed(px) => self.mark.get_mut().px = px,
             ToOverlay::ToggleBrowser => {
                 let browser = self.browser.get_mut();
-                browser.collapsed = !browser.collapsed;
+                browser.set_open(!browser.is_open());
             }
             ToOverlay::Capture(capture) => self.capture = Some(capture),
         }

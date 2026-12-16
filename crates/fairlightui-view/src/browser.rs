@@ -1,20 +1,20 @@
 //! The viewer's browser: the viewed scene's elements as a tree on the left of
 //! the window, and what the selected one was written as.
 //!
-//! The state and the document that draws it, together, because the state is
-//! only ever read by the document: unlike the sidebar's rig, nothing else in
-//! the viewer depends on what is open or selected. `browser.fui` is a view of
-//! it; a click there is read back as which control it was and applied here.
+//! `browser.fui` draws it, and the Rust behind it is a [`Tree`] behind the
+//! document itself and a [`ScrollList`] behind each of its two lists. The
+//! tree keeps what the viewed scene was built from, what is open and what is
+//! selected, which the viewer tells it of, and writes the lines of each list
+//! in view; each list keeps where it is scrolled to and reads how many lines
+//! fit from where the document laid it out, so the layout is the document's
+//! alone. Only the lines in view are written, so a scene of thousands of
+//! elements costs a screenful. What is open, how wide it is and where the
+//! sash between the lists is are the document's own slots, which its
+//! controls write and [`Browser`] reads.
 //!
 //! What it shows is the [`Outline`] the viewed document attaches to its scene
 //! while the browser is open, which costs what the finish page's sources do:
 //! every element built every frame. Collapsed, it asks for nothing.
-//!
-//! The lists are virtual: only the lines in view are written into the
-//! document, from where each list is scrolled to, so a scene of thousands of
-//! elements costs a screenful. How many lines are in view is read back from
-//! where the document laid the lists out, so the layout is the document's
-//! alone.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -33,18 +33,11 @@ use fairlightui_core::text::{Str, TextMeasure};
 use fairlightui_core::ui::Action;
 use fairlightui_core::window::{LogicalSize, ScaleFactor};
 use fairlightui_lang::literal;
-use fairlightui_lang::{Model, Scheme, Value};
+use fairlightui_lang::{Controller, Document, Hosted, Notice, Scheme, Scope, Value};
 
 use crate::layout::{Dock, Edge};
-use crate::panel::{self, PanelDoc, Refresh, record, text};
-
-/// How tall a tree line and an info line are, in the document's units:
-/// `tree_row_h` and `line_h` in `browser.fui`.
-const TREE_LINE: f32 = 16.0;
-const INFO_LINE: f32 = 14.0;
-
-/// How many lines a wheel notch scrolls.
-const NOTCH_LINES: f32 = 3.0;
+use crate::panel::{self, record, text};
+use crate::scroll_list::{self, ScrollList};
 
 /// How much wider than its narrowest the browser can be dragged.
 pub const WIDEST: f32 = 2.5;
@@ -60,17 +53,6 @@ pub fn path() -> PathBuf {
 /// An element as it is known from one frame to the next: the key of its own
 /// box and its name. See [`Outline::find`].
 pub type Ident = (Key, Arc<str>);
-
-/// One line of the tree, as the document draws it.
-#[derive(Clone, PartialEq, Debug)]
-struct Row {
-    depth: u32,
-    /// 0 with nothing under it, 1 closed, 2 open.
-    open: u8,
-    label: Arc<str>,
-    note: String,
-    selected: bool,
-}
 
 /// One line about the selected element.
 #[derive(Clone, PartialEq, Debug)]
@@ -142,55 +124,12 @@ fn made_of(out: &mut Vec<Line>, d: &Derived) {
     }
 }
 
-/// How many lines of each list fit, and how long each list is, in the
-/// document's units, as its last build laid them out.
-#[derive(Clone, Copy, PartialEq, Debug)]
-struct Room {
-    tree: usize,
-    info: usize,
-    tree_h: f32,
-    info_h: f32,
-}
-
-impl Default for Room {
-    fn default() -> Self {
-        Room { tree: 8, info: 8, tree_h: 8.0 * TREE_LINE, info_h: 8.0 * INFO_LINE }
-    }
-}
-
-/// Everything the browser's scene is built from, so two equal ones build the
-/// same scene, and a frame that changes none of it draws the last.
-#[derive(Clone, PartialEq, Debug)]
-struct Shown {
-    window: LogicalSize,
-    unit: ScaleFactor,
-    ui: f32,
-    pointer: (Option<Id>, Vec<Id>),
-    scheme: Scheme,
-    width: f32,
-    collapsed: bool,
-    split: f32,
-    picking: bool,
-    rows: Vec<Row>,
-    tree: (usize, usize, usize),
-    lines: Vec<Line>,
-    info: (usize, usize, usize),
-    title: String,
-    place: String,
-    room: Room,
-}
-
-pub struct Browser {
-    /// Folded away to the switch that opens it, which is how it starts.
-    pub collapsed: bool,
-    /// How wide it is, in its own units, from [`NARROWEST`] to [`WIDEST`]
-    /// times that.
-    pub width: f32,
-    /// The info panel's share of the height the two panels split.
-    pub split: f32,
-    /// Whether a click on the scene selects what is under it.
-    pub picking: bool,
-
+/// What the browser keeps of the viewed scene, behind the document itself:
+/// what it was built from, what is open and what is selected; and the lines
+/// of each list in view, which it writes from where the lists are scrolled
+/// to and how many lines fit, as `scroll_list.fui` says.
+#[derive(Default)]
+pub struct Tree {
     sources: Option<Arc<Sources>>,
     /// The finish each node of the scene drew its surface or its glyphs in,
     /// and the name of its material.
@@ -208,100 +147,60 @@ pub struct Browser {
     flat: Vec<(u32, u32)>,
     /// Whether `flat` needs making again.
     stale: bool,
-    /// The first line of each list in view.
-    tree_first: usize,
-    info_first: usize,
-    room: Room,
     /// Which element each tree line in view is.
     in_view: Vec<u32>,
     /// A selection to bring into view once the tree is made again.
     reveal: bool,
-
-    panel: PanelDoc,
-    /// What the router has under the pointer and what it holds down.
-    pointer: (Option<Id>, Vec<Id>),
-    /// The last scene built, what it was built from, and how it docks.
-    built: Option<(Shown, Arc<Scene>, Dock)>,
 }
 
-impl Browser {
-    pub fn open() -> Result<Browser, String> {
-        Ok(Browser {
-            collapsed: true,
-            width: NARROWEST,
-            split: 0.5,
-            picking: true,
-            sources: None,
-            drawn: HashMap::new(),
-            children: Vec::new(),
-            open_at_first: Vec::new(),
-            toggled: HashMap::new(),
-            selected: None,
-            flat: Vec::new(),
-            stale: true,
-            tree_first: 0,
-            info_first: 0,
-            room: Room::default(),
-            in_view: Vec::new(),
-            reveal: false,
-            panel: PanelDoc::open("browser", path())?,
-            pointer: (None, Vec::new()),
-            built: None,
-        })
+impl Controller for Tree {
+    fn start(&mut self, scope: &mut Scope<'_>) {
+        self.stale = true;
+        self.write(scope);
     }
 
-    /// Reload the document if it has been saved since, keeping the one it
-    /// had if the new one will not load. Returns what to say about it, if
-    /// anything.
-    pub fn refresh(&mut self) -> Option<String> {
-        match self.panel.refresh() {
-            Refresh::Unchanged => None,
-            Refresh::Refused(said) => Some(said),
-            Refresh::Reloaded(said) => {
-                self.built = None;
-                Some(said)
+    /// A line pressed or its chevron, a list scrolled or laid out again, or
+    /// the split dragged.
+    fn changed(&mut self, scope: &mut Scope<'_>, slot: &str) {
+        match slot {
+            "sel" | "toggle" => {
+                let line = scope.get(slot).as_int().expect("an int");
+                if line < 0 {
+                    return;
+                }
+                scope.set(slot, Value::int(-1));
+                // A line of a tree written since the frame it was pressed in
+                // may be gone.
+                let Some(&i) = self.in_view.get(line as usize) else { return };
+                let i = i as usize;
+                if slot == "sel" {
+                    self.select(scope, i);
+                } else {
+                    let id = self.ident(i).expect("a line in view is of the outline");
+                    let open = self.is_open_at(i);
+                    self.toggled.insert(id, !open);
+                    self.stale = true;
+                }
             }
+            "split" => {
+                let split = scope.get("split").as_num().expect("a number");
+                scope.set("split", Value::num(split.clamp(0.15, 0.85)));
+                return;
+            }
+            "tree_first" | "tree_room" | "info_first" | "info_room" => {}
+            _ => return,
         }
+        self.write(scope);
     }
+}
 
-    /// Whether a file the document was read from has been saved since it
-    /// was last looked at.
-    pub fn saved(&self) -> bool {
-        self.panel.saved()
-    }
-
-    /// Draw in `scheme`, as the scene beside it is.
-    pub fn scheme(&mut self, scheme: Scheme) -> Result<(), String> {
-        self.panel.scheme(scheme)
-    }
-
-    /// Whether the whole browser is drawn, rather than the switch that opens
-    /// it; which is when it wants the scene's outline.
-    pub fn is_open(&self) -> bool {
-        !self.collapsed
-    }
-
-    /// Whether a click on the scene selects what is under it.
-    pub fn is_picking(&self) -> bool {
-        self.is_open() && self.picking
-    }
-
-    /// Logical pixels it takes from the window's left at UI scale `ui`, which
-    /// is none while collapsed.
-    pub fn panel_w(&self, ui: f32) -> f32 {
-        if self.is_open() { self.width * panel::scale(ui) } else { 0.0 }
-    }
-
-    /// The narrowest and widest it is, in its own units.
-    pub fn widths() -> (f32, f32) {
-        (NARROWEST, NARROWEST * WIDEST)
-    }
-
-    /// Take the outline of the scene just built, if it has one.
-    pub fn observe(&mut self, scene: &Scene) {
-        let Some(sources) = scene.sources.as_ref() else { return };
+impl Tree {
+    /// Take the outline of the scene just built, if it has one, and say
+    /// whether it is another than the one it has.
+    fn observe(&mut self, scene: &Scene) -> bool {
+        let Some(sources) = scene.sources.as_ref() else { return false };
         if self.sources.as_ref().is_some_and(|s| Arc::ptr_eq(s, sources)) {
-            return;
+            return false;
         }
         let outline = &sources.outline;
         let mut children = vec![Vec::new(); outline.written.len()];
@@ -329,6 +228,7 @@ impl Browser {
         }
         self.sources = Some(sources.clone());
         self.stale = true;
+        true
     }
 
     fn outline(&self) -> Option<&Outline> {
@@ -343,31 +243,34 @@ impl Browser {
 
     /// The selected element, by its index into the outline, if it is still
     /// in the scene.
-    pub fn selected(&self) -> Option<usize> {
+    fn selected(&self) -> Option<usize> {
         let (key, name) = self.selected.as_ref()?;
         self.outline()?.find(*key, name)
     }
 
-    /// The selected element as a frame knows it, by its own box's key and
-    /// its name, if anything is selected.
-    pub fn selected_ident(&self) -> Option<Ident> {
-        self.selected.clone()
-    }
-
-    /// Select element `i` of the outline.
-    pub fn select(&mut self, i: usize) {
+    /// Select element `i` of the outline, and show what it says from the
+    /// top.
+    fn select(&mut self, scope: &mut Scope<'_>, i: usize) {
         self.selected = self.ident(i);
-        self.info_first = 0;
+        scope.set("info_first", Value::int(0));
     }
 
     fn is_open_at(&self, i: usize) -> bool {
         self.ident(i).and_then(|id| self.toggled.get(&id).copied()).unwrap_or(self.open_at_first[i])
     }
 
-    /// Open every element element `i` is inside, so it has a line.
-    fn reveal_at(&mut self, i: usize) {
-        let Some(o) = self.outline() else { return };
-        let above: Vec<usize> = o.ancestry(i).skip(1).collect();
+    /// Select the innermost element under `at`, in the scene's units (see
+    /// [`element_at`]), opening everything it is inside so it has a line, and
+    /// bringing that into view. Returns whether anything was; where nothing
+    /// was, the selection is let go of.
+    fn pick(&mut self, scope: &mut Scope<'_>, scene: &Scene, at: Point) -> bool {
+        let i = self.outline().and_then(|o| element_at(o, &scene.display, at));
+        let Some(i) = i else {
+            self.selected = None;
+            return false;
+        };
+        self.select(scope, i);
+        let above: Vec<usize> = self.outline().expect("picked from it").ancestry(i).skip(1).collect();
         for j in above {
             if let Some(id) = self.ident(j) {
                 self.toggled.insert(id, true);
@@ -375,26 +278,7 @@ impl Browser {
         }
         self.stale = true;
         self.reveal = true;
-    }
-
-    /// Select the innermost element under `at`, in the scene's units (see
-    /// [`element_at`]), and bring it into view. Returns whether anything
-    /// was; where nothing was, the selection is let go of.
-    pub fn pick(&mut self, scene: &Scene, at: Point) -> bool {
-        let i = self.outline().and_then(|o| element_at(o, &scene.display, at));
-        let Some(i) = i else {
-            self.selected = None;
-            return false;
-        };
-        self.select(i);
-        self.reveal_at(i);
         true
-    }
-
-    /// The selected element's box, in the scene's units.
-    pub fn mark(&self) -> Option<Rect> {
-        let i = self.selected()?;
-        self.outline()?.written[i].rect
     }
 
     fn flatten(&mut self) {
@@ -420,27 +304,32 @@ impl Browser {
             }
         }
         self.flat = flat;
-        if self.reveal {
-            self.reveal = false;
-            if let Some(sel) = self.selected()
-                && let Some(at) = self.flat.iter().position(|(i, _)| *i as usize == sel)
-                && (at < self.tree_first || at >= self.tree_first + self.room.tree)
-            {
-                self.tree_first = at.saturating_sub(self.room.tree / 2);
-            }
-        }
     }
 
-    /// The tree's lines in view, and which elements they are.
-    fn rows(&mut self) -> Vec<Row> {
+    /// Write the lines of both lists in view, from where each is scrolled
+    /// to, and what is selected.
+    fn write(&mut self, scope: &mut Scope<'_>) {
+        let int = |scope: &Scope<'_>, name: &str| -> usize {
+            usize::try_from(scope.get(name).as_int().expect("an int")).expect("not below none")
+        };
         self.flatten();
-        self.tree_first = self.tree_first.min(self.flat.len().saturating_sub(self.room.tree));
+        let room = int(scope, "tree_room");
+        let mut first = int(scope, "tree_first").min(self.flat.len().saturating_sub(room));
+        if std::mem::take(&mut self.reveal)
+            && let Some(sel) = self.selected()
+            && let Some(at) = self.flat.iter().position(|(i, _)| *i as usize == sel)
+            && (at < first || at >= first + room)
+        {
+            first = at.saturating_sub(room / 2).min(self.flat.len().saturating_sub(room));
+        }
+        if first != int(scope, "tree_first") {
+            scope.set("tree_first", Value::int(first as i64));
+        }
         let sel = self.selected();
-        let Some(o) = self.outline() else { return Vec::new() };
         let mut in_view = Vec::new();
-        let rows = self.flat[self.tree_first..(self.tree_first + self.room.tree).min(self.flat.len())]
-            .iter()
-            .map(|&(i, depth)| {
+        let mut rows = Vec::new();
+        if let Some(o) = self.outline() {
+            for &(i, depth) in &self.flat[first..(first + room).min(self.flat.len())] {
                 in_view.push(i);
                 let w = &o.written[i as usize];
                 let open = match (self.children[i as usize].is_empty(), self.is_open_at(i as usize)) {
@@ -448,11 +337,34 @@ impl Browser {
                     (false, false) => 1,
                     (false, true) => 2,
                 };
-                Row { depth, open, label: w.name.clone(), note: note(o, w), selected: sel == Some(i as usize) }
-            })
-            .collect();
+                rows.push(record(&[
+                    ("depth", Value::num(depth as f32)),
+                    ("open", Value::num(open as f32)),
+                    ("label", text(&w.name)),
+                    ("note", text(&note(o, w))),
+                    ("selected", Value::Bool(sel == Some(i as usize))),
+                ]));
+            }
+        }
         self.in_view = in_view;
-        rows
+        scope.set("rows", Value::List(rows.into()));
+        scope.set("tree_count", Value::int(self.flat.len() as i64));
+
+        let (title, place, all) = self.lines();
+        let room = int(scope, "info_room");
+        let first = int(scope, "info_first").min(all.len().saturating_sub(room));
+        let lines = all.iter().skip(first).take(room).map(|l| {
+            record(&[
+                ("heading", Value::Bool(l.heading)),
+                ("name", text(&l.name)),
+                ("value", text(&l.value)),
+                ("note", text(&l.note)),
+            ])
+        });
+        scope.set("lines", Value::List(lines.collect::<Vec<_>>().into()));
+        scope.set("info_count", Value::int(all.len() as i64));
+        scope.set("title", text(&title));
+        scope.set("place", text(&place));
     }
 
     /// What the info panel says of the selected element, all of it.
@@ -540,9 +452,180 @@ impl Browser {
         (w.name.to_string(), w.place(), out)
     }
 
+}
+
+/// The browser: its document and the Rust behind it, and the scene last
+/// built from them, for a host that docks it against the window's left
+/// edge.
+pub struct Browser {
+    hosted: Hosted,
+    /// What the router has under the pointer and what it holds down.
+    pointer: (Option<Id>, Vec<Id>),
+    /// How many times something has been told to the browser that may change
+    /// what it shows.
+    told: u64,
+    /// The last scene built, what it was built from, and how it docks.
+    built: Option<(Shown, Arc<Scene>, Dock)>,
+}
+
+/// Everything the browser's scene is built from, besides what it was told,
+/// so two equal ones build the same scene.
+#[derive(Clone, PartialEq, Debug)]
+struct Shown {
+    window: LogicalSize,
+    unit: ScaleFactor,
+    ui: f32,
+    pointer: (Option<Id>, Vec<Id>),
+    scheme: Scheme,
+    generation: u64,
+    told: u64,
+}
+
+impl Browser {
+    /// The browser, collapsed to the switch that opens it.
+    pub fn open() -> Result<Browser, String> {
+        let mut hosted = Hosted::new(Document::open_in(panel::files()?, path())?);
+        hosted.control(scroll_list::path(), |_| Box::new(ScrollList));
+        hosted.control_root(|_| Box::new(Tree::default()));
+        hosted.doc.model.set("collapsed", Value::Bool(true));
+        Ok(Browser { hosted, pointer: (None, Vec::new()), told: 0, built: None })
+    }
+
+    /// Reload the document if it has been saved since, keeping the one it
+    /// had if the new one will not load, and where the browser was left:
+    /// open or not, how wide, and where it is scrolled to.
+    pub fn refresh(&mut self) {
+        self.hosted.reload_if_changed(|old, new| new.model.carry(&old.model));
+    }
+
+    /// How many times the document has been reloaded.
+    pub fn generation(&self) -> u64 {
+        self.hosted.generation()
+    }
+
+    /// What the browser has to say: reloads, and frames that failed.
+    pub fn take_notices(&mut self) -> Vec<Notice> {
+        self.hosted.take_notices()
+    }
+
+    /// Whether a file the document was read from has been saved since it
+    /// was last looked at.
+    pub fn saved(&self) -> bool {
+        self.hosted.changed()
+    }
+
+    /// Draw in `scheme`, as the scene beside it is.
+    pub fn scheme(&mut self, scheme: Scheme) {
+        self.hosted.set_scheme(scheme);
+    }
+
+    fn model(&self, name: &str) -> &Value {
+        self.hosted.doc.model.get(name).unwrap_or_else(|| panic!("`browser.fui` has a slot `{name}`"))
+    }
+
+    /// Whether the whole browser is drawn, rather than the switch that opens
+    /// it; which is when it wants the scene's outline.
+    pub fn is_open(&self) -> bool {
+        !self.model("collapsed").as_bool().expect("a bool")
+    }
+
+    /// Open the browser, or fold it to its switch.
+    pub fn set_open(&mut self, open: bool) {
+        self.hosted.doc.model.set("collapsed", Value::Bool(!open));
+        self.told += 1;
+    }
+
+    /// Whether a click on the scene selects what is under it.
+    pub fn is_picking(&self) -> bool {
+        self.is_open() && self.model("picking").as_bool().expect("a bool")
+    }
+
+    /// How wide it is, in its own units.
+    pub fn width(&self) -> f32 {
+        let (lo, hi) = Browser::widths();
+        lo + self.model("edge").as_num().expect("a number") * (hi - lo)
+    }
+
+    /// The info panel's share of the height the two panels split.
+    pub fn split(&self) -> f32 {
+        self.model("split").as_num().expect("a number")
+    }
+
+    /// Logical pixels it takes from the window's left at UI scale `ui`, which
+    /// is none while collapsed.
+    pub fn panel_w(&self, ui: f32) -> f32 {
+        if self.is_open() { self.width() * panel::scale(ui) } else { 0.0 }
+    }
+
+    /// The narrowest and widest it is, in its own units.
+    pub fn widths() -> (f32, f32) {
+        (NARROWEST, NARROWEST * WIDEST)
+    }
+
+    fn tree(&self) -> &Tree {
+        self.hosted.controller::<Tree>("").expect("made when the browser opened")
+    }
+
+    /// Tell the tree something, which may change what the browser shows.
+    fn tell<R: Default>(&mut self, f: impl FnOnce(&mut Tree, &mut Scope<'_>) -> R) -> R {
+        self.told += 1;
+        // Stopped by a panic in an edit to the document, it hears nothing
+        // until the next reload, and the rest of the viewer goes on.
+        self.hosted.tell::<Tree, R>("", f).unwrap_or_default()
+    }
+
+    /// Take the outline of the scene just built, if it has one.
+    pub fn observe(&mut self, scene: &Scene) {
+        let Some(sources) = scene.sources.as_ref() else { return };
+        if self.tree().sources.as_ref().is_some_and(|s| Arc::ptr_eq(s, sources)) {
+            return;
+        }
+        self.tell(|t, scope| {
+            t.observe(scene);
+            t.write(scope);
+        });
+    }
+
+    /// The selected element, by its index into the outline, if it is still
+    /// in the scene.
+    pub fn selected(&self) -> Option<usize> {
+        self.tree().selected()
+    }
+
+    /// The selected element as a frame knows it, by its own box's key and
+    /// its name, if anything is selected.
+    pub fn selected_ident(&self) -> Option<Ident> {
+        self.tree().selected.clone()
+    }
+
+    /// Select element `i` of the outline.
+    pub fn select(&mut self, i: usize) {
+        self.tell(|t, scope| {
+            t.select(scope, i);
+            t.write(scope);
+        });
+    }
+
+    /// Select the innermost element under `at`, in the scene's units (see
+    /// [`element_at`]), and bring it into view. Returns whether anything
+    /// was; where nothing was, the selection is let go of.
+    pub fn pick(&mut self, scene: &Scene, at: Point) -> bool {
+        self.tell(|t, scope| {
+            let picked = t.pick(scope, scene, at);
+            t.write(scope);
+            picked
+        })
+    }
+
+    /// The selected element's box, in the scene's units.
+    pub fn mark(&self) -> Option<Rect> {
+        let t = self.tree();
+        t.outline()?.written[t.selected()?].rect
+    }
+
     /// What the info panel says of the selected element, line by line.
     pub fn info(&self) -> Vec<Line> {
-        self.lines().2
+        self.tree().lines().2
     }
 
     /// The browser for a `window` this big, at `unit` device pixels per
@@ -551,8 +634,7 @@ impl Browser {
     ///
     /// The scene is in the document's own units and the fit is separate, as
     /// the sidebar's is, for the router. Built again only when something it
-    /// shows has changed; when a list turns out to hold more or fewer lines
-    /// than it was given, it is built once more with that many.
+    /// shows has changed.
     pub fn scene(
         &mut self,
         window: LogicalSize,
@@ -564,18 +646,12 @@ impl Browser {
         // covers, which is nothing while it is folded to its switch.
         let w = self.panel_w(ui);
         let dock = Dock { edge: Edge::Left, scale: panel::scale(ui), across: w, takes: w };
-        for _ in 0..2 {
-            let shown = self.shown(window, unit, ui);
-            if self.built.as_ref().is_some_and(|(was, ..)| *was == shown) {
-                break;
-            }
-            let scene = self.build(&shown, metrics);
-            let room = measure(&scene);
+        let shown = self.shown(window, unit, ui);
+        if self.built.as_ref().is_none_or(|(was, ..)| *was != shown) {
+            self.hosted.doc.model.set("h", Value::num(window.h / panel::scale(ui)));
+            self.hosted.doc.pointer(self.pointer.0, &self.pointer.1);
+            let scene = self.hosted.frame(0.0, metrics);
             self.built = Some((shown, Arc::new(scene), dock));
-            match room {
-                Some(room) if room != self.room => self.room = room,
-                _ => break,
-            }
         }
         let (_, scene, dock) = self.built.as_ref().expect("just built");
         (&**scene, dock.fit(window, unit))
@@ -589,74 +665,21 @@ impl Browser {
 
     /// Whether [`scene`](Self::scene) would build a scene other than the
     /// last, for a host that builds only when something changed.
-    pub fn stale(&mut self, window: LogicalSize, unit: ScaleFactor, ui: f32) -> bool {
+    pub fn stale(&self, window: LogicalSize, unit: ScaleFactor, ui: f32) -> bool {
         let shown = self.shown(window, unit, ui);
         self.built.as_ref().is_none_or(|(was, ..)| *was != shown)
     }
 
-    fn shown(&mut self, window: LogicalSize, unit: ScaleFactor, ui: f32) -> Shown {
-        let open = self.is_open();
-        let rows = if open { self.rows() } else { Vec::new() };
-        let (title, place, all) = if open { self.lines() } else { Default::default() };
-        let room = self.room;
-        self.info_first = self.info_first.min(all.len().saturating_sub(room.info));
-        let lines = all.iter().skip(self.info_first).take(room.info).cloned().collect();
+    fn shown(&self, window: LogicalSize, unit: ScaleFactor, ui: f32) -> Shown {
         Shown {
             window,
             unit,
             ui,
             pointer: self.pointer.clone(),
-            scheme: self.panel.doc.scheme(),
-            width: self.width,
-            collapsed: self.collapsed,
-            split: self.split,
-            picking: self.picking,
-            rows,
-            tree: (self.tree_first, self.flat.len(), room.tree),
-            lines,
-            info: (self.info_first, all.len(), room.info),
-            title,
-            place,
-            room,
+            scheme: self.hosted.doc.scheme(),
+            generation: self.hosted.generation(),
+            told: self.told,
         }
-    }
-
-    fn build(&mut self, s: &Shown, metrics: &mut dyn TextMeasure) -> Scene {
-        let m = &mut self.panel.doc.model;
-        m.set("h", Value::num(s.window.h / panel::scale(s.ui)));
-        m.set("w", Value::num(s.width));
-        let (lo, hi) = Browser::widths();
-        m.set("edge", Value::num((s.width - lo) / (hi - lo)));
-        m.set("edge_travel", Value::num(hi - lo));
-        m.set("collapsed", Value::Bool(s.collapsed));
-        m.set("split", Value::num(s.split));
-        m.set("picking", Value::Bool(s.picking));
-        let rows = s.rows.iter().map(|r| {
-            record(&[
-                ("depth", Value::num(r.depth as f32)),
-                ("open", Value::num(r.open as f32)),
-                ("label", text(&r.label)),
-                ("note", text(&r.note)),
-                ("selected", Value::Bool(r.selected)),
-            ])
-        });
-        m.set("rows", Value::List(rows.collect()));
-        write_scroll(m, "tree", s.tree, s.room.tree_h);
-        write_scroll(m, "info", s.info, s.room.info_h);
-        let lines = s.lines.iter().map(|l| {
-            record(&[
-                ("heading", Value::Bool(l.heading)),
-                ("name", text(&l.name)),
-                ("value", text(&l.value)),
-                ("note", text(&l.note)),
-            ])
-        });
-        m.set("lines", Value::List(lines.collect()));
-        m.set("title", text(&s.title));
-        m.set("place", text(&s.place));
-        let doc = &mut self.panel.doc;
-        doc.pointer(s.pointer.0, &s.pointer.1);
-        doc.scene(0.0, metrics).unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// The control the router has under the pointer and the ones it holds
@@ -665,70 +688,11 @@ impl Browser {
         self.pointer = (hover, pressed);
     }
 
-    /// Apply a gesture on the document. Returns whether it was one of the
-    /// browser's.
-    ///
-    /// A control is told apart by the slot it is bound to and the payload it
-    /// writes, which is what the document's last frame recorded.
-    pub fn apply(&mut self, action: Action) -> bool {
-        let id = match action {
-            Action::Activate { id } | Action::SetValue { id, .. } => id,
-            _ => return false,
-        };
-        let Some(b) = self.panel.doc.binding_of(id) else { return false };
-        if let Action::SetValue { normalized, .. } = action {
-            match b.slot.as_str() {
-                "tree_top" => self.tree_first = first_of(normalized, self.flat.len(), self.room.tree),
-                "info_top" => {
-                    let total = self.lines().2.len();
-                    self.info_first = first_of(normalized, total, self.room.info);
-                }
-                "edge" => {
-                    let (lo, hi) = Browser::widths();
-                    self.width = lo + normalized.clamp(0.0, 1.0) * (hi - lo);
-                }
-                "split" => self.split = normalized.clamp(0.15, 0.85),
-                slot => panic!("`browser.fui` drags a control bound to `{slot}`, which nothing answers"),
-            }
-            return true;
-        }
-        let index = || b.payload.as_ref().and_then(|v| v.as_num()).map(|n| n as usize);
-        match b.slot.as_str() {
-            "collapsed" => self.collapsed = b.payload.as_ref().and_then(|v| v.as_bool()).expect("a switch writes a bool"),
-            "picking" => self.picking = !self.picking,
-            "sel" => {
-                if let Some(&i) = index().and_then(|r| self.in_view.get(r)) {
-                    self.select(i as usize);
-                }
-            }
-            "toggle" => {
-                if let Some(&i) = index().and_then(|r| self.in_view.get(r))
-                    && let Some(id) = self.ident(i as usize)
-                {
-                    let open = self.is_open_at(i as usize);
-                    self.toggled.insert(id, !open);
-                    self.stale = true;
-                }
-            }
-            slot => panic!("`browser.fui` binds a control to `{slot}`, which nothing answers"),
-        }
-        true
+    /// Apply a gesture on the document.
+    pub fn apply(&mut self, action: Action) {
+        self.hosted.apply(action);
+        self.told += 1;
     }
-}
-
-/// How many lines each list of a built browser holds, from where its lists
-/// were laid out; `None` while collapsed, when there are none.
-fn measure(scene: &Scene) -> Option<Room> {
-    let h = |label: &str| {
-        scene.display.semantics.iter().find(|e| e.semantics.label.as_deref() == Some(label)).map(|e| e.rect.h)
-    };
-    let (tree_h, info_h) = (h("TREE")?, h("INFO")?);
-    Some(Room {
-        tree: (tree_h / TREE_LINE).floor().max(1.0) as usize,
-        info: (info_h / INFO_LINE).floor().max(1.0) as usize,
-        tree_h,
-        info_h,
-    })
 }
 
 /// A tree line's note: its id, and where it is written when that is not
@@ -758,50 +722,9 @@ fn num(v: f32) -> String {
     if r.fract() == 0.0 { format!("{}", r as i64) } else { format!("{r:.1}") }
 }
 
-/// Write a list's scrollbar into the model's slots named for it: where it
-/// is, how much of the list is in view, how long its track is, and how far a
-/// wheel notch moves it. `first`, `total` and `room` are lines: the first in
-/// view, how many there are, and how many fit.
-fn write_scroll(m: &mut Model, name: &str, (first, total, room): (usize, usize, usize), track: f32) {
-    let max = total.saturating_sub(room);
-    let shown = if total == 0 { 1.0 } else { (room as f32 / total as f32).min(1.0) };
-    let wheel = if max == 0 { 0.0 } else { (NOTCH_LINES / max as f32).min(1.0) };
-    m.set(&format!("{name}_top"), Value::num(top(first, total, room)));
-    m.set(&format!("{name}_shown"), Value::num(shown));
-    m.set(&format!("{name}_track"), Value::num(track));
-    m.set(&format!("{name}_wheel"), Value::num(wheel));
-}
-
-/// Where a list's scrollbar is, 1 at the top, for its first line in view.
-fn top(first: usize, total: usize, room: usize) -> f32 {
-    let max = total.saturating_sub(room);
-    if max == 0 { 1.0 } else { 1.0 - first as f32 / max as f32 }
-}
-
-/// The first line in view for a scrollbar at `top`.
-fn first_of(top: f32, total: usize, room: usize) -> usize {
-    let max = total.saturating_sub(room);
-    ((1.0 - top.clamp(0.0, 1.0)) * max as f32).round() as usize
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_scrollbar_position_and_the_first_line_are_inverses() {
-        for (total, room) in [(100usize, 10), (11, 10), (3, 8)] {
-            for first in 0..=total.saturating_sub(room) {
-                assert_eq!(first_of(top(first, total, room), total, room), first, "{first} of {total} in {room}");
-            }
-        }
-        // A list that fits is at the top, and stays there.
-        assert_eq!(top(0, 3, 8), 1.0);
-        assert_eq!(first_of(0.0, 3, 8), 0);
-        // Past either end is that end.
-        assert_eq!(first_of(-1.0, 100, 10), 90);
-        assert_eq!(first_of(2.0, 100, 10), 0);
-    }
 
     #[test]
     fn a_number_is_shown_to_a_tenth_and_whole_without_a_point() {
