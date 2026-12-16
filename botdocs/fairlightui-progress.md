@@ -78,9 +78,9 @@ controllers, wrapping text with real shaping, icons and emoji.
 | `fairlightui-core` | 16250 | 357 | geometry, colour, `Finish`, `Relief`, materials and texture, `Semantics`, node arena and builder, keys, taffy layout, display list and flatten, `Fit`, hit-testing, interaction FSMs and the router, text editing (`edit`), the `motion` animator, lighting rig, output transforms |
 | `fairlightui-lang` | 17650 | 444 | the `.fui` language: parser over `bcts`, schema, check pass, evaluator, components and controllers, schemes, the prelude's loading, diagnostics, highlighting for the website |
 | `fairlightui-gpu` | 7010 | 143 | the wgpu renderer and its one WGSL file |
-| `fairlightui-desktop` | 2660 | 30 | the desktop host: the winit window (`window/`), the headless `--check`, `--dump` and `--png`, the flags, placing a scene, the `.flui` scene file (version 20), and `Dress`, the chrome and the relighting a host may be dressed with |
+| `fairlightui-desktop` | 2660 | 56 | the desktop host: the winit window (`window/`), the headless `--check`, `--dump` and `--png`, the flags, placing a scene, the `.flui` scene file (version 20), and `Dress`, the chrome and the relighting a host may be dressed with |
 | `fairlightui-inspector` | 5750 | 106 | the viewer's inspector, as apps on fronts and the host's `Chrome` (`overlay.rs`), knowing no window library: the sidebar (`inspector.rs`, `rig.rs`, `sidebar.rs`, `inspector.fui` and its pages) with the finish page (`picker.rs`) and the lighting page, the browser (`browser.rs`, `browser.fui`) and its selection mark (`mark.rs`, `mark.fui`) |
-| `fairlightui-view` | 360 | 105 | the viewer: the desktop host dressed with the inspector, and its flags; the viewer binary, the compressor fixture, examples (showcase, mixer, nonogram, typography, glyphs, finish editor) and benchmarks |
+| `fairlightui-view` | 290 | 78 | the viewer: the desktop host dressed with the inspector, and its flags; the viewer binary, examples (showcase, mixer, nonogram, typography, glyphs, finish editor) and benchmarks |
 | `fairlightui-text` | 2960 | 90 | skrifa fonts, HarfRust shaping, UAX #14 line breaking, glyph outlines and the text cache, bundled Roboto and Roboto Mono, emoji fallback |
 | `fairlightui-host` | 3350 | 41 | what every host shares: `App`, the `Editor` and `Pane` between input and a drawn scene, the `Front` that builds an app's scenes on a thread of its own, the capabilities apps reach each other by (`Link`, `Rewriter`, watching, `Capture`) and the fences frames are held for (`hold`), layers over a window's app with their layout and routing (`layers`, `layout`), `Chrome`, what a host draws around its app (`chrome`), frame scheduling, the glyph atlas, `DocumentApp` |
 | `fairlightui-baseview` | 790 | 7 | the plugin window: a wgpu surface on a baseview window the host owns |
@@ -368,7 +368,7 @@ X11; `just test-plugin-window` runs baseview's under Xvfb, which `just test`
 skips without a display. Snapshots of the uilib components and the swatch
 sheet are in `fairlightui-lang/tests/snapshots`, measured with
 `FixedMetrics` rather than the shipping font. The router is driven headless
-in `fairlightui-view/tests/input.rs`. The UX audit runs over documents.
+in `fairlightui-desktop/tests/input.rs`. The UX audit runs over documents.
 
 Practice that has paid for itself: a new test is seen to fail on a mutation
 of the code before it is trusted, since several here passed while testing
@@ -378,8 +378,9 @@ nothing; and the assertion is on a count of disagreeing pixels, not a mean.
 
 Measured on the host's Radeon 780M (RADV) unless said; absolute numbers move
 by up to half between sessions on this integrated GPU, so comparisons are
-interleaved against the previous build. Tools: `bench`, `scale`, `stages`,
-`tiles` and `motion_cost` in `fairlightui-view/examples`, `stage_cost`,
+interleaved against the previous build. Tools: `bench` in
+`fairlightui-desktop/examples`, `scale`, `stages`, `tiles` and `motion_cost`
+in `fairlightui-view/examples`, `stage_cost`,
 `stroke_cost` and `target_cost` in `fairlightui-gpu/examples`, and
 `--timing` in the viewer. Analysis of the rebuild-per-frame bet is in
 [the design document](fairlightui-design.md).

@@ -17,3 +17,8 @@ pollster = "1.0"
 web-time = "1.1"
 wgpu = "30"
 winit = "0.30"
+
+[dev-dependencies]
+# The tests and the bench drive the compressor, a document.
+fairlightui-lang.workspace = true
+rmx.workspace = true

@@ -1,6 +1,6 @@
 //! What a frame costs on the CPU: evaluate, build, layout, flatten.
 //!
-//!     cargo run --release -p fairlightui-view --example bench
+//!     cargo run --release -p fairlightui-desktop --example bench
 //!
 //! The design rests on rebuild-per-frame being cheap enough that no
 //! incremental layout, dirty tracking or reactive property graph is needed.
@@ -13,7 +13,10 @@
 //! (PLDI 2025) measures Chrome taking 2.1ms to *incrementally* lay out a
 //! 2301-node tree with 23 nodes dirty.
 
-use fairlightui_view::compressor;
+// Each user takes what it needs of the fixture.
+#[allow(dead_code)]
+#[path = "../tests/common/compressor.rs"]
+mod compressor;
 fn main() {
     let doc = compressor::document();
     let mut metrics = fairlightui_text::bundled::shaper();

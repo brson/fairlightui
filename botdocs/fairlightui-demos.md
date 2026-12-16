@@ -520,7 +520,7 @@ The templates in the tree:
 | What each `uilib` control draws and announces | `fairlightui-lang/tests/uilib.rs` |
 | Colour, material, emission through the pipeline | `fairlightui-lang/tests/swatches.rs` |
 | Components and controllers | `fairlightui-lang/tests/components.rs` |
-| Gestures against the compressor document | `fairlightui-view/tests/input.rs` |
+| Gestures against the compressor document | `fairlightui-desktop/tests/input.rs` |
 | Flags, `--check`, scene files | `fairlightui-view/tests/host.rs` |
 | A scene through a file and back | `fairlightui-view/tests/roundtrip.rs` |
 | The sidebar composited over a scene | `fairlightui-view/tests/inspector.rs` |
@@ -655,7 +655,7 @@ for `--release`:
 
 | example | measures |
 | --- | --- |
-| `fairlightui-view --example bench` | a frame of the compressor on the CPU |
+| `fairlightui-desktop --example bench` | a frame of the compressor on the CPU |
 | `fairlightui-view --example scale` | a growing grid of `uilib/slider.fui` |
 | `fairlightui-view --example stages` | which stage of a frame the time goes to |
 | `fairlightui-view --example tiles` | a 1920x1080 tile grid, as nodes and as a document |
@@ -688,7 +688,6 @@ for `--release`:
 | `fairlightui_web::start(canvas, app, scheme)` | host `app` in a canvas (§8) |
 | `fairlightui_lang::{Bundle, Disk, Files}` | where a document's files are read from |
 | `fairlightui_host::document::check(path, mode)` | what `--check` says about a `.fui`, loaded in `mode`, empty when fine |
-| `fairlightui_view::compressor` | the compressor document: `path`, `app`, `document`, `scene(t)`, `WIDTH`, `HEIGHT` |
 | `fairlightui_view::{Scene, Scheme, Notice, NextFrame}` | re-exported from io and core |
 | `fairlightui_lang::{Document, Hosted, Notice, Controller, Scope, Value}` | a document, and Rust behind it (§4, §5) |
 | `fairlightui_test::{Audit, assert_snapshot!}` | checks on a display list (§6) |

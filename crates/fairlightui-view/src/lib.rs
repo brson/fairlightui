@@ -11,10 +11,6 @@
 //!
 //! A demo app's `main` is `fairlightui_view::run(|| MyApp::new())`; see
 //! `fairlightui_desktop` for what an app is and what the host does with it.
-//!
-//! - [`compressor`]: the compressor, a fixture the tests and benchmarks draw.
-
-pub mod compressor;
 
 pub use fairlightui_desktop::{App, NextFrame, Notice, Placement, Scene, SceneFile, Scheme, caps, check, document, layout, placement, scenefile, text};
 

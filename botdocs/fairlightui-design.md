@@ -147,7 +147,7 @@ whenever it is built at all.
 
 **Measured.** A frame of the compressor document — evaluating it as well as
 building, laying out and flattening what it says — is **357 us for 78
-commands, 2.1% of a 60 Hz frame** (`crates/fairlightui-view/examples/bench.rs`,
+commands, 2.1% of a 60 Hz frame** (`crates/fairlightui-desktop/examples/bench.rs`,
 2026-11-16). `examples/scale.rs` finds the cliff, with a grid of
 `uilib/slider.fui` instances (release, shared container, +/-20%):
 
@@ -1441,7 +1441,7 @@ The display list makes most of this GPU-free.
   snapshotted in its states (`fairlightui-lang/tests/uilib.rs`), and the
   swatch sheets in each scheme.
 - **Pixels (secondary).** Offscreen wgpu renders read back and asserted on
-  (`fairlightui-gpu/tests/render.rs`, `fairlightui-view/tests/fit.rs`), for
+  (`fairlightui-gpu/tests/render.rs`, `fairlightui-desktop/tests/fit.rs`), for
   shading, text and the things a display list cannot capture. The CPU's
   flat-shading reference (`shade_flat`) is held to the GPU within a level or
   two, tinted keys and textures included.

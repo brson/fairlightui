@@ -13,7 +13,10 @@ use fairlightui_core::output::OutputTransform;
 use fairlightui_gpu::{Frame, Renderer};
 use fairlightui_text::bundled;
 
-use fairlightui_view::compressor;
+// Each user takes what it needs of the fixture.
+#[allow(dead_code)]
+#[path = "common/compressor.rs"]
+mod compressor;
 
 fn natural() -> Size {
     Size::new(compressor::WIDTH, compressor::HEIGHT)
@@ -268,7 +271,7 @@ fn a_heavier_weight_puts_more_ink_on_the_screen() {
 fn placed(r: &mut Renderer, fit: Fit, w: u32, h: u32, pixels: bool) -> fairlightui_gpu::Image {
     let scene = compressor::scene(0.0);
     let area = DeviceRect::from_size(DeviceSize::from_whole((w, h)));
-    let place = fairlightui_view::Placement::new(natural(), fit, area, pixels);
+    let place = fairlightui_desktop::Placement::new(natural(), fit, area, pixels);
     let display = scene.display.fitted(place.drawn);
     let built = fairlightui_text::atlas::build(&display, &bundled::shaper());
     let atlas = fairlightui_gpu::GlyphAtlas {

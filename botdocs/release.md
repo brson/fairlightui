@@ -31,7 +31,8 @@ are read through `@res`; see `plan-vio.md`.
 Reading a file at run time by a path from `CARGO_MANIFEST_DIR` builds fine
 from a packaged crate and then fails when it runs. What is left of that is
 the compressor demo, `crates/fairlightui-lang/examples/compressor.fui`, which
-the viewer's `compressor` module reads for benchmarks and tests.
+`fairlightui-desktop`'s tests and bench read through a fixture of their own
+(`tests/common/compressor.rs`), as `fairlightui-inspector`'s tests do.
 
 ## The patched wgpu
 

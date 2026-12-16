@@ -16,7 +16,10 @@ use fairlightui_core::ui::{Action, Ui, FINE_RATIO};
 
 use fairlightui_core::node::Id;
 use fairlightui_lang::{Document, Value};
-use fairlightui_view::compressor;
+// Each user takes what it needs of the fixture.
+#[allow(dead_code)]
+#[path = "common/compressor.rs"]
+mod compressor;
 
 /// The compressor's controls, by the ids its library components give them.
 fn input() -> Id {
@@ -292,4 +295,13 @@ fn clicking_empty_space_changes_nothing() {
     let p = DevicePoint::new(compressor::WIDTH - 2.0, 2.0);
     gesture(&mut m, &mut ui, &[Event::down(p, 0.0), Event::moved(p, 0.1), Event::up(p, 0.2)]);
     assert_eq!(before, format!("{:?}", m.model));
+}
+
+#[test]
+fn the_compressor_is_the_size_it_declares_and_draws_without_a_complaint() {
+    let s = compressor::scene(0.0);
+    assert_eq!((s.display.viewport.w, s.display.viewport.h), (compressor::WIDTH, compressor::HEIGHT));
+    let doc = compressor::document();
+    compressor::scene_with(&doc, 0.0, &mut fairlightui_text::bundled::shaper());
+    assert!(doc.take_warnings().is_empty());
 }

@@ -8,7 +8,10 @@
 use fairlightui_core::output::OutputTransform;
 use fairlightui_gpu::{Frame, Renderer};
 
-use fairlightui_view::compressor;
+// Each user takes what it needs of the fixture.
+#[allow(dead_code)]
+#[path = "common/compressor.rs"]
+mod compressor;
 
 // The demo's own size: smaller and the device is centred off-screen and
 // culled, which is correct behaviour and makes a poor test subject.
@@ -26,8 +29,8 @@ fn renderer() -> Option<Renderer> {
 #[test]
 fn a_dumped_scene_renders_identically_to_the_original() {
     let original = compressor::scene(0.0);
-    let bytes = fairlightui_view::scenefile::to_bytes(&original).expect("encode");
-    let decoded = fairlightui_view::scenefile::from_bytes(&bytes).expect("decode");
+    let bytes = fairlightui_desktop::scenefile::to_bytes(&original).expect("encode");
+    let decoded = fairlightui_desktop::scenefile::from_bytes(&bytes).expect("decode");
 
     assert_eq!(original.display.len(), decoded.display.len(), "the file lost commands");
     assert_eq!(
