@@ -284,7 +284,7 @@ The expressions are literals, names, lists, tuples, records, fields, indexes,
 tagged values, calls of the seventeen functions, `-`, `not`, the
 operators, `if`, strings with holes, and `theme.x`, `model.x` and
 `model[i]`. A name no binding has is one the evaluator binds itself, `t`,
-`window`, `pressed` or `hovered`, or else a bare word. The theme's entries
+`window`, `pressed`, `hovered` or `enabled`, or else a bare word. The theme's entries
 and the model's slots are among the names, as `theme.x` and `model.x`,
 which no binding can be called since no name the parser takes has a dot;
 `model[i]` is the slot `model.s` of the text `s` that `i` makes. A string
@@ -934,7 +934,7 @@ way the reader tells apart, and asks `satisfies` of its type and `accepts`
 of it, each magnitude one the reader takes. A second test, `expressions_agree`, writes ten expressions a seed over
 three names of generated types, each holding a value of its type, over a
 model of two slots of generated types and a theme of one
-entry, with `t`, `window`, `pressed`, `hovered` and a bare word among the
+entry, with `t`, `window`, `pressed`, `hovered`, `enabled` and a bare word among the
 names, and asks each field of a finish, whose `albedo` is a colour or a
 gradient and which random expressions seldom reach. A quarter of the
 expressions are joins a run makes one side of, an `if`, an element of a

@@ -612,7 +612,7 @@ impl Gen {
             }
             // A name the evaluator binds itself, or a word no binding has.
             18 => {
-                let n = self.pick(&["t", "window", "pressed", "hovered", "dome"]);
+                let n = self.pick(&["t", "window", "pressed", "hovered", "enabled", "dome"]);
                 (n.to_string(), json!({ "var": n }))
             }
             19 => {

@@ -553,3 +553,32 @@ fn a_vertical_sash_is_dragged_up_and_down() {
     assert_eq!(e.semantics.cursor, fairlightui_core::semantics::Cursor::ResizeY);
     assert!(format!("{:?}", e.semantics.control).contains("Vertical"), "{:?}", e.semantics.control);
 }
+
+/// Every control in the library, turned off, takes nothing and is dimmed by
+/// `style.disabled`, everything it draws; turned on, it is not dimmed.
+#[test]
+fn every_control_turned_off_is_dimmed_and_takes_nothing() {
+    let controls = ["button", "switch", "toggle", "float_switch", "knob", "slider", "stacked_slider", "response_slider", "sash", "scrollbar", "tree_row"];
+    let dir = rmx::tempfile::tempdir().expect("a temporary directory");
+    for name in controls {
+        let path = uilib(&format!("{name}.fui"));
+        let main = dir.path().join(format!("{name}_main.fui"));
+        let src = format!(
+            "use \"{path}\" as c\n{HUES}model {{ on: bool = false }}\nscene {{ size = (300px, 300px); column {{ c {{ id = c; enabled = model.on }} }} }}\n"
+        );
+        std::fs::write(&main, src).unwrap();
+        let mut doc = Document::open_strict(&main).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let off = drawn(&doc);
+        let controls: Vec<_> = off.semantics.iter().filter(|e| e.id.is_some() && !e.semantics.actions.is_empty()).collect();
+        assert!(!controls.is_empty(), "{name} has a control");
+        assert!(controls.iter().all(|e| e.semantics.disabled && !e.semantics.accepts_pointer()), "{name}: every control is off");
+        let dims: Vec<f32> = off.cmds.iter().filter_map(|c| c.physical()).map(|p| p.dim).collect();
+        assert!(!dims.is_empty() && dims.iter().all(|d| *d <= 0.4 + 1e-6), "{name}: everything is dimmed, {dims:?}");
+
+        doc.model.set("on", Value::Bool(true));
+        let on = drawn(&doc);
+        assert!(on.semantics.iter().all(|e| !e.semantics.disabled), "{name}: on again");
+        let max = on.cmds.iter().filter_map(|c| c.physical()).map(|p| p.dim).fold(0.0, f32::max);
+        assert!(max > 0.4 + 1e-6, "{name}: not dimmed when on, {max}");
+    }
+}

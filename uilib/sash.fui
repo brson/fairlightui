@@ -31,6 +31,7 @@ scene {
   size = (6px, 200px)
 
   row {
+    dim = if enabled { 1 } else { style.disabled }
     id = hit; bind = model.slot; role = slider; label = label
     travel = if vertical { vertical(travel) } else { horizontal(travel) }
     cursor = if vertical { resize_y } else { resize_x }

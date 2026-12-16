@@ -41,10 +41,11 @@ scene {
 
   // Indented by padding, so the line still lights from edge to edge.
   row {
+    dim = if enabled { 1 } else { style.disabled }
     id = hit; bind = model.select; value = index; role = button; label = label
     h = 16px; padding = (depth * indent, 0px, 2px, 0px); gap = 2px; align = center; radius = 2px
     finish = if selected { theme.accent * (0.55 / 6) } else { if hovered { lift } else { theme.bg_panel } }
-    transition = style.press; animates = [finish]
+    transition = style.press; animates = [finish, dim]
 
     // The chevron's room, kept on a line with nothing under it too, so
     // names at one depth line up.

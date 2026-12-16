@@ -36,6 +36,7 @@ scene {
   size = (6px, 200px)
 
   stack {
+    dim = if enabled { 1 } else { style.disabled }
     id = hit; bind = model.slot; role = slider; label = label
     travel = vertical(max(track * (1 - thumb), 1px)); wheel = wheel
     size = (6px, 200px)

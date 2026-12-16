@@ -10,6 +10,8 @@
 // is bound to its own slot, which starts unlit, so a click lights it. While
 // the pointer holds it down it sits just below the panel, and springs back
 // when let go, and the change moves rather than jumps.
+// Turned off, `enabled = false`, it takes no click and is dimmed by
+// `style.disabled`, as every control here is.
 
 use "style.fui" as style
 
@@ -27,12 +29,13 @@ scene {
   size = (60px, 28px)
 
   stack {
+    dim = if enabled { 1 } else { style.disabled }
     id = hit; bind = model.slot; value = value; role = button; label = label
     size = (60px, 28px); radius = 4px; profile = bevel(1.5px)
     // It sinks and lights rather than jumping: quick enough to feel like the
     // press, with the label riding along inside it. Only those: moved by the
     // layout, it is where it now is at once.
-    transition = style.press; animates = [elevation, finish]
+    transition = style.press; animates = [elevation, finish, dim]
     // Held down, it sits just below the panel.
     elevation = if pressed { style.down } else { style.up }
     finish = if active { style.lit } else { theme.bg_inset }

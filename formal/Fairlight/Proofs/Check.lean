@@ -316,7 +316,7 @@ theorem bound_word {n : String} (h : (boundTy n matches .ident _) = true) : boun
   · simp [h1] at h
   by_cases h2 : n = "window"
   · simp [h2] at h
-  by_cases h3 : n = "pressed" ∨ n = "hovered"
+  by_cases h3 : (n = "pressed" ∨ n = "hovered") ∨ n = "enabled"
   · simp only [beq_iff_eq, h1, h2, ite_false, Bool.or_eq_true] at h ⊢
     rw [ite_eq_left h3] at h
     simp at h

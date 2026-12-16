@@ -11,6 +11,8 @@
 // It is `diameter` rather than `size` because `size` is its caller's, as
 // every instance's box is.
 
+use "style.fui" as style
+
 props {
   label: str = "GAIN"
   accent: finish = theme.accent
@@ -33,6 +35,7 @@ scene {
   size = (128px, 150px)
 
   column {
+    dim = if enabled { 1 } else { style.disabled }
     w = diameter * 1.28; gap = diameter * 0.06; justify = center; align = center
 
     // `+ 0` so that a value just under zero reads `+0`, not `-0`.

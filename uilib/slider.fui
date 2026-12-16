@@ -33,6 +33,7 @@ scene {
   size = (240px, 18px)
 
   row {
+    dim = if enabled { 1 } else { style.disabled }
     h = 18px; gap = 4px; align = center
 
     text { content = label; w = 30px; size = style.label_size; valign = center }

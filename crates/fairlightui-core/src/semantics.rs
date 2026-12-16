@@ -207,6 +207,10 @@ pub struct Semantics {
     pub field: Option<TextField>,
     /// What the pointer looks like over it, and while it is held.
     pub cursor: Cursor,
+    /// Turned off: it keeps its role and its actions, which say what it
+    /// would do, but takes no pointer and no keyboard. How it looks is its
+    /// builder's to say.
+    pub disabled: bool,
 }
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -278,6 +282,7 @@ impl Semantics {
         control: Control::NONE,
         field: None,
         cursor: Cursor::Arrow,
+        disabled: false,
     };
 
     pub fn new(role: Role) -> Self {
@@ -311,9 +316,19 @@ impl Semantics {
         self
     }
 
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     /// Whether this node wants pointer input, which is what hit-testing asks.
     pub fn accepts_pointer(&self) -> bool {
-        !self.actions.is_empty()
+        !self.actions.is_empty() && !self.disabled
+    }
+
+    /// Whether this node is a field that can take the keyboard.
+    pub fn takes_keyboard(&self) -> bool {
+        self.field.is_some() && !self.disabled
     }
 }
 
@@ -340,6 +355,7 @@ mod tests {
     fn decorative_nodes_do_not_take_input() {
         assert!(!Semantics::default().accepts_pointer());
         assert!(Semantics::new(Role::Button).actions(Actions::ACTIVATE).accepts_pointer());
+        assert!(!Semantics::new(Role::Button).actions(Actions::ACTIVATE).disabled(true).accepts_pointer());
     }
 
     #[test]

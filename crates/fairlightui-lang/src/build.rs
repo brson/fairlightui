@@ -43,6 +43,8 @@ pub struct Bound {
     pub active: bool,
     /// Whether the pointer is holding the control down.
     pub pressed: bool,
+    /// Whether it is turned off, by its own `enabled` or by what it is in.
+    pub disabled: bool,
     /// What the slot holds, when that is text: what a `field` shows.
     pub text: Option<Str>,
 }
@@ -319,6 +321,7 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
     if b.slot.is_some() {
         let activated = b.payload.is_some() || b.alt_payload.is_some();
         sem.actions = if activated { Actions::ACTIVATE } else { Actions::ADJUSTABLE };
+        sem.disabled = b.disabled;
         // What is announced is the value as the control shows it, where the
         // document says; otherwise, for a control that is adjusted, the bare
         // position, which is all it knows. A button has no position: what it
@@ -508,7 +511,9 @@ fn field(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<N
     style.clip = true;
     let mut node = Node::new(style);
     paint_box(p, &mut node)?;
-    let mut sem = Semantics::new(Role::TextField).field(TextField { text: text.clone(), stops: Arc::from([]), live: p.flag(Prop::Live) });
+    let mut sem = Semantics::new(Role::TextField)
+        .field(TextField { text: text.clone(), stops: Arc::from([]), live: p.flag(Prop::Live) })
+        .disabled(bound.disabled);
     if let Some(l) = p.opt_str(Prop::Label) {
         sem.label = Some(l);
     }

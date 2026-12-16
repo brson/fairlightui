@@ -1257,6 +1257,25 @@ impl<'a> Env<'a> {
         self.explained.shared = how;
     }
 
+    /// Whether what is being built is turned on: false inside an element or
+    /// an instance given `enabled = false`, and true anywhere else.
+    ///
+    /// Kept as a binding a document cannot name, so a prop or `let` called
+    /// `enabled` does not shadow it, and read as one, so an element built
+    /// inside a turned-off one is rebuilt when that changes.
+    pub fn enabled(&self) -> bool {
+        match self.lookup(ENABLED) {
+            None => true,
+            Some(Value::Bool(on)) => on,
+            Some(v) => unreachable!("`enabled` is kept as a bool, not {v:?}"),
+        }
+    }
+
+    /// Turn what is built from here on, until the next `truncate`, on or off.
+    pub fn set_enabled(&mut self, on: bool) {
+        self.push(ENABLED, Value::Bool(on));
+    }
+
     pub fn mark(&self) -> usize {
         self.locals.len()
     }
@@ -1412,6 +1431,9 @@ impl<'a> Env<'a> {
 }
 
 /// The closed set of functions a document may call.
+/// The name [`Env::enabled`] is kept under, which no document can write.
+const ENABLED: &str = "\0enabled";
+
 pub const FUNCTIONS: &[&str] = &[
     "lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "fill", "fixed",
     "signed", "oklch", "linear_rgb", "mix", "lighten", "darken", "saturate", "desaturate",
@@ -1540,6 +1562,9 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
             // it, and false anywhere else.
             if n == "pressed" || n == "hovered" {
                 return Ok(Value::Bool(false));
+            }
+            if n == "enabled" {
+                return Ok(Value::Bool(env.enabled()));
             }
             // Anything else is a bare name whose meaning the receiving property
             // decides: `dome`, `own`, `center`, `matte_plastic`. Undefined

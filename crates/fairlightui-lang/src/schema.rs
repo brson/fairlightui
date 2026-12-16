@@ -82,6 +82,7 @@ props! {
     Direction = "direction",
     Elevation = "elevation",
     Emission = "emission",
+    Enabled = "enabled",
     Exposure = "exposure",
     Face = "face",
     Fill = "fill",
@@ -483,6 +484,9 @@ pub const COMMON: &[PropSpec] = &[
     prop(Prop::Wheel, Want::Ratio, Default_::Ratio(0.0)),
     prop(Prop::Strokable, Want::Bool, Default_::Bool(false)),
     prop(Prop::Cursor, Want::OneOf(CURSORS), Default_::Name("arrow")),
+    // Read before the rest, which may ask for it as `enabled`; see
+    // `doc::build_element`.
+    prop(Prop::Enabled, Want::Bool, Default_::Bool(true)),
     prop(Prop::Id, Want::Ident, Default_::None),
     prop(Prop::Bind, Want::Slot, Default_::None),
 ];
@@ -753,6 +757,7 @@ pub const SCENE: ElementSpec = ElementSpec {
         Prop::Wheel,
         Prop::Strokable,
         Prop::Cursor,
+        Prop::Enabled,
         Prop::Id,
         Prop::Bind,
         Prop::Seed,
@@ -1296,10 +1301,11 @@ mod tests {
         // brought fifteen: `text`'s, `live`, which is how it writes, and a
         // `radius` and a `profile` on a field the harness does not paint.
         // Seven are `cursor`, which is what the pointer looks like and not
-        // what is drawn.
+        // what is drawn, and seven `enabled`, which turns a control off and
+        // leaves how that looks to the document.
         assert_eq!(
             blind.len(),
-            89,
+            96,
             "the harness's blind spots moved:\n{blind:#?}"
         );
         assert!(checked >= 20, "only {checked} defaults were really exercised");

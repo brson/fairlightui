@@ -2670,15 +2670,43 @@ impl<'p> Pass<'p> {
             }
         };
 
-        // A control's own properties, and everything inside it, may ask
-        // whether it is held down or under the pointer. An `id` that will not
-        // read is said below, where the bag reads it.
+        // Whether it is turned off, by its own `enabled` or by what it is in,
+        // read before the rest of its properties, which may ask, as may
+        // everything inside it. It is read on its own, and left out of the
+        // bag below.
         let scope = env.mark();
+        let given = e.props.iter().position(|p| p.name == "enabled");
+        let own = match given {
+            None => true,
+            Some(i) => match self.props(&e.name, e.span, std::slice::from_ref(&e.props[i]), env) {
+                Ok(p) => {
+                    let on = p.flag(Prop::Enabled);
+                    self.drain(&p);
+                    on
+                }
+                Err(d) => {
+                    self.damaged(d, "drawing a placeholder in its place");
+                    self.unbuilt_element(e, env);
+                    b.leaf(build::placeholder(None));
+                    return;
+                }
+            },
+        };
+        let enabled = if given.is_some() || bound.slot.is_some() { own && env.enabled() } else { true };
+        if given.is_some() {
+            env.set_enabled(enabled);
+        }
+        bound.disabled = !enabled;
+
+        // A control's own properties, and everything inside it, may ask
+        // whether it is held down or under the pointer, which one turned off
+        // never is. An `id` that will not read is said below, where the bag
+        // reads it.
         if let Some(p) = e.props.iter().find(|p| p.name == "id")
             && let Ok(v) = eval(&p.value, env)
             && let Some(id) = crate::props::scoped_id(&v, &env.instance.prefix, env.instance.this)
         {
-            let (hovered, pressed) = env.pointer(id);
+            let (hovered, pressed) = if enabled { env.pointer(id) } else { (false, false) };
             bound.pressed = pressed;
             env.push("pressed", Value::Bool(pressed));
             env.push("hovered", Value::Bool(hovered));
@@ -2686,7 +2714,15 @@ impl<'p> Pass<'p> {
 
         // Nothing to read the placeholder's own box off yet: a property whose
         // expression will not evaluate takes the whole bag with it.
-        let props = match self.props(&e.name, e.span, &e.props, env) {
+        let rest: Vec<ast::Prop>;
+        let written_props = match given {
+            None => &e.props[..],
+            Some(i) => {
+                rest = e.props.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, p)| p.clone()).collect();
+                &rest[..]
+            }
+        };
+        let props = match self.props(&e.name, e.span, written_props, env) {
             Ok(p) => p,
             Err(d) => {
                 self.damaged(d, "drawing a placeholder in its place");
@@ -2808,6 +2844,7 @@ impl<'p> Pass<'p> {
         let mut passed: Vec<(String, String, Option<usize>)> = Vec::new();
         let mut placed: Vec<ast::Prop> = Vec::new();
         let mut seed = None;
+        let mut own_enabled = true;
         for p in &e.props {
             if p.name == "id" {
                 let read = eval(&p.value, env).and_then(|v| Ok((id_segment(&v, p.value.span)?, v)));
@@ -2843,6 +2880,16 @@ impl<'p> Pass<'p> {
                 }) {
                     Ok(x) => seed = Some(x),
                     Err(d) => self.damaged(d, "seeding it by where it is"),
+                }
+            } else if p.name == "enabled" {
+                // Read as a `stack` reads it, and turning off everything in
+                // the instance, as it does everything in a `stack`.
+                match self.props("stack", e.span, std::slice::from_ref(p), env) {
+                    Ok(read) => {
+                        own_enabled = read.flag(Prop::Enabled);
+                        self.drain(&read);
+                    }
+                    Err(d) => self.damaged(d, "leaving it turned on"),
                 }
             } else {
                 self.damaged(not_an_argument(e, ast, p), "ignoring it");
@@ -2920,8 +2967,14 @@ impl<'p> Pass<'p> {
         // The component's own elements and the caller's body inside it each
         // step on from the instance's place, or from its `seed`, apart.
         let base = seed.map_or(env.path, |s| env.path.reseeded(s));
+        // A component's body is a scope of its own, so whether it is turned
+        // on is carried in, to it and to the caller's body it is given.
+        let enabled = own_enabled && env.enabled();
         let mut caller = env.clone();
         caller.path = base.then(2);
+        if !enabled {
+            caller.set_enabled(false);
+        }
         let mut inner = env.instance(Instance {
             prefix,
             this,
@@ -2947,6 +3000,10 @@ impl<'p> Pass<'p> {
         } else {
             None
         };
+        // Before its file binds, so its props and `let`s may ask too.
+        if !enabled {
+            inner.set_enabled(false);
+        }
         match self.bind_document(&mut inner, m, &given) {
             Ok(()) => {
                 if let Some(i) = written {
@@ -3284,6 +3341,7 @@ impl<'p> Pass<'p> {
             alt_payload,
             active,
             pressed: false,
+            disabled: false,
             text: match &held {
                 Value::Str(s) => Some(s.clone()),
                 _ => None,
@@ -3468,8 +3526,8 @@ pub(crate) fn not_an_argument(e: &ast::Element, comp: &ast::Document, p: &ast::P
         ));
     }
     d.about("not a prop or a model slot")
-        .did_you_mean(&p.name, names.iter().map(String::as_str).chain(["seed"]))
-        .note(format!("available: id seed {} and placement", names.join(" ")))
+        .did_you_mean(&p.name, names.iter().map(String::as_str).chain(["seed", "enabled"]))
+        .note(format!("available: id seed enabled {} and placement", names.join(" ")))
 }
 
 /// Parse `src` and every component it uses, depth first, each file once.

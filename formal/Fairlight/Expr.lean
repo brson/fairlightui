@@ -25,8 +25,8 @@ A value is never changed to fit a type: `if c { 1 } else { 2.5 }` makes a
 whole number one way and a bare number the other, both of its type, since a
 `number` is any number with no unit.
 
-The names the evaluator binds itself, `t`, `window`, `pressed` and
-`hovered`, are those names where no binding has them (`boundTy`,
+The names the evaluator binds itself, `t`, `window`, `pressed`,
+`hovered` and `enabled`, are those names where no binding has them (`boundTy`,
 `boundVal`). `theme.x` and `model.x`, where no binding is called `theme` or
 `model`, are entries the names have as `theme.x` and `model.x`, which no
 binding can be called (`entryName`); `model[i]` is the slot `model.s` of the
@@ -92,11 +92,11 @@ def windowFields : Fields :=
       (.cons "bottom" (.num (.known .px)) .nil))))) .nil))
 
 /-- The type of a name no binding has: the time, the viewport, whether what
-is around is pressed or hovered, or a bare word. -/
+is around is pressed, hovered or turned on, or a bare word. -/
 def boundTy (n : String) : Ty :=
   if n == "t" then .num (.known .none)
   else if n == "window" then .record windowFields
-  else if n == "pressed" || n == "hovered" then .bool
+  else if n == "pressed" || n == "hovered" || n == "enabled" then .bool
   else .ident n
 
 /-- What the evaluator makes of a name no binding has. -/
@@ -104,7 +104,7 @@ def boundVal (n : String) : Value :=
   if n == "t" then .num .none
   else if n == "window" then .record [("w", .num .px), ("h", .num .px), ("inset", .record
     [("left", .num .px), ("top", .num .px), ("right", .num .px), ("bottom", .num .px)])]
-  else if n == "pressed" || n == "hovered" then .bool
+  else if n == "pressed" || n == "hovered" || n == "enabled" then .bool
   else .name n
 
 /-- A name in a string's hole that names nothing, and would show as itself:

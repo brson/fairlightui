@@ -540,7 +540,7 @@ fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
                 let inset = ["left", "top", "right", "bottom"].map(|e| (e.into(), px()));
                 Ty::Record(vec![("w".into(), px()), ("h".into(), px()), ("inset".into(), Ty::Record(inset.to_vec()))])
             }
-            None if n == "pressed" || n == "hovered" => Ty::Bool,
+            None if n == "pressed" || n == "hovered" || n == "enabled" => Ty::Bool,
             // A name that resolved to nothing is not yet wrong: `dome` and
             // `matte_plastic` are how a property is told which word it got.
             None => Ty::Ident(n.to_string()),
@@ -3119,6 +3119,9 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &Component<'_>, out: &mut
             // An instance is seeded as an element is, which `doc::instance`
             // reads alongside placement.
             check(scope, &p.value, &Want::Int, "seed", out);
+        } else if p.name == "enabled" {
+            // And turned off as one is, everything in it with it.
+            check(scope, &p.value, &Want::Bool, "enabled", out);
         } else {
             out.push(crate::doc::not_an_argument(e, comp.ast, p));
         }

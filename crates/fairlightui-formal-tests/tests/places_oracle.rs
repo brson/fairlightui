@@ -146,10 +146,11 @@ impl Gen {
                 4 => G::Call("linear_rgb", (0..3).map(|_| self.expr(Kind::Bare, depth - 1)).collect()),
                 _ => self.expr(Kind::Colour, 0),
             },
-            Kind::Bool if leaf => match self.rng.random_range(0..3) {
+            Kind::Bool if leaf => match self.rng.random_range(0..4) {
                 0 => G::Atom("true", json!("bool")),
                 1 => G::Var("f"),
-                _ => G::Var("pressed"),
+                2 => G::Var("pressed"),
+                _ => G::Var("enabled"),
             },
             Kind::Bool => match self.rng.random_range(0..4) {
                 0 => G::Unary("not", b(self, Kind::Bool)),

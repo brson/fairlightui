@@ -501,8 +501,9 @@ impl Ui {
     /// Shift+Tab to the one before, with all of its text selected.
     pub fn key(&mut self, press: KeyPress, list: &DisplayList, clipboard: &mut dyn Clipboard) -> Vec<Action> {
         let Some(f) = self.focus.as_mut() else { return Vec::new() };
-        // A field that is no longer drawn has nothing to type into.
-        if !list.semantics.iter().any(|e| e.id == Some(f.id)) {
+        // A field that is no longer drawn, or is turned off, has nothing to
+        // type into.
+        if !list.semantics.iter().any(|e| e.id == Some(f.id) && e.semantics.takes_keyboard()) {
             return self.blur();
         }
         let m = press.mods;
@@ -606,7 +607,7 @@ impl Ui {
     /// before, with its text selected.
     fn tab(&mut self, list: &DisplayList, back: bool) -> Vec<Action> {
         let fields: Vec<(Id, &TextField)> =
-            list.semantics.iter().filter_map(|e| Some((e.id?, e.semantics.field.as_ref()?))).collect();
+            list.semantics.iter().filter(|e| e.semantics.takes_keyboard()).filter_map(|e| Some((e.id?, e.semantics.field.as_ref()?))).collect();
         let from = self.focus.as_ref().and_then(|f| fields.iter().position(|(id, _)| *id == f.id));
         let mut out = self.blur();
         let Some(from) = from else { return out };
@@ -700,7 +701,8 @@ impl Ui {
         let scrolled = self.scrolled(list);
         let list = scrolled.as_ref();
 
-        match ev.kind {
+        let mut out = self.let_go_of_disabled(list);
+        out.extend(match ev.kind {
             EventKind::PointerDown(Button::Left) => self.press(ev, list),
             EventKind::PointerMove => self.movement(ev, list),
             EventKind::PointerUp(Button::Left) => self.release(ev, list),
@@ -712,7 +714,33 @@ impl Ui {
             // the convention for "get me out of this without committing".
             EventKind::PointerDown(Button::Middle) => self.cancel(),
             EventKind::PointerUp(Button::Middle) => Vec::new(),
+        });
+        out
+    }
+
+    /// Let go of every control turned off since it was taken hold of: a
+    /// press is dropped, so its release activates nothing, a drag is
+    /// cancelled, and a focused field is let go of.
+    fn let_go_of_disabled(&mut self, list: &DisplayList) -> Vec<Action> {
+        let off = |id: Id| list.semantics.iter().any(|e| e.id == Some(id) && e.semantics.disabled);
+        let mut out = Vec::new();
+        for g in std::iter::once(&mut self.g).chain(self.others.iter_mut().map(|(_, g)| g)) {
+            if g.press.is_some_and(off) {
+                g.press = None;
+            }
+            if let Some(grab) = g.grab.filter(|grab| off(grab.id)) {
+                g.grab = None;
+                g.press = None;
+                out.push(Action::Cancel { id: grab.id });
+            }
         }
+        if self.alt_press.is_some_and(off) {
+            self.alt_press = None;
+        }
+        if self.focus.as_ref().is_some_and(|f| off(f.id)) {
+            out.extend(self.blur());
+        }
+        out
     }
 
     fn press(&mut self, ev: Event<Point>, list: &DisplayList) -> Vec<Action> {
@@ -1291,6 +1319,52 @@ mod tests {
         let mut m = FixedMetrics::default();
         let l = layout::solve(tree, Size::new(400.0, 200.0), &mut m);
         display::flatten(tree, &l)
+    }
+
+    /// `l` with the control `id` turned off.
+    fn off(l: &DisplayList, id: Id) -> DisplayList {
+        let mut l = l.clone();
+        let e = l.semantics.iter_mut().find(|e| e.id == Some(id)).expect("the control is in the list");
+        e.semantics.disabled = true;
+        l
+    }
+
+    #[test]
+    fn a_control_turned_off_takes_no_pointer() {
+        let l = off(&off(&list(0.5), BUTTON), KNOB);
+        let mut ui = Ui::new();
+        let on_button = DevicePoint::new(30.0, 112.0);
+        assert_eq!(ui.event(Event::down(on_button, 0.0), &l), vec![]);
+        assert_eq!(ui.pressed(), vec![], "never drawn held");
+        assert_eq!(ui.event(Event::up(on_button, 0.1), &l), vec![]);
+        assert_eq!(ui.event(right(Event::down(on_button, 0.2)), &l), vec![]);
+        assert_eq!(ui.event(right(Event::up(on_button, 0.3)), &l), vec![]);
+        assert_eq!(drag(&mut ui, &l, DevicePoint::new(40.0, 40.0), DevicePoint::new(40.0, 10.0)), vec![]);
+        // The slider beside them still works.
+        assert!(value_of(&drag(&mut ui, &l, DevicePoint::new(200.0, 10.0), DevicePoint::new(250.0, 10.0))).is_some());
+    }
+
+    #[test]
+    fn a_control_turned_off_while_held_is_let_go() {
+        let l = list(0.5);
+        let mut ui = Ui::new();
+        let on = DevicePoint::new(30.0, 112.0);
+        ui.event(Event::down(on, 0.0), &l);
+        assert_eq!(ui.pressed(), vec![BUTTON]);
+        let l_off = off(&l, BUTTON);
+        assert_eq!(ui.event(Event::moved(on, 0.1), &l_off), vec![]);
+        assert_eq!(ui.pressed(), vec![]);
+        assert_eq!(ui.event(Event::up(on, 0.2), &l), vec![], "on again by the release, but let go of");
+
+        ui.event(right(Event::down(on, 0.3)), &l);
+        assert_eq!(ui.event(right(Event::up(on, 0.4)), &l_off), vec![]);
+
+        let knob = DevicePoint::new(40.0, 40.0);
+        assert_eq!(ui.event(Event::down(knob, 0.5), &l), vec![Action::Begin { id: KNOB }]);
+        let l_off = off(&l, KNOB);
+        assert_eq!(ui.event(Event::moved(DevicePoint::new(40.0, 10.0), 0.6), &l_off), vec![Action::Cancel { id: KNOB }]);
+        assert_eq!(ui.active(), None);
+        assert_eq!(ui.event(Event::up(DevicePoint::new(40.0, 10.0), 0.7), &l), vec![]);
     }
 
     fn drag(ui: &mut Ui, l: &DisplayList, from: DevicePoint, to: DevicePoint) -> Vec<Action> {
@@ -2280,6 +2354,30 @@ mod tests {
         ui.text("0");
         let out = click(&mut ui, &l, p(20.0, 110.0), 2.0);
         assert_eq!(out, vec![set(GAIN, "60"), Action::Activate { id: BUTTON }], "written, and the button clicked");
+    }
+
+    #[test]
+    fn a_field_turned_off_is_not_focused_or_tabbed_to_and_lets_the_keyboard_go() {
+        let l = fields("abc", "7");
+        let mut ui = Ui::new();
+        let gain_off = off(&l, GAIN);
+        assert_eq!(click(&mut ui, &gain_off, p(150.0, 60.0), 0.0), vec![]);
+        assert!(ui.focused().is_none(), "a click does not focus it");
+
+        click(&mut ui, &gain_off, p(150.0, 10.0), 1.0);
+        assert_eq!(ui.focused().unwrap().0, NAME);
+        ui.key(key(KeyName::Tab), &gain_off, &mut LocalClipboard::default());
+        assert_eq!(ui.focused().unwrap().0, NAME, "Tab passes over it, round to where it was");
+
+        // Turned off while it has the keyboard, it is let go of, written.
+        ui.text("d");
+        let name_off = off(&l, NAME);
+        assert_eq!(ui.key(key(KeyName::Char('e')), &name_off, &mut LocalClipboard::default()), vec![]);
+        assert!(ui.focused().is_none());
+        click(&mut ui, &l, p(150.0, 60.0), 2.0);
+        let out = ui.event(Event::moved(p(150.0, 60.0), 3.0), &off(&l, GAIN));
+        assert!(ui.focused().is_none(), "an event lets it go too");
+        assert_eq!(out, vec![]);
     }
 
     #[test]

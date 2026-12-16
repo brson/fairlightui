@@ -40,6 +40,7 @@ scene {
   // As big as the icon and the room around it, and a caller's size centres
   // the icon in a bigger box.
   column {
+    dim = if enabled { 1 } else { style.disabled }
     id = hit; bind = model.slot; value = value; role = button; label = label
     align = center; justify = center; padding = pad
 

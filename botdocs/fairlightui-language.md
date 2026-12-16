@@ -347,6 +347,7 @@ takes, and its condition must be a boolean -- there is no truthiness.
 | `window` | the viewport, `window.w` and `window.h` in `px`, and `window.inset`, a record of `left`, `top`, `right` and `bottom` in `px` | in scope everywhere; the host's window when the scene says `fill`, its `size` otherwise |
 | `pressed` | a pointer holds this control down: the mouse, or any of the fingers | bound by any built-in element with an `id`, for it and everything inside; `false` elsewhere |
 | `hovered` | the pointer is over this control | as `pressed` |
+| `enabled` | what is being built is turned on: false inside an element or instance given `enabled = false` | `true` where nothing turned it off |
 | `model` | the document's state | `model.x`, or by computed name `model[p.slot]` |
 | `theme` | the roles | `theme.accent` |
 
@@ -356,6 +357,7 @@ document reads steps by about a millisecond after two hours and 7.8 ms after a
 day: enough for `sin(t)` to move a meter, and nothing to keep time with.
 `pressed` and `hovered` are not model state: the host's router hands them over
 before the scene is built, through `App::pointer`, and no controller hears of them.
+`enabled` is the document's own: see [Turned off](#turned-off).
 
 ### Functions
 
@@ -666,6 +668,7 @@ scene {
 | `wheel` | a bare number: one notch, as a fraction of the range | `0`, ignores the wheel |
 | `strokable` | flag: a drag from it repeats it along its row or column, turning corners | `false` |
 | `cursor` | `arrow`, `pointer`, `text`, `resize_x` or `resize_y`: the pointer over the control, and while it is held | `arrow` |
+| `enabled` | bool: when false, turns off this element and everything in it; see below | `true` |
 | `value` | (`row`, `column`, `stack`) what an activation writes to `bind` | not a button |
 | `alt_value` | (`row`, `column`, `stack`) what a right click writes | ignores the right click |
 
@@ -682,6 +685,36 @@ whole track, so a thumb is grabbed wherever it is drawn, even at an end
 where it overhangs the run of its centre, while it still moves as far as
 the finger. `swatches/mobile.fui`'s faders are written so. With `steps`, a gesture writes only `k / (steps - 1)` and a wheel
 notch moves one step.
+
+#### Turned off
+
+`enabled = false` turns off an element and everything in it: every control
+inside takes no pointer and no keyboard, is never `pressed` or `hovered`, and
+says it is turned off (`Semantics::disabled`), keeping its role and what it
+would do. A focused field turned off lets the keyboard go, and a control
+held or dragged when it is turned off is let go of, a drag cancelled. Nothing
+inside turns back on what is around it: `enabled = true` there is still off.
+
+What that looks like is not the language's: being turned off draws nothing
+of itself. An element's own properties and everything inside it read
+`enabled`, as they read `pressed`, and say how it looks:
+
+```
+stack {
+  id = undo; bind = model.command; value = "undo"; role = button
+  enabled = model.can_undo
+  dim = if enabled { 1 } else { 0.4 }
+  text { content = "UNDO"; weight = if enabled { 700 } else { 400 } }
+}
+```
+
+Its own `enabled` is read before its other properties, so they see it, and
+reads the `enabled` of what it is in. A component's body reads the
+`enabled` of where the instance is, and an instance takes `enabled` too, so
+`lib_button { enabled = model.can_undo }` turns off the button, everything
+in it and the body it is given, and the component draws that however it
+says; `uilib`'s controls dim. A component that declares a prop of its own
+called `enabled` takes it as that prop, and reads it by that name.
 
 ```fui
 model { cutoff: number = 0.5 }
@@ -1365,6 +1398,7 @@ bool. Any other use is said at the use, in the component.
 | each model slot | a place |
 | placement: `w`, `h`, `size`, `min_w`, `min_h`, `max_w`, `max_h`, `aspect`, `square`, `grow`, `shrink`, `basis`, `align_self`, `margin`, `at`, `pin`, `pin_x`, `place_x`, `place_y`, `visible`, `dim` | replaces what the component's root says, field by field; where it sits is the caller's alone |
 | `seed` | seeds everything inside it |
+| `enabled` | turns off everything inside it, and the body; see [Turned off](#turned-off) |
 | a body | built where the component writes `children`, in the caller's scope |
 
 Anything else on an instance -- `finish`, `padding`, `transition` -- is

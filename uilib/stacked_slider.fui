@@ -29,6 +29,7 @@ scene {
   size = (200px, 23px)
 
   column {
+    dim = if enabled { 1 } else { style.disabled }
     gap = 2px
 
     row {

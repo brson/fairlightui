@@ -18,6 +18,8 @@ let up = 1px
 let down = -0.5px
 // How a control goes down and comes back up.
 let press = spring(120ms)
+// How far a control turned off, `enabled = false`, is dimmed.
+let disabled = 0.4
 
 palette {
   // What a slider's thumb is: a dimmed lamp of the accent.
