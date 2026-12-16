@@ -612,6 +612,7 @@ fn document(members: Vec<Member>) -> Result<Document, Diag> {
                 // it without a word.
                 "model" => {
                     for p in block_props(e)? {
+                        not_enabled(&p, "model slot")?;
                         let flow = p.flow.map(|(f, _)| f).unwrap_or(Flow::Both);
                         let ty = typed(&p)?;
                         doc.model.push((p.name, p.value, p.name_span, flow, ty));
@@ -619,6 +620,7 @@ fn document(members: Vec<Member>) -> Result<Document, Diag> {
                 }
                 "props" => {
                     for p in block_props(e)? {
+                        not_enabled(&p, "prop")?;
                         let ty = typed(&p)?;
                         doc.props.push((p.name, p.value, p.name_span, ty));
                     }
@@ -1331,6 +1333,18 @@ fn span_of(toks: Cursor<'_>) -> Span {
     match (toks.first(), toks.last()) {
         (Some(a), Some(b)) => Span::new(a.span().start, b.span().end),
         _ => Span::default(),
+    }
+}
+
+/// Refuse a prop or a model slot called `enabled`, which is what turns an
+/// instance off: one called so would take `enabled = false` from a caller
+/// as itself, and the caller could not tell that nothing was turned off.
+fn not_enabled(p: &Prop, what: &str) -> Result<(), Diag> {
+    match p.name == "enabled" {
+        true => Err(Diag::new(p.name_span, format!("no {what} is called `enabled`, which turns an instance off"))
+            .note("an instance given `enabled = false` turns off everything in it, so a component reads `enabled` and has none of its own")
+            .help("call it something else, `lit` or `armed`")),
+        false => Ok(()),
     }
 }
 

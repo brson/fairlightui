@@ -13,7 +13,7 @@ use std::borrow::Cow;
 use fairlightui_core::display::DisplayList;
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
-use fairlightui_core::hit::hit_test;
+use fairlightui_core::hit::control_at;
 use fairlightui_core::lighting::Lighting;
 use fairlightui_core::material::MaterialTable;
 use fairlightui_core::window::{DevicePoint, LogicalPoint, LogicalRect, LogicalSize, ScaleFactor};
@@ -153,14 +153,15 @@ impl Layers {
     }
 
     /// The topmost layer taking the pointer with a control under `pos`, in
-    /// the window's pixels.
+    /// the window's pixels: one turned off too, which takes nothing but
+    /// keeps the pointer from the layers below.
     pub fn hit(&self, pos: DevicePoint) -> Option<usize> {
         let (window, unit) = self.window;
         (0..self.list.len()).rev().filter(|&i| self.list[i].input).find(|&i| {
             let front = &self.list[i].front;
             let Some(scene) = front.scene() else { return false };
             let fit = front.anchor().fit(window, unit, self.canvas);
-            hit_test(&scene.display, fit.unpoint(pos)).is_some()
+            control_at(&scene.display, fit.unpoint(pos)).is_some()
         })
     }
 

@@ -12,15 +12,24 @@ pub struct Hit<'a> {
     pub entry: &'a SemanticEntry,
 }
 
-/// The topmost control under `p` that accepts pointer input.
+/// The topmost control under `p` that accepts pointer input, unless one
+/// turned off is above it: that takes nothing, and keeps the pointer from
+/// what is under it, as a button greyed out on a row that is a button does
+/// not select the row.
 ///
 /// Entries are emitted back-to-front, so scanning in reverse visits the
 /// topmost first. Entries with no id cannot be targeted, since input bindings
 /// address controls by id.
 pub fn hit_test(list: &DisplayList, p: Point) -> Option<Hit<'_>> {
+    control_at(list, p).filter(|h| h.entry.semantics.accepts_pointer())
+}
+
+/// The topmost control under `p`, turned off or not: one with actions,
+/// which is what the pointer is over, whether or not it takes it.
+pub fn control_at(list: &DisplayList, p: Point) -> Option<Hit<'_>> {
     list.semantics.iter().rev().find_map(|e| {
         let id = e.id?;
-        if e.semantics.accepts_pointer() && e.visible_rect().contains(p) {
+        if !e.semantics.actions.is_empty() && e.visible_rect().contains(p) {
             Some(Hit { id, entry: e })
         } else {
             None
@@ -118,6 +127,22 @@ mod tests {
         let mut m = FixedMetrics::default();
         let l = solve(tree, Size::new(w, h), &mut m);
         flatten(tree, &l)
+    }
+
+    #[test]
+    fn a_control_turned_off_keeps_the_pointer_from_what_is_under_it() {
+        let dl = build(
+            |b| {
+                b.leaf(button(0.0, 0.0, 60.0, 60.0, B));
+                let off = Semantics::new(Role::Button).actions(Actions::ACTIVATE).disabled(true);
+                b.leaf(Node::fill(Style::stack().at(10.0, 10.0).size(20.0, 20.0), Color::WHITE).id(A).semantics(off));
+            },
+            100.0,
+            100.0,
+        );
+        assert_eq!(hit_test(&dl, Point::new(20.0, 20.0)), None, "over the one turned off");
+        assert_eq!(control_at(&dl, Point::new(20.0, 20.0)).unwrap().id, A);
+        assert_eq!(hit_test(&dl, Point::new(50.0, 50.0)).unwrap().id, B, "beside it");
     }
 
     #[test]

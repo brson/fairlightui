@@ -58,6 +58,8 @@ pub struct Binding {
     pub index: Option<usize>,
     /// How many positions a gesture may leave it at, for `steps`.
     pub steps: Option<u32>,
+    /// Whether it is turned off, so takes nothing an action would write.
+    pub disabled: bool,
 }
 
 /// An instance a frame drew, as its controller needs to know it.
@@ -1624,7 +1626,23 @@ impl Document {
 
     /// Apply one intent. This is the whole of `update` for a self-contained
     /// document.
+    /// Whether `action` is one the control it is for takes: anything but a
+    /// control turned off, which takes nothing but the end of a gesture, or
+    /// a drag cancelled, which puts back what was there before it.
+    ///
+    /// The router hands a control turned off nothing, but what it already
+    /// held, or anything else that acts, is held to the document too.
+    pub fn takes(&self, action: &Action) -> bool {
+        match action {
+            Action::End { .. } | Action::Cancel { .. } => true,
+            a => !self.bindings.borrow().iter().any(|(k, b)| *k == action_id(a) && b.disabled),
+        }
+    }
+
     pub fn apply(&mut self, action: Action) {
+        if !self.takes(&action) {
+            return;
+        }
         // An instance's own slot reads as its default until it is stored, and
         // an intent needs to find what it is changing.
         for (k, v) in std::mem::take(self.unwritten.get_mut()) {
@@ -2676,13 +2694,13 @@ impl<'p> Pass<'p> {
         // bag below.
         let scope = env.mark();
         let given = e.props.iter().position(|p| p.name == "enabled");
-        let own = match given {
-            None => true,
+        let (own, own_how) = match given {
+            None => (true, None),
             Some(i) => match self.props(&e.name, e.span, std::slice::from_ref(&e.props[i]), env) {
                 Ok(p) => {
                     let on = p.flag(Prop::Enabled);
                     self.drain(&p);
-                    on
+                    (on, self.explain(&e.props[i].value, env))
                 }
                 Err(d) => {
                     self.damaged(d, "drawing a placeholder in its place");
@@ -2692,9 +2710,14 @@ impl<'p> Pass<'p> {
                 }
             },
         };
+        // Only an element that says or is a control asks what it is in,
+        // so that no other is rebuilt when that changes; `enabled` is
+        // whether this one is turned off only for those, and every other
+        // reads it from what it is in where it asks.
         let enabled = if given.is_some() || bound.slot.is_some() { own && env.enabled() } else { true };
         if given.is_some() {
-            env.set_enabled(enabled);
+            let how = own_how.map(|own| explain::turned_on(own, env.enabled_explained()));
+            env.set_enabled(enabled, how);
         }
         bound.disabled = !enabled;
 
@@ -2811,6 +2834,7 @@ impl<'p> Pass<'p> {
                             // A widget declares no `steps`; its own build
                             // reads the rest of what it has.
                             steps: if props.declares(Prop::Steps) { build::steps_of(&props).ok().flatten() } else { None },
+                            disabled: bound.disabled,
                         },
                     ));
                 }
@@ -2845,6 +2869,8 @@ impl<'p> Pass<'p> {
         let mut placed: Vec<ast::Prop> = Vec::new();
         let mut seed = None;
         let mut own_enabled = true;
+        let mut enabled_given = false;
+        let mut enabled_how = None;
         for p in &e.props {
             if p.name == "id" {
                 let read = eval(&p.value, env).and_then(|v| Ok((id_segment(&v, p.value.span)?, v)));
@@ -2884,12 +2910,20 @@ impl<'p> Pass<'p> {
             } else if p.name == "enabled" {
                 // Read as a `stack` reads it, and turning off everything in
                 // the instance, as it does everything in a `stack`.
+                // One that will not read is turned off, as an element whose
+                // `enabled` will not read draws a placeholder and nothing in
+                // it can be used.
+                enabled_given = true;
                 match self.props("stack", e.span, std::slice::from_ref(p), env) {
                     Ok(read) => {
                         own_enabled = read.flag(Prop::Enabled);
+                        enabled_how = self.explain(&p.value, env);
                         self.drain(&read);
                     }
-                    Err(d) => self.damaged(d, "leaving it turned on"),
+                    Err(d) => {
+                        own_enabled = false;
+                        self.damaged(d, "turning it off");
+                    }
                 }
             } else {
                 self.damaged(not_an_argument(e, ast, p), "ignoring it");
@@ -2970,10 +3004,15 @@ impl<'p> Pass<'p> {
         // A component's body is a scope of its own, so whether it is turned
         // on is carried in, to it and to the caller's body it is given.
         let enabled = own_enabled && env.enabled();
+        let how = match enabled_how {
+            Some(own) => Some(explain::turned_on(own, env.enabled_explained())),
+            None => env.enabled_explained(),
+        };
+        let carried = enabled_given || env.enabled_said();
         let mut caller = env.clone();
         caller.path = base.then(2);
-        if !enabled {
-            caller.set_enabled(false);
+        if enabled_given {
+            caller.set_enabled(enabled, how.clone());
         }
         let mut inner = env.instance(Instance {
             prefix,
@@ -3001,8 +3040,8 @@ impl<'p> Pass<'p> {
             None
         };
         // Before its file binds, so its props and `let`s may ask too.
-        if !enabled {
-            inner.set_enabled(false);
+        if carried {
+            inner.set_enabled(enabled, how);
         }
         match self.bind_document(&mut inner, m, &given) {
             Ok(()) => {
@@ -4377,6 +4416,11 @@ impl Hosted {
     /// innermost controlled instance the control is in, if there is one, and
     /// then whatever that changed to whoever reads it.
     pub fn apply(&mut self, action: Action) {
+        // Nor does its controller hear of one a control turned off does not
+        // take.
+        if !self.doc.takes(&action) {
+            return;
+        }
         let instance = self.doc.binding_of(action_id(&action)).map(|b| b.instance);
         self.step(|h, wrote| {
             h.doc.apply(action.clone());

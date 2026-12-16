@@ -501,11 +501,15 @@ impl Ui {
     /// Shift+Tab to the one before, with all of its text selected.
     pub fn key(&mut self, press: KeyPress, list: &DisplayList, clipboard: &mut dyn Clipboard) -> Vec<Action> {
         let Some(f) = self.focus.as_mut() else { return Vec::new() };
-        // A field that is no longer drawn, or is turned off, has nothing to
-        // type into.
-        if !list.semantics.iter().any(|e| e.id == Some(f.id) && e.semantics.takes_keyboard()) {
-            return self.blur();
+        // A field that is no longer drawn has nothing to type into, and one
+        // turned off takes nothing written.
+        let drawn = list.semantics.iter().find(|e| e.id == Some(f.id));
+        match drawn {
+            None => return self.blur(),
+            Some(e) if !e.semantics.takes_keyboard() => return self.let_go_of_field(),
+            Some(_) => {}
         }
+        let Some(f) = self.focus.as_mut() else { unreachable!("focused, as above") };
         let m = press.mods;
         let (word, cmd) = (m.ctrl || m.alt, m.ctrl);
         let e = &mut f.edit;
@@ -590,6 +594,16 @@ impl Ui {
             return Vec::new();
         }
         vec![Action::SetText { id: f.id, text: Str::from(f.edit.text().to_string()) }]
+    }
+
+    /// Let the focused field go as it is, writing nothing: what a live one
+    /// wrote as it was typed in stays, and what one that writes when it is
+    /// let go of holds is not written. A field turned off takes nothing.
+    fn let_go_of_field(&mut self) -> Vec<Action> {
+        if self.focus.take().is_some() {
+            self.edits += 1;
+        }
+        Vec::new()
     }
 
     /// Let the focused field go, putting back what it held when it was
@@ -720,7 +734,7 @@ impl Ui {
 
     /// Let go of every control turned off since it was taken hold of: a
     /// press is dropped, so its release activates nothing, a drag is
-    /// cancelled, and a focused field is let go of.
+    /// cancelled, and a focused field is let go of, writing nothing.
     fn let_go_of_disabled(&mut self, list: &DisplayList) -> Vec<Action> {
         let off = |id: Id| list.semantics.iter().any(|e| e.id == Some(id) && e.semantics.disabled);
         let mut out = Vec::new();
@@ -738,7 +752,7 @@ impl Ui {
             self.alt_press = None;
         }
         if self.focus.as_ref().is_some_and(|f| off(f.id)) {
-            out.extend(self.blur());
+            out.extend(self.let_go_of_field());
         }
         out
     }
@@ -2369,15 +2383,18 @@ mod tests {
         ui.key(key(KeyName::Tab), &gain_off, &mut LocalClipboard::default());
         assert_eq!(ui.focused().unwrap().0, NAME, "Tab passes over it, round to where it was");
 
-        // Turned off while it has the keyboard, it is let go of, written.
+        // Turned off while it has the keyboard, it is let go of, and what
+        // was typed into it and not yet written is not: it takes nothing.
         ui.text("d");
         let name_off = off(&l, NAME);
         assert_eq!(ui.key(key(KeyName::Char('e')), &name_off, &mut LocalClipboard::default()), vec![]);
         assert!(ui.focused().is_none());
         click(&mut ui, &l, p(150.0, 60.0), 2.0);
+        assert_eq!(ui.focused().unwrap().0, GAIN);
+        ui.text("8");
         let out = ui.event(Event::moved(p(150.0, 60.0), 3.0), &off(&l, GAIN));
         assert!(ui.focused().is_none(), "an event lets it go too");
-        assert_eq!(out, vec![]);
+        assert_eq!(out, vec![], "the 8 is not written");
     }
 
     #[test]

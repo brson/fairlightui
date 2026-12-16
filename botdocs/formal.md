@@ -287,7 +287,11 @@ The expressions are literals, names, lists, tuples, records, fields, indexes,
 tagged values, calls of the seventeen functions, `-`, `not`, the
 operators, `if`, strings with holes, and `theme.x`, `model.x` and
 `model[i]`. A name no binding has is one the evaluator binds itself, `t`,
-`window`, `pressed`, `hovered` or `enabled`, or else a bare word. The theme's entries
+`window`, `pressed`, `hovered` or `enabled`, or else a bare word. What
+`enabled` comes to, made of the `enabled`s of the elements and instances
+around it, is not in the model, which has no elements: it is a bool, and
+`fairlightui-lang/tests/enabled.rs`'s generated test holds the language to
+when it is false, a control turned off just where something around it is. The theme's entries
 and the model's slots are among the names, as `theme.x` and `model.x`,
 which no binding can be called since no name the parser takes has a dot;
 `model[i]` is the slot `model.s` of the text `s` that `i` makes. A string

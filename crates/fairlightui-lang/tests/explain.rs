@@ -110,6 +110,28 @@ fn a_theme_role_leads_into_the_prelude() {
     assert!(literals.iter().all(|s| s.file.ends_with("prelude.fui")), "{literals:?}");
 }
 
+/// Whether a component's insides are turned on is made of the `enabled`
+/// its instance was given and of what that instance is in, and so is
+/// whether the body it is given is.
+#[test]
+fn enabled_inside_an_instance_leads_to_what_turned_it_off() {
+    let dir = dir("enabled-instance");
+    std::fs::write(
+        dir.join("lamp.fui"),
+        "scene {\n  size = (10px, 10px)\n  stack { size = (10px, 10px); dim = if enabled { 1 } else { 0.25 }; children }\n}\n",
+    )
+    .unwrap();
+    let doc = "use \"lamp.fui\" as lamp\nlet on = true\nscene {\n  size = (40px, 10px)\n  row {\n    enabled = on\n    lamp { enabled = false; stack { size = (4px, 4px); dim = if enabled { 0.9 } else { 0.5 } } }\n  }\n}\n";
+    std::fs::write(dir.join("doc.fui"), doc).unwrap();
+    let mut hosted = Hosted::new(Document::open(dir.join("doc.fui")).unwrap());
+    hosted.set_sources(true);
+    let w = frame(&mut hosted).sources.expect("asked for").outline.written.clone();
+    // The row is on and the instance off: its `false` and the row's `true`
+    // both, and the arm taken.
+    assert_eq!(leaves(&stack_prop(&w, 0, "dim")), ["0.25", "false", "true"], "the component's own");
+    assert_eq!(leaves(&stack_prop(&w, 1, "dim")), ["0.5", "false", "true"], "the body it was given");
+}
+
 #[test]
 fn a_component_prop_leads_to_the_callers_argument() {
     let dir = dir("component");
@@ -137,6 +159,26 @@ fn a_literal_that_is_no_leaf_cannot_change_a_property() {
     // slot's element is the model's, chosen by an index written here.
     let counted = "model {\n  xs: [number] = [1, 2, 3, 4, 5, 6, 7, 8]\n}\nlet a = 3\nscene {\n  size = (100px, 40px)\n  row {\n    for i in a .. a + 2 { stack { size = (10px * i, 10px); finish = { albedo = #102030 } } }\n    stack { size = (10px * model.xs[1], 10px) }\n  }\n}\n";
     assert!(no_leaf_changes(counted, "complete-counted") > 4);
+    // What `enabled` comes to is made of the `enabled`s around it, its own
+    // `and` what it is in, which settles it where that is off.
+    let enabled = "let on = false\nscene {\n  size = (100px, 40px)\n  column {\n    enabled = on\n    stack { size = (10px, 10px); dim = if enabled { 1 } else { 0.4 } }\n    stack { enabled = true; size = (10px, 10px); dim = if enabled { 0.9 } else { 0.3 } }\n  }\n  stack { enabled = true; size = (10px, 10px); dim = if enabled { 0.8 } else { 0.2 } }\n}\n";
+    assert!(no_leaf_changes(enabled, "complete-enabled") > 4);
+}
+
+/// Every `true` and `false` written in `doc`, where it starts and ends.
+fn booleans(doc: &str) -> Vec<(u32, u32, String)> {
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let b = doc.as_bytes();
+    let mut out = Vec::new();
+    for w in ["true", "false"] {
+        for (at, _) in doc.match_indices(w) {
+            let end = at + w.len();
+            if (at == 0 || !word(b[at - 1])) && b.get(end).is_none_or(|c| !word(*c)) {
+                out.push((at as u32, end as u32, w.to_string()));
+            }
+        }
+    }
+    out
 }
 
 /// Every number written in `doc`, with its unit, where it starts and ends;
@@ -183,6 +225,7 @@ fn no_leaf_changes(doc: &str, name: &str) -> usize {
     // And every number written, which no use may reach: a literal no
     // derivation names is the one a derivation missing a part misses.
     literals.extend(numbers(doc));
+    literals.extend(booleans(doc));
     // But not a model slot's default: a read of the model is the model's,
     // which only starts as it.
     let model = doc.find("model {").map(|a| (a, a + doc[a..].find("\n}\n").expect("a model block ends")));

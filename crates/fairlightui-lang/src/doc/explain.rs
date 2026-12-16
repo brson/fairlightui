@@ -61,6 +61,25 @@ pub fn described(v: &Value) -> String {
     }
 }
 
+/// How whether something is turned on was made: of `own`, what its own
+/// `enabled` came to, and `outer`, whether what it is in is turned on, where
+/// something around it said. Turned off around it, it is off whatever its
+/// own says, which is the part not taken, as an `and` its left side
+/// settled; and turned on around it, both.
+pub(super) fn turned_on(own: Arc<Derived>, outer: Option<Arc<Derived>>) -> Arc<Derived> {
+    let Some(outer) = outer else { return own };
+    let node = |value: &str, how: How, parts: Vec<Arc<Derived>>, untaken: Vec<Arc<Derived>>| {
+        Arc::new(Derived { written: Arc::from("enabled"), value: Arc::from(value), bare: false, how, parts, untaken })
+    };
+    match &*outer.value {
+        "false" => node("false", How::Decided, vec![outer], vec![own]),
+        _ => {
+            let value = own.value.clone();
+            node(&value, How::Op(Arc::from("and")), vec![outer, own], Vec::new())
+        }
+    }
+}
+
 /// Where `span` is written in module `m`.
 fn site(prog: &Program, m: usize, span: Span) -> Site {
     let module = &prog.modules[m];
@@ -102,6 +121,12 @@ pub(super) fn explain(prog: &Program, e: &Expr, env: &Env<'_>) -> Arc<Derived> {
             // A binding nothing explained has no parts: one bound where the
             // pass was not explaining.
             Some(_) => node(How::Name, env.explained(n).into_iter().collect()),
+            // Whether it is turned on, as the elements and instances around
+            // it said, where one did: made of what they were given.
+            None if n == "enabled" => match env.enabled_explained() {
+                Some(how) => node(How::Name, vec![how]),
+                None => node(How::Input, Vec::new()),
+            },
             None => node(How::Input, Vec::new()),
         },
         ExprKind::Field(base, name)

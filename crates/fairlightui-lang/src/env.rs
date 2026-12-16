@@ -1271,9 +1271,22 @@ impl<'a> Env<'a> {
         }
     }
 
-    /// Turn what is built from here on, until the next `truncate`, on or off.
-    pub fn set_enabled(&mut self, on: bool) {
-        self.push(ENABLED, Value::Bool(on));
+    /// Turn what is built from here on, until the next `truncate`, on or
+    /// off, made as `how` says, where that was explained.
+    pub fn set_enabled(&mut self, on: bool, how: Option<Arc<Derived>>) {
+        self.push_explained(ENABLED, Value::Bool(on), how);
+    }
+
+    /// Whether something around what is being built said whether it is
+    /// turned on, on or off.
+    pub fn enabled_said(&self) -> bool {
+        self.lookup(ENABLED).is_some()
+    }
+
+    /// How whether what is being built is turned on was made, where
+    /// something turned it on or off and that was explained.
+    pub fn enabled_explained(&self) -> Option<Arc<Derived>> {
+        self.explained(ENABLED)
     }
 
     pub fn mark(&self) -> usize {
@@ -1430,10 +1443,10 @@ impl<'a> Env<'a> {
     }
 }
 
-/// The closed set of functions a document may call.
 /// The name [`Env::enabled`] is kept under, which no document can write.
 const ENABLED: &str = "\0enabled";
 
+/// The closed set of functions a document may call.
 pub const FUNCTIONS: &[&str] = &[
     "lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "fill", "fixed",
     "signed", "oklch", "linear_rgb", "mix", "lighten", "darken", "saturate", "desaturate",

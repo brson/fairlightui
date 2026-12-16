@@ -157,6 +157,58 @@ scene {
     assert_eq!(texts(&doc), ["false false"]);
 }
 
+/// A control turned off takes nothing an action would write, whatever
+/// sends it, and not only what the router hands it: but a drag cancelled
+/// when it was turned off puts back what was there before it.
+#[test]
+fn a_control_turned_off_takes_no_action_whatever_sends_it() {
+    use fairlightui_core::ui::Action;
+
+    let mut doc = parse(
+        r#"
+model { on: bool = false; n: number = 0; name: str = "a"; x: number = 0.25 }
+scene {
+  size = (200px, 100px)
+  column {
+    enabled = model.on
+    stack { id = b; bind = model.n; value = 1; role = button; size = (40px, 20px) }
+    field { id = f; bind = model.name; w = 100px }
+    stack { id = s; bind = model.x; role = slider; size = (100px, 20px) }
+  }
+}
+"#,
+    );
+    let off = |doc: &mut Document, on: bool| {
+        doc.model.set("on", Value::Bool(on));
+        drawn(doc);
+    };
+    off(&mut doc, false);
+    let (b, f, s) = (Id::new("b"), Id::new("f"), Id::new("s"));
+    for a in [
+        Action::Activate { id: b },
+        Action::AltActivate { id: b },
+        Action::SetText { id: f, text: "typed".into() },
+        Action::Begin { id: s },
+        Action::SetValue { id: s, normalized: 0.9 },
+    ] {
+        assert!(!doc.takes(&a), "{a:?}");
+        doc.apply(a);
+    }
+    assert_eq!(num(&doc, "n"), 0.0);
+    assert!(matches!(doc.model.get("name"), Some(Value::Str(t)) if t.as_str() == "a"));
+    assert_eq!(num(&doc, "x"), 0.25);
+
+    // Dragged while on, and turned off before it is let go of: cancelled,
+    // it puts back what it held.
+    off(&mut doc, true);
+    doc.apply(Action::Begin { id: s });
+    doc.apply(Action::SetValue { id: s, normalized: 0.9 });
+    assert_eq!(num(&doc, "x"), 0.9);
+    off(&mut doc, false);
+    doc.apply(Action::Cancel { id: s });
+    assert_eq!(num(&doc, "x"), 0.25);
+}
+
 #[test]
 fn a_field_turned_off_says_so() {
     let doc = parse(
@@ -196,6 +248,28 @@ scene {
 const FRAME: &str = r#"
 scene { size = (100px, 40px); row { children } }
 "#;
+
+/// An instance whose `enabled` will not read is turned off, as an element
+/// whose `enabled` will not read is a placeholder nothing in can be used:
+/// what was meant to turn it off does not turn it on.
+#[test]
+fn an_instance_whose_enabled_will_not_read_is_turned_off() {
+    let (_dir, main) = files(&[
+        (
+            "main.fui",
+            r#"
+use "button.fui" as button
+model { can: [bool] = [true] }
+scene { size = (200px, 100px); button { id = a; enabled = model.can[3] } }
+"#,
+        ),
+        ("button.fui", BUTTON),
+    ]);
+    // Not strictly, which would refuse the document for it: as an editor
+    // opens one, carrying on past what will not read.
+    let doc = Document::open(&main).unwrap_or_else(|e| panic!("{e}"));
+    assert!(disabled(&doc, "a"));
+}
 
 #[test]
 fn an_instance_turned_off_turns_off_its_insides_and_what_it_is_given() {
@@ -240,31 +314,15 @@ scene {
     assert!(!disabled(&doc, "c"));
 }
 
+/// No component has a prop or a model slot of its own called `enabled`,
+/// which would take a caller's `enabled = false` as itself and turn nothing
+/// off.
 #[test]
-fn a_component_may_have_a_prop_of_its_own_called_enabled() {
-    let (_dir, main) = files(&[
-        (
-            "main.fui",
-            r#"
-use "lamp.fui" as lamp
-scene { size = (200px, 100px); lamp { id = l; enabled = false } }
-"#,
-        ),
-        (
-            "lamp.fui",
-            r#"
-props { enabled: bool = true }
-model { n: number = 0 }
-scene {
-  size = (40px, 20px)
-  stack { id = self; bind = model.n; value = 1; role = button; size = (40px, 20px); text { content = "{enabled}" } }
-}
-"#,
-        ),
-    ]);
-    let doc = open(&main);
-    assert_eq!(texts(&doc), ["false"], "its prop, read by its name");
-    assert!(!disabled(&doc, "l"), "and nothing turned off by it");
+fn no_prop_or_slot_is_called_enabled() {
+    for block in ["props { enabled: bool = true }", "model { enabled: bool = true }"] {
+        let e = Document::parse_strict("lamp.fui", format!("{block}\nscene {{ size = (10px, 10px) }}")).err().expect("refused");
+        assert!(e.to_string().contains("is called `enabled`, which turns an instance off"), "{e}");
+    }
 }
 
 #[test]
@@ -297,4 +355,107 @@ scene {
     assert!(disabled(&doc, "undo"));
     doc.model.set("can_undo", Value::Bool(true));
     assert!(!disabled(&doc, "undo"));
+}
+
+/// What turns a part of a generated document off, if anything: a literal,
+/// or one of the model's flags.
+#[derive(Clone, Copy)]
+enum Off {
+    Lit(bool),
+    Flag(usize),
+}
+
+impl Off {
+    fn written(self) -> String {
+        match self {
+            Off::Lit(on) => format!("enabled = {on}; "),
+            Off::Flag(k) => format!("enabled = model.f{k}; "),
+        }
+    }
+
+    fn on(self, flags: &[bool]) -> bool {
+        match self {
+            Off::Lit(on) => on,
+            Off::Flag(k) => flags[k],
+        }
+    }
+}
+
+const FLAGS: usize = 3;
+
+/// A document of stacks, columns and instances, some given `enabled`, with
+/// controls among them, written so that what turns each control off is
+/// known: every `Off` around it, its own among them.
+struct Gen {
+    rng: rmx::rand_pcg::Pcg64,
+    text: String,
+    controls: Vec<(String, Vec<Off>)>,
+}
+
+impl Gen {
+    fn off(&mut self) -> Option<Off> {
+        use rmx::prelude::*;
+        match self.rng.random_range(0..6) {
+            0 => Some(Off::Lit(false)),
+            1 => Some(Off::Lit(true)),
+            2 | 3 => Some(Off::Flag(self.rng.random_range(0..FLAGS))),
+            _ => None,
+        }
+    }
+
+    fn node(&mut self, depth: u32, around: &[Off]) {
+        use rmx::prelude::*;
+        let off = self.off();
+        let around: Vec<Off> = around.iter().copied().chain(off).collect();
+        let given = off.map(Off::written).unwrap_or_default();
+        match (depth, self.rng.random_range(0..3)) {
+            (0, _) | (_, 0) => {
+                let id = format!("c{}", self.controls.len());
+                self.text.push_str(&format!(
+                    "stack {{ id = {id}; bind = model.n; value = 1; role = button; size = (4px, 4px); {given}text {{ content = \"{id} {{enabled}}\" }} }}\n"
+                ));
+                self.controls.push((id, around));
+            }
+            (_, kind) => {
+                let open = if kind == 1 { "column" } else { "frame" };
+                self.text.push_str(&format!("{open} {{ {given}\n"));
+                for _ in 0..self.rng.random_range(1..=3) {
+                    self.node(depth - 1, &around);
+                }
+                self.text.push_str("}\n");
+            }
+        }
+    }
+}
+
+/// Generated documents of controls nested in elements and instances given
+/// `enabled`, literally or by the model: each control is turned off just
+/// where it or anything around it is, whatever the model's flags, and
+/// reads `enabled` as that. Rebuilt with each change of the flags, and
+/// verified against a build from nothing, so an element kept though what
+/// it is in was turned on or off is found.
+#[test]
+fn a_control_is_turned_off_just_where_something_around_it_is() {
+    use rmx::prelude::*;
+
+    for seed in 0..40 {
+        let mut g = Gen { rng: rmx::rand_pcg::Pcg64::seed_from_u64(seed), text: String::new(), controls: Vec::new() };
+        g.node(4, &[]);
+        let flags: String = (0..FLAGS).map(|k| format!("f{k}: bool = true; ")).collect();
+        let main = format!("use \"frame.fui\" as frame\nmodel {{ n: number = 0; {flags}}}\nscene {{\n  size = (400px, 400px)\n{}}}\n", g.text);
+        let (_dir, path) = files(&[("main.fui", &main), ("frame.fui", FRAME)]);
+        let mut doc = open(&path);
+        for bits in 0..1u32 << FLAGS {
+            let set: Vec<bool> = (0..FLAGS).map(|k| bits & (1 << k) != 0).collect();
+            for (k, on) in set.iter().enumerate() {
+                doc.model.set(&format!("f{k}"), Value::Bool(*on));
+            }
+            let shown = texts(&doc);
+            for (id, around) in &g.controls {
+                let on = around.iter().all(|o| o.on(&set));
+                assert_eq!(disabled(&doc, id), !on, "seed {seed}, flags {set:?}: `{id}`\n{main}");
+                assert!(shown.contains(&format!("{id} {on}")), "seed {seed}, flags {set:?}: `{id}` reads `enabled` as {on}\n{main}");
+            }
+        }
+    }
 }

@@ -691,9 +691,16 @@ notch moves one step.
 `enabled = false` turns off an element and everything in it: every control
 inside takes no pointer and no keyboard, is never `pressed` or `hovered`, and
 says it is turned off (`Semantics::disabled`), keeping its role and what it
-would do. A focused field turned off lets the keyboard go, and a control
-held or dragged when it is turned off is let go of, a drag cancelled. Nothing
-inside turns back on what is around it: `enabled = true` there is still off.
+would do. It keeps the pointer from what is under it, so a button turned off
+on a row that is a button does not select the row; the wheel passes through
+it to what scrolls. A focused field turned off lets the keyboard go, writing
+nothing typed into it and not yet written, and a control held or dragged
+when it is turned off is let go of, a drag cancelled and put back. The
+document takes nothing a control turned off is sent but that, from the
+router or anything else (`Document::takes`). Nothing inside turns back on
+what is around it: `enabled = true` there is still off. An instance whose
+`enabled` will not read is turned off, as an element whose `enabled` will
+not read is a placeholder.
 
 What that looks like is not the language's: being turned off draws nothing
 of itself. An element's own properties and everything inside it read
@@ -713,8 +720,9 @@ reads the `enabled` of what it is in. A component's body reads the
 `enabled` of where the instance is, and an instance takes `enabled` too, so
 `lib_button { enabled = model.can_undo }` turns off the button, everything
 in it and the body it is given, and the component draws that however it
-says; `uilib`'s controls dim. A component that declares a prop of its own
-called `enabled` takes it as that prop, and reads it by that name.
+says; `uilib`'s controls dim. No component has a prop or a model slot of
+its own called `enabled`, which would take the caller's `enabled = false` as
+itself and turn nothing off: the name is refused there.
 
 ```fui
 model { cutoff: number = 0.5 }
