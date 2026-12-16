@@ -79,6 +79,9 @@
 //! - [`mark`]: the browser's selection, outlined over the scene.
 //! - [`panel`]: what the panels share: where their documents are and the
 //!   scale they are drawn at.
+//! - `overlay`: the app that draws the sidebar, the browser and the mark
+//!   beside the viewed one, passes what one shows of another, and says what
+//!   they ask of the window; and `Panels`, the window's hold on it.
 
 pub mod args;
 pub mod browser;
@@ -89,6 +92,7 @@ pub mod inspector;
 pub mod lighting_page;
 pub mod literals;
 pub mod mark;
+mod overlay;
 pub mod panel;
 pub mod picker;
 pub mod placement;

@@ -12,7 +12,6 @@
 
 mod keys;
 mod monitor;
-mod panels;
 mod present;
 mod stats;
 
@@ -39,7 +38,7 @@ use crate::{App, Args, Placement, Scheme};
 
 use keys::Shortcut;
 use monitor::Opening;
-use panels::Panels;
+use crate::overlay::Panels;
 use fairlightui_host::layers::Drawing;
 use present::State;
 use stats::{Stages, Startup};

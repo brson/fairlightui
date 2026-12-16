@@ -593,7 +593,7 @@ view that returns the `Arc` it returned last is not published again.
 The viewer's overlay -- the sidebar with the finish page's picker, the
 browser, and the browser's selection mark -- is one app like any other, on
 fronts of its own, drawn as three views since its parts go to three places
-(`fairlightui-view/src/window/panels.rs`). Asynchrony is worth its cost
+(`fairlightui-view/src/overlay.rs`). Asynchrony is worth its cost
 between the overlay and the viewed app, which is arbitrary and may be slow,
 and not between parts of the overlay, which share one purpose: what one
 part shows of another is a field. The window holds the views as a list of

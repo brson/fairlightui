@@ -196,7 +196,7 @@ What the router emits, from `fairlightui_core::ui::Action`:
 A window can show more than one app, each on a `Front` of its own: the
 viewer's overlay -- the sidebar, the browser and the selection mark -- is an
 app over the one it shows, written against nothing but what follows
-(`fairlightui-view/src/window/panels.rs` is the worked example).
+(`fairlightui-view/src/overlay.rs` is the worked example).
 
 **One app, several places** is an app of several views: `App::views` says
 how many, and `App::view_scene`, `view_apply`, `view_pointer`, `view_focus`
