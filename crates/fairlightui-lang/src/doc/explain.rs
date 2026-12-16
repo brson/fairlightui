@@ -31,7 +31,7 @@ use super::{Program, shown};
 /// What a value is, as an explanation shows it: as the browser does, but a
 /// number exactly, and a finish by its paint and light and a record by its
 /// fields, which the browser leaves to its own panes.
-fn described(v: &Value) -> String {
+pub fn described(v: &Value) -> String {
     match v {
         // Exactly, for a replay to read back; a page rounds it to show it.
         Value::Num(x, u) => format!("{}{}", crate::value::exact_num(*x), u.as_str()),
@@ -149,12 +149,13 @@ pub(super) fn explain(prog: &Program, e: &Expr, env: &Env<'_>) -> Arc<Derived> {
             let element = n.and_then(|n| element_at(&container, n));
             let others = alternatives(&container)
                 .iter()
-                .filter(|c| matches!(c.how, How::List))
+                .filter(|c| matches!(c.how, How::List | How::Tuple))
                 .flat_map(|c| c.parts.iter().cloned())
                 .collect();
             chosen(&node, &container, element, vec![index], others)
         }
-        ExprKind::List(xs) | ExprKind::Tuple(xs) => node(How::List, xs.iter().map(sub).collect()),
+        ExprKind::List(xs) => node(How::List, xs.iter().map(sub).collect()),
+        ExprKind::Tuple(xs) => node(How::Tuple, xs.iter().map(sub).collect()),
         ExprKind::Record(fs) => node(
             How::Record(fs.iter().map(|(k, _)| Arc::from(k.as_str())).collect()),
             fs.iter().map(|(_, x)| sub(x)).collect(),
@@ -234,7 +235,7 @@ fn chosen(
 /// it could have chosen.
 fn alternatives(d: &Arc<Derived>) -> Vec<Arc<Derived>> {
     match &d.how {
-        How::List | How::Record(_) | How::Defs(_) => vec![d.clone()],
+        How::List | How::Tuple | How::Record(_) | How::Defs(_) => vec![d.clone()],
         How::Name => d.parts.first().map(alternatives).unwrap_or_default(),
         How::Decided => d.parts.get(1).into_iter().chain(&d.untaken).flat_map(alternatives).collect(),
         How::Chosen => d.parts.first().into_iter().chain(&d.untaken).flat_map(alternatives).collect(),
@@ -246,7 +247,7 @@ fn alternatives(d: &Arc<Derived>) -> Vec<Arc<Derived>> {
 /// holds.
 fn deciders(d: &Arc<Derived>) -> Vec<Arc<Derived>> {
     match &d.how {
-        How::List | How::Record(_) | How::Defs(_) | How::Literal(_) | How::Material { .. } | How::Input => Vec::new(),
+        How::List | How::Tuple | How::Record(_) | How::Defs(_) | How::Literal(_) | How::Material { .. } | How::Input => Vec::new(),
         How::Name => d.parts.first().map(deciders).unwrap_or_default(),
         How::Decided => {
             let mut out = vec![d.parts[0].clone()];
@@ -266,7 +267,7 @@ fn deciders(d: &Arc<Derived>) -> Vec<Arc<Derived>> {
 /// The derivation of element `n` of the list `d` made, where it was traced.
 pub(super) fn element_at(d: &Arc<Derived>, n: usize) -> Option<Arc<Derived>> {
     match &d.how {
-        How::List => d.parts.get(n).cloned(),
+        How::List | How::Tuple => d.parts.get(n).cloned(),
         How::Name | How::Chosen => element_at(d.parts.first()?, n),
         How::Decided => element_at(d.parts.get(1)?, n),
         _ => None,
@@ -296,7 +297,7 @@ pub(super) fn element(list: &Arc<Derived>, n: usize, value: &crate::value::Value
     let traced = element_at(list, n);
     let untaken: Vec<Arc<Derived>> = alternatives(list)
         .iter()
-        .filter(|c| matches!(c.how, How::List))
+        .filter(|c| matches!(c.how, How::List | How::Tuple))
         .filter(|c| !traced.as_ref().is_some_and(|e| c.parts.iter().any(|p| Arc::ptr_eq(p, e))))
         .flat_map(|c| c.parts.iter().cloned())
         .collect();

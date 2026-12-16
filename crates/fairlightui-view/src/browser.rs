@@ -113,6 +113,7 @@ fn made_of(out: &mut Vec<Line>, d: &Derived) {
                 How::Name => "name",
                 How::Op(_) | How::Call(_) | How::Made => "of",
                 How::List => "list",
+                How::Tuple => "tuple",
                 How::Record(_) => "record",
                 How::Defs(_) => "definitions",
                 How::Chosen => "element",

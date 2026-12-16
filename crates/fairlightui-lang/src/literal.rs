@@ -194,8 +194,8 @@ pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
         }
     }
     while let Some((d, each)) = stack.pop() {
-        let each = each && matches!(d.how, How::List | How::Name | How::Chosen | How::Decided);
-        if (each && matches!(d.how, How::List)) || !read.insert(Arc::as_ptr(d)) {
+        let each = each && matches!(d.how, How::List | How::Tuple | How::Name | How::Chosen | How::Decided);
+        if (each && matches!(d.how, How::List | How::Tuple)) || !read.insert(Arc::as_ptr(d)) {
             continue;
         }
         stack.extend(d.parts.iter().chain(&d.untaken).map(|p| (p, each)));
@@ -392,7 +392,7 @@ pub fn read_as_is(d: &Derived, out: &mut Vec<Site>) {
 /// could have.
 fn covered(d: &Arc<Derived>, read: &HashSet<*const Derived>) -> bool {
     read.contains(&Arc::as_ptr(d))
-        || matches!(d.how, How::Literal(_) | How::List | How::Record(_) | How::Name) && d.parts.iter().all(|p| covered(p, read))
+        || matches!(d.how, How::Literal(_) | How::List | How::Tuple | How::Record(_) | How::Name) && d.parts.iter().all(|p| covered(p, read))
 }
 
 /// What a prop of the type a component declares, as written there, takes.
@@ -489,7 +489,7 @@ fn walk(d: &Derived, at: At, out: &mut Vec<(Site, Place)>) {
     // Only a list written out, or one a name, an `if` or a read chose, is
     // walked by its elements; any other is made for nothing.
     let at = match (&d.how, at) {
-        (How::List | How::Name | How::Chosen | How::Decided, _) | (_, At::Want(_) | At::Fraction | At::Nothing) => at,
+        (How::List | How::Tuple | How::Name | How::Chosen | How::Decided, _) | (_, At::Want(_) | At::Fraction | At::Nothing) => at,
         (_, At::Each) => At::Nothing,
     };
     let parts = |out: &mut Vec<(Site, Place)>, each: &dyn Fn(usize) -> At| {
@@ -523,8 +523,8 @@ fn walk(d: &Derived, at: At, out: &mut Vec<(Site, Place)>) {
                 walk(u, at, out);
             }
         }
-        How::List if matches!(at, At::Each) => {}
-        How::List => {
+        How::List | How::Tuple if matches!(at, At::Each) => {}
+        How::List | How::Tuple => {
             let each = match at {
                 At::Want(Want::Edges | Want::Corners) => At::Want(Want::Length),
                 At::Want(Want::Pair) => At::Want(Want::Dim),

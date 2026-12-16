@@ -70,6 +70,7 @@ pub fn replay(d: &Derived, at: &Site, now: &Value) -> Option<Value> {
             }
         }
         How::Op(_) | How::Call(_) => applied(d, d.parts.iter().map(|p| again(p)).collect::<Option<_>>()?),
+        How::List | How::Tuple | How::Record(_) => Some(built(d, d.parts.iter().map(|p| again(p)).collect::<Option<_>>()?)),
         _ => None,
     }
 }
@@ -94,7 +95,7 @@ fn touches(d: &Derived, at: &Site) -> bool {
 fn still(u: &Derived, at: &Site, now: &Value) -> bool {
     match &u.how {
         _ if !touches(u, at) => true,
-        How::List | How::Record(_) | How::Made => u.parts.iter().all(|p| still(p, at, now)),
+        How::List | How::Tuple | How::Record(_) | How::Made => u.parts.iter().all(|p| still(p, at, now)),
         _ => replay(u, at, now).is_some(),
     }
 }
@@ -118,6 +119,7 @@ fn made(d: &Derived) -> Option<Value> {
             None => made(&d.parts[0]).filter(|v| v.as_bool().is_some()),
         },
         How::Op(_) | How::Call(_) => applied(d, d.parts.iter().map(|p| made(p)).collect::<Option<_>>()?),
+        How::List | How::Tuple | How::Record(_) => Some(built(d, d.parts.iter().map(|p| made(p)).collect::<Option<_>>()?)),
         How::Input | How::Made => read(&d.value),
         _ => None,
     }
@@ -134,9 +136,19 @@ fn applied(d: &Derived, parts: Vec<Value>) -> Option<Value> {
     evaluated(kind, parts)
 }
 
+/// The list, the tuple or the record `d` is, of `parts`.
+fn built(d: &Derived, parts: Vec<Value>) -> Value {
+    match &d.how {
+        How::List => Value::List(parts.into()),
+        How::Tuple => Value::Tuple(parts.into()),
+        How::Record(keys) => Value::Record(keys.iter().map(|k| k.to_string()).zip(parts).collect()),
+        other => unreachable!("only a container is built, not {other:?}"),
+    }
+}
+
 /// The value of text the derivation wrote: a literal, or what a value
 /// came to as it shows it.
-fn read(text: &str) -> Option<Value> {
+pub fn read(text: &str) -> Option<Value> {
     let e = parse_expr(text).ok()?;
     evaluated(e.kind, Vec::new())
 }

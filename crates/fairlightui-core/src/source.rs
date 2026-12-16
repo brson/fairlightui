@@ -273,6 +273,8 @@ pub enum How {
     Made,
     /// A list of its parts.
     List,
+    /// A tuple of its parts, which is read as a list is.
+    Tuple,
     /// A record of its parts, by these names.
     Record(Vec<Arc<str>>),
     /// A definitions module's names, by name, as a record of its parts.

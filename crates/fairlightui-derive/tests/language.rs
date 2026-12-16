@@ -15,15 +15,17 @@
 //! choose the programs.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use rmx::prelude::*;
 use rmx::rand_pcg::Pcg64;
 
+use fairlightui_core::source::{Derived, How, Site};
 use fairlightui_core::text::FixedMetrics;
 use fairlightui_derive::expr::build::*;
 use fairlightui_derive::*;
-use fairlightui_lang::Document;
+use fairlightui_lang::{Document, replay};
 
 /// The `let`s every program has, before the one checked.
 fn lets() -> Vec<Binding> {
@@ -50,6 +52,10 @@ fn atoms() -> Vec<Expr> {
 
 struct Gen {
     rng: Pcg64,
+    /// Whether to write more `if`s whose tests are true or false, and
+    /// indexes of lists they name an element of, so that more literals
+    /// decide something.
+    decisive: bool,
 }
 
 impl Gen {
@@ -68,7 +74,15 @@ impl Gen {
                 let op = self.pick(&Binary::ALL);
                 binary(op, sub(self), sub(self))
             }
+            5 if self.decisive => {
+                let test = match self.rng.random_range(0..3) {
+                    0 => self.pick(&[boolean(true), boolean(false), name("f")]),
+                    _ => binary(self.pick(&[Binary::Lt, Binary::Gt]), self.pick(&[num(1.5), num(0.0), name("a"), name("k")]), sub(self)),
+                };
+                cond(test, sub(self), sub(self))
+            }
             5 => cond(sub(self), sub(self), sub(self)),
+            6 if self.decisive => index(list((0..3).map(|_| sub(self)).collect()), self.pick(&[int(0), int(1), int(2)])),
             6 => index(sub(self), self.pick(&[int(0), int(1), int(2)])),
             7 => field(sub(self), self.pick(&["a", "b"])),
             8 => {
@@ -223,7 +237,13 @@ fn binding(n: &str, value: Expr) -> Binding {
 
 /// Where each literal the language says `out` was made of starts, or why
 /// it made nothing.
-fn language(dir: &PathBuf, text: &str) -> Result<BTreeSet<usize>, String> {
+fn language(dir: &Path, text: &str) -> Result<BTreeSet<usize>, String> {
+    let d = out(dir, text)?;
+    Ok(d.literals().iter().map(|s| s.start as usize).collect())
+}
+
+/// How the language says `out` was made, or why it made nothing.
+fn out(dir: &Path, text: &str) -> Result<Arc<Derived>, String> {
     let path = dir.join("doc.fui");
     std::fs::write(&path, text).unwrap();
     let mut doc = Document::open(&path)?;
@@ -240,29 +260,47 @@ fn language(dir: &PathBuf, text: &str) -> Result<BTreeSet<usize>, String> {
     if d.value.starts_with("will not read") {
         return Err(d.value.to_string());
     }
-    Ok(d.literals().iter().map(|s| s.start as usize).collect())
+    Ok(d.clone())
 }
 
-#[test]
-fn the_language_has_the_leaves_the_calculus_has() {
+/// The seeds `DERIVE_SEED` and `DERIVE_COUNT` choose, `count` by default.
+fn seeds(count: u64) -> std::ops::Range<u64> {
     let read = |name: &str, default: u64| match std::env::var(name) {
         Ok(s) => s.parse().unwrap_or_else(|_| panic!("{name} is a number, not `{s}`")),
         Err(_) => default,
     };
     let seed = read("DERIVE_SEED", 0);
-    let count = read("DERIVE_COUNT", 1000);
-    let dir = std::env::temp_dir().join(format!("fairlightui-derive-language-{}", std::process::id()));
+    seed..seed + read("DERIVE_COUNT", count)
+}
+
+/// A directory of its own for test `name` to write its documents to.
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("fairlightui-derive-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// The program `seed` makes, written as a document.
+fn program(atoms: &[Expr], seed: u64, decisive: bool) -> (Program, Written) {
+    let mut g = Gen { rng: Pcg64::seed_from_u64(seed), decisive };
+    let mut p = Program::of(g.expr(atoms, 4));
+    p.materials = materials();
+    p.lets = lets();
+    let p = p.numbered();
+    let w = Written::of(&p);
+    (p, w)
+}
+
+#[test]
+fn the_language_has_the_leaves_the_calculus_has() {
+    let seeds = seeds(1000);
+    let count = seeds.end - seeds.start;
+    let dir = scratch("language");
     let atoms = atoms();
     let inputs = Inputs { t: 0.0, model: Vec::new() };
     let (mut both, mut neither, mut differ) = (0, 0, Vec::new());
-    for seed in seed..seed + count {
-        let mut g = Gen { rng: Pcg64::seed_from_u64(seed) };
-        let mut p = Program::of(g.expr(&atoms, 4));
-        p.materials = materials();
-        p.lets = lets();
-        let p = p.numbered();
-        let w = Written::of(&p);
+    for seed in seeds {
+        let (p, w) = program(&atoms, seed, false);
         let calculus = eval(&p, &inputs, true);
         match (calculus, language(&dir, &w.text)) {
             (Ok(e), Ok(lang)) => {
@@ -291,4 +329,111 @@ fn the_language_has_the_leaves_the_calculus_has() {
 {}", differ.len(), differ.join("
 "));
     assert!(both * 5 > count as usize, "only {both} of {count} made a value");
+}
+
+/// Every literal `d` was made of, and every one an element or a field it
+/// read did not take was: what a replay makes again, or makes sure is made
+/// still.
+fn touched(d: &Derived) -> Vec<&Site> {
+    let mut out: Vec<&Site> = Vec::new();
+    let mut stack = vec![d];
+    while let Some(d) = stack.pop() {
+        if let How::Literal(site) = &d.how
+            && !out.contains(&site)
+        {
+            out.push(site);
+        }
+        stack.extend(d.parts.iter().chain(&d.untaken).map(|p| &**p));
+    }
+    out
+}
+
+/// Other literals of the kind `text` is, to write in its place.
+fn others(text: &str) -> Vec<String> {
+    match text {
+        "true" => vec!["false".into()],
+        "false" => vec!["true".into()],
+        _ if text.starts_with('#') => vec!["#a0b0c0".into()],
+        _ if text.starts_with('"') => vec!["\"t\"".into()],
+        _ => {
+            let digits = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+            let unit = &text[digits.len()..];
+            match digits.contains('.') {
+                true => {
+                    let v: f32 = digits.parse().unwrap();
+                    [v * 2.0 + 0.25, v / 2.0, 0.0].iter().filter(|x| **x != v).map(|x| format!("{x:?}{unit}")).collect()
+                }
+                false => {
+                    let n: i64 = digits.parse().unwrap();
+                    let mut xs: Vec<i64> = [n + 1, 0, 2].into_iter().filter(|x| *x != n).collect();
+                    xs.sort();
+                    xs.dedup();
+                    xs.iter().map(|x| format!("{x}{unit}")).collect()
+                }
+            }
+        }
+    }
+}
+
+/// The language's replay held to the language: every leaf of a program the
+/// language makes a value of, and every literal of an element or a field
+/// it read and did not take, written otherwise, replays to what the
+/// document written so makes, wherever the replay makes something.
+///
+/// The Lean model proves this of the calculus (`local_edits`); the replay
+/// an editor drags with is the language's own, over its own derivations,
+/// and this is what holds it to the evaluator. A replay that makes nothing
+/// where the document makes something is not a failure, as it is not in the
+/// model: it is where an edit changes a decision, or reads a material,
+/// which a replay does not make again. Such edits are counted, and
+/// `SHOW_GAVE_UP` shows each, so a replay that gives up where it need not
+/// is seen.
+///
+/// The programs favour decisions over literals, an `if` whose test is a
+/// comparison and an index of a list literal, so that more edits change
+/// one or are refused by an element or a field the read did not take.
+#[test]
+fn the_language_replays_what_an_edited_document_makes() {
+    let dir = scratch("replay");
+    let atoms = atoms();
+    let (mut agreed, mut refused, mut gave_up, mut differ) = (0, 0, 0, Vec::new());
+    for seed in seeds(1000) {
+        let (_, w) = program(&atoms, seed, true);
+        let Ok(d) = out(&dir, &w.text) else { continue };
+        for site in touched(&d) {
+            for now in others(&site.text) {
+                let mut edited = w.text.clone();
+                edited.replace_range(site.start as usize..site.end as usize, &now);
+                let value = replay::read(&now).unwrap_or_else(|| panic!("`{now}` reads"));
+                let replayed = replay::replay(&d, site, &value);
+                let reloaded = out(&dir, &edited);
+                match (replayed, reloaded) {
+                    (Some(r), Ok(e)) if *fairlightui_lang::doc::described(&r) == *e.value => agreed += 1,
+                    (Some(r), Ok(e)) => differ.push(format!(
+                        "seed {seed}: `{}` as `{now}` replays to {}, and the document makes {}:\n{}",
+                        site.text,
+                        fairlightui_lang::doc::described(&r),
+                        e.value,
+                        w.text
+                    )),
+                    (Some(r), Err(e)) => differ.push(format!(
+                        "seed {seed}: `{}` as `{now}` replays to {}, and the document makes nothing: {e}\n{}",
+                        site.text,
+                        fairlightui_lang::doc::described(&r),
+                        w.text
+                    )),
+                    (None, Ok(e)) => {
+                        gave_up += 1;
+                        if std::env::var("SHOW_GAVE_UP").is_ok() {
+                            eprintln!("GAVE UP seed {seed}: `{}` as `{now}` -> {}\n  out = {}\n  how {:?}", site.text, e.value, d.written, d.how);
+                        }
+                    }
+                    (None, Err(_)) => refused += 1,
+                }
+            }
+        }
+    }
+    eprintln!("{agreed} edits replayed as the document made them, {refused} neither made a value, {gave_up} only the document did");
+    assert!(differ.is_empty(), "{} edits replayed otherwise than the document:\n{}", differ.len(), differ.join("\n"));
+    assert!(agreed > 200, "only {agreed} edits replayed");
 }

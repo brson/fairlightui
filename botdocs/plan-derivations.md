@@ -384,7 +384,7 @@ the next to be useful.
   Not done: a field's own slider on the finish page, whose properties are
   colours, which solving one number at a time does not reach; the
   heuristics for which literal absorbs a change, which is the one chosen;
-  and any proof. A replay sees no refusal outside the expression it makes
+  and any proof (law 4 is held to the replay by test; see phase 4). A replay sees no refusal outside the expression it makes
   again, such as a `let` nothing it reads reads. A solved literal is
   written to as few places as keep what it feeds within a ten-thousandth of
   the slider (`literals::solve_edit`), which `tests/solve_edit.rs` holds to
@@ -417,6 +417,23 @@ the next to be useful.
   checker. The language's checker warns of an ill-typed part of an `and`
   or an `if` that is not taken, as the calculus does not; the test reads
   that as no difference.
+
+  The language's replay against the language: in the same test file,
+  `the_language_replays_what_an_edited_document_makes` writes every leaf of
+  a generated program, and every literal of an element or a field it read
+  and did not take, as other literals of its kind, and requires the replay,
+  wherever it makes something, to come to what the document written so
+  makes. This is law 4 held to the replay an editor drags with, which the
+  Lean model's `local_edits` is not about: that is of the core crate's
+  replay over its own derivations. Its programs favour decisions over
+  literals, and it was shown to catch a replay that ignores an `if`'s test,
+  an index, an untaken element that refuses, or a record's names. It also
+  counts where the replay makes nothing and the document something; that
+  count found the replay made no list, tuple or record at all, so it now
+  does (`How::Tuple` is apart from `How::List` for it). What it still gives
+  up on is a changed decision or a material. Of 3,000 programs, 2,701
+  edits replayed as the document made them and none otherwise; 410 the
+  document made and the replay gave up on.
 
   The core crate against the Lean model: the oracle's `derive` query (see
   `formal.md`) and `fairlightui-formal-tests/tests/derive_oracle.rs`, run

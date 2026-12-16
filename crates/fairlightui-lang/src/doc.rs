@@ -33,6 +33,7 @@ use fairlightui_vio::{DraftFs, DynFs, Fs};
 use crate::history::{History, Revert};
 
 mod explain;
+pub use explain::described;
 use crate::env::{Closed, Env, Inputs, Instance, MOST, Model, Read, Slot, Trace, element_number, eval};
 use crate::unit::Unit;
 use crate::schema::{self, Prop};
