@@ -511,8 +511,8 @@ mod tests {
         let i = Inspector { ui, tab: Tab::Occlusion, ..Inspector::default() };
         let window = i.window(LogicalSize::new(400.0, 200.0));
         let mut sidebar = crate::sidebar::Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
-        let (chrome, fit) =
-            sidebar.scene(&i, &Default::default(), window, ScaleFactor::ONE, &mut FixedMetrics::default());
+        sidebar.inspect(&i);
+        let (chrome, fit) = sidebar.scene(window, ScaleFactor::ONE, &mut FixedMetrics::default());
         let chrome = chrome.display.fitted(fit);
         let mut out: Vec<f32> = chrome
             .cmds

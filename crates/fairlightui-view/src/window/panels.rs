@@ -2,8 +2,8 @@
 //! drawn by one app beside the one the viewer shows, on a [`Front`] of its
 //! own like any app.
 //!
-//! [`Overlay`] is one state -- the sidebar's document and the finish page's
-//! [`Picker`], the [`Browser`], and the [`Mark`] -- drawn as three
+//! [`Overlay`] is one state -- the [`Sidebar`] with its pages, the
+//! [`Browser`], and the [`Mark`] -- drawn as three
 //! [views](App::views), since its parts go to three places: the sidebar
 //! docked against the window's right edge, the browser against its left,
 //! and the mark over the canvas in the viewed scene's units, so it pans and
@@ -43,7 +43,6 @@ use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::Size;
 use fairlightui_core::node::Id;
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{Revision, SourceEdit};
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_core::window::{LogicalRect, LogicalSize, ScaleFactor};
@@ -55,9 +54,7 @@ use fairlightui_lang::Scheme;
 use crate::browser::Browser;
 use crate::inspector::{Command, Inspector, Mode};
 use crate::mark::Mark;
-use crate::lighting_page::LightingPage;
-use crate::picker::Picker;
-use crate::sidebar::{Intent, Pages, Sidebar};
+use crate::sidebar::{Said, Sidebar};
 
 /// The overlay's views, in the order they are drawn: the mark under the
 /// panels, so they cover it where they overlap the canvas.
@@ -127,8 +124,6 @@ fn told(window: Option<Size>) -> LogicalSize {
 /// browser, and the mark.
 struct Overlay {
     sidebar: RefCell<Sidebar>,
-    picker: Picker,
-    lighting: LightingPage,
     browser: RefCell<Browser>,
     mark: RefCell<Mark>,
     inspector: Inspector,
@@ -158,32 +153,14 @@ impl Overlay {
         self.mark.get_mut().rect = browser.mark().filter(|_| shown);
     }
 
-    /// What the pages that rewrite the document show.
-    fn pages(&self) -> Pages {
-        Pages { finish: self.picker.view(), lighting: self.lighting.view() }
-    }
-
-    /// Send an edit the finish page made, which the lighting page is told
-    /// of, as a revision it did not make.
-    fn finish_edit(&mut self, edit: SourceEdit) {
-        let revision = Revision::Edit(edit);
-        self.lighting.revised(&revision);
-        self.rewriter.revise(revision);
-    }
-
-    /// Send an edit the lighting page made, which the finish page is told
-    /// of.
-    fn lighting_edit(&mut self, edit: SourceEdit) {
-        let revision = Revision::Edit(edit);
-        self.picker.revised(&revision);
-        self.rewriter.revise(revision);
-    }
-
-    /// Close the gesture a switch is: one step to undo.
-    fn close(&mut self) {
-        self.picker.revised(&Revision::Close);
-        self.lighting.revised(&Revision::Close);
-        self.rewriter.revise(Revision::Close);
+    /// What the sidebar asked of the window and of the viewed source.
+    fn said(&mut self, said: Vec<Said>) {
+        for said in said {
+            match said {
+                Said::Command(command) => self.outbox.push(Box::new(command)),
+                Said::Revise(revision) => self.rewriter.revise(revision),
+            }
+        }
     }
 
     /// A click on the viewed scene, at `at` in its units, which selects
@@ -191,7 +168,7 @@ impl Overlay {
     /// is picking.
     fn clicked(&mut self, at: fairlightui_core::geom::Point) {
         let scene = self.scene.as_ref().expect("a click on a scene it watched");
-        self.picker.pick(scene, at);
+        self.sidebar.get_mut().pick(scene, at);
         self.browser.get_mut().pick(scene, at);
     }
 }
@@ -215,8 +192,10 @@ impl App for Overlay {
             }
             SIDEBAR => {
                 let mut sidebar = self.sidebar.borrow_mut();
-                self.reloads.reloaded(sidebar.refresh());
-                sidebar.scene(&self.inspector, &self.pages(), self.window, ScaleFactor::ONE, metrics);
+                let generation = sidebar.generation();
+                sidebar.refresh();
+                sidebar.scene(self.window, ScaleFactor::ONE, metrics);
+                self.reloads.heard(sidebar.generation() != generation, sidebar.take_notices());
                 sidebar.last().expect("just built").0.clone()
             }
             BROWSER => {
@@ -233,54 +212,10 @@ impl App for Overlay {
 
     fn view_apply(&mut self, view: usize, action: Action) {
         match view {
-            SIDEBAR => match self.sidebar.get_mut().intent(action) {
-                Some(Intent::Inspector(command)) => self.outbox.push(Box::new(command)),
-                Some(Intent::Finish { slider, normalized }) => {
-                    if let Some(edit) = self.picker.set(slider, normalized) {
-                        self.finish_edit(edit);
-                    }
-                }
-                Some(Intent::Literal(leaf)) => self.picker.choose_literal(leaf),
-                Some(Intent::Prop(i)) => self.picker.choose_prop(i),
-                // A switch is a gesture of its own, one step to undo.
-                Some(Intent::Material(i)) => {
-                    if let Some(edit) = self.picker.name_material(i) {
-                        self.finish_edit(edit);
-                        self.close();
-                    }
-                }
-                Some(Intent::Flag(on)) => {
-                    if let Some(edit) = self.picker.flag(on) {
-                        self.finish_edit(edit);
-                        self.close();
-                    }
-                }
-                Some(Intent::Field(i)) => self.lighting.choose_field(i),
-                Some(Intent::RigLiteral(leaf)) => self.lighting.choose_literal(leaf),
-                Some(Intent::Rig { slider, normalized }) => {
-                    if let Some(edit) = self.lighting.set(slider, normalized) {
-                        self.lighting_edit(edit);
-                    }
-                }
-                Some(Intent::RigFlag(on)) => {
-                    if let Some(edit) = self.lighting.flag(on) {
-                        self.lighting_edit(edit);
-                        self.close();
-                    }
-                }
-                Some(Intent::Override) => {
-                    if let Some(edit) = self.lighting.override_here() {
-                        self.lighting_edit(edit);
-                        self.close();
-                    }
-                }
-                Some(Intent::Revise(revision)) => {
-                    self.picker.revised(&revision);
-                    self.lighting.revised(&revision);
-                    self.rewriter.revise(revision);
-                }
-                None => {}
-            },
+            SIDEBAR => {
+                let said = self.sidebar.get_mut().apply(action);
+                self.said(said);
+            }
             BROWSER => {
                 let browser = self.browser.get_mut();
                 let was = browser.selected_ident();
@@ -290,7 +225,7 @@ impl App for Overlay {
                 if now != was
                     && let Some(scene) = &self.scene
                 {
-                    self.picker.choose(scene, now);
+                    self.sidebar.get_mut().choose(scene, now);
                 }
             }
             _ => unreachable!("the mark takes no input"),
@@ -317,9 +252,8 @@ impl App for Overlay {
     }
 
     fn scheme(&mut self, scheme: Scheme) {
-        if let Err(e) = self.sidebar.get_mut().scheme(scheme) {
-            self.reloads.refused("sidebar", scheme, e);
-        }
+        // Said with what they say when they are next drawn.
+        self.sidebar.get_mut().scheme(scheme);
         // Said with what it says when it is next drawn.
         self.browser.get_mut().scheme(scheme);
         if let Err(e) = self.mark.get_mut().scheme(scheme) {
@@ -358,8 +292,7 @@ impl App for Overlay {
     fn message(&mut self, message: Message) -> bool {
         let message = match message.downcast::<Watched>() {
             Ok(watched) => {
-                self.picker.observe(&watched.0);
-                self.lighting.observe(&watched.0);
+                self.sidebar.get_mut().observe(&watched.0);
                 self.browser.get_mut().observe(&watched.0);
                 self.scene = Some(watched.0);
                 self.changed();
@@ -377,8 +310,9 @@ impl App for Overlay {
         };
         match *message.downcast::<ToOverlay>().expect("a message for the overlay") {
             ToOverlay::Inspector(inspector) => {
-                let pages = self.pages();
-                let shown = self.sidebar.get_mut().stale(&inspector, &pages, self.window, ScaleFactor::ONE)
+                let sidebar = self.sidebar.get_mut();
+                sidebar.inspect(&inspector);
+                let shown = sidebar.stale(self.window, ScaleFactor::ONE)
                     || inspector.ui != self.inspector.ui
                     || inspector.is_picking() != self.inspector.is_picking();
                 self.inspector = *inspector;
@@ -445,9 +379,11 @@ impl Panels {
                 let inspector = inspector.clone();
                 move || {
                     Ok(Overlay {
-                        sidebar: RefCell::new(Sidebar::open()?),
-                        picker: Picker::default(),
-                        lighting: LightingPage::default(),
+                        sidebar: RefCell::new({
+                            let mut sidebar = Sidebar::open()?;
+                            sidebar.inspect(&inspector);
+                            sidebar
+                        }),
                         browser: RefCell::new(Browser::open()?),
                         mark: RefCell::new(Mark::open()?),
                         inspector,

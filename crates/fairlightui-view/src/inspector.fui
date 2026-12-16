@@ -2,142 +2,71 @@
 // zoom; or, on the finish page, the finish of a surface picked in the scene;
 // or, on the lighting page, the rig the document writes.
 //
-// A view and nothing else. The viewer owns the state -- `Inspector` in
-// `inspector.rs` -- and writes it into this model before every frame; a click
-// here is read back as which control it was and handed to `Inspector::apply`,
-// and what this model would have stored is overwritten on the next frame. So
-// nothing in this file decides anything: what a switch does is Rust, and what
-// it looks like is here.
-//
-// It is drawn at ten sevenths of its size, times `--ui-scale`: the uilib
-// controls are written against a seven-pixel label and the sidebar's labels
-// are ten. Every length below is in those units. The sidebar's own text is
-// larger than the controls', at `label`, for reading at a glance.
+// This file is the sidebar's frame: folding it away, which page it shows,
+// the drafts the two pages that rewrite the document make, the scheme and
+// the zoom, and its width. The pages are components of their own,
+// `rig_page.fui`, `finish_page.fui` and `lighting_page.fui`, each with Rust
+// behind it, as this file has: `sidebar.rs`. The state they show is the
+// viewer's -- the rig is `Inspector` in `inspector.rs`, which the window
+// keeps -- and the Rust writes it here whenever it changes, and turns what
+// a control writes into what it asks for. So nothing in these files decides
+// anything: what a switch does is Rust, and what it looks like is here.
 //
 // Lit by the prelude's rig and in the prelude's theme, never the viewed
 // scene's, so it stays legible whatever is done to the scene's light.
 
-use uilib/panel as lib_panel
 use uilib/switch as lib_switch
 use uilib/toggle as lib_toggle
-use uilib/stacked_slider as lib_stacked_slider
 use uilib/sash as lib_sash
 use uilib/float_switch as lib_float_switch
+use "sidebar_style.fui" as style
+use "rig_page.fui" as rig_page
+use "finish_page.fui" as finish_page
+use "lighting_page.fui" as lighting_page
 
-// All written by the host. What is here is only what it is before the first
-// frame, which is also what opening this file on its own shows.
+// What is here is only what it is before the first frame, which is also
+// what opening this file on its own shows.
 model {
-  // The window's height, in this file's units. The sidebar is never shorter
-  // than its contents, so a short window clips the page instead.
+  // The window's height, in this file's units, which the viewer writes.
+  // The sidebar is never shorter than its contents, so a short window clips
+  // the page instead.
   h: number = 0
-  // The sidebar's width, in this file's units: what the host keeps, and
-  // never narrower than `min_w`.
+  // The sidebar's width, in this file's units, never narrower than `min_w`.
   w: number = 0
   // The left edge, as the sash holds it: 0 at the widest and 1 at the
-  // narrowest, over `edge_travel`, which is the difference.
+  // narrowest.
   edge: number = 1
-  edge_travel: number = 336
   // Collapsed to the one switch that opens it again, drawn over the scene.
   collapsed: bool = false
   // 0 for the rig, 1 for the finish page, 2 for the lighting page.
   mode: int = 0
-  // Which page: 0 shading, 1 key, 2 the key's colour, 3 fill and tone,
-  // 4 occlusion and bloom, 5 the studio.
-  tab: int = 0
-  // Each page's name, and each shading switch's.
-  tabs: [str] = ["SHADING", "KEY", "KEY COLOUR", "FILL & TONE", "OCCLUSION & BLOOM", "STUDIO"]
-  layer_names: [str] = ["KEY", "AMB", "SPEC", "RELIEF", "AO", "BLOOM"]
-  // 0 while the rig follows the scene's, 1 once the sliders have adopted it.
-  source: int = 0
-  layers: [bool] = [true, true, true, true, true, true]
-  // Every rig slider, by index into `params`, at 0 to 1: one per numeric
-  // field, then the key colour's hue and saturation.
-  params: [{ label: str, unit: str, lo: number, hi: number, tab: number }] = [{ label = "AZIMUTH", unit = "deg", lo = -180, hi = 180, tab = 1 }]
-  vals: [number] = [0.5]
-  // The key's colour at full brightness, and as a hex literal.
-  key_color: colour = #ffffff
-  key_hex: str = "#ffffff"
-  // What the shading page says is missing.
-  caption: str = "switch a layer off to see what it was doing"
+  // How many edits the page shown has drafted and not yet written.
+  drafted: str = "nothing uncommitted"
   zoom: str = "100%"
   pixels: bool = false
   // 0 follows the window system, 1 is light and 2 dark.
   scheme: int = 0
-  // Where a momentary switch writes its name. The host reads which switch
-  // was pressed from its binding, and the slot itself is never read.
+  // Where a momentary switch writes its name, which the Rust behind this
+  // file hears and sets back to "".
   act: str = ""
-
-  // The finish page: what was picked and where it is written, whether its
-  // finish is shown, its albedo as a light and as a literal, what the
-  // albedo is in other terms, its emission and material, and a slider for
-  // each literal that can be rewritten, the albedo's first.
-  f_title: str = "click the scene to pick what is there"
-  f_picked: bool = false
-  f_finish: bool = false
-  f_colour: colour = #000000
-  f_hex: str = "#000000"
-  f_albedo: str = ""
-  f_lch: str = ""
-  f_readout: str = ""
-  f_emission: str = ""
-  f_material: str = ""
-  f_drafted: str = "nothing uncommitted"
-  f_params: [{ label: str, unit: str, lo: number, hi: number, literal: bool }] = [{ label = "L*", unit = "", lo = 0, hi = 100, literal = true }]
-  f_vals: [number] = [0.5]
-  // What the finish was made of, a line a part, indented by `depth`: as
-  // written, and what it came to. A literal's `leaf` is which, and -1 is
-  // none; `f_leaf` is the literal the first sliders rewrite.
-  f_made: [{ depth: number, written: str, note: str, leaf: int }] = [{ depth = 0, written = "", note = "", leaf = -1 }]
-  f_leaf: int = -1
-  // The chosen literal, when it is a boolean: 0 for false, 1 for true, and
-  // -1 when it is not one.
-  f_flag: int = -1
-  // The chosen part, when it is a material named in a file: the names it
-  // could be, and which it is; -1 when it is not one.
-  f_mats: [str] = [""]
-  f_mat: int = -1
-  // The picked element's properties, its finish first where it drew one,
-  // and which is shown: another's tree and sliders go in the finish's place.
-  f_props: [{ name: str, value: str }] = [{ name = "finish", value = "" }]
-  f_prop: int = 0
-
-  // The lighting page: where the document's rig is written, each field
-  // with what it is, the one chosen, where that is written and whether the
-  // document writes it, and what it was made of, as the finish page has it.
-  l_title: str = "LIGHTING"
-  l_fields: [{ name: str, value: str }] = [{ name = "ambient", value = "0.14  prelude" }]
-  l_field: int = 0
-  l_written: bool = false
-  l_from: str = ""
-  l_made: [{ depth: number, written: str, note: str, leaf: int }] = [{ depth = 0, written = "", note = "", leaf = -1 }]
-  l_leaf: int = -1
-  l_flag: int = -1
-  l_params: [{ label: str, unit: str, lo: number, hi: number }] = [{ label = "VALUE", unit = "", lo = 0, hi = 1 }]
-  l_vals: [number] = [0.5]
 }
 
-let pad = 8.4px
-let inner = 7px
-let gap = 7px
-let tight = 3.5px
-let row = 18.2px
-// A line of the tree of what a finish was made of.
-let line = 13px
-let label = 10px
-let tabs_h = 3 * row + 4 * tight
-let slider_h = 23px
-// The pages, two to a row.
-let tab_rows = [[0, 1], [2, 3], [4, 5]]
+let pad = style.pad
+let gap = style.gap
+let tight = style.tight
+let row = style.row
+let label = style.label
 
 // The shortest the contents fit in: the occlusion page is the tallest, at
 // five sliders. The finish page takes the same room, which holds the
 // albedo's three sliders and three of a material's, and clips the rest.
-let page_h = 5 * slider_h + 4 * gap + 2 * inner
+let page_h = 5 * style.slider_h + 4 * gap + 2 * style.inner
 let footer_h = 4 * row + 3 * tight
-let min_h = 2 * pad + 3 * row + tabs_h + footer_h + page_h + 5 * gap
-// The narrowest it is, which is what it opens at.
+let min_h = 2 * pad + 3 * row + style.tabs_h + footer_h + page_h + 5 * gap
+// The narrowest it is, which is what it opens at, and how much wider the
+// sash makes it: `WIDEST` in `inspector.rs`.
 let min_w = 224px
-
+let travel = 1.5 * min_w
 let width = max(model.w * 1px, min_w)
 
 scene {
@@ -178,226 +107,16 @@ scene {
         }
 
         if model.mode == 2 {
-          // The lighting page: the chosen field of the rig, where it is
-          // written and what it was made of, its literals rewritten as the
-          // finish page's are, and then every field, each the document's or
-          // the prelude's. One the document does not write is written into
-          // its `lighting` block first.
-          lib_panel {
-            inset; clip; grow = 1
-
-            stack {
-              pin = 0px; scroll = vertical
-
-              column {
-                w = 100pct; padding = inner; gap = tight
-
-                text {
-                  content = model.l_title; size = label; weight = 700; tracking = 0.8px
-                  finish = { albedo = theme.text_label.albedo }
-                }
-                text {
-                  content = model.l_from; size = label * 0.95; overflow = elide
-                  finish = { albedo = theme.text_label.albedo }
-                }
-                if not model.l_written {
-                  lib_switch {
-                    id = l_override; w = 100pct; h = row; slot = model.act; value = "override"; active = false
-                    label = "OVERRIDE HERE"
-                  }
-                }
-                for (i, m) in model.l_made {
-                  row {
-                    h = line; gap = tight; align = stretch
-
-                    stack { w = m.depth * 6px }
-                    if m.leaf >= 0 {
-                      lib_switch {
-                        id = (lleaf, i); w = 60px; h = line
-                        slot = model.l_leaf; value = m.leaf; label = m.written
-                      }
-                    } else {
-                      text {
-                        content = m.written; grow = 1; size = label * 0.85; valign = center; overflow = elide
-                        finish = { albedo = theme.text_label.albedo }
-                      }
-                    }
-                    text {
-                      content = m.note; grow = 1; size = label * 0.85; valign = center; align = right; overflow = elide
-                      finish = { albedo = theme.text_label.albedo }
-                    }
-                  }
-                }
-                if model.l_flag >= 0 {
-                  row {
-                    h = row; gap = tight; align = stretch
-
-                    lib_switch { id = l_true; grow = 1; h = row; slot = model.l_flag; value = 1; label = "TRUE" }
-                    lib_switch { id = l_false; grow = 1; h = row; slot = model.l_flag; value = 0; label = "FALSE" }
-                  }
-                }
-                for (i, p) in model.l_params {
-                  lib_stacked_slider {
-                    id = (lparam, i); slot = model.l_vals[i]
-                    label = p.label; unit = p.unit; range = { lo = p.lo, hi = p.hi }
-                  }
-                }
-                // Every field, below the one chosen, which is what is moved,
-                // so that a long list scrolls and the controls do not.
-                for (i, f) in model.l_fields {
-                  row {
-                    h = line; gap = tight; align = stretch
-
-                    lib_switch { id = (lfield, i); w = 50pct; h = line; slot = model.l_field; value = i; label = f.name }
-                    text {
-                      content = f.value; grow = 1; size = label * 0.85; valign = center; align = right; overflow = elide
-                      finish = { albedo = theme.text_label.albedo }
-                    }
-                  }
-                }
-              }
-            }
-          }
+          lighting_page { id = lighting; grow = 1 }
         }
         if model.mode == 1 {
-          // The finish page: a click on the scene picks a surface, and each
-          // slider rewrites a literal in the file it was made from: drafted,
-          // drawn at once, and written when committed. The first rewrite
-          // whichever literal of what the finish was made of is chosen.
-          lib_panel {
-            inset; clip; grow = 1
-
-            // Scrolled, since a finish made of many parts makes a long page.
-            stack {
-              pin = 0px; scroll = vertical
-
-              column {
-                w = 100pct; padding = inner; gap = tight
-
-                text {
-                  content = model.f_title; size = label; weight = 700; tracking = 0.8px
-                  finish = { albedo = theme.text_label.albedo }
-                }
-                if model.f_finish {
-                  // The albedo as a light, since the sidebar is lit by a rig of
-                  // its own and would shade it as paint.
-                  row {
-                    h = row; gap = tight; align = stretch
-
-                    stack {
-                      w = 2 * row; radius = 3px; elevation = -0.5px; profile = groove(1px)
-                      finish = { albedo = #000000, emission = model.f_colour }
-                    }
-                    text {
-                      content = model.f_hex; size = label * 1.1; weight = 700; valign = center
-                      finish = { albedo = theme.text_label.albedo }
-                    }
-                    stack { grow = 1 }
-                    text {
-                      content = model.f_lch; size = label * 0.95; valign = center
-                      finish = { albedo = theme.text_label.albedo }
-                    }
-                  }
-                  text {
-                    content = model.f_albedo; size = label * 0.95
-                    finish = { albedo = theme.text_label.albedo }
-                  }
-                }
-                if model.f_picked {
-                  // What it was made of, each literal a switch that chooses
-                  // it for the sliders below.
-                  for (i, m) in model.f_made {
-                    row {
-                      h = line; gap = tight; align = stretch
-
-                      stack { w = m.depth * 6px }
-                      if m.leaf >= 0 {
-                        lib_switch {
-                          id = (fleaf, i); w = 60px; h = line
-                          slot = model.f_leaf; value = m.leaf; label = m.written
-                        }
-                      } else {
-                        text {
-                          content = m.written; grow = 1; size = label * 0.85; valign = center; overflow = elide
-                          finish = { albedo = theme.text_label.albedo }
-                        }
-                      }
-                      text {
-                        content = m.note; grow = 1; size = label * 0.85; valign = center; align = right; overflow = elide
-                        finish = { albedo = theme.text_label.albedo }
-                      }
-                    }
-                  }
-                  // A material's name chosen is set to another in scope.
-                  if model.f_mat >= 0 {
-                    for (i, n) in model.f_mats {
-                      lib_switch { id = (f_named, i); w = 100pct; h = row; slot = model.f_mat; value = i; label = n }
-                    }
-                  }
-                  // A boolean chosen is set by a pair of switches.
-                  if model.f_flag >= 0 {
-                    row {
-                      h = row; gap = tight; align = stretch
-
-                      lib_switch { id = f_true; grow = 1; h = row; slot = model.f_flag; value = 1; label = "TRUE" }
-                      lib_switch { id = f_false; grow = 1; h = row; slot = model.f_flag; value = 0; label = "FALSE" }
-                    }
-                  }
-                  for (i, p) in model.f_params {
-                    if p.literal {
-                      lib_stacked_slider {
-                        id = (fparam, i); slot = model.f_vals[i]
-                        label = p.label; unit = p.unit; range = { lo = p.lo, hi = p.hi }
-                      }
-                    }
-                  }
-                }
-                if model.f_finish {
-                  text {
-                    content = model.f_readout; size = label * 0.95
-                    finish = { albedo = theme.text_label.albedo }
-                  }
-                  text {
-                    content = model.f_emission; size = label * 0.95
-                    finish = { albedo = theme.text_label.albedo }
-                  }
-                  text {
-                    content = model.f_material; size = label * 0.95
-                    finish = { albedo = theme.text_label.albedo }
-                  }
-                  for (i, p) in model.f_params {
-                    if not p.literal {
-                      lib_stacked_slider {
-                        id = (fparam, i); slot = model.f_vals[i]
-                        label = p.label; unit = p.unit; range = { lo = p.lo, hi = p.hi }
-                      }
-                    }
-                  }
-                }
-                // Every property of the picked element, the finish first
-                // where it drew one, each a switch that shows it in the finish's place.
-                if model.f_picked {
-                  for (i, p) in model.f_props {
-                    row {
-                      h = line; gap = tight; align = stretch
-
-                      lib_switch { id = (fprop, i); w = 50pct; h = line; slot = model.f_prop; value = i; label = p.name }
-                      text {
-                        content = p.value; grow = 1; size = label * 0.85; valign = center; align = right; overflow = elide
-                        finish = { albedo = theme.text_label.albedo }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
+          finish_page { id = finish; grow = 1 }
         }
         if model.mode >= 1 {
           // The drafts, outside the panel so a long page cannot clip them,
           // which both pages that rewrite the document make.
           text {
-            content = model.f_drafted; size = label * 0.95
+            content = model.drafted; size = label * 0.95
             finish = { albedo = theme.text_label.albedo }
           }
           row {
@@ -413,114 +132,7 @@ scene {
             lib_switch { id = f_commit; grow = 1; h = row; slot = model.act; value = "commit"; active = false; label = "COMMIT" }
           }
         } else {
-          // Whose rig the sliders show.
-          row {
-            h = row; gap = tight; align = stretch
-
-            text {
-              content = "RIG"; size = label; weight = 700; tracking = 0.8px; valign = center
-              finish = { albedo = theme.text_label.albedo }
-            }
-            stack { grow = 1 }
-            lib_switch { id = follow; w = 56px; h = row; slot = model.source; value = 0; label = "SCENE" }
-            lib_switch { id = viewer; w = 56px; h = row; slot = model.source; value = 1; label = "VIEWER" }
-          }
-
-          // The pages.
-          lib_panel {
-            h = tabs_h; pad = tight
-
-            column {
-              grow = 1; gap = tight
-
-              for r in tab_rows {
-                row {
-                  h = row; gap = tight; align = stretch
-
-                  for i in r {
-                    lib_switch {
-                      id = (tab, i); grow = 1; h = row
-                      slot = model.tab; value = i; label = model.tabs[i]
-                    }
-                  }
-                }
-              }
-            }
-          }
-
-          // The page, clipped so a short window truncates it rather than
-          // spilling sliders over the canvas.
-          lib_panel {
-            inset; clip; grow = 1
-
-            column {
-              pin = inner; gap = gap
-
-              if model.tab == 0 {
-                for r in [0, 3] {
-                  row {
-                    h = row; gap = tight; align = stretch
-
-                    for c in [0, 1, 2] {
-                      lib_toggle {
-                        id = (layer, r + c); grow = 1; h = row
-                        slot = model.layers[r + c]; label = model.layer_names[r + c]
-                      }
-                    }
-                  }
-                }
-                row {
-                  h = row; gap = tight; align = stretch
-
-                  lib_switch { id = all; grow = 1; h = row; slot = model.act; value = "all"; active = false; label = "ALL" }
-                  lib_switch { id = none; grow = 1; h = row; slot = model.act; value = "none"; active = false; label = "NONE" }
-                }
-                text {
-                  content = model.caption; grow = 1; size = label * 0.95
-                  finish = { albedo = theme.text_label.albedo }
-                }
-              } else {
-                for (i, p) in model.params {
-                  if p.tab == model.tab {
-                    lib_stacked_slider {
-                      id = (param, i); slot = model.vals[i]
-                      label = p.label; unit = p.unit; range = { lo = p.lo, hi = p.hi }
-                    }
-                  }
-                }
-                // The light the hue and saturation make, since the sidebar is
-                // lit by its own rig and cannot show it any other way. Emissive,
-                // because it is a light rather than a paint.
-                if model.tab == 2 {
-                  row {
-                    h = row; gap = tight; align = stretch
-
-                    text {
-                      content = "COLOUR"; size = label; weight = 700; tracking = 0.8px; valign = center
-                      finish = { albedo = theme.text_label.albedo }
-                    }
-                    stack { grow = 1 }
-                    text {
-                      content = model.key_hex; size = label; valign = center
-                      finish = { albedo = theme.text_label.albedo }
-                    }
-                    stack {
-                      w = 2 * row; radius = 3px; elevation = -0.5px; profile = groove(1px)
-                      finish = { albedo = #000000, emission = model.key_color }
-                    }
-                  }
-                }
-                if model.tab == 3 {
-                  row {
-                    h = row; gap = tight; align = stretch
-
-                    lib_switch { id = normalize; grow = 1; h = row; slot = model.act; value = "normalize"; active = false; label = "NORMALIZE" }
-                  }
-                }
-                stack { grow = 1 }
-              }
-            }
-          }
+          rig_page { id = rig; grow = 1 }
         }
 
         // The scheme, the zoom, and what to do with the rig.
@@ -575,7 +187,7 @@ scene {
       // The left edge, dragged to make the sidebar wider or narrower. Last,
       // so it is over the column's edge rather than under it.
       lib_sash {
-        id = edge; slot = model.edge; travel = model.edge_travel * 1px; label = "WIDTH"
+        id = edge; slot = model.edge; travel = travel; label = "WIDTH"
         at = (0px, 0px); w = 5px; h = 100pct
       }
     }

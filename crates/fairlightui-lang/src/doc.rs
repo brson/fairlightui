@@ -3905,8 +3905,8 @@ pub struct Scope<'m> {
     /// What the controller has to say, for the host to take with the
     /// document's own notices.
     said: &'m mut Vec<Notice>,
-    /// Set by a write that changes what a slot holds.
-    moved: &'m mut bool,
+    /// Counted up by a write that changes what a slot holds.
+    changes: &'m mut u64,
 }
 
 impl<'m> Scope<'m> {
@@ -3954,10 +3954,10 @@ impl<'m> Scope<'m> {
                 ),
                 crate::env::STORED,
             );
-            *self.moved |= !s.read(self.model).equals(&v);
+            *self.changes += u64::from(!s.read(self.model).equals(&v));
             s.store(self.model, v);
         } else {
-            *self.moved |= !s.read(self.model).equals(&v);
+            *self.changes += u64::from(!s.read(self.model).equals(&v));
             s.write(self.model, v);
         }
         self.wrote.push(s.key());
@@ -4050,9 +4050,9 @@ pub struct Hosted {
     sources: bool,
     /// How many revisions [`Hosted::revise`] has been asked for.
     edits: u64,
-    /// Whether a controller's write has changed a slot since this was last
-    /// cleared, which is how a frame knows its layout moved something.
-    moved: bool,
+    /// How many intents have been applied and controller writes have
+    /// changed a slot: see [`Hosted::changes`].
+    changes: u64,
     /// What the document is read through: the files it was opened from,
     /// with the edits made since the last commit drafted over them.
     drafts: Arc<DraftFs>,
@@ -4074,7 +4074,7 @@ impl Hosted {
             notices: Vec::new(),
             sources: false,
             edits: 0,
-            moved: false,
+            changes: 0,
             drafts: Arc::new(DraftFs::new(doc.source.clone())),
             history: History::default(),
             doc,
@@ -4575,13 +4575,22 @@ impl Hosted {
         if drawn.is_empty() {
             return false;
         }
-        self.moved = false;
+        let before = self.changes;
         self.step(|h, wrote| {
             for i in drawn {
                 h.with(i, wrote, |c, scope| c.laid_out(scope, scene));
             }
         });
-        self.moved
+        self.changes != before
+    }
+
+    /// How many intents have been applied, and writes by the controllers
+    /// have changed a slot, so far: for a host that keeps the scene it built
+    /// until the model may have changed. What the host writes into the model
+    /// itself, and a reload, which is a new
+    /// [`generation`](Self::generation), are not counted.
+    pub fn changes(&self) -> u64 {
+        self.changes
     }
 
     fn start(&mut self, which: &[usize], wrote: &mut Vec<(usize, String)>) {
@@ -4600,6 +4609,7 @@ impl Hosted {
             return;
         }
         let instance = self.doc.binding_of(action_id(&action)).map(|b| b.instance);
+        self.changes += 1;
         self.step(|h, wrote| {
             h.doc.apply(action.clone());
             let Some(instance) = instance else { return };
@@ -4647,7 +4657,7 @@ impl Hosted {
             slots: &c.slots,
             wrote: &mut mine,
             said: &mut self.notices,
-            moved: &mut self.moved,
+            changes: &mut self.changes,
         };
         if strict {
             f(c.controller.as_mut(), &mut scope);

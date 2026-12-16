@@ -1,34 +1,44 @@
-//! The viewer's sidebar, drawn by a document.
+//! The viewer's sidebar, drawn by documents with Rust behind them.
 //!
-//! `inspector.fui` is a view of [`Inspector`], the finish page's
-//! [`picker::View`] and the lighting page's [`lighting_page::View`], and
-//! nothing more. Before each frame its model is written from them; a gesture
-//! on it is read back as which control it was, by the slot the control is
-//! bound to, and turned into an [`Intent`] -- a [`Command`] for the
-//! inspector, or a slider or a switch for one of the pages. The document
-//! decides nothing, and what it would have stored is overwritten on the next
-//! frame.
+//! `inspector.fui` is the sidebar's frame, and its three pages are
+//! components of their own: `rig_page.fui`, `finish_page.fui` and
+//! `lighting_page.fui`. Behind the frame is a [`Frame`] and behind each page
+//! a controller of its own, which write what the page shows and turn what
+//! its controls write into what they ask for.
+//!
+//! What they show is not theirs. The rig is the [`Inspector`], which the
+//! window keeps and tells the sidebar of; the finish page is a
+//! [`Picker`](picker::Picker) and the lighting page a
+//! [`LightingPage`](lighting_page::LightingPage), which hear the viewed scene
+//! and each other's edits whether they are shown or not. So [`Sidebar`]
+//! keeps those, shares them with the controllers, and has the controllers
+//! write them out again whenever it changes them. What a gesture asks of the
+//! window and of the viewed source comes back from [`Sidebar::apply`] as
+//! [`Said`], an edit one page made having been told to the other.
 
+use std::cell::{Ref, RefCell, RefMut};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 use fairlightui_core::display::DisplayList;
 use fairlightui_core::fit::Fit;
-use fairlightui_core::geom::Size;
-use fairlightui_core::lighting::Lighting;
+use fairlightui_core::geom::{Point, Size};
 use fairlightui_core::node::Id;
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::Revision;
+use fairlightui_core::source::{Revision, SourceEdit};
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_core::window::{LogicalSize, ScaleFactor};
-use fairlightui_lang::{Scheme, Value};
+use fairlightui_lang::{Controller, Document, Hosted, Notice, Scheme, Scope, Value};
 
+use crate::browser::Ident;
 use crate::inspector::{Command, Inspector, Mode, Source, Tab};
 use crate::layout::{Dock, Edge};
-use crate::panel::{self, PanelDoc, Refresh, record, text};
+use crate::lighting_page::LightingPage;
 use crate::literals::{Made, Slider};
-use crate::{lighting_page, picker};
+use crate::panel::{self, record, text};
+use crate::picker::Picker;
 use crate::rig::{self, LAYERS, Layers, PARAMS, TINT};
 
 /// Where the document is.
@@ -40,139 +50,237 @@ pub fn path() -> PathBuf {
 ///
 /// What the window is sized from, so it is asked of the document rather than
 /// written down a second time here: evaluated once, with no height asked for,
-/// which leaves the scene as tall as its contents need.
+/// which leaves the scene as tall as its contents need. Drawn as written,
+/// with no Rust behind it, since the Rust asks this.
 pub fn design() -> Size {
     static DESIGN: OnceLock<Size> = OnceLock::new();
     *DESIGN.get_or_init(|| {
-        let s = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
+        let doc = Document::open_in(panel::files().unwrap_or_else(|e| panic!("{e}")), path()).unwrap_or_else(|e| panic!("{e}"));
         let mut m = fairlightui_text::bundled::shaper();
-        s.panel.doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}")).display.viewport
+        doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}")).display.viewport
     })
 }
 
 /// What a gesture on the sidebar asks for.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Intent {
-    Inspector(Command),
-    /// Slider `slider` of the finish page, which the picker answers, moved
-    /// to `normalized`.
-    Finish { slider: usize, normalized: f32 },
-    /// The literal of the finish's tree the page's first sliders rewrite,
-    /// chosen.
-    Literal(usize),
-    /// The chosen literal, a boolean, set.
-    Flag(bool),
-    /// The finish's material named by this of the page's names instead.
-    Material(usize),
-    /// The picked element's property shown in the finish's place, by its
-    /// index in the finish page's list, the finish itself at 0.
-    Prop(usize),
-    /// A revision of the viewed source that is not an edit: a slider's
-    /// gesture beginning, ending or abandoned on a page that rewrites the
-    /// document, or its undo, redo, revert and commit.
+pub enum Said {
+    /// Of the inspector, which the window keeps.
+    Command(Command),
+    /// Of the viewed source: an edit one of the pages made, a slider's
+    /// gesture beginning, ending or abandoned, or an undo, a redo, a revert
+    /// or a commit. Each page has been told of it already.
     Revise(Revision),
-    /// The field of the rig the lighting page shows, chosen.
-    Field(usize),
-    /// The literal of the chosen field's tree the lighting page's sliders
-    /// rewrite, chosen.
-    RigLiteral(usize),
-    /// Slider `slider` of the lighting page moved to `normalized`.
-    Rig { slider: usize, normalized: f32 },
-    /// The lighting page's chosen literal, a boolean, set.
-    RigFlag(bool),
-    /// The lighting page's chosen field, which the document does not write,
-    /// written into its `lighting` block.
-    Override,
 }
 
-/// What the pages that rewrite the document show, which the sidebar draws
-/// beside the inspector's own.
-#[derive(Clone, PartialEq, Debug, Default)]
-pub struct Pages {
-    pub finish: picker::View,
-    pub lighting: lighting_page::View,
+/// The pages that rewrite the viewed document.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Page {
+    Finish,
+    Lighting,
 }
 
-pub struct Sidebar {
-    panel: PanelDoc,
-    /// What the router has under the pointer and what it holds down.
-    pointer: (Option<Id>, Vec<Id>),
-    /// The last scene built, what it was built from, and how it docks.
-    built: Option<(Shown, Arc<Scene>, Dock)>,
+/// What a controller asks for, which the sidebar passes on.
+enum Out {
+    Command(Command),
+    /// An edit `Page` made, which the other is told of.
+    Edit(Page, SourceEdit),
+    /// A revision both pages are told of.
+    Revise(Revision),
 }
 
-/// Everything the sidebar's scene is built from.
-///
-/// The document reads nothing else -- not the clock, not the scene beside it
-/// -- so two equal ones build the same scene, and a frame that changes none
-/// of this draws the one already built. [`Sidebar::write`] reads only this,
-/// so a field written into the document cannot be left out of the
-/// comparison.
-///
-/// Not the inspector itself, because most of a frame's changes to that --
-/// the pan, the browser's width -- do not change the sidebar.
-#[derive(Clone, PartialEq, Debug)]
-struct Shown {
-    window: LogicalSize,
-    unit: ScaleFactor,
-    pointer: (Option<Id>, Vec<Id>),
-    scheme: Scheme,
-    shown: bool,
-    collapsed: bool,
-    ui: f32,
-    width: f32,
-    mode: Mode,
-    pages: Pages,
-    tab: Tab,
-    source: Source,
-    rig: Lighting,
-    hue: f32,
-    layers: Layers,
-    zoom: f32,
-    pixels: bool,
-    choice: Option<Scheme>,
+/// What the sidebar shares with the controllers behind its documents.
+struct Shared {
+    insp: RefCell<Inspector>,
+    picker: RefCell<Picker>,
+    lighting: RefCell<LightingPage>,
+    out: RefCell<Vec<Out>>,
 }
 
-impl Sidebar {
-    pub fn open() -> Result<Sidebar, String> {
-        let mut s = Sidebar { panel: PanelDoc::open("sidebar", path())?, pointer: (None, Vec::new()), built: None };
-        s.write_tables();
-        Ok(s)
+impl Shared {
+    fn ask(&self, out: Out) {
+        self.out.borrow_mut().push(out);
     }
 
-    /// Reload the document if it has been saved since, keeping the one it
-    /// had if the new one will not load. Returns what to say about it, if
-    /// anything.
-    pub fn refresh(&mut self) -> Option<String> {
-        match self.panel.refresh() {
-            Refresh::Unchanged => None,
-            Refresh::Refused(said) => Some(said),
-            Refresh::Reloaded(said) => {
-                self.write_tables();
-                self.built = None;
-                Some(said)
-            }
+    /// A page's edit, and the step of its own that a switch's is.
+    fn edited(&self, page: Page, edit: Option<SourceEdit>, closed: bool) {
+        let Some(edit) = edit else { return };
+        self.ask(Out::Edit(page, edit));
+        if closed {
+            self.ask(Out::Revise(Revision::Close));
         }
     }
+}
 
-    /// Draw in `scheme`, as the scene beside it is.
-    pub fn scheme(&mut self, scheme: Scheme) -> Result<(), String> {
-        self.panel.scheme(scheme)
+/// A controller that writes what its document shows, which the sidebar
+/// asks of it whenever it changes that.
+trait Writes: Controller {
+    fn write(&mut self, scope: &mut Scope<'_>);
+}
+
+fn int(scope: &Scope<'_>, name: &str) -> i64 {
+    scope.get(name).as_int().expect("an int")
+}
+
+fn nums(scope: &Scope<'_>, name: &str) -> Vec<f32> {
+    let Value::List(xs) = scope.get(name) else { panic!("`{name}` is a list") };
+    xs.iter().map(|v| v.as_num().expect("a number")).collect()
+}
+
+/// Which of `now` differ from `was`, and what they are now.
+fn moved(was: &[f32], now: &[f32]) -> Vec<(usize, f32)> {
+    now.iter().enumerate().filter(|(i, v)| was.get(*i) != Some(v)).map(|(i, v)| (i, *v)).collect()
+}
+
+/// The momentary switch pressed, if one was, its slot set back so the next
+/// press of the same is heard.
+fn pressed(scope: &mut Scope<'_>) -> Option<String> {
+    let Value::Str(name) = scope.get("act") else { panic!("`act` is a name") };
+    let name = name.as_str().to_string();
+    if name.is_empty() {
+        return None;
+    }
+    scope.set("act", text(""));
+    Some(name)
+}
+
+/// The Rust behind `inspector.fui` itself: folding it away, the mode, the
+/// drafts, the scheme, the zoom and the width.
+struct Frame {
+    shared: Rc<Shared>,
+    /// What the switches that toggle were, as last written or heard.
+    collapsed: bool,
+    pixels: bool,
+}
+
+impl Controller for Frame {
+    fn start(&mut self, scope: &mut Scope<'_>) {
+        self.write(scope);
     }
 
-    /// Whether a file the document was read from has been saved since it
-    /// was last looked at.
-    pub fn saved(&self) -> bool {
-        self.panel.saved()
+    fn changed(&mut self, scope: &mut Scope<'_>, slot: &str) {
+        let shared = &self.shared;
+        let command = match slot {
+            "collapsed" | "pixels" => {
+                let now = scope.get(slot).as_bool().expect("a bool");
+                let was = if slot == "collapsed" { &mut self.collapsed } else { &mut self.pixels };
+                if std::mem::replace(was, now) == now {
+                    return;
+                }
+                if slot == "collapsed" { Command::Collapse } else { Command::Pixels }
+            }
+            "mode" => Command::Mode(match int(scope, "mode") {
+                0 => Mode::Rig,
+                1 => Mode::Finish,
+                2 => Mode::Lighting,
+                other => panic!("`inspector.fui` has a mode switch writing {other}, which nothing answers"),
+            }),
+            "scheme" => Command::Scheme(match int(scope, "scheme") {
+                0 => None,
+                1 => Some(Scheme::Light),
+                2 => Some(Scheme::Dark),
+                other => panic!("`inspector.fui` has a scheme switch writing {other}, which nothing answers"),
+            }),
+            "edge" => Command::Edge(scope.get("edge").as_num().expect("a number")),
+            "act" => {
+                let Some(name) = pressed(scope) else { return };
+                if let Some(revision) = revision(&name) {
+                    return shared.ask(Out::Revise(revision));
+                }
+                momentary(&name)
+            }
+            _ => return,
+        };
+        shared.ask(Out::Command(command));
+    }
+}
+
+impl Writes for Frame {
+    fn write(&mut self, scope: &mut Scope<'_>) {
+        let insp = self.shared.insp.borrow();
+        scope.set("w", Value::num(insp.width));
+        scope.set("edge", Value::num(Inspector::edge(insp.width)));
+        scope.set("collapsed", Value::Bool(insp.collapsed));
+        scope.set("pixels", Value::Bool(insp.pixels));
+        (self.collapsed, self.pixels) = (insp.collapsed, insp.pixels);
+        let mode = match insp.mode {
+            Mode::Rig => 0,
+            Mode::Finish => 1,
+            Mode::Lighting => 2,
+        };
+        scope.set("mode", Value::int(mode));
+        // The drafts are the app's, which both pages say alike.
+        let drafted = match insp.mode {
+            Mode::Lighting => self.shared.lighting.borrow().view().drafted,
+            Mode::Rig | Mode::Finish => self.shared.picker.borrow().view().drafted,
+        };
+        scope.set("drafted", text(&drafted));
+        scope.set("zoom", text(&format!("{:.0}%", insp.zoom * 100.0)));
+        let scheme = match insp.scheme {
+            None => 0,
+            Some(Scheme::Light) => 1,
+            Some(Scheme::Dark) => 2,
+        };
+        scope.set("scheme", Value::int(scheme));
+    }
+}
+
+/// The Rust behind `rig_page.fui`: the viewer's rig, and the commands its
+/// controls ask of the window.
+struct RigPage {
+    shared: Rc<Shared>,
+    /// What the toggles and the sliders were, as last written or heard.
+    layers: Vec<f32>,
+    vals: Vec<f32>,
+}
+
+impl Controller for RigPage {
+    fn start(&mut self, scope: &mut Scope<'_>) {
+        self.write(scope);
     }
 
-    /// What does not change: the names of the tabs and the layers, and the
-    /// table of rig sliders, [`PARAMS`] then [`TINT`], so a slider's index
-    /// past the first is the second's.
-    fn write_tables(&mut self) {
-        let m = &mut self.panel.doc.model;
-        m.set("tabs", Value::List(Tab::ALL.iter().map(|t| text(t.name())).collect()));
-        m.set("layer_names", Value::List(LAYERS.iter().map(|l| text(l.label)).collect()));
+    fn changed(&mut self, scope: &mut Scope<'_>, slot: &str) {
+        let commands: Vec<Command> = match slot {
+            "source" => vec![Command::Source(if int(scope, "source") == 0 { Source::Scene } else { Source::Viewer })],
+            "tab" => {
+                let i = int(scope, "tab") as usize;
+                vec![Command::Tab(*Tab::ALL.get(i).unwrap_or_else(|| panic!("`rig_page.fui` has a tab {i}")))]
+            }
+            "layers" => {
+                let Value::List(xs) = scope.get("layers") else { panic!("`layers` is a list") };
+                let now: Vec<f32> = xs.iter().map(|v| if v.as_bool().expect("a bool") { 1.0 } else { 0.0 }).collect();
+                let toggled = moved(&self.layers, &now);
+                self.layers = now;
+                toggled.into_iter().map(|(i, _)| Command::Layer(i)).collect()
+            }
+            "vals" => {
+                let now = nums(scope, "vals");
+                let slid = moved(&self.vals, &now);
+                self.vals = now;
+                slid.into_iter()
+                    .map(|(i, v)| if i < PARAMS.len() { Command::Param(i, v) } else { Command::Tint(i - PARAMS.len(), v) })
+                    .collect()
+            }
+            "act" => match pressed(scope) {
+                Some(name) => vec![momentary(&name)],
+                None => return,
+            },
+            _ => return,
+        };
+        for command in commands {
+            self.shared.ask(Out::Command(command));
+        }
+    }
+}
+
+impl Writes for RigPage {
+    /// The tables, which do not change, and the rig.
+    ///
+    /// The tables are the names of the tabs and the layers, and the rig
+    /// sliders, [`PARAMS`] then [`TINT`], so a slider's index past the first
+    /// is the second's.
+    fn write(&mut self, scope: &mut Scope<'_>) {
+        scope.set("tabs", Value::List(Tab::ALL.iter().map(|t| text(t.name())).collect()));
+        scope.set("layer_names", Value::List(LAYERS.iter().map(|l| text(l.label)).collect()));
         let slider = |label: &str, unit: &str, lo: f32, hi: f32, tab: Tab| {
             record(&[
                 ("label", text(label)),
@@ -189,57 +297,111 @@ impl Sidebar {
                 slider(p.label, p.unit, lo, hi, p.tab)
             })
             .chain(TINT.iter().map(|t| slider(t.label, t.unit, 0.0, t.max, Tab::KeyColour)));
-        m.set("params", Value::List(params.collect()));
+        scope.set("params", Value::List(params.collect()));
+
+        let insp = self.shared.insp.borrow();
+        scope.set("tab", Value::int(insp.tab.index() as i64));
+        scope.set("source", Value::int(if insp.source == Source::Viewer { 1 } else { 0 }));
+        scope.set("layers", Value::List(insp.layers.iter().map(|on| Value::Bool(*on)).collect()));
+        self.layers = insp.layers.iter().map(|on| if *on { 1.0 } else { 0.0 }).collect();
+        self.vals = PARAMS
+            .iter()
+            .map(|p| p.normalized(&insp.rig))
+            .chain((0..TINT.len()).map(|i| rig::tint_normalized(i, &insp.rig, insp.hue)))
+            .collect();
+        scope.set("vals", Value::List(self.vals.iter().map(|v| Value::num(*v)).collect()));
+        let key = rig::key_color_shown(&insp.rig);
+        scope.set("key_color", Value::colour(key));
+        scope.set("key_hex", text(&rig::hex(key)));
+        scope.set("caption", text(&caption(&insp.layers)));
+    }
+}
+
+/// A slider's gesture, which is one step of the edits it makes: begun and
+/// ended, or abandoned.
+fn gesture(shared: &Shared, action: Action) {
+    match action {
+        Action::Begin { .. } | Action::End { .. } => shared.ask(Out::Revise(Revision::Close)),
+        Action::Cancel { .. } => shared.ask(Out::Revise(Revision::Abandon)),
+        _ => {}
+    }
+}
+
+/// The lines of what a finish or a field was made of.
+fn made(lines: &[Made]) -> Value {
+    let lines = lines.iter().map(|l| {
+        // A literal is labelled as it is written now, which a drag moves
+        // before the scene that shows the tree again arrives.
+        let leaf = l.leaf.map_or(-1, |i| i as i64);
+        record(&[
+            ("depth", Value::num(l.depth as f32)),
+            ("written", text(&l.written)),
+            ("note", text(&l.note)),
+            ("leaf", Value::int(leaf)),
+        ])
+    });
+    Value::List(lines.collect())
+}
+
+fn vals(sliders: &[Slider]) -> Vec<f32> {
+    sliders.iter().map(|s| s.at).collect()
+}
+
+fn list(xs: &[f32]) -> Value {
+    Value::List(xs.iter().map(|v| Value::num(*v)).collect())
+}
+
+/// The Rust behind `finish_page.fui`: the viewer's [`Picker`], and the
+/// edits its sliders and switches make.
+struct FinishPage {
+    shared: Rc<Shared>,
+    /// What the sliders were, as last written or heard.
+    vals: Vec<f32>,
+}
+
+impl Controller for FinishPage {
+    fn start(&mut self, scope: &mut Scope<'_>) {
+        self.write(scope);
     }
 
-    /// Write what the sidebar shows into the document.
-    fn write(&mut self, s: &Shown) {
-        let m = &mut self.panel.doc.model;
-        m.set("h", Value::num(s.window.h / panel::scale(s.ui)));
-        m.set("w", Value::num(s.width));
-        m.set("collapsed", Value::Bool(s.collapsed));
-        let (lo, hi) = Inspector::widths();
-        m.set("edge", Value::num(Inspector::edge(s.width)));
-        m.set("edge_travel", Value::num(hi - lo));
-        let mode = match s.mode {
-            Mode::Rig => 0,
-            Mode::Finish => 1,
-            Mode::Lighting => 2,
-        };
-        m.set("mode", Value::int(mode));
-        let made = |lines: &[Made]| {
-            let lines = lines.iter().map(|l| {
-                // A literal is labelled as it is written now, which a drag
-                // moves before the scene that shows the tree again arrives.
-                let leaf = l.leaf.map_or(-1, |i| i as i64);
-                record(&[
-                    ("depth", Value::num(l.depth as f32)),
-                    ("written", text(&l.written)),
-                    ("note", text(&l.note)),
-                    ("leaf", Value::int(leaf)),
-                ])
-            });
-            Value::List(lines.collect())
-        };
-        let vals = |sliders: &[Slider]| Value::List(sliders.iter().map(|s| Value::num(s.at)).collect());
+    fn apply(&mut self, _: &mut Scope<'_>, action: Action) {
+        gesture(&self.shared, action);
+    }
 
-        let f = &s.pages.finish;
-        m.set("f_title", text(&f.title));
-        m.set("f_picked", Value::Bool(f.picked));
-        m.set("f_finish", Value::Bool(f.finish));
-        m.set("f_colour", Value::colour(f.colour));
-        m.set("f_hex", text(&f.hex));
-        m.set("f_albedo", text(&f.albedo));
-        m.set("f_lch", text(&f.lch));
-        m.set("f_readout", text(&f.readout));
-        m.set("f_emission", text(&f.emission));
-        m.set("f_material", text(&f.material));
-        // The drafts are the app's, which both pages say alike.
-        let drafted = match s.mode {
-            Mode::Lighting => &s.pages.lighting.drafted,
-            Mode::Rig | Mode::Finish => &f.drafted,
-        };
-        m.set("f_drafted", text(drafted));
+    fn changed(&mut self, scope: &mut Scope<'_>, slot: &str) {
+        let shared = &self.shared;
+        let mut picker = shared.picker.borrow_mut();
+        match slot {
+            "vals" => {
+                let now = nums(scope, "vals");
+                for (i, v) in moved(&self.vals, &now) {
+                    shared.edited(Page::Finish, picker.set(i, v), false);
+                }
+                self.vals = now;
+            }
+            "leaf" => picker.choose_literal(int(scope, "leaf") as usize),
+            "prop" => picker.choose_prop(int(scope, "prop") as usize),
+            // A switch is a gesture of its own, one step to undo.
+            "mat" => shared.edited(Page::Finish, picker.name_material(int(scope, "mat") as usize), true),
+            "flag" => shared.edited(Page::Finish, picker.flag(int(scope, "flag") == 1), true),
+            _ => {}
+        }
+    }
+}
+
+impl Writes for FinishPage {
+    fn write(&mut self, scope: &mut Scope<'_>) {
+        let f = self.shared.picker.borrow().view();
+        scope.set("title", text(&f.title));
+        scope.set("picked", Value::Bool(f.picked));
+        scope.set("finish", Value::Bool(f.finish));
+        scope.set("colour", Value::colour(f.colour));
+        scope.set("hex", text(&f.hex));
+        scope.set("albedo", text(&f.albedo));
+        scope.set("lch", text(&f.lch));
+        scope.set("readout", text(&f.readout));
+        scope.set("emission", text(&f.emission));
+        scope.set("material", text(&f.material));
         let params = f.sliders.iter().map(|s| {
             record(&[
                 ("label", text(&s.label)),
@@ -249,19 +411,65 @@ impl Sidebar {
                 ("literal", Value::Bool(s.literal)),
             ])
         });
-        m.set("f_params", Value::List(params.collect()));
-        m.set("f_vals", vals(&f.sliders));
-        m.set("f_made", made(&f.made));
-        m.set("f_leaf", Value::int(f.chosen.map_or(-1, |i| i as i64)));
-        m.set("f_flag", Value::int(f.flag.map_or(-1, i64::from)));
-        m.set("f_mats", Value::List(f.names.iter().map(|n| text(n)).collect()));
-        m.set("f_mat", Value::int(f.named.map_or(-1, |i| i as i64)));
+        scope.set("params", Value::List(params.collect()));
+        self.vals = vals(&f.sliders);
+        scope.set("vals", list(&self.vals));
+        scope.set("made", made(&f.made));
+        scope.set("leaf", Value::int(f.chosen.map_or(-1, |i| i as i64)));
+        scope.set("flag", Value::int(f.flag.map_or(-1, i64::from)));
+        scope.set("mats", Value::List(f.names.iter().map(|n| text(n)).collect()));
+        scope.set("mat", Value::int(f.named.map_or(-1, |i| i as i64)));
         let props = f.props.iter().map(|p| record(&[("name", text(&p.name)), ("value", text(&p.value))]));
-        m.set("f_props", Value::List(props.collect()));
-        m.set("f_prop", Value::int(f.prop as i64));
+        scope.set("props", Value::List(props.collect()));
+        scope.set("prop", Value::int(f.prop as i64));
+    }
+}
 
-        let l = &s.pages.lighting;
-        m.set("l_title", text(&l.title));
+/// The Rust behind `lighting_page.fui`: the viewer's [`LightingPage`], and
+/// the edits its sliders and switches make.
+struct LightingControl {
+    shared: Rc<Shared>,
+    /// What the sliders were, as last written or heard.
+    vals: Vec<f32>,
+}
+
+impl Controller for LightingControl {
+    fn start(&mut self, scope: &mut Scope<'_>) {
+        self.write(scope);
+    }
+
+    fn apply(&mut self, _: &mut Scope<'_>, action: Action) {
+        gesture(&self.shared, action);
+    }
+
+    fn changed(&mut self, scope: &mut Scope<'_>, slot: &str) {
+        let shared = &self.shared;
+        let mut page = shared.lighting.borrow_mut();
+        match slot {
+            "vals" => {
+                let now = nums(scope, "vals");
+                for (i, v) in moved(&self.vals, &now) {
+                    shared.edited(Page::Lighting, page.set(i, v), false);
+                }
+                self.vals = now;
+            }
+            "field" => page.choose_field(int(scope, "field") as usize),
+            "leaf" => page.choose_literal(int(scope, "leaf") as usize),
+            "flag" => shared.edited(Page::Lighting, page.flag(int(scope, "flag") == 1), true),
+            "act" => match pressed(scope).as_deref() {
+                Some("override") => shared.edited(Page::Lighting, page.override_here(), true),
+                Some(other) => panic!("`lighting_page.fui` names a momentary switch `{other}` that nothing answers"),
+                None => {}
+            },
+            _ => {}
+        }
+    }
+}
+
+impl Writes for LightingControl {
+    fn write(&mut self, scope: &mut Scope<'_>) {
+        let l = self.shared.lighting.borrow().view();
+        scope.set("title", text(&l.title));
         let fields = l.fields.iter().map(|f| {
             let value = match f.written {
                 true => f.value.clone(),
@@ -269,39 +477,199 @@ impl Sidebar {
             };
             record(&[("name", text(&f.name)), ("value", text(&value))])
         });
-        m.set("l_fields", Value::List(fields.collect()));
-        m.set("l_field", Value::int(l.field.map_or(-1, |i| i as i64)));
-        m.set("l_written", Value::Bool(l.written));
-        m.set("l_from", text(&l.from));
-        m.set("l_made", made(&l.made));
-        m.set("l_leaf", Value::int(l.chosen.map_or(-1, |i| i as i64)));
-        m.set("l_flag", Value::int(l.flag.map_or(-1, i64::from)));
+        scope.set("fields", Value::List(fields.collect()));
+        scope.set("field", Value::int(l.field.map_or(-1, |i| i as i64)));
+        scope.set("written", Value::Bool(l.written));
+        scope.set("from", text(&l.from));
+        scope.set("made", made(&l.made));
+        scope.set("leaf", Value::int(l.chosen.map_or(-1, |i| i as i64)));
+        scope.set("flag", Value::int(l.flag.map_or(-1, i64::from)));
         let params = l.sliders.iter().map(|s| {
             record(&[("label", text(&s.label)), ("unit", text(&s.unit)), ("lo", Value::num(s.lo)), ("hi", Value::num(s.hi))])
         });
-        m.set("l_params", Value::List(params.collect()));
-        m.set("l_vals", vals(&l.sliders));
+        scope.set("params", Value::List(params.collect()));
+        self.vals = vals(&l.sliders);
+        scope.set("vals", list(&self.vals));
+    }
+}
 
-        m.set("tab", Value::int(s.tab.index() as i64));
-        m.set("source", Value::int(if s.source == Source::Viewer { 1 } else { 0 }));
-        m.set("layers", Value::List(s.layers.iter().map(|on| Value::Bool(*on)).collect()));
-        let vals = PARAMS
-            .iter()
-            .map(|p| p.normalized(&s.rig))
-            .chain((0..TINT.len()).map(|i| rig::tint_normalized(i, &s.rig, s.hue)));
-        m.set("vals", Value::List(vals.map(Value::num).collect()));
-        let key = rig::key_color_shown(&s.rig);
-        m.set("key_color", Value::colour(key));
-        m.set("key_hex", text(&rig::hex(key)));
-        m.set("caption", text(&caption(&s.layers)));
-        m.set("zoom", text(&format!("{:.0}%", s.zoom * 100.0)));
-        m.set("pixels", Value::Bool(s.pixels));
-        let scheme = match s.choice {
-            None => 0,
-            Some(Scheme::Light) => 1,
-            Some(Scheme::Dark) => 2,
-        };
-        m.set("scheme", Value::int(scheme));
+/// The sidebar: its documents and the Rust behind them, what they show, and
+/// the scene last built, for a host that docks it against the window's
+/// right edge.
+pub struct Sidebar {
+    hosted: Hosted,
+    shared: Rc<Shared>,
+    /// What the router has under the pointer and what it holds down.
+    pointer: (Option<Id>, Vec<Id>),
+    /// The last scene built, what it was built from, and how it docks.
+    built: Option<(Built, Arc<Scene>, Dock)>,
+}
+
+/// Everything the sidebar's scene is built from but its model, so two equal
+/// ones, with no change to the model between, build the same scene.
+#[derive(Clone, PartialEq, Debug)]
+struct Built {
+    window: LogicalSize,
+    unit: ScaleFactor,
+    pointer: (Option<Id>, Vec<Id>),
+    scheme: Scheme,
+    generation: u64,
+    changes: u64,
+    shown: bool,
+    ui: f32,
+    panel_w: f32,
+    sidebar_w: f32,
+}
+
+impl Sidebar {
+    /// The sidebar, showing the default [`Inspector`] and pages with
+    /// nothing picked.
+    pub fn open() -> Result<Sidebar, String> {
+        let shared = Rc::new(Shared {
+            insp: RefCell::new(Inspector::default()),
+            picker: RefCell::new(Picker::default()),
+            lighting: RefCell::new(LightingPage::default()),
+            out: RefCell::new(Vec::new()),
+        });
+        let mut hosted = Hosted::new(Document::open_in(panel::files()?, path())?);
+        let s = shared.clone();
+        hosted.control(panel::path("rig_page.fui"), move |_| {
+            Box::new(RigPage { shared: s.clone(), layers: Vec::new(), vals: Vec::new() })
+        });
+        let s = shared.clone();
+        hosted.control(panel::path("finish_page.fui"), move |_| Box::new(FinishPage { shared: s.clone(), vals: Vec::new() }));
+        let s = shared.clone();
+        hosted.control(panel::path("lighting_page.fui"), move |_| {
+            Box::new(LightingControl { shared: s.clone(), vals: Vec::new() })
+        });
+        let s = shared.clone();
+        hosted.control_root(move |_| Box::new(Frame { shared: s.clone(), collapsed: false, pixels: false }));
+        Ok(Sidebar { hosted, shared, pointer: (None, Vec::new()), built: None })
+    }
+
+    /// Have each controller made so far write what it shows again, after
+    /// what it shows was changed from outside it.
+    ///
+    /// A page not yet drawn has no controller, and writes what it shows when
+    /// it is first drawn.
+    fn sync(&mut self) {
+        fn write<T: Writes>(hosted: &mut Hosted, path: &str) {
+            if hosted.controller::<T>(path).is_some() {
+                // Stopped by a panic in an edit to its document, it writes
+                // nothing until the next reload.
+                hosted.tell::<T, _>(path, |c, scope| c.write(scope));
+            }
+        }
+        write::<Frame>(&mut self.hosted, "");
+        write::<RigPage>(&mut self.hosted, "rig");
+        write::<FinishPage>(&mut self.hosted, "finish");
+        write::<LightingControl>(&mut self.hosted, "lighting");
+    }
+
+    /// Show `insp`: the rig, and everything else of the viewer's the sidebar
+    /// shows; and the pages as they are now, after a change from
+    /// [`picker_mut`](Self::picker_mut).
+    pub fn inspect(&mut self, insp: &Inspector) {
+        *self.shared.insp.borrow_mut() = insp.clone();
+        self.sync();
+    }
+
+    /// The inspector shown.
+    pub fn inspector(&self) -> Ref<'_, Inspector> {
+        self.shared.insp.borrow()
+    }
+
+    /// The finish page's picker.
+    pub fn picker(&self) -> Ref<'_, Picker> {
+        self.shared.picker.borrow()
+    }
+
+    /// The finish page's picker, to be changed from outside the sidebar, as
+    /// a test of the picker itself does: the page shows what changed once
+    /// the sidebar is next told something, as by [`inspect`](Self::inspect).
+    pub fn picker_mut(&mut self) -> RefMut<'_, Picker> {
+        self.shared.picker.borrow_mut()
+    }
+
+    /// The lighting page.
+    pub fn lighting(&self) -> Ref<'_, LightingPage> {
+        self.shared.lighting.borrow()
+    }
+
+    /// Take the newest scene of the viewed app, which both pages that
+    /// rewrite it read what they show from.
+    pub fn observe(&mut self, scene: &Scene) {
+        self.shared.picker.borrow_mut().observe(scene);
+        self.shared.lighting.borrow_mut().observe(scene);
+        self.sync();
+    }
+
+    /// Pick for the finish page what is under `p` in `scene`, in its units.
+    pub fn pick(&mut self, scene: &Scene, p: Point) {
+        self.shared.picker.borrow_mut().pick(scene, p);
+        self.sync();
+    }
+
+    /// Pick for the finish page the element `picked` names in `scene`, or
+    /// nothing.
+    pub fn choose(&mut self, scene: &Scene, picked: Option<Ident>) {
+        self.shared.picker.borrow_mut().choose(scene, picked);
+        self.sync();
+    }
+
+    /// Apply a gesture on the documents, and say what it asks of the window
+    /// and of the viewed source.
+    pub fn apply(&mut self, action: Action) -> Vec<Said> {
+        self.hosted.apply(action);
+        let outs = std::mem::take(&mut *self.shared.out.borrow_mut());
+        let mut said = Vec::new();
+        for out in outs {
+            match out {
+                Out::Command(command) => said.push(Said::Command(command)),
+                Out::Edit(page, edit) => {
+                    let revision = Revision::Edit(edit);
+                    match page {
+                        Page::Finish => self.shared.lighting.borrow_mut().revised(&revision),
+                        Page::Lighting => self.shared.picker.borrow_mut().revised(&revision),
+                    }
+                    said.push(Said::Revise(revision));
+                }
+                Out::Revise(revision) => {
+                    self.shared.picker.borrow_mut().revised(&revision);
+                    self.shared.lighting.borrow_mut().revised(&revision);
+                    said.push(Said::Revise(revision));
+                }
+            }
+        }
+        self.sync();
+        said
+    }
+
+    /// Reload the documents if one has been saved since, keeping what they
+    /// had if the new ones will not load.
+    pub fn refresh(&mut self) {
+        self.hosted.reload_if_changed(|_, _| {});
+    }
+
+    /// How many times the documents have been reloaded.
+    pub fn generation(&self) -> u64 {
+        self.hosted.generation()
+    }
+
+    /// What the sidebar has to say: reloads, and frames that failed.
+    pub fn take_notices(&mut self) -> Vec<Notice> {
+        self.hosted.take_notices()
+    }
+
+    /// Whether a file the documents were read from has been saved since it
+    /// was last looked at.
+    pub fn saved(&self) -> bool {
+        self.hosted.changed()
+    }
+
+    /// Draw in `scheme`, as the scene beside it is.
+    pub fn scheme(&mut self, scheme: Scheme) {
+        self.hosted.set_scheme(scheme);
     }
 
     /// The sidebar for a `window` this big, at `unit` device pixels per
@@ -319,19 +687,12 @@ impl Sidebar {
     ///
     /// Built again only when something it shows has changed; otherwise this
     /// is the scene the last call built, which is what lets a frame that only
-    /// pans the canvas leave the sidebar's document unevaluated.
-    pub fn scene(
-        &mut self,
-        insp: &Inspector,
-        pages: &Pages,
-        window: LogicalSize,
-        unit: ScaleFactor,
-        metrics: &mut dyn TextMeasure,
-    ) -> (&Scene, Fit) {
-        let shown = self.shown(insp, pages, window, unit);
-        if self.built.as_ref().is_none_or(|(was, ..)| *was != shown) {
-            let (scene, dock) = self.build(&shown, insp, metrics);
-            self.built = Some((shown, Arc::new(scene), dock));
+    /// pans the canvas leave the sidebar's documents unevaluated.
+    pub fn scene(&mut self, window: LogicalSize, unit: ScaleFactor, metrics: &mut dyn TextMeasure) -> (&Scene, Fit) {
+        let built = self.built(window, unit);
+        if self.built.as_ref().is_none_or(|(was, ..)| *was != built) {
+            let (scene, dock) = self.build(&built, metrics);
+            self.built = Some((built, Arc::new(scene), dock));
         }
         let (_, scene, dock) = self.built.as_ref().expect("just built");
         (&**scene, dock.fit(window, unit))
@@ -339,31 +700,24 @@ impl Sidebar {
 
     /// Whether [`scene`](Self::scene) would build a scene other than the
     /// last, for a host that builds only when something changed.
-    pub fn stale(&self, insp: &Inspector, pages: &Pages, window: LogicalSize, unit: ScaleFactor) -> bool {
-        let shown = self.shown(insp, pages, window, unit);
-        self.built.as_ref().is_none_or(|(was, ..)| *was != shown)
+    pub fn stale(&self, window: LogicalSize, unit: ScaleFactor) -> bool {
+        let built = self.built(window, unit);
+        self.built.as_ref().is_none_or(|(was, ..)| *was != built)
     }
 
-    fn shown(&self, insp: &Inspector, pages: &Pages, window: LogicalSize, unit: ScaleFactor) -> Shown {
-        Shown {
+    fn built(&self, window: LogicalSize, unit: ScaleFactor) -> Built {
+        let insp = self.shared.insp.borrow();
+        Built {
             window,
             unit,
             pointer: self.pointer.clone(),
-            scheme: self.panel.doc.scheme(),
+            scheme: self.hosted.doc.scheme(),
+            generation: self.hosted.generation(),
+            changes: self.hosted.changes(),
             shown: insp.shown,
-            collapsed: insp.collapsed,
             ui: insp.ui,
-            width: insp.width,
-            mode: insp.mode,
-            pages: pages.clone(),
-            tab: insp.tab,
-            source: insp.source,
-            rig: insp.rig,
-            hue: insp.hue,
-            layers: insp.layers,
-            zoom: insp.zoom,
-            pixels: insp.pixels,
-            choice: insp.scheme,
+            panel_w: insp.panel_w(),
+            sidebar_w: insp.sidebar_w(),
         }
     }
 
@@ -377,18 +731,17 @@ impl Sidebar {
     /// the panel's width whether or not it is folded, so the switch that
     /// opens it stays where the one that closed it was, and taking from the
     /// canvas only what it covers.
-    fn build(&mut self, shown: &Shown, insp: &Inspector, metrics: &mut dyn TextMeasure) -> (Scene, Dock) {
-        let doc = &self.panel.doc;
-        if !shown.shown {
-            let empty = DisplayList { viewport: shown.window.as_scene(), ..Default::default() };
+    fn build(&mut self, built: &Built, metrics: &mut dyn TextMeasure) -> (Scene, Dock) {
+        if !built.shown {
+            let doc = &self.hosted.doc;
+            let empty = DisplayList { viewport: built.window.as_scene(), ..Default::default() };
             let dock = Dock { edge: Edge::Right, scale: 1.0, across: 0.0, takes: 0.0 };
             return (Scene::new(empty, doc.materials().clone(), *doc.lighting()), dock);
         }
-        self.write(shown);
-        let doc = &mut self.panel.doc;
-        doc.pointer(shown.pointer.0, &shown.pointer.1);
-        let s = doc.scene(0.0, metrics).unwrap_or_else(|e| panic!("{e}"));
-        let dock = Dock { edge: Edge::Right, scale: panel::scale(shown.ui), across: insp.panel_w(), takes: insp.sidebar_w() };
+        self.hosted.doc.model.set("h", Value::num(built.window.h / panel::scale(built.ui)));
+        self.hosted.doc.pointer(built.pointer.0, &built.pointer.1);
+        let s = self.hosted.frame(0.0, metrics);
+        let dock = Dock { edge: Edge::Right, scale: panel::scale(built.ui), across: built.panel_w, takes: built.sidebar_w };
         (s, dock)
     }
 
@@ -396,83 +749,6 @@ impl Sidebar {
     /// down, so a held switch sinks.
     pub fn pointer(&mut self, hover: Option<Id>, pressed: Vec<Id>) {
         self.pointer = (hover, pressed);
-    }
-
-    /// What a gesture on the document asks for, if anything.
-    ///
-    /// A control is told apart by the slot it is bound to and the payload or
-    /// element it writes, which is what the document's last frame recorded.
-    /// A binding nothing here answers is a mistake in `inspector.fui`, and
-    /// panics rather than doing nothing when clicked.
-    pub fn intent(&self, action: Action) -> Option<Intent> {
-        let id = match action {
-            Action::Activate { id } | Action::SetValue { id, .. } => id,
-            // A finish slider's gesture is one step of the edits it makes.
-            Action::Begin { id } | Action::End { id } | Action::Cancel { id } => {
-                let b = self.panel.doc.binding_of(id)?;
-                if b.slot != "f_vals" && b.slot != "l_vals" {
-                    return None;
-                }
-                let cancel = matches!(action, Action::Cancel { .. });
-                return Some(Intent::Revise(if cancel { Revision::Abandon } else { Revision::Close }));
-            }
-            _ => return None,
-        };
-        let b = self.panel.doc.binding_of(id)?;
-        let num = || b.payload.as_ref().and_then(Value::as_num);
-        let command = match (action, b.slot.as_str(), b.index) {
-            (Action::SetValue { normalized, .. }, "vals", Some(i)) if i < PARAMS.len() => {
-                Command::Param(i, normalized)
-            }
-            (Action::SetValue { normalized, .. }, "vals", Some(i)) => Command::Tint(i - PARAMS.len(), normalized),
-            (Action::SetValue { normalized, .. }, "f_vals", Some(slider)) => {
-                return Some(Intent::Finish { slider, normalized });
-            }
-            (Action::SetValue { normalized, .. }, "l_vals", Some(slider)) => {
-                return Some(Intent::Rig { slider, normalized });
-            }
-            (Action::SetValue { normalized, .. }, "edge", _) => Command::Edge(normalized),
-            (Action::SetValue { .. }, slot, _) => {
-                panic!("`inspector.fui` drags a control bound to `{slot}`, which nothing answers")
-            }
-            (_, "tab", _) => {
-                let i = num()? as usize;
-                Command::Tab(*Tab::ALL.get(i).unwrap_or_else(|| panic!("`inspector.fui` has a tab {i}")))
-            }
-            (_, "f_leaf", _) => return Some(Intent::Literal(num()? as usize)),
-            (_, "f_flag", _) => return Some(Intent::Flag(num()? == 1.0)),
-            (_, "f_mat", _) => return Some(Intent::Material(num()? as usize)),
-            (_, "f_prop", _) => return Some(Intent::Prop(num()? as usize)),
-            (_, "l_field", _) => return Some(Intent::Field(num()? as usize)),
-            (_, "l_leaf", _) => return Some(Intent::RigLiteral(num()? as usize)),
-            (_, "l_flag", _) => return Some(Intent::RigFlag(num()? == 1.0)),
-            (_, "mode", _) => Command::Mode(match num()? as usize {
-                0 => Mode::Rig,
-                1 => Mode::Finish,
-                2 => Mode::Lighting,
-                other => panic!("`inspector.fui` has a mode switch writing {other}, which nothing answers"),
-            }),
-            (_, "source", _) => Command::Source(if num()? == 0.0 { Source::Scene } else { Source::Viewer }),
-            (_, "layers", Some(i)) => Command::Layer(i),
-            (_, "pixels", _) => Command::Pixels,
-            (_, "collapsed", _) => Command::Collapse,
-            (_, "scheme", _) => Command::Scheme(match num()? as usize {
-                0 => None,
-                1 => Some(Scheme::Light),
-                2 => Some(Scheme::Dark),
-                other => panic!("`inspector.fui` has a scheme switch writing {other}, which nothing answers"),
-            }),
-            (_, "act", _) => match b.payload.as_ref() {
-                Some(Value::Str(name)) if name.as_str() == "override" => return Some(Intent::Override),
-                Some(Value::Str(name)) => match revision(name.as_str()) {
-                    Some(revision) => return Some(Intent::Revise(revision)),
-                    None => momentary(name.as_str()),
-                },
-                other => panic!("`inspector.fui` has a momentary switch writing {other:?}, not a name"),
-            },
-            (_, slot, _) => panic!("`inspector.fui` binds a control to `{slot}`, which nothing answers"),
-        };
-        Some(Intent::Inspector(command))
     }
 }
 
@@ -536,7 +812,8 @@ mod tests {
     fn the_tables_are_written_from_rust_and_the_document_agrees_with_them() {
         // The document carries defaults for being opened alone. They are the
         // same names, or the sidebar looks different before its first frame.
-        let doc = fairlightui_lang::Document::open_in(panel::files().unwrap(), path()).unwrap_or_else(|e| panic!("{e}"));
+        let doc = fairlightui_lang::Document::open_in(panel::files().unwrap(), panel::path("rig_page.fui"))
+            .unwrap_or_else(|e| panic!("{e}"));
         let names = |slot: &str| -> Vec<String> {
             let Some(Value::List(xs)) = doc.model.get(slot) else { panic!("no list `{slot}`") };
             xs.iter()
@@ -551,20 +828,29 @@ mod tests {
     }
 
     #[test]
-    fn every_momentary_switch_in_the_document_is_answered() {
-        // Each name the document writes into `act`, found in its source, so
-        // a switch added there without a command here fails now rather than
-        // when it is clicked.
-        let src = panel::files().unwrap().read_to_string(&path()).unwrap();
+    fn every_momentary_switch_in_the_documents_is_answered() {
+        // Each name the documents write into `act`, found in their source,
+        // so a switch added there without a command here fails now rather
+        // than when it is clicked.
         let mut names = 0;
-        for line in src.lines().filter(|l| l.contains("slot = model.act")) {
-            let (_, after) = line.split_once("value = \"").expect("a momentary switch writes a name");
-            let name = after.split('"').next().unwrap();
-            if name != "override" && revision(name).is_none() {
-                momentary(name);
+        for file in ["inspector.fui", "rig_page.fui", "lighting_page.fui", "finish_page.fui"] {
+            let src = panel::files().unwrap().read_to_string(&panel::path(file)).unwrap();
+            for line in src.lines().filter(|l| l.contains("slot = model.act")) {
+                let (_, after) = line.split_once("value = \"").expect("a momentary switch writes a name");
+                let name = after.split('"').next().unwrap();
+                if name != "override" && revision(name).is_none() {
+                    momentary(name);
+                }
+                names += 1;
             }
-            names += 1;
         }
-        assert!(names >= 9, "found only {names} momentary switches");
+        assert!(names >= 13, "found only {names} momentary switches");
+    }
+
+    #[test]
+    fn a_slider_moved_is_told_apart_from_those_that_were_not() {
+        assert_eq!(moved(&[0.1, 0.2, 0.3], &[0.1, 0.25, 0.3]), [(1, 0.25)]);
+        assert_eq!(moved(&[], &[0.5]), [(0, 0.5)]);
+        assert!(moved(&[0.5], &[0.5]).is_empty());
     }
 }

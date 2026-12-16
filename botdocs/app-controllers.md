@@ -81,6 +81,50 @@ reload changes it: the overlay draws three views and asks for each at
 every poll, which `DocumentApp`, one document to one `App`, does not
 cover.
 
+## The viewer's sidebar
+
+The sidebar (`sidebar.rs`, `inspector.fui`) followed the browser. Its
+frame -- folding away, the mode, the drafts, the scheme, the zoom, the
+width -- is `inspector.fui` with a `Frame` behind it, and each page is a
+component with a controller of its own type: `rig_page.fui` (`RigPage`),
+`finish_page.fui` (`FinishPage`) and `lighting_page.fui`
+(`LightingControl`), with the lengths they share in `sidebar_style.fui`.
+Before, one hand-written `Sidebar::write` set some forty-five slots, `f_` and
+`l_` prefixed by page, and `Sidebar::intent` read every press back by the
+name of its slot into an `Intent` that the overlay, and each test
+harness, routed again by hand.
+
+Unlike the browser's, what the pages show is not theirs:
+
+- The rig is the `Inspector`, which the window's thread keeps and tells
+  the overlay of. A control's write is turned into a `Command` for the
+  window, and the page is written again from the inspector when it comes
+  back.
+- The finish page's `Picker` and the lighting page's `LightingPage` hear
+  the viewed scene, and each other's edits, whether their page is drawn or
+  not, and a page's controller is not made until it is first drawn.
+
+So `Sidebar` keeps those three and shares them with the controllers, and
+whenever it changes them -- an inspector, a scene, a pick -- has each
+controller made so far write its page again (`Sidebar::sync`). What a
+gesture asks for comes back from `Sidebar::apply` as `Said`: a command for
+the window, or a revision for the viewed source, an edit one page made
+having been told to the other already. The overlay and the tests pass
+those on and nothing else.
+
+A press is heard as a slot changing, so a switch whose value is already in
+its slot says nothing. Toggles and sliders are told apart by what the
+controller last wrote or heard (a slider's index is which value moved),
+and a momentary switch writes its name into `act`, which the controller
+sets back to `""` so the next press of the same is heard. A slider's
+gesture, its begin, end and cancel, comes to `apply`, since it writes no
+slot.
+
+`Hosted::changes` counts applied intents and controller writes that
+changed a slot, which is what the sidebar keeps its last scene against:
+an inspector told at every frame of a pan writes what is already there,
+and builds nothing.
+
 ## Which examples are hosted so
 
 `nonogram` (a component's controller) and `glyphs` (the document's own,

@@ -1,0 +1,191 @@
+// The sidebar's finish page: a click on the scene picks a surface, and each
+// slider rewrites a literal in the file it was made from: drafted, drawn at
+// once, and written when committed. The first rewrite whichever literal of
+// what the finish was made of is chosen.
+//
+//     use "finish_page.fui" as finish_page
+//     finish_page { id = finish; grow = 1 }
+//
+// The Rust behind it, `FinishPage` in `sidebar.rs`, writes what the viewer's
+// `Picker` shows here, and hands it what a control writes: a literal or a
+// property chosen, a slider moved, a material named, a boolean set.
+
+use uilib/panel as lib_panel
+use uilib/switch as lib_switch
+use uilib/stacked_slider as lib_stacked_slider
+use "sidebar_style.fui" as style
+
+// What is here is what opening this file on its own shows.
+model {
+  // What was picked and where it is written, whether its finish is shown,
+  // its albedo as a light and as a literal, what the albedo is in other
+  // terms, its emission and material, and a slider for each literal that can
+  // be rewritten, the albedo's first.
+  title: str = "click the scene to pick what is there"
+  picked: bool = false
+  finish: bool = false
+  colour: colour = #000000
+  hex: str = "#000000"
+  albedo: str = ""
+  lch: str = ""
+  readout: str = ""
+  emission: str = ""
+  material: str = ""
+  params: [{ label: str, unit: str, lo: number, hi: number, literal: bool }] = [{ label = "L*", unit = "", lo = 0, hi = 100, literal = true }]
+  vals: [number] = [0.5]
+  // What the finish was made of, a line a part, indented by `depth`: as
+  // written, and what it came to. A literal's `leaf` is which, and -1 is
+  // none; `leaf` is the literal the first sliders rewrite.
+  made: [{ depth: number, written: str, note: str, leaf: int }] = [{ depth = 0, written = "", note = "", leaf = -1 }]
+  leaf: int = -1
+  // The chosen literal, when it is a boolean: 0 for false, 1 for true, and
+  // -1 when it is not one.
+  flag: int = -1
+  // The chosen part, when it is a material named in a file: the names it
+  // could be, and which it is; -1 when it is not one.
+  mats: [str] = [""]
+  mat: int = -1
+  // The picked element's properties, its finish first where it drew one,
+  // and which is shown: another's tree and sliders go in the finish's place.
+  props: [{ name: str, value: str }] = [{ name = "finish", value = "" }]
+  prop: int = 0
+}
+
+let inner = style.inner
+let tight = style.tight
+let row = style.row
+let line = style.line
+let label = style.label
+
+scene {
+  size = (224px, 400px)
+
+  lib_panel {
+    inset; clip; grow = 1
+
+    // Scrolled, since a finish made of many parts makes a long page.
+    stack {
+      pin = 0px; scroll = vertical
+
+      column {
+        w = 100pct; padding = inner; gap = tight
+
+        text {
+          content = model.title; size = label; weight = 700; tracking = 0.8px
+          finish = { albedo = theme.text_label.albedo }
+        }
+        if model.finish {
+          // The albedo as a light, since the sidebar is lit by a rig of
+          // its own and would shade it as paint.
+          row {
+            h = row; gap = tight; align = stretch
+
+            stack {
+              w = 2 * row; radius = 3px; elevation = -0.5px; profile = groove(1px)
+              finish = { albedo = #000000, emission = model.colour }
+            }
+            text {
+              content = model.hex; size = label * 1.1; weight = 700; valign = center
+              finish = { albedo = theme.text_label.albedo }
+            }
+            stack { grow = 1 }
+            text {
+              content = model.lch; size = label * 0.95; valign = center
+              finish = { albedo = theme.text_label.albedo }
+            }
+          }
+          text {
+            content = model.albedo; size = label * 0.95
+            finish = { albedo = theme.text_label.albedo }
+          }
+        }
+        if model.picked {
+          // What it was made of, each literal a switch that chooses
+          // it for the sliders below.
+          for (i, m) in model.made {
+            row {
+              h = line; gap = tight; align = stretch
+
+              stack { w = m.depth * 6px }
+              if m.leaf >= 0 {
+                lib_switch {
+                  id = (fleaf, i); w = 60px; h = line
+                  slot = model.leaf; value = m.leaf; label = m.written
+                }
+              } else {
+                text {
+                  content = m.written; grow = 1; size = label * 0.85; valign = center; overflow = elide
+                  finish = { albedo = theme.text_label.albedo }
+                }
+              }
+              text {
+                content = m.note; grow = 1; size = label * 0.85; valign = center; align = right; overflow = elide
+                finish = { albedo = theme.text_label.albedo }
+              }
+            }
+          }
+          // A material's name chosen is set to another in scope.
+          if model.mat >= 0 {
+            for (i, n) in model.mats {
+              lib_switch { id = (f_named, i); w = 100pct; h = row; slot = model.mat; value = i; label = n }
+            }
+          }
+          // A boolean chosen is set by a pair of switches.
+          if model.flag >= 0 {
+            row {
+              h = row; gap = tight; align = stretch
+
+              lib_switch { id = flag_true; grow = 1; h = row; slot = model.flag; value = 1; label = "TRUE" }
+              lib_switch { id = flag_false; grow = 1; h = row; slot = model.flag; value = 0; label = "FALSE" }
+            }
+          }
+          for (i, p) in model.params {
+            if p.literal {
+              lib_stacked_slider {
+                id = (fparam, i); slot = model.vals[i]
+                label = p.label; unit = p.unit; range = { lo = p.lo, hi = p.hi }
+              }
+            }
+          }
+        }
+        if model.finish {
+          text {
+            content = model.readout; size = label * 0.95
+            finish = { albedo = theme.text_label.albedo }
+          }
+          text {
+            content = model.emission; size = label * 0.95
+            finish = { albedo = theme.text_label.albedo }
+          }
+          text {
+            content = model.material; size = label * 0.95
+            finish = { albedo = theme.text_label.albedo }
+          }
+          for (i, p) in model.params {
+            if not p.literal {
+              lib_stacked_slider {
+                id = (fparam, i); slot = model.vals[i]
+                label = p.label; unit = p.unit; range = { lo = p.lo, hi = p.hi }
+              }
+            }
+          }
+        }
+        // Every property of the picked element, the finish first
+        // where it drew one, each a switch that shows it in the finish's place.
+        if model.picked {
+          for (i, p) in model.props {
+            row {
+              h = line; gap = tight; align = stretch
+
+              lib_switch { id = (fprop, i); w = 50pct; h = line; slot = model.prop; value = i; label = p.name }
+              text {
+                content = p.value; grow = 1; size = label * 0.85; valign = center; align = right; overflow = elide
+                finish = { albedo = theme.text_label.albedo }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

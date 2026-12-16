@@ -1,0 +1,20 @@
+// The lengths the sidebar's documents share: `inspector.fui` and its three
+// pages, `rig_page.fui`, `finish_page.fui` and `lighting_page.fui`.
+//
+// In the sidebar's units, which are drawn at ten sevenths of their size,
+// times `--ui-scale`: the uilib controls are written against a seven-pixel
+// label and the sidebar's labels are ten.
+
+let pad = 8.4px
+let inner = 7px
+let gap = 7px
+let tight = 3.5px
+let row = 18.2px
+// A line of the tree of what a finish or a field was made of.
+let line = 13px
+// The sidebar's own text, larger than the controls', for reading at a
+// glance.
+let label = 10px
+let slider_h = 23px
+// The rig page's switches for its pages, three rows of two.
+let tabs_h = 3 * row + 4 * tight

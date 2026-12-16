@@ -1151,9 +1151,11 @@ which is the point: the language is a front end, not a second toolkit.
   exposure: a dimmed light panel is still dark-on-light, so polarity lives in
   the albedos.
 - **The viewer's own chrome is a document.** Its sidebar is
-  `crates/fairlightui-view/src/inspector.fui`, built from the same components.
-  It decides nothing: the host writes its model before each build and turns a
-  press on it into an action the inspector answers (§3.7).
+  `crates/fairlightui-view/src/inspector.fui`, with a component for each of
+  its pages, built from the same components. It decides nothing: the Rust
+  behind each, controllers as an app's are, writes what the viewer keeps
+  into it and turns a press on it into an action the inspector answers
+  (§3.7).
 
 Why it is affordable is the rest of this document. No callbacks (§3.5) means a
 document never holds code; no reactivity (§2.2) means it is simply evaluated

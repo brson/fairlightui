@@ -17,8 +17,8 @@ use fairlightui_gpu::{Frame, GlyphAtlas, Image, Renderer};
 use fairlightui_text::bundled;
 
 use fairlightui_view::compressor;
-use fairlightui_view::sidebar::{Intent, Sidebar};
-use fairlightui_view::inspector::{Command, Inspector, Source, Tab};
+use fairlightui_view::sidebar::{Said, Sidebar};
+use fairlightui_view::inspector::{Command, Inspector, Mode, Source, Tab};
 
 /// The suite's one renderer, locked for the calling test.
 ///
@@ -45,22 +45,37 @@ fn renderer() -> Option<std::sync::MutexGuard<'static, Renderer>> {
 
 /// What a gesture on the rig page asks of the inspector, which is all of
 /// what these tests make.
-fn command(intent: Intent) -> Command {
-    match intent {
-        Intent::Inspector(c) => c,
-        other => panic!("{other:?} is the finish page's, not the rig's"),
-    }
+fn commands(said: Vec<Said>) -> Vec<Command> {
+    said.into_iter()
+        .map(|said| match said {
+            Said::Command(c) => c,
+            other => panic!("{other:?} is the finish page's, not the rig's"),
+        })
+        .collect()
+}
+
+/// The sidebar showing `insp`, built for a window of `size`, and its fit.
+fn shown(
+    sidebar: &mut Sidebar,
+    insp: &Inspector,
+    size: LogicalSize,
+    unit: ScaleFactor,
+    metrics: &mut dyn fairlightui_core::text::TextMeasure,
+) -> (fairlightui_core::scene::Scene, fairlightui_core::fit::Fit) {
+    sidebar.inspect(insp);
+    let (s, fit) = sidebar.scene(size, unit, metrics);
+    (s.clone(), fit)
 }
 
 /// The sidebar as the host draws it over a window of `size`, in the window's
 /// pixels, lit for its size.
 fn chrome(insp: &Inspector, size: LogicalSize) -> fairlightui_core::scene::Scene {
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
-    drawn(sidebar.scene(insp, &Default::default(), size, ScaleFactor::ONE, &mut bundled::shaper()))
+    drawn(shown(&mut sidebar, insp, size, ScaleFactor::ONE, &mut bundled::shaper()))
 }
 
 /// A sidebar scene and its placement, as they are drawn.
-fn drawn((s, fit): (&fairlightui_core::scene::Scene, fairlightui_core::fit::Fit)) -> fairlightui_core::scene::Scene {
+fn drawn((s, fit): (fairlightui_core::scene::Scene, fairlightui_core::fit::Fit)) -> fairlightui_core::scene::Scene {
     fairlightui_core::scene::Scene::new(s.display.fitted(fit), s.materials.clone(), s.lighting.scaled(fit.scale))
 }
 
@@ -246,7 +261,7 @@ use fairlightui_core::ui::{Action, Ui};
 /// fitted its own list once drew in one place and answered in another.
 fn centre_of(insp: &Inspector, label: &str, size: LogicalSize) -> DevicePoint {
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
-    let (chrome, fit) = sidebar.scene(insp, &Default::default(), size, ScaleFactor::ONE, &mut bundled::shaper());
+    let (chrome, fit) = shown(&mut sidebar, insp, size, ScaleFactor::ONE, &mut bundled::shaper());
     let e = chrome
         .display
         .semantics
@@ -271,9 +286,9 @@ fn click(insp: &mut Inspector, label: &str, size: LogicalSize) -> Vec<String> {
     let mut said = Vec::new();
     let canvas = insp.canvas(size);
     for ev in [Event::down(at, 0.0), Event::up(at, 0.1)] {
-        let (chrome, fit) = sidebar.scene(insp, &Default::default(), size, ScaleFactor::ONE, &mut bundled::shaper());
+        let (chrome, fit) = shown(&mut sidebar, insp, size, ScaleFactor::ONE, &mut bundled::shaper());
         ui.set_fit(fit);
-        for action in ui.event(ev, &chrome.display).into_iter().filter_map(|a| sidebar.intent(a)).map(command) {
+        for action in ui.event(ev, &chrome.display).into_iter().flat_map(|a| commands(sidebar.apply(a))) {
             if let Some(line) = insp.apply(action, Size::new(compressor::WIDTH, compressor::HEIGHT), canvas) {
                 said.push(line);
             }
@@ -396,12 +411,12 @@ fn dragging_a_slider_in_the_sidebar_adopts_the_rig_and_moves_it() {
         Event::moved(at.offset(-60.0, 0.0), 0.1),
         Event::up(at.offset(-60.0, 0.0), 0.2),
     ] {
-        let (chrome, fit) = sidebar.scene(&insp, &Default::default(), size, ScaleFactor::ONE, &mut bundled::shaper());
+        let (chrome, fit) = shown(&mut sidebar, &insp, size, ScaleFactor::ONE, &mut bundled::shaper());
         ui.set_fit(fit);
         for action in ui.event(ev, &chrome.display) {
             begun |= matches!(action, Action::Begin { .. });
-            if let Some(intent) = sidebar.intent(action) {
-                assert!(insp.apply(command(intent), natural, canvas).is_none());
+            for command in commands(sidebar.apply(action)) {
+                assert!(insp.apply(command, natural, canvas).is_none());
             }
         }
     }
@@ -427,7 +442,7 @@ fn dragging_the_saturation_tints_the_key_and_the_swatch_shows_it() {
     let natural = Size::new(compressor::WIDTH, compressor::HEIGHT);
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
     let swatch = |sidebar: &mut Sidebar, insp: &Inspector| {
-        let (chrome, _) = sidebar.scene(insp, &Default::default(), size, ScaleFactor::ONE, &mut bundled::shaper());
+        let (chrome, _) = shown(sidebar, insp, size, ScaleFactor::ONE, &mut bundled::shaper());
         let hex = chrome
             .display
             .cmds
@@ -445,11 +460,11 @@ fn dragging_the_saturation_tints_the_key_and_the_swatch_shows_it() {
         Event::moved(at.offset(40.0, 0.0), 0.1),
         Event::up(at.offset(40.0, 0.0), 0.2),
     ] {
-        let (chrome, fit) = sidebar.scene(&insp, &Default::default(), size, ScaleFactor::ONE, &mut bundled::shaper());
+        let (chrome, fit) = shown(&mut sidebar, &insp, size, ScaleFactor::ONE, &mut bundled::shaper());
         ui.set_fit(fit);
         for action in ui.event(ev, &chrome.display) {
-            if let Some(intent) = sidebar.intent(action) {
-                assert!(insp.apply(command(intent), natural, canvas).is_none());
+            for command in commands(sidebar.apply(action)) {
+                assert!(insp.apply(command, natural, canvas).is_none());
             }
         }
     }
@@ -480,7 +495,7 @@ fn every_tab_draws_and_lays_out_inside_the_sidebar() {
     for tab in Tab::ALL {
         for source in [Source::Scene, Source::Viewer] {
             let insp = Inspector { tab, source, ..Inspector::default() };
-            let chrome = drawn(sidebar.scene(&insp, &Default::default(), size, ScaleFactor::ONE, &mut metrics));
+            let chrome = drawn(shown(&mut sidebar, &insp, size, ScaleFactor::ONE, &mut metrics));
             let left = W as f32 - sidebar_w();
             assert!(!chrome.display.cmds.is_empty(), "{} drew nothing", tab.name());
             for c in &chrome.display.cmds {
@@ -502,9 +517,9 @@ fn a_held_sidebar_switch_sinks() {
     let size = LogicalSize::new(1200.0, 700.0);
     let insp = Inspector::default();
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
-    let up = drawn(sidebar.scene(&insp, &Default::default(), size, ScaleFactor::ONE, &mut bundled::shaper())).display.snapshot();
-    sidebar.pointer(None, vec![fairlightui_core::node::Id::new("layer[0]/switch/hit")]);
-    let held = drawn(sidebar.scene(&insp, &Default::default(), size, ScaleFactor::ONE, &mut bundled::shaper())).display.snapshot();
+    let up = drawn(shown(&mut sidebar, &insp, size, ScaleFactor::ONE, &mut bundled::shaper())).display.snapshot();
+    sidebar.pointer(None, vec![fairlightui_core::node::Id::new("rig/layer[0]/switch/hit")]);
+    let held = drawn(shown(&mut sidebar, &insp, size, ScaleFactor::ONE, &mut bundled::shaper())).display.snapshot();
     let changed: Vec<(&str, &str)> = up.lines().zip(held.lines()).filter(|(a, b)| a != b).collect();
     assert_eq!(changed.len(), 2, "the switch and its label move, and nothing else: {changed:?}");
     // The sidebar's lengths are scaled, so the depth is not -0.5 as written;
@@ -528,16 +543,16 @@ fn the_sidebar_is_built_again_when_what_it_shows_changes() {
     let mut metrics = bundled::shaper();
     fn shows(sidebar: &mut Sidebar, insp: &Inspector, metrics: &mut fairlightui_text::Shaper, text: &str) -> bool {
         let size = LogicalSize::new(1200.0, 700.0);
-        drawn(sidebar.scene(insp, &Default::default(), size, ScaleFactor::ONE, metrics)).display.snapshot().contains(&format!("\"{text}\""))
+        drawn(shown(sidebar, insp, size, ScaleFactor::ONE, metrics)).display.snapshot().contains(&format!("\"{text}\""))
     }
     assert!(shows(&mut sidebar, &insp, &mut metrics, "100%"));
     insp.zoom = 2.0;
     assert!(shows(&mut sidebar, &insp, &mut metrics, "200%"), "the zoom readout stayed at 100%");
     insp.layers[0] = false;
     assert!(shows(&mut sidebar, &insp, &mut metrics, "without the directional light"));
-    let before = drawn(sidebar.scene(&insp, &Default::default(), size, ScaleFactor::ONE, &mut metrics)).display.snapshot();
+    let before = drawn(shown(&mut sidebar, &insp, size, ScaleFactor::ONE, &mut metrics)).display.snapshot();
     insp.pan = LogicalPoint::new(40.0, 0.0);
-    let panned = drawn(sidebar.scene(&insp, &Default::default(), size, ScaleFactor::ONE, &mut metrics)).display.snapshot();
+    let panned = drawn(shown(&mut sidebar, &insp, size, ScaleFactor::ONE, &mut metrics)).display.snapshot();
     assert_eq!(before, panned, "the sidebar does not show the pan");
 }
 
@@ -546,7 +561,7 @@ fn the_sidebar_is_built_again_when_what_it_shows_changes() {
 /// the drag is placed where it now is.
 fn drag_by(insp: &mut Inspector, label: &str, size: LogicalSize, unit: ScaleFactor, steps: &[f32]) {
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
-    let (chrome, fit) = sidebar.scene(insp, &Default::default(), size, unit, &mut bundled::shaper());
+    let (chrome, fit) = shown(&mut sidebar, insp, size, unit, &mut bundled::shaper());
     let e = chrome.display.semantics.iter().find(|e| e.semantics.label.as_deref() == Some(label)).expect("drawn");
     let at = fit.point(e.rect.center());
     let natural = Size::new(compressor::WIDTH, compressor::HEIGHT);
@@ -555,9 +570,9 @@ fn drag_by(insp: &mut Inspector, label: &str, size: LogicalSize, unit: ScaleFact
         .chain(steps.iter().map(|dx| Event::moved(at.offset(*dx, 0.0), 0.1)))
         .chain(std::iter::once(Event::up(at.offset(*steps.last().unwrap_or(&0.0), 0.0), 0.2)));
     for ev in events {
-        let (chrome, fit) = sidebar.scene(insp, &Default::default(), size, unit, &mut bundled::shaper());
+        let (chrome, fit) = shown(&mut sidebar, insp, size, unit, &mut bundled::shaper());
         ui.set_fit(fit);
-        for action in ui.event(ev, &chrome.display).into_iter().filter_map(|a| sidebar.intent(a)).map(command) {
+        for action in ui.event(ev, &chrome.display).into_iter().flat_map(|a| commands(sidebar.apply(a))) {
             let canvas = insp.canvas(size);
             assert!(insp.apply(action, natural, canvas).is_none());
         }
@@ -625,4 +640,42 @@ fn the_sidebar_document_says_nothing_is_wrong_with_it() {
     let files = fairlightui_view::panel::files().unwrap();
     let said = fairlightui_view::document::check_in(files, &fairlightui_view::sidebar::path(), fairlightui_lang::Mode::Complete);
     assert!(said.is_empty(), "{}", said.concat());
+}
+
+/// Each page is drawn with the Rust behind it, which writes nothing its
+/// document does not declare; and the frame's switches reach the window,
+/// and its drafts switches the viewed source.
+#[test]
+fn every_page_is_drawn_and_the_frame_answers_its_switches() {
+    let size = LogicalSize::new(W as f32, H as f32);
+    let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
+    for (mode, shows) in [(Mode::Rig, "SCENE"), (Mode::Finish, "UNDO"), (Mode::Lighting, "OVERRIDE HERE")] {
+        let insp = Inspector { mode, ..Inspector::default() };
+        let (chrome, _) = shown(&mut sidebar, &insp, size, ScaleFactor::ONE, &mut bundled::shaper());
+        assert!(chrome.display.semantics.iter().any(|e| e.semantics.label.as_deref() == Some(shows)), "{mode:?} shows no {shows}");
+        let said = sidebar.take_notices();
+        assert!(said.is_empty(), "{mode:?}: {}", said.iter().map(ToString::to_string).collect::<String>());
+    }
+
+    let mut insp = Inspector::default();
+    click(&mut insp, "FINISH", size);
+    assert_eq!(insp.mode, Mode::Finish);
+    // Pressed twice, a momentary switch is heard twice.
+    let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
+    let mut ui = Ui::new();
+    let mut said = Vec::new();
+    for _ in 0..2 {
+        let (chrome, fit) = shown(&mut sidebar, &insp, size, ScaleFactor::ONE, &mut bundled::shaper());
+        let e = chrome.display.semantics.iter().find(|e| e.semantics.label.as_deref() == Some("UNDO")).expect("an undo");
+        let at = fit.point(e.rect.center());
+        for ev in [Event::down(at, 0.0), Event::up(at, 0.1)] {
+            let (chrome, fit) = shown(&mut sidebar, &insp, size, ScaleFactor::ONE, &mut bundled::shaper());
+            ui.set_fit(fit);
+            for action in ui.event(ev, &chrome.display) {
+                said.extend(sidebar.apply(action));
+            }
+        }
+    }
+    let undo = Said::Revise(fairlightui_core::source::Revision::Undo);
+    assert_eq!(said, [undo.clone(), undo]);
 }

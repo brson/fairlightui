@@ -1661,7 +1661,7 @@ The other checked-in documents:
 | `crates/fairlightui-lang/examples/tiles.fui` | a 1920x1080 scene on a 30px module, placed by arithmetic on `at` and `size` |
 | `crates/fairlightui-view/examples/showcase/showcase.fui` | every capability on five pages -- one `if` chain on `model.page`, five `lib_button` tabs, every table a `for` over records -- with a RIG page of sliders and a SHADING row of switches driving the rig; its `main.rs` only writes a waveform into the model |
 | `crates/fairlightui-view/examples/nonogram/` | five documents and a Rust controller behind a component |
-| `crates/fairlightui-view/src/inspector.fui` | the viewer's own sidebar, driven by the host |
+| `crates/fairlightui-view/src/inspector.fui` | the viewer's own sidebar, a component for each page, each with Rust behind it |
 | `swatches/*.fui` | sheets for looking at the library, controls, cylinders, elevation, motion and appearance; `library.fui` is every uilib component and prelude role, with no rig or theme of its own |
 
 `tests/documents.rs` parses, evaluates, lays out and drives the first three
@@ -1700,8 +1700,8 @@ fn main() {
 **A host that owns state the document shows** writes it into
 `Document::model` before the scene is built, and reads a click back through
 `Document::binding_of`, which maps an id to the slot and payload its `bind`
-declared. That is how the showcase's waveform arrives and how the viewer
-drives `inspector.fui`. Opened alone, the same file draws its defaults.
+declared. That is how the showcase's waveform arrives. Opened alone, the
+same file draws its defaults.
 
 **Rust behind a component** is a `Controller` on every instance of a component
 file:

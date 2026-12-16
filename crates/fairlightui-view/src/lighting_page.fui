@@ -1,0 +1,123 @@
+// The sidebar's lighting page: the chosen field of the document's rig,
+// where it is written and what it was made of, its literals rewritten as
+// the finish page's are, and then every field, each the document's or the
+// prelude's. One the document does not write is written into its
+// `lighting` block first.
+//
+//     use "lighting_page.fui" as lighting_page
+//     lighting_page { id = lighting; grow = 1 }
+//
+// The Rust behind it, `LightingPage` in `sidebar.rs`, writes what the
+// viewer's `lighting_page::LightingPage` shows here, and hands it what a
+// control writes.
+
+use uilib/panel as lib_panel
+use uilib/switch as lib_switch
+use uilib/stacked_slider as lib_stacked_slider
+use "sidebar_style.fui" as style
+
+// What is here is what opening this file on its own shows.
+model {
+  // Where the document's rig is written, each field with what it is, the
+  // one chosen, where that is written and whether the document writes it,
+  // and what it was made of, as the finish page has it.
+  title: str = "LIGHTING"
+  fields: [{ name: str, value: str }] = [{ name = "ambient", value = "0.14  prelude" }]
+  field: int = 0
+  written: bool = false
+  from: str = ""
+  made: [{ depth: number, written: str, note: str, leaf: int }] = [{ depth = 0, written = "", note = "", leaf = -1 }]
+  leaf: int = -1
+  flag: int = -1
+  params: [{ label: str, unit: str, lo: number, hi: number }] = [{ label = "VALUE", unit = "", lo = 0, hi = 1 }]
+  vals: [number] = [0.5]
+  // Where OVERRIDE HERE writes its name, which the Rust behind it hears and
+  // sets back to "".
+  act: str = ""
+}
+
+let inner = style.inner
+let tight = style.tight
+let row = style.row
+let line = style.line
+let label = style.label
+
+scene {
+  size = (224px, 400px)
+
+  lib_panel {
+    inset; clip; grow = 1
+
+    stack {
+      pin = 0px; scroll = vertical
+
+      column {
+        w = 100pct; padding = inner; gap = tight
+
+        text {
+          content = model.title; size = label; weight = 700; tracking = 0.8px
+          finish = { albedo = theme.text_label.albedo }
+        }
+        text {
+          content = model.from; size = label * 0.95; overflow = elide
+          finish = { albedo = theme.text_label.albedo }
+        }
+        if not model.written {
+          lib_switch {
+            id = override; w = 100pct; h = row; slot = model.act; value = "override"; active = false
+            label = "OVERRIDE HERE"
+          }
+        }
+        for (i, m) in model.made {
+          row {
+            h = line; gap = tight; align = stretch
+
+            stack { w = m.depth * 6px }
+            if m.leaf >= 0 {
+              lib_switch {
+                id = (lleaf, i); w = 60px; h = line
+                slot = model.leaf; value = m.leaf; label = m.written
+              }
+            } else {
+              text {
+                content = m.written; grow = 1; size = label * 0.85; valign = center; overflow = elide
+                finish = { albedo = theme.text_label.albedo }
+              }
+            }
+            text {
+              content = m.note; grow = 1; size = label * 0.85; valign = center; align = right; overflow = elide
+              finish = { albedo = theme.text_label.albedo }
+            }
+          }
+        }
+        if model.flag >= 0 {
+          row {
+            h = row; gap = tight; align = stretch
+
+            lib_switch { id = flag_true; grow = 1; h = row; slot = model.flag; value = 1; label = "TRUE" }
+            lib_switch { id = flag_false; grow = 1; h = row; slot = model.flag; value = 0; label = "FALSE" }
+          }
+        }
+        for (i, p) in model.params {
+          lib_stacked_slider {
+            id = (lparam, i); slot = model.vals[i]
+            label = p.label; unit = p.unit; range = { lo = p.lo, hi = p.hi }
+          }
+        }
+        // Every field, below the one chosen, which is what is moved,
+        // so that a long list scrolls and the controls do not.
+        for (i, f) in model.fields {
+          row {
+            h = line; gap = tight; align = stretch
+
+            lib_switch { id = (lfield, i); w = 50pct; h = line; slot = model.field; value = i; label = f.name }
+            text {
+              content = f.value; grow = 1; size = label * 0.85; valign = center; align = right; overflow = elide
+              finish = { albedo = theme.text_label.albedo }
+            }
+          }
+        }
+      }
+    }
+  }
+}
