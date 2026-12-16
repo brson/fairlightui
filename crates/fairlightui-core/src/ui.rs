@@ -312,7 +312,7 @@ struct Gesture {
     grab: Option<Grab>,
     /// A text field being selected across by a drag.
     select: Option<Id>,
-    /// Reused for buttons so that a press which slides off does not activate.
+    /// Counts clicks on a text field, for selecting a word or the field.
     click: Click,
     press: Option<Id>,
     stroke: Option<Stroke>,
@@ -352,9 +352,8 @@ pub struct Ui {
     pointer: Pointer,
     /// Every other pointer's gesture in progress.
     others: Vec<(Pointer, Gesture)>,
-    /// The right button's own click and press, for [`Action::AltActivate`].
-    /// Only a mouse has one.
-    alt_click: Click,
+    /// The right button's own press, for [`Action::AltActivate`]. Only a
+    /// mouse has one.
     alt_press: Option<Id>,
     /// How far each scrolled node is scrolled, by its key, as last set:
     /// a list built since may hold it to less.
@@ -413,7 +412,6 @@ impl Default for Ui {
             g: Gesture::new(),
             pointer: Pointer::MOUSE,
             others: Vec::new(),
-            alt_click: Click::new().button(Button::Right),
             alt_press: None,
             scrolls: FxHashMap::default(),
             coasts: Vec::new(),
@@ -856,7 +854,6 @@ impl Ui {
 
     fn movement(&mut self, ev: Event<Point>, list: &DisplayList) -> Vec<Action> {
         self.g.click.step(&ev);
-        self.alt_click.step(&ev);
         if self.g.stroke.is_some() {
             return self.stroke_to(ev.pos, list);
         }
@@ -916,15 +913,12 @@ impl Ui {
             return Vec::new();
         }
         self.g.pan = None;
-        // A button activates only if the release lands on the control that was
-        // pressed, and the pointer never strayed far enough to stop being a
-        // click.
+        // A button activates if the release lands on the control that was
+        // pressed, however far the pointer went between: what is drawn
+        // pressed is what a release would activate. A press that became a
+        // scroll was already let go.
         let out = match (self.g.press.take(), hit_test(list, ev.pos)) {
-            (Some(pressed), Some(hit))
-                if pressed == hit.id && matches!(clicked, Phase::End(_)) =>
-            {
-                vec![Action::Activate { id: pressed }]
-            }
+            (Some(pressed), Some(hit)) if pressed == hit.id => vec![Action::Activate { id: pressed }],
             _ => Vec::new(),
         };
         self.hover = hit_test(list, ev.pos).map(|h| h.id);
@@ -937,7 +931,6 @@ impl Ui {
         if self.g.grab.is_some() {
             return self.cancel();
         }
-        self.alt_click.step(&ev);
         self.g.press = None;
         self.hover = hit_test(list, ev.pos).map(|h| h.id);
         let mut out = self.end_stroke();
@@ -952,18 +945,13 @@ impl Ui {
     }
 
     /// A right release, under the same rule as a left one: on the control
-    /// that was pressed, without having strayed.
+    /// that was pressed.
     fn alt_release(&mut self, ev: Event<Point>, list: &DisplayList) -> Vec<Action> {
-        let clicked = self.alt_click.step(&ev);
         if self.g.stroke.is_some_and(|s| s.button == Button::Right) {
             return self.end_stroke();
         }
         match (self.alt_press.take(), hit_test(list, ev.pos)) {
-            (Some(pressed), Some(hit))
-                if pressed == hit.id && matches!(clicked, Phase::End(_)) =>
-            {
-                vec![Action::AltActivate { id: pressed }]
-            }
+            (Some(pressed), Some(hit)) if pressed == hit.id => vec![Action::AltActivate { id: pressed }],
             _ => Vec::new(),
         }
     }
@@ -1548,17 +1536,24 @@ mod tests {
     }
 
     #[test]
-    fn a_right_click_that_strays_does_nothing() {
+    fn a_right_click_released_off_its_button_does_nothing() {
         let l = list(0.5);
         let mut ui = Ui::new();
-        // Off the button entirely.
-        ui.event(right(Event::down(DevicePoint::new(20.0, 110.0), 0.0)), &l);
-        ui.event(Event::moved(DevicePoint::new(40.0, 40.0), 0.1), &l);
-        assert_eq!(ui.event(right(Event::up(DevicePoint::new(40.0, 40.0), 0.2)), &l), vec![]);
-        // Still on the button, but past the click's slop.
+        let (on, off) = (DevicePoint::new(20.0, 110.0), DevicePoint::new(40.0, 40.0));
+        ui.event(right(Event::down(on, 0.0)), &l);
+        ui.event(Event::moved(off, 0.1), &l);
+        assert_eq!(ui.event(right(Event::up(off, 0.2)), &l), vec![]);
+        // Anywhere on the button counts, however far the pointer went
+        // between, as for a left click.
         ui.event(right(Event::down(DevicePoint::new(5.0, 105.0), 0.3)), &l);
         ui.event(Event::moved(DevicePoint::new(50.0, 110.0), 0.4), &l);
-        assert_eq!(ui.event(right(Event::up(DevicePoint::new(50.0, 110.0), 0.5)), &l), vec![]);
+        assert_eq!(ui.event(right(Event::up(DevicePoint::new(50.0, 110.0), 0.5)), &l), vec![Action::AltActivate { id: BUTTON }]);
+        ui.event(right(Event::down(on, 0.6)), &l);
+        ui.event(Event::moved(off, 0.7), &l);
+        assert_eq!(ui.pressed(), vec![]);
+        ui.event(Event::moved(on, 0.8), &l);
+        assert_eq!(ui.pressed(), vec![BUTTON]);
+        assert_eq!(ui.event(right(Event::up(on, 0.9)), &l), vec![Action::AltActivate { id: BUTTON }]);
     }
 
     #[test]
@@ -1788,12 +1783,13 @@ mod tests {
         assert_eq!(ui.pressed(), vec![]);
         ui.event(Event::down(on, 0.0), &l);
         assert_eq!(ui.pressed(), vec![BUTTON]);
-        // Slid off it lets go, and back on presses it again.
+        // Slid off it lets go, and back on presses it again, so a release
+        // there activates it.
         ui.event(Event::moved(off, 0.1), &l);
         assert_eq!(ui.pressed(), vec![]);
         ui.event(Event::moved(on, 0.2), &l);
         assert_eq!(ui.pressed(), vec![BUTTON]);
-        ui.event(Event::up(on, 0.3), &l);
+        assert_eq!(ui.event(Event::up(on, 0.3), &l), vec![Action::Activate { id: BUTTON }]);
         assert_eq!(ui.pressed(), vec![]);
 
         ui.event(Event::down(DevicePoint::new(40.0, 40.0), 0.4), &l);
