@@ -186,8 +186,24 @@ struct Property {
     name: Arc<str>,
     derived: Arc<Derived>,
     tree: Tree,
-    /// Where it is usefully moved, where it is one number and its place says.
-    span: Option<(f32, f32)>,
+    /// What it has a slider of its own over, each named, with where it is
+    /// usefully moved: itself, where it is one number and its place says,
+    /// or each of a pair it is written as (`literal::own_spans`).
+    owns: Vec<(String, Arc<Derived>, (f32, f32))>,
+}
+
+impl Property {
+    /// Its sliders of its own the literal chosen moves: each value it is
+    /// of, its name, the literal, and the span.
+    fn solved<'a>(&'a self, chooser: &Chooser) -> Vec<(&'a str, &'a Arc<Derived>, Site, (f32, f32))> {
+        self.owns
+            .iter()
+            .filter_map(|(label, d, span)| {
+                let (site, span) = solved(d, &self.tree, chooser, Some(*span))?;
+                Some((label.as_str(), d, site, span))
+            })
+            .collect()
+    }
 }
 
 impl Pick {
@@ -352,7 +368,7 @@ impl Picker {
             .filter_map(|f| {
                 let derived = f.derived.clone()?;
                 let tree = Tree::of(&derived, true, o, &placed, &spans, Some(element));
-                Some(Property { name: f.name.clone(), derived, tree, span: literal::field_span(written, f) })
+                Some(Property { name: f.name.clone(), derived, tree, owns: literal::own_spans(o, element, f) })
             })
             .collect();
         let pick = Pick { element: name.clone(), place: written.place(), finish, props };
@@ -379,9 +395,10 @@ impl Picker {
             let edit = match i < self.chooser.sliders(&prop.tree, None) {
                 true => self.chooser.set(&prop.tree, None, i, normalized)?.1,
                 false => {
-                    let (site, span) = solved(&prop.derived, &prop.tree, &self.chooser, prop.span)
-                        .expect("a property has a slider of its own only when it is solved for");
-                    solve_edit(&prop.derived, &site, span, normalized)?
+                    let literal = self.chooser.sliders(&prop.tree, None);
+                    let solved = prop.solved(&self.chooser);
+                    let (_, d, site, span) = &solved[i - literal];
+                    solve_edit(d, site, *span, normalized)?
                 }
             };
             self.sent(&edit);
@@ -506,8 +523,8 @@ impl Picker {
             ..View::default()
         };
         if let Some(q) = property(p, self.prop.as_ref()) {
-            if let Some((_, span)) = solved(&q.derived, &q.tree, &self.chooser, q.span) {
-                sliders.push(own_slider(&q.name, &q.derived, span));
+            for (label, d, _, span) in q.solved(&self.chooser) {
+                sliders.push(own_slider(label, d, span));
             }
             return View { sliders, ..common };
         }

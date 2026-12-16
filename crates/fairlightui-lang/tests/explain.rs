@@ -844,6 +844,19 @@ fn a_literal_is_moved_across_the_span_its_place_says() {
     let doc = "use \"part.fui\" as part\nscene {\n  size = (40px, 10px)\n  part { gain = 3 }\n  part {}\n}\n";
     assert_eq!(spans_of("span-declared", doc, Some(part), "3"), [(0.0, 8.0)]);
     assert_eq!(spans_of("span-declared", doc, Some(part), "2"), [(0.0, 8.0)]);
+    // An element's own: a text's type size.
+    let doc = "scene { size = (100px, 40px); text { content = \"a\"; size = 14px } }\n";
+    assert_eq!(spans_of("span-text", doc, None, "14px"), [(6.0, 72.0)]);
+    // A length laid out in the scene: across it, down it, a share of its
+    // parent, and a pair each its own way, though the row they are in is
+    // no wider than they are; and the scene's own, laid out in nothing,
+    // with no span.
+    let doc = "scene {\n  size = (100px, 40px)\n  row { stack { w = 30px; h = 25pct }; stack { size = (12px, 13px) } }\n}\n";
+    assert_eq!(spans_of("span-dim", doc, None, "30px"), [(0.0, 100.0)]);
+    assert_eq!(spans_of("span-dim", doc, None, "25pct"), [(0.0, 100.0)]);
+    assert_eq!(spans_of("span-dim", doc, None, "12px"), [(0.0, 100.0)]);
+    assert_eq!(spans_of("span-dim", doc, None, "13px"), [(0.0, 40.0)]);
+    assert!(spans_of("span-dim", doc, None, "40px").is_empty());
 }
 
 #[test]

@@ -565,8 +565,8 @@ pub const ELEMENTS: &[ElementSpec] = &[
         Reads::Without(&[Prop::Radius, Prop::Border]),
         &[
             prop(Prop::Content, Want::Str, Default_::Required { say: "needs something to say", because: "" }),
-            prop(Prop::Weight, Want::Ratio, Default_::Ratio(400.0)),
-            prop(Prop::Tracking, Want::Length, Default_::Length(0.0)),
+            prop(Prop::Weight, Want::Ratio, Default_::Ratio(400.0)).spanned(100.0, 900.0),
+            prop(Prop::Tracking, Want::Length, Default_::Length(0.0)).spanned(-2.0, 8.0),
             prop(Prop::Valign, Want::OneOf(VALIGNS), Default_::Name("top")),
             prop(Prop::Face, Want::OneOf(FACES), Default_::Name("sans")),
             prop(Prop::Lines, Want::Int, Default_::None),
@@ -574,7 +574,7 @@ pub const ELEMENTS: &[ElementSpec] = &[
         ],
         &[
             // The type size, not the box: a `text` that wants a box says `w`.
-            prop(Prop::Size, Want::Length, Default_::Length(12.0)),
+            prop(Prop::Size, Want::Length, Default_::Length(12.0)).spanned(6.0, 72.0),
             // Where the glyphs sit, a leaf having no children to place.
             prop(Prop::Align, Want::OneOf(TEXT_ALIGNS), Default_::Name("left")),
         ],
@@ -585,13 +585,13 @@ pub const ELEMENTS: &[ElementSpec] = &[
         &[
             prop(Prop::Placeholder, Want::Str, Default_::None),
             prop(Prop::Live, Want::Bool, Default_::Bool(true)),
-            prop(Prop::Weight, Want::Ratio, Default_::Ratio(400.0)),
-            prop(Prop::Tracking, Want::Length, Default_::Length(0.0)),
+            prop(Prop::Weight, Want::Ratio, Default_::Ratio(400.0)).spanned(100.0, 900.0),
+            prop(Prop::Tracking, Want::Length, Default_::Length(0.0)).spanned(-2.0, 8.0),
             prop(Prop::Face, Want::OneOf(FACES), Default_::Name("sans")),
         ],
         &[
             // The type size, as a `text`'s: the box is `w` and `h`.
-            prop(Prop::Size, Want::Length, Default_::Length(12.0)),
+            prop(Prop::Size, Want::Length, Default_::Length(12.0)).spanned(6.0, 72.0),
         ],
     ),
     element(
@@ -617,9 +617,9 @@ pub const ELEMENTS: &[ElementSpec] = &[
             prop(Prop::Name, Want::Str, Default_::Required { say: "needs a `name`", because: "the name is which of the Lucide icons it draws" }),
             // A bare number is grid units, of the icon's 24; a length is
             // pixels whatever size it is drawn. The element tells them apart.
-            prop(Prop::Weight, Want::LineWeight, Default_::None),
+            prop(Prop::Weight, Want::LineWeight, Default_::None).spanned(0.0, 4.0),
         ],
-        &[prop(Prop::Size, Want::Length, Default_::Length(24.0))],
+        &[prop(Prop::Size, Want::Length, Default_::Length(24.0)).spanned(8.0, 96.0)],
     ),
 ];
 

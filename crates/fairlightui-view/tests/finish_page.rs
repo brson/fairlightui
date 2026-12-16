@@ -936,3 +936,70 @@ fn a_row_is_picked_between_its_children_and_its_gap_edited() {
     assert!(v.finish && v.title.starts_with("SCENE"), "{}", v.title);
     assert_eq!(v.props[0].name, "finish");
 }
+
+const SIZES: &str = r#"let k = 1.5
+scene {
+  size = (200px, 100px)
+  finish = { albedo = #000000 }
+  row {
+    pin = 20px
+    stack { size = (40px * k, 30px); finish = { albedo = #4b4b4b } }
+    stack { w = 50pct; finish = { albedo = #f33535 } }
+  }
+}
+"#;
+
+/// A size is slid across the room it is laid out in, the scene's box: a
+/// length in pixels from none to all of it on its own axis, and a share of
+/// its parent from 0 to 100%. A pair is each of its two so, and has a
+/// slider of its own for each made of arithmetic.
+#[test]
+fn a_size_is_slid_across_its_parents_box() {
+    let path = file_of("sizes", SIZES);
+    let mut host = Host::open(&path);
+    let centre = |host: &Host, prop: &str| {
+        let o = &host.scene.sources.as_ref().unwrap().outline;
+        let w = o.written.iter().find(|w| &*w.name == "stack" && w.props.iter().any(|f| &*f.name == prop)).unwrap();
+        let r = w.rect.unwrap();
+        Point::new(r.x + r.w / 2.0, r.y + r.h / 2.0)
+    };
+    // The scene the stacks are in.
+    let (across, down) = (200.0, 100.0);
+
+    host.picker.pick(&host.scene, centre(&host, "size"));
+    host.press("size");
+    let leaf = |host: &Host, written: &str| host.view().made.iter().find(|m| m.written == written).and_then(|m| m.leaf).unwrap();
+    // The 40px, which the first of the pair is made of by arithmetic: its
+    // own slider goes as far as keeps the width within the scene, and the
+    // pair's first has a slider of its own across the scene's width.
+    host.picker.choose_literal(leaf(&host, "40px"));
+    let v = host.view();
+    let labels: Vec<&str> = v.sliders.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(labels, ["VALUE", "SIZE X"]);
+    assert_eq!((v.sliders[1].lo, v.sliders[1].hi, v.sliders[1].unit.as_str()), (0.0, across, "px"));
+    assert!((v.sliders[0].hi - across / 1.5).abs() < 0.1, "{:?}", v.sliders[0]);
+
+    // The 30px is the second as it is, slid across the scene's height, with
+    // no slider of its own: its literal's is the same.
+    host.picker.choose_literal(leaf(&host, "30px"));
+    let v = host.view();
+    let labels: Vec<&str> = v.sliders.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(labels, ["VALUE"]);
+    assert_eq!((v.sliders[0].lo, v.sliders[0].hi), (0.0, down));
+
+    // The width's own slider moves the 40px to make the width what it asks,
+    // and leaves `k` and the height as they are.
+    host.picker.choose_literal(leaf(&host, "40px"));
+    host.drag("SIZE X", 30.0);
+    host.press("COMMIT");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("(40px * k, 30px)") && text.contains("px * k, 30px)"), "{text}");
+    assert!(text.starts_with("let k = 1.5\n"), "{text}");
+
+    // A share of the row it is in, from none of it to all.
+    let mut host = Host::open(&path);
+    host.picker.pick(&host.scene, centre(&host, "w"));
+    host.press("w");
+    let v = host.view();
+    assert_eq!((v.sliders[0].lo, v.sliders[0].hi, v.sliders[0].unit.as_str()), (0.0, 100.0, "pct"));
+}

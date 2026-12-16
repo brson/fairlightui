@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use fairlightui_core::source::{Derived, Field, How, MaterialSource, Outline, Site, UseOf, Written};
+use fairlightui_core::source::{Derived, Field, How, MaterialSource, Outline, Site, UseOf};
 
 use crate::ast::ExprKind;
 use crate::check::form_wants;
@@ -241,16 +241,16 @@ pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
 /// is useful and not a limit.
 pub fn spans(o: &Outline) -> Vec<(Site, (f32, f32))> {
     let mut out: Vec<(Site, (f32, f32))> = Vec::new();
-    for w in &o.written {
+    for (i, w) in o.written.iter().enumerate() {
         for f in &w.props {
             if let Some(d) = &f.derived {
-                spanned(d, into_field(w, f), &mut out);
+                spanned(d, into_field(o, i, f), &mut out);
             }
         }
     }
     for u in &o.uses {
         let into = match &u.of {
-            UseOf::Rig(name) => schema::LIGHTING.iter().find(|p| p.name.name() == &**name).map_or(Into::Nothing, into_spec),
+            UseOf::Rig(name) => schema::LIGHTING.iter().find(|p| p.name.name() == &**name).map_or(Into::Nothing, |p| into_spec(p, None)),
             UseOf::Finish => Into::Fields(schema::FINISH),
             UseOf::Default(t) => into_declared(t),
             _ => Into::Nothing,
@@ -260,26 +260,57 @@ pub fn spans(o: &Outline) -> Vec<(Site, (f32, f32))> {
     out
 }
 
-/// Where the property `f` of the element `w` is usefully moved, where it is
-/// one number and its place says: what its element's schema says, or the
-/// type its component declares it, `number(0..2)`.
-pub fn field_span(w: &Written, f: &Field) -> Option<(f32, f32)> {
-    match into_field(w, f) {
-        Into::Span(lo, hi) => Some((lo, hi)),
-        Into::Fields(_) | Into::Nothing => None,
+/// The values the property `f` of the element `o.written[i]` has a slider
+/// of its own over, each named, with where it is usefully moved: the
+/// property, where it is one number and its place says, from what its
+/// element's schema says, or the type its component declares it,
+/// `number(0..2)`, or the room it is laid out in; or each of a pair written out,
+/// `size = (40px, 10px)`, across and down.
+pub fn own_spans(o: &Outline, i: usize, f: &Field) -> Vec<(String, Arc<Derived>, (f32, f32))> {
+    let Some(d) = &f.derived else { return Vec::new() };
+    let one = |label: String, d: &Arc<Derived>, into: Into| match into {
+        Into::Span(lo, hi) => Some((label, d.clone(), (lo, hi))),
+        _ => None,
+    };
+    let name = f.name.to_string();
+    match into_field(o, i, f) {
+        Into::Pair(x, y) => match pair(d) {
+            Some([a, b]) => [one(format!("{name} x"), a, sized(a, x)), one(format!("{name} y"), b, sized(b, y))].into_iter().flatten().collect(),
+            None => one(name, d, sized(d, x.max(y))).into_iter().collect(),
+        },
+        Into::Dim(extent) => one(name, d, sized(d, extent)).into_iter().collect(),
+        into => one(name, d, into).into_iter().collect(),
     }
 }
 
-/// What the property `f` of the element `w` is made for.
-fn into_field(w: &Written, f: &Field) -> Into {
+/// What the property `f` of the element `o.written[i]` is made for.
+fn into_field(o: &Outline, i: usize, f: &Field) -> Into {
+    let w = &o.written[i];
+    let room = room(o, i);
     let spec = match w.component {
         Some(_) => None,
         None => Some(schema::element_spec(&w.name).unwrap_or_else(|| panic!("`{}` is a built-in element", w.name))),
     };
     match (spec, &f.declared) {
-        (Some(s), _) => s.props().into_iter().find(|p| p.name.name() == &*f.name).map_or(Into::Nothing, |p| into_spec(&p)),
+        (Some(s), _) => s.props().into_iter().find(|p| p.name.name() == &*f.name).map_or(Into::Nothing, |p| into_spec(&p, room)),
         (None, Some(t)) => into_declared(t),
-        (None, None) => schema::COMMON.iter().find(|p| p.name.name() == &*f.name).map_or(Into::Nothing, into_spec),
+        (None, None) => schema::COMMON.iter().find(|p| p.name.name() == &*f.name).map_or(Into::Nothing, |p| into_spec(p, room)),
+    }
+}
+
+/// The room the element `o.written[i]` is laid out in, across and down:
+/// the scene's box, and none for the scene itself.
+///
+/// Not its parent's, which a row or a column that holds no more than its
+/// children makes no bigger than they are, so that a span across it would
+/// be as wide as the length moved, and move with it as it is dragged; the
+/// scene's is what a length can usefully fill, and stays as it is while
+/// any length in it is dragged.
+fn room(o: &Outline, i: usize) -> Option<(f32, f32)> {
+    let root = o.ancestry(i).last().expect("an element is its own ancestry");
+    match root == i {
+        true => None,
+        false => o.written[root].rect.map(|r| (r.w, r.h)),
     }
 }
 
@@ -288,20 +319,54 @@ fn into_field(w: &Written, f: &Field) -> Into {
 enum Into {
     /// A number usefully moved across this.
     Span(f32, f32),
+    /// A length the layout resolves, laid out in room this many pixels
+    /// long: pixels from none to all of them, or a percentage from 0 to
+    /// 100.
+    Dim(f32),
+    /// One or two of [`Into::Dim`], across and down.
+    Pair(f32, f32),
     /// A record whose fields are these.
     Fields(&'static [schema::PropSpec]),
     Nothing,
 }
 
-/// What a place the schema has is made for.
-fn into_spec(p: &schema::PropSpec) -> Into {
-    match (p.want, p.bounds) {
-        (Want::Finish, _) => Into::Fields(schema::FINISH),
-        (_, Some(b)) => {
+/// What a place the schema has is made for, laid out in `room`, if it is an
+/// element's.
+fn into_spec(p: &schema::PropSpec, room: Option<(f32, f32)>) -> Into {
+    use schema::Prop;
+    match (p.want, p.bounds, room) {
+        (Want::Finish, ..) => Into::Fields(schema::FINISH),
+        (_, Some(b), _) => {
             let (lo, hi) = b.span();
             Into::Span(lo, hi)
         }
-        (_, None) => Into::Nothing,
+        (Want::Dim, None, Some((x, y))) => Into::Dim(match p.name {
+            Prop::W | Prop::MinW | Prop::MaxW => x,
+            Prop::H | Prop::MinH | Prop::MaxH => y,
+            _ => x.max(y),
+        }),
+        (Want::Pair, None, Some((x, y))) => Into::Pair(x, y),
+        _ => Into::Nothing,
+    }
+}
+
+/// Where `d`, a length laid out in `extent` pixels, is usefully moved: as
+/// the unit it came to in says.
+fn sized(d: &Derived, extent: f32) -> Into {
+    match replay::read(&d.value).and_then(|v| v.quantity()) {
+        Some((_, Unit::Px)) => Into::Span(0.0, extent),
+        Some((_, Unit::Pct)) => Into::Span(0.0, 100.0),
+        _ => Into::Nothing,
+    }
+}
+
+/// The two of a pair `d` is written as, through names: what each of them
+/// comes to is made apart, and no decision chose them.
+fn pair(d: &Arc<Derived>) -> Option<[&Arc<Derived>; 2]> {
+    match &d.how {
+        How::Tuple if d.parts.len() == 2 => Some([&d.parts[0], &d.parts[1]]),
+        How::Name => d.parts.first().and_then(pair),
+        _ => None,
     }
 }
 
@@ -316,11 +381,24 @@ fn into_declared(text: &str) -> Into {
     }
 }
 
-fn spanned(d: &Derived, into: Into, out: &mut Vec<(Site, (f32, f32))>) {
+fn spanned(d: &Arc<Derived>, into: Into, out: &mut Vec<(Site, (f32, f32))>) {
     let add = |out: &mut Vec<(Site, (f32, f32))>, site: &Site, (lo, hi): (f32, f32)| match out.iter_mut().find(|(s, _)| same(s, site)) {
         Some((_, (a, b))) => (*a, *b) = (a.min(lo), b.max(hi)),
         None => out.push((site.clone(), (lo, hi))),
     };
+    match into {
+        Into::Dim(extent) => return spanned(d, sized(d, extent), out),
+        Into::Pair(x, y) => {
+            return match pair(d) {
+                Some([a, b]) => {
+                    spanned(a, Into::Dim(x), out);
+                    spanned(b, Into::Dim(y), out);
+                }
+                None => spanned(d, Into::Dim(x.max(y)), out),
+            };
+        }
+        _ => {}
+    }
     if let Into::Span(lo, hi) = into {
         let mut direct = Vec::new();
         read_as_is(d, &mut direct);
@@ -343,7 +421,7 @@ fn spanned(d: &Derived, into: Into, out: &mut Vec<(Site, (f32, f32))>) {
     };
     match &d.how {
         How::Record(keys) => parts(out, &|i| match into {
-            Into::Fields(fields) => fields.iter().find(|p| p.name.name() == &*keys[i]).map_or(Into::Nothing, into_spec),
+            Into::Fields(fields) => fields.iter().find(|p| p.name.name() == &*keys[i]).map_or(Into::Nothing, |p| into_spec(p, None)),
             _ => Into::Nothing,
         }),
         How::Material { .. } => parts(out, &|_| Into::Fields(schema::MATERIAL)),

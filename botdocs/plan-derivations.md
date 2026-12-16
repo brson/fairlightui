@@ -633,11 +633,22 @@ the next to be useful.
   for a page. A click picks the innermost element under it
   (`hit::element_at`): what painted there, or an element inside that one
   whose box holds the point, so a click between a `row`'s children picks
-  the row, which the page shows with no finish. Not done: `w`, `h` and
-  the other dimensions, a pixel count or a share of the parent, have no
-  span; a pair, `size = (40px, 10px)`, has no slider of its own; and an
-  element's own properties beyond `COMMON` (a text's `size`) have no
-  spans.
+  the row, which the page shows with no finish. A length the layout
+  resolves, `w`, `h`, their least and most and `basis`, is slid across the
+  room it is laid out in (`literal::own_spans`, `room`): in pixels from
+  none to the scene's extent on its own axis, as a share of its parent from
+  0 to 100%. The scene's, not the parent's, since a row that holds no more
+  than its children is no wider than they are, and would make a span as
+  wide as the length moved that moved as it was dragged; the scene's own
+  `size`, laid out in nothing, keeps a slider about the number. A pair,
+  `size = (40px, 10px)` or `at`, is each of its two so, across and down,
+  and has a slider of its own for each made of arithmetic (`SIZE X`,
+  `SIZE Y`), which `literals::solved` gives only where the literal chosen
+  is one that one is made of. A text's and a field's `size`, `weight` and
+  `tracking`, and an icon's `size` and line `weight`, have spans in the
+  schema. Not done: a pair chosen by an `if`, or read from a list, has no
+  slider of its own, since the solve would be of the one arm or element
+  apart from what chose it.
 
   Where a slider over a literal runs is declared, not guessed, where the
   literal is written for a place that says: `schema::Bounds` on a property's

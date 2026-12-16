@@ -549,13 +549,17 @@ pub fn rounded(value: &str) -> String {
 }
 
 /// The literal a value's own slider moves, and the slider's span: the
-/// literal chosen in the value's tree, where it is a number that feeds the
-/// value through an operator or a function, and the value is a number with
-/// a span. A value its literal is as it is needs no slider but the
-/// literal's.
+/// literal chosen in the tree the value is of, where it is a number that
+/// feeds the value through an operator or a function, and the value is a
+/// number with a span. A value its literal is as it is needs no slider but
+/// the literal's; nor does one the literal is not of, one of a pair whose
+/// other the literal makes.
 pub fn solved(d: &Derived, tree: &Tree, chooser: &Chooser, span: Option<(f32, f32)>) -> Option<(Site, (f32, f32))> {
     let site = &tree.leaves[chooser.chosen(tree, None)?];
     if !matches!(Literal::read(&site.text), Literal::Int(_) | Literal::Num(..)) {
+        return None;
+    }
+    if !d.literals().iter().any(|s| same(s, site)) {
         return None;
     }
     let mut as_is = Vec::new();
