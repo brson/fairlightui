@@ -40,12 +40,13 @@ namespace Fairlight
 other name a tagged value. -/
 def functions : List String :=
   ["lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "fill", "fixed", "signed",
-    "oklch", "mix", "lighten", "darken", "saturate", "desaturate"]
+    "oklch", "linear_rgb", "mix", "lighten", "darken", "saturate", "desaturate"]
 
 /-- `env::colour_function`: the wants of the arguments of a function that
 makes a colour, if `f` is one. -/
 def colourArgs (f : String) : Option (List Want) :=
   if f == "oklch" then some [.ratio, .ratio, .angle]
+  else if f == "linear_rgb" then some [.ratio, .ratio, .ratio]
   else if f == "mix" then some [.colour, .colour, .ratio]
   else if f == "lighten" || f == "darken" || f == "saturate" || f == "desaturate" then some [.colour, .ratio]
   else none
@@ -442,8 +443,8 @@ def colourGiven (v : Value) (k : List (Outcome Value)) : List (Outcome Value) :=
   if v.isColour then .past :: k else [.refused]
 
 /-- `env::colour_call`, of the arguments' values, in the order it reads
-them: a lightness or a fraction past 0 to 1, a chroma below 0 or endless,
-and an endless amount to saturate by are past a bound. The last is among
+them: a lightness or a fraction past 0 to 1, a chroma or a channel of
+light below 0 or endless, and an endless amount to saturate by are past a bound. The last is among
 what `colourGiven` says of the colour before it, so the four that move a
 colour are one case. -/
 def colourVal (f : String) (vs : List Value) : List (Outcome Value) :=
@@ -452,6 +453,13 @@ def colourVal (f : String) (vs : List Value) : List (Outcome Value) :=
       if !l.isFactor then [.refused]
       else .past :: if !c.isFactor then [.refused]
       else .past :: if h.isDeg then [.ok .colour] else [.refused]
+    | _ => [.refused]
+  else if f == "linear_rgb" then match vs with
+    | [r, g, b] =>
+      if !r.isFactor then [.refused]
+      else .past :: if !g.isFactor then [.refused]
+      else .past :: if !b.isFactor then [.refused]
+      else .past :: [.ok .colour]
     | _ => [.refused]
   else if f == "mix" then match vs with
     | [a, b, t] => if !t.isFactor then [.refused] else .past :: colourGiven a (colourGiven b [.ok .colour])

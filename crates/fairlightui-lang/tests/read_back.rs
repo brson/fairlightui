@@ -28,16 +28,17 @@ fn values() -> Vec<Value> {
         Value::Str(Str::from("a \"quoted\" line\nand a tab\t and \\ and é")),
         colour(Color::hex(0x336699)),
         colour(Color::hex(0xffffff)),
-        colour(Color::hexa(0x80336699)),
         colour(Color::linear(0.1234, 0.5, 0.75, 1.0)),
-        colour(Color::linear(2.0, 1.5, 0.0, 1.0)),
-        colour(Color::hex(0x336699).with_alpha(0.25)),
+        // A light and a colour dimmed, which no hex literal is: what
+        // scaling makes, where the colour functions make a hex colour.
+        colour(Color::hex(0x4fc3f7).scale(6.0)),
+        colour(Color::hex(0x336699).scale(0.7)),
+        colour(Color::oklch(0.66, 0.197, 23.0)),
     ];
     let lists: Vec<Value> = vec![
         Value::List(Arc::from(out[..4].to_vec())),
         Value::Tuple(Arc::from(vec![Value::Num(0.1234567, Unit::Px), Value::Num(10.0, Unit::Px)])),
-        Value::List(Arc::from(vec![out[10].clone(), out[0].clone()])),
-        Value::Tuple(Arc::from(vec![Value::Num(0.5, Unit::None)])),
+        Value::List(Arc::from(vec![out[12].clone(), out[0].clone()])),
         Value::List(Arc::from(Vec::new())),
     ];
     out.extend(lists);
@@ -55,9 +56,11 @@ fn a_value_reads_back_as_it_was_or_not_at_all() {
 }
 
 #[test]
-fn a_hex_colour_and_a_list_read_back() {
-    for v in [Value::Colour(Color::hex(0x336699), None), Value::List(Arc::from(values()[..4].to_vec()))] {
+fn every_value_but_a_tuple_of_one_reads_back() {
+    for v in values() {
         let text = described(&v);
         assert!(read(&text).is_some_and(|b| b.equals(&v)), "{v:?} is written `{text}`, which does not read back");
     }
+    let one = Value::Tuple(Arc::from(vec![Value::Num(0.5, Unit::None)]));
+    assert_eq!(read(&described(&one)), None, "a tuple of one is not its element");
 }

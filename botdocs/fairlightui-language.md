@@ -377,12 +377,17 @@ by a `let` and interpolated, or joined with `+`.
 | `signed(v, places)`, `signed(v, places, width)` | the same, always signed: `signed(12.34, 1, 6)` is `+012.3` |
 | `fill(value, count)` | a list of `count` copies, a whole number from 0 to 65536: `cells = fill(0, 100)` |
 | `oklch(l, c, h)` | a colour of OKLCH lightness `l` (0 to 1), chroma `c`, not below 0, and hue `h`, an angle |
+| `linear_rgb(r, g, b)` | the colour of those amounts of red, green and blue light, linear, as the renderer has them, each a bare number not below 0; above 1 is a light |
 | `mix(a, b, t)` | the colour `t` (0 to 1) of the way from `a` to `b`, in OKLab |
 | `lighten(c, by)`, `darken(c, by)` | `c` with its OKLCH lightness moved by `by`, a bare number: `lighten(c, 0.1)` |
 | `saturate(c, by)`, `desaturate(c, by)` | `c` with its OKLCH chroma moved by `by`, a bare number: `saturate(c, 0.05)`. Chroma runs from 0, a grey, to about 0.3, the most a display shows, and a grey stays a grey |
 
 The colour functions give the nearest eight-bit sRGB colour, one the display
-cannot show giving up chroma, and take colours no brighter than white.
+cannot show giving up chroma, and take colours no brighter than white;
+`linear_rgb` alone is exact. It is how every colour is written, a light or a
+colour scaled between eight-bit steps among them, where a tool writes one
+out to be read again, as the browser does what a value came to; a document
+is written in hex and `oklch`.
 
 The numeric functions bar `sin`, `cos` and `sqrt` return the unit of their
 first argument, so `lerp(-180deg, 180deg, model.az)` is an angle.

@@ -636,10 +636,10 @@ impl Gen {
             // A colour function, mostly of as many arguments as it takes,
             // each a colour, a number of some unit, or any expression.
             22 => {
-                let f = self.pick(&["oklch", "mix", "lighten", "darken", "saturate", "desaturate"]);
+                let f = self.pick(&["oklch", "linear_rgb", "mix", "lighten", "darken", "saturate", "desaturate"]);
                 let n = match self.rng.random_range(0..4) {
                     0 => self.rng.random_range(0..=4),
-                    _ if f == "oklch" || f == "mix" => 3,
+                    _ if f == "oklch" || f == "linear_rgb" || f == "mix" => 3,
                     _ => 2,
                 };
                 let (srcs, asts): (Vec<String>, Vec<Json>) = (0..n)

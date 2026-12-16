@@ -532,8 +532,8 @@ pub fn listed(d: &Derived) -> String {
 }
 
 /// What a derivation says a value came to, as a page shows it: a number,
-/// which it says exactly, to thousandths, as each in a list or a tuple, and
-/// anything else as it says.
+/// which it says exactly, to thousandths, as each in a list, a tuple or a
+/// colour's channels, and anything else as it says.
 pub fn rounded(value: &str) -> String {
     let each = |xs: &[fairlightui_lang::ast::Expr]| -> Vec<String> {
         xs.iter().map(|x| rounded(&value[x.span.start..x.span.end])).collect()
@@ -543,6 +543,7 @@ pub fn rounded(value: &str) -> String {
         Ok(ExprKind::Unary("-", x)) if let ExprKind::Num(v, u) = x.kind => format!("-{}{}", format_num(v), u.as_str()),
         Ok(ExprKind::List(xs)) => format!("[{}]", each(&xs).join(", ")),
         Ok(ExprKind::Tuple(xs)) => format!("({})", each(&xs).join(", ")),
+        Ok(ExprKind::Call(f, xs)) => format!("{}({})", f.0, each(&xs).join(", ")),
         _ => value.to_string(),
     }
 }
@@ -683,7 +684,9 @@ mod tests {
         assert_eq!(rounded("-0.1234567px"), "-0.123px");
         assert_eq!(rounded("[3, -0.1234567, [0.5, #336699]]"), "[3, -0.123, [0.5, #336699]]");
         assert_eq!(rounded("(0.1234567px, 10px)"), "(0.123px, 10px)");
-        assert_eq!(rounded("about #336699 alpha 0.502"), "about #336699 alpha 0.502");
+        assert_eq!(rounded("linear_rgb(0.033104766, 6, 0.31854677)"), "linear_rgb(0.033, 6, 0.319)");
+        assert_eq!(rounded("[linear_rgb(0.0331, 0, 1), #336699]"), "[linear_rgb(0.033, 0, 1), #336699]");
+        assert_eq!(rounded("albedo #336699 emission 0.1 0.2 0.3"), "albedo #336699 emission 0.1 0.2 0.3");
     }
 
     #[test]

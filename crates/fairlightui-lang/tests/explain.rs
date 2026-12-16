@@ -997,6 +997,13 @@ fn solving_for_a_field_moves_the_literal_to_what_makes_it() {
         // A model slot, read as it is and not as it is shown.
         ("model {\n  k: number = 0.0123456\n}\nlighting { exposure = 100 * model.k }", "100", "exposure"),
         ("model {\n  k: number = 0.0004\n}\nlighting { exposure = 1000 * model.k }", "1000", "exposure"),
+        // A model colour no hex literal writes, a colour dimmed, read back
+        // as it is to decide the `if` again.
+        (
+            "model {\n  tint: colour = #336699 * 0.7\n}\nlighting { exposure = if model.tint == #336699 * 0.7 { 1.5 * 2 } else { 9 } }",
+            "1.5",
+            "exposure",
+        ),
     ];
     for (i, (top, text, field)) in cases.iter().enumerate() {
         let doc = format!("{top}\nscene {{ size = (10px, 10px) }}\n");
@@ -1038,3 +1045,4 @@ fn a_derivation_is_written_as_its_whole_expression_with_its_brackets() {
         assert_eq!(&*d.written, expr);
     }
 }
+

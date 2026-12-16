@@ -807,7 +807,8 @@ theorem angle_arg {t : Ty} {v : Value} (hs : t.settled = true) (hv : conforms v 
   · rw [angle_value hs h hv]; rfl
 
 theorem colourArgs_cases {f : String} {ws : List Want} (h : colourArgs f = some ws) :
-    (f = "oklch" ∧ ws = [.ratio, .ratio, .angle]) ∨ (f = "mix" ∧ ws = [.colour, .colour, .ratio]) ∨
+    (f = "oklch" ∧ ws = [.ratio, .ratio, .angle]) ∨ (f = "linear_rgb" ∧ ws = [.ratio, .ratio, .ratio]) ∨
+      (f = "mix" ∧ ws = [.colour, .colour, .ratio]) ∨
       ((f = "lighten" ∨ f = "darken" ∨ f = "saturate" ∨ f = "desaturate") ∧ ws = [.colour, .ratio]) := by
   unfold colourArgs at h
   repeat' split at h
@@ -816,7 +817,10 @@ theorem colourArgs_cases {f : String} {ws : List Want} (h : colourArgs f = some 
 /-- `colour_call` given the wrong number of arguments refuses them. -/
 theorem colourVal_len {f : String} {ws : List Want} {vs : List Value} (hc : colourArgs f = some ws)
     (h : vs.length ≠ ws.length) : colourVal f vs = [.refused] := by
-  rcases colourArgs_cases hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨hf, rfl⟩
+  rcases colourArgs_cases hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨hf, rfl⟩
+  · match vs, h with
+    | [_, _, _], h => simp at h
+    | [], _ | [_], _ | [_, _], _ | _ :: _ :: _ :: _ :: _, _ => simp [colourVal]
   · match vs, h with
     | [_, _, _], h => simp at h
     | [], _ | [_], _ | [_, _], _ | _ :: _ :: _ :: _ :: _, _ => simp [colourVal]
@@ -825,9 +829,10 @@ theorem colourVal_len {f : String} {ws : List Want} {vs : List Value} (hc : colo
     | [], _ | [_], _ | [_, _], _ | _ :: _ :: _ :: _ :: _, _ => simp [colourVal]
   · have ho : (f == "oklch") = false := by rcases hf with rfl | rfl | rfl | rfl <;> rfl
     have hm : (f == "mix") = false := by rcases hf with rfl | rfl | rfl | rfl <;> rfl
+    have hr : (f == "linear_rgb") = false := by rcases hf with rfl | rfl | rfl | rfl <;> rfl
     match vs, h with
     | [_, _], h => simp at h
-    | [], _ | [_], _ | _ :: _ :: _ :: _, _ => simp [colourVal, ho, hm]
+    | [], _ | [_], _ | _ :: _ :: _ :: _, _ => simp [colourVal, ho, hm, hr]
 
 /-- What `colour_call` makes of arguments each of which is what its want
 takes, or not: a colour, or past a bound, or refused just where one is not. -/
@@ -842,7 +847,7 @@ theorem colourVal_args {f : String} {ws : List Want} {tys : List Ty} {vs : List 
     have : colourSaid ws tys = true := by simp [colourSaid, hl]
     simp [this]
   simp only [ne_eq, Decidable.not_not] at hl
-  rcases colourArgs_cases hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨hf, rfl⟩
+  rcases colourArgs_cases hc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨hf, rfl⟩
   · match tys, vs, hb, hl with
     | [t0, t1, t2], [v0, v1, v2], .cons h0 (.cons h1 (.cons h2 .nil)), _ =>
       simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hs
@@ -850,6 +855,15 @@ theorem colourVal_args {f : String} {ws : List Want} {tys : List Ty} {vs : List 
       have r1 := ratio_arg hs.2.1 h1
       have r2 := angle_arg hs.2.2 h2
       cases e0 : satisfies .ratio t0 <;> cases e1 : satisfies .ratio t1 <;> cases e2 : satisfies .angle t2 <;>
+        simp [colourSaid, colourVal, r0, r1, r2, e0, e1, e2, Good, conforms]
+    | [], _, _, hl | [_], _, _, hl | [_, _], _, _, hl | _ :: _ :: _ :: _ :: _, _, _, hl => simp at hl
+  · match tys, vs, hb, hl with
+    | [t0, t1, t2], [v0, v1, v2], .cons h0 (.cons h1 (.cons h2 .nil)), _ =>
+      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hs
+      have r0 := ratio_arg hs.1 h0
+      have r1 := ratio_arg hs.2.1 h1
+      have r2 := ratio_arg hs.2.2 h2
+      cases e0 : satisfies .ratio t0 <;> cases e1 : satisfies .ratio t1 <;> cases e2 : satisfies .ratio t2 <;>
         simp [colourSaid, colourVal, r0, r1, r2, e0, e1, e2, Good, conforms]
     | [], _, _, hl | [_], _, _, hl | [_, _], _, _, hl | _ :: _ :: _ :: _ :: _, _, _, hl => simp at hl
   · match tys, vs, hb, hl with
@@ -863,13 +877,14 @@ theorem colourVal_args {f : String} {ws : List Want} {tys : List Ty} {vs : List 
     | [], _, _, hl | [_], _, _, hl | [_, _], _, _, hl | _ :: _ :: _ :: _ :: _, _, _, hl => simp at hl
   · have ho : (f == "oklch") = false := by rcases hf with rfl | rfl | rfl | rfl <;> rfl
     have hm : (f == "mix") = false := by rcases hf with rfl | rfl | rfl | rfl <;> rfl
+    have hr : (f == "linear_rgb") = false := by rcases hf with rfl | rfl | rfl | rfl <;> rfl
     match tys, vs, hb, hl with
     | [t0, t1], [v0, v1], .cons h0 (.cons h1 .nil), _ =>
       simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hs
       have r0 := colour_arg hs.1 h0
       have r1 := ratio_arg hs.2 h1
       cases e0 : satisfies .colour t0 <;> cases e1 : satisfies .ratio t1 <;>
-        simp [colourSaid, colourVal, colourGiven, ho, hm, r0, r1, e0, e1, Good, conforms]
+        simp [colourSaid, colourVal, colourGiven, ho, hm, hr, r0, r1, e0, e1, Good, conforms]
     | [], _, _, hl | [_], _, _, hl | _ :: _ :: _ :: _, _, _, hl => simp at hl
 
 /-- A colour function's outcomes have a value, or a refusal. -/
@@ -912,7 +927,7 @@ theorem unseen_of_said {f : String} {tys : List Ty} (h : (funTy f tys).2 = false
     refusedUnseen f tys.length = false := by
   cases hc : colourArgs f with
   | some ws =>
-    rcases colourArgs_cases hc with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl | rfl | rfl | rfl, -⟩ <;> rfl
+    rcases colourArgs_cases hc with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl | rfl | rfl | rfl, -⟩ <;> rfl
   | none => exact unseen_of_arity (funTy_said hc h).2
 
 theorem mixedTys_unmeasured {f : String} (h : measuredArgs f = (0, none)) :

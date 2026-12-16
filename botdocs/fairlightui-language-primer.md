@@ -491,6 +491,7 @@ The list is closed, and every call is arity-checked:
 | `signed(v, places)`, `signed(v, places, width)` | the same, always with a sign: `signed(12.34, 1, 6)` is `+012.3` |
 | `fill(v, n)` | a list of `n` copies of `v`: `fill(0, 100)` |
 | `oklch(l, c, h)` | a colour of OKLCH lightness `l` (0 to 1), chroma `c` and hue `h`, an angle: `oklch(0.66, 0.197, 23deg)` |
+| `linear_rgb(r, g, b)` | the colour of those amounts of red, green and blue light, linear, exactly: `linear_rgb(0.5, 0.2, 0)`. Mostly what the tools write a colour as when no hex literal is it |
 | `mix(a, b, f)` | the colour `f` (0 to 1) of the way from `a` to `b`, in OKLab, where halfway looks halfway |
 | `lighten(c, by)`, `darken(c, by)` | `c` with its OKLCH lightness moved by `by`, a bare number: `lighten(c, 0.1)` |
 | `saturate(c, by)`, `desaturate(c, by)` | `c` with its OKLCH chroma moved by `by`, a bare number: `saturate(c, 0.05)`. Chroma runs from 0, a grey, to about 0.3, the most a display shows, and a grey stays a grey |

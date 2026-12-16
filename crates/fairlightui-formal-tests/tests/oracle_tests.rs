@@ -237,6 +237,7 @@ fn colour_calls(seed: u64) -> Vec<Question<Evaluated>> {
     for _ in 0..8 {
         let (f, wants): (&str, &[&str]) = g.pick(&[
             ("oklch", &["ratio", "ratio", "angle"][..]),
+            ("linear_rgb", &["ratio", "ratio", "ratio"][..]),
             ("mix", &["colour", "colour", "ratio"][..]),
             ("lighten", &["colour", "ratio"][..]),
             ("darken", &["colour", "ratio"][..]),

@@ -364,7 +364,6 @@ impl Value {
     }
 }
 
-/// Trim a float to something a legend would show.
 /// `v` written as exactly as reads back as it: whole where it is, and
 /// otherwise in as many places as it takes, which a derivation says a
 /// number came to in, for a replay to read back.
@@ -375,6 +374,19 @@ pub fn exact_num(v: f32) -> String {
     }
 }
 
+/// The opaque colour `c` written as exactly as reads back as it: as the hex
+/// literal that is it, where one is, and otherwise as its channels of
+/// light, `linear_rgb(r, g, b)`.
+pub fn exact_colour(c: Color) -> String {
+    assert_eq!(c.a, 1.0, "a document makes no colour that is not opaque");
+    let [r, g, b, _] = c.to_srgb8();
+    match Color::hex(u32::from_be_bytes([0, r, g, b])) == c {
+        true => format!("#{r:02x}{g:02x}{b:02x}"),
+        false => format!("linear_rgb({}, {}, {})", exact_num(c.r), exact_num(c.g), exact_num(c.b)),
+    }
+}
+
+/// Trim a float to something a legend would show.
 pub fn format_num(v: f32) -> String {
     if v.fract() == 0.0 && v.abs() < 1e9 {
         format!("{}", v as i64)

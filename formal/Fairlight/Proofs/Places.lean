@@ -508,7 +508,7 @@ theorem argAt_formed (a : At) (f : String) (j : Nat) : (argAt a f j).formed = fa
   · rename_i ws hc
     unfold wantAt; split
     · rename_i wi hwi
-      rcases colourArgs_cases hc with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;>
+      rcases colourArgs_cases hc with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;>
         have := List.mem_of_getElem? hwi <;> simp at this <;> rcases this with rfl | rfl | rfl <;> rfl
     · rfl
   · split

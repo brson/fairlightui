@@ -1414,7 +1414,7 @@ impl<'a> Env<'a> {
 /// The closed set of functions a document may call.
 pub const FUNCTIONS: &[&str] = &[
     "lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "fill", "fixed",
-    "signed", "oklch", "mix", "lighten", "darken", "saturate", "desaturate",
+    "signed", "oklch", "linear_rgb", "mix", "lighten", "darken", "saturate", "desaturate",
 ];
 
 /// One argument of a colour function.
@@ -1435,11 +1435,13 @@ const fn arg(want: Want, what: &'static str, fraction: bool) -> ColourArg {
 /// The functions that make a colour, and the arguments each takes.
 pub fn colour_function(name: &str) -> Option<&'static [ColourArg]> {
     const OKLCH: &[ColourArg] = &[arg(Want::Ratio, "lightness", true), arg(Want::Ratio, "chroma", false), arg(Want::Angle, "hue", false)];
+    const LINEAR_RGB: &[ColourArg] = &[arg(Want::Ratio, "red", false), arg(Want::Ratio, "green", false), arg(Want::Ratio, "blue", false)];
     const MIX: &[ColourArg] =
         &[arg(Want::Colour, "first colour", false), arg(Want::Colour, "second colour", false), arg(Want::Ratio, "fraction", true)];
     const SHIFT: &[ColourArg] = &[arg(Want::Colour, "colour", false), arg(Want::Ratio, "amount", true)];
     match name {
         "oklch" => Some(OKLCH),
+        "linear_rgb" => Some(LINEAR_RGB),
         "mix" => Some(MIX),
         "lighten" | "darken" | "saturate" | "desaturate" => Some(SHIFT),
         _ => None,
@@ -1729,6 +1731,13 @@ pub fn not_whole(what: &str, this: &str) -> String {
 /// OKLCH and give the nearest colour the display shows: see
 /// [`Color::oklch`].
 ///
+/// `linear_rgb(r, g, b)` is the colour of those amounts of red, green and
+/// blue light, linear, as the renderer has them, none below 0 and any above
+/// 1, which is a light: the one spelling of every colour, which a hex
+/// literal is only of those at eight bits that are no brighter than white,
+/// and so what a colour a document computed is written as where it is
+/// written out to be read again.
+///
 /// A colour given is one the display shows, no brighter than white: a light
 /// is made by scaling a colour after, `lighten(c, 0.1) * 6`.
 fn colour_call(name: &str, vs: &[Value], args: &[Expr], span: Span) -> Result<Color, Diag> {
@@ -1780,6 +1789,16 @@ fn colour_call(name: &str, vs: &[Value], args: &[Expr], span: Span) -> Result<Co
                 }
             };
             Color::oklch(l, c, h)
+        }
+        "linear_rgb" => {
+            let channel = |i: usize, what: &str| -> Result<f32, Diag> {
+                let v = number(i, what)?;
+                if v < 0.0 {
+                    return Err(Diag::new(args[i].span, format!("`linear_rgb`'s {what} is not less than 0, found {v}")));
+                }
+                finite(i, what, v)
+            };
+            Color::linear(channel(0, "red")?, channel(1, "green")?, channel(2, "blue")?, 1.0)
         }
         "mix" => {
             let t = within(2, "fraction", number(2, "fraction")?)?;
@@ -2196,6 +2215,26 @@ mod tests {
         assert!(err("oklch(0.5, 1 / 0, 250deg)").message.contains("chroma is a finite number, found inf"));
         assert!(err("oklch(0.5, -1 / 0, 250deg)").message.contains("chroma is not less than 0"));
         assert!(matches!(ev("oklch(0.5, 1000000, 250deg)"), Value::Colour(..)));
+    }
+
+    /// `linear_rgb` is the colour of its channels exactly, a hex colour's
+    /// among them, and any brighter than white, which is a light; a channel
+    /// is a bare number, none below 0 or endless.
+    #[test]
+    fn linear_rgb_is_its_channels_exactly() {
+        let c = Color::hex(0x336699);
+        let written = format!("linear_rgb({}, {}, {}) == #336699", c.r, c.g, c.b);
+        assert!(matches!(ev(&written), Value::Bool(true)), "{written}");
+        match ev("linear_rgb(0.1234567, 6, 0)") {
+            Value::Colour(c, _) => assert_eq!(c, Color::linear(0.1234567, 6.0, 0.0, 1.0)),
+            v => panic!("{}", v.kind()),
+        }
+        assert!(matches!(ev("linear_rgb(0.5, 0.5, 0.5) * 2 == linear_rgb(1, 1, 1)"), Value::Bool(true)));
+        assert!(err("linear_rgb(0.5, -0.1, 0.5)").message.contains("`linear_rgb`'s green is not less than 0"));
+        assert!(err("linear_rgb(0.5, 0.5, 1 / 0)").message.contains("`linear_rgb`'s blue is a finite number"));
+        assert!(err("linear_rgb(0 / 0, 0.5, 0.5)").message.contains("`linear_rgb`'s red is a finite number"));
+        assert!(err("linear_rgb(0.5px, 0.5, 0.5)").message.contains("red is a bare number"));
+        assert!(err("linear_rgb(0.5, 0.5)").message.contains("takes 3 arguments"));
     }
 
     /// `saturate` and `desaturate` move the chroma each its own way, and
