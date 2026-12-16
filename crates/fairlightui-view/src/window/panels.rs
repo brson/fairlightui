@@ -80,8 +80,9 @@ enum ToOverlay {
 #[derive(Clone, Copy, PartialEq)]
 struct Browsed(bool);
 
-/// What reloading a panel's document has come to: how many times it has,
-/// which the host snaps the animator for, and what to say about it.
+/// What the panels' documents have come to: how many times one has been
+/// reloaded, which the host snaps the animator for, and what they have to
+/// say.
 #[derive(Default)]
 struct Reloads {
     generation: Cell<u64>,
@@ -89,24 +90,12 @@ struct Reloads {
 }
 
 impl Reloads {
-    fn reloaded(&self, said: Option<String>) {
-        if let Some(said) = said {
-            self.generation.set(self.generation.get() + 1);
-            self.said.borrow_mut().push(Notice::Note(said));
-        }
-    }
-
-    /// What a document hosted with its controllers said, and whether it
-    /// was reloaded.
+    /// What a panel's document said, and whether it was reloaded.
     fn heard(&self, reloaded: bool, said: Vec<Notice>) {
         if reloaded {
             self.generation.set(self.generation.get() + 1);
         }
         self.said.borrow_mut().extend(said);
-    }
-
-    fn refused(&self, name: &str, scheme: Scheme, e: String) {
-        self.said.borrow_mut().push(Notice::Fault(format!("{name}: will not draw {scheme}\n{e}\n")));
     }
 
     fn take(&self) -> Vec<Notice> {
@@ -187,8 +176,11 @@ impl App for Overlay {
         match view {
             MARK => {
                 let mut mark = self.mark.borrow_mut();
-                self.reloads.reloaded(mark.refresh());
-                mark.scene(metrics)
+                let generation = mark.generation();
+                mark.refresh();
+                let scene = mark.scene(metrics);
+                self.reloads.heard(mark.generation() != generation, mark.take_notices());
+                scene
             }
             SIDEBAR => {
                 let mut sidebar = self.sidebar.borrow_mut();
@@ -252,13 +244,11 @@ impl App for Overlay {
     }
 
     fn scheme(&mut self, scheme: Scheme) {
-        // Said with what they say when they are next drawn.
+        // A document that will not draw in it says so when it is next
+        // drawn.
         self.sidebar.get_mut().scheme(scheme);
-        // Said with what it says when it is next drawn.
         self.browser.get_mut().scheme(scheme);
-        if let Err(e) = self.mark.get_mut().scheme(scheme) {
-            self.reloads.refused("mark", scheme, e);
-        }
+        self.mark.get_mut().scheme(scheme);
     }
 
     fn window(&mut self, window: Option<Size>) {
@@ -285,10 +275,12 @@ impl App for Overlay {
         self.reloads.take()
     }
 
-    /// Every message but the inspector may change what a part shows, and
-    /// each view's scene is kept if it does not. The inspector changes with
-    /// every frame of a pan, which only the sidebar might show, so it asks
-    /// for the views only when the sidebar would change.
+    /// Every message but the inspector may change what a part shows, and each
+    /// view's scene is kept if it does not.
+    ///
+    /// The inspector changes with every frame of a pan, which only the sidebar
+    /// might show, so it asks for the views only when the sidebar would
+    /// change.
     fn message(&mut self, message: Message) -> bool {
         let message = match message.downcast::<Watched>() {
             Ok(watched) => {
@@ -496,6 +488,7 @@ impl Panels {
         self.overlay().scheme(scheme);
     }
 
+    /// Open the browser, or fold it to its switch: the key that does.
     pub fn toggle_browser(&mut self) {
         self.overlay().message(Box::new(ToOverlay::ToggleBrowser));
     }

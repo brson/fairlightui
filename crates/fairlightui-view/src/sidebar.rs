@@ -2,15 +2,14 @@
 //!
 //! `inspector.fui` is the sidebar's frame, and its three pages are
 //! components of their own: `rig_page.fui`, `finish_page.fui` and
-//! `lighting_page.fui`. Behind the frame is a [`Frame`] and behind each page
+//! `lighting_page.fui`. Behind the frame is a `Frame` and behind each page
 //! a controller of its own, which write what the page shows and turn what
 //! its controls write into what they ask for.
 //!
 //! What they show is not theirs. The rig is the [`Inspector`], which the
-//! window keeps and tells the sidebar of; the finish page is a
-//! [`Picker`](picker::Picker) and the lighting page a
-//! [`LightingPage`](lighting_page::LightingPage), which hear the viewed scene
-//! and each other's edits whether they are shown or not. So [`Sidebar`]
+//! window keeps and tells the sidebar of; the finish page is a [`Picker`]
+//! and the lighting page a [`LightingPage`], which hear the viewed scene and
+//! each other's edits whether they are shown or not. So [`Sidebar`]
 //! keeps those, shares them with the controllers, and has the controllers
 //! write them out again whenever it changes them. What a gesture asks of the
 //! window and of the viewed source comes back from [`Sidebar::apply`] as
@@ -66,9 +65,11 @@ pub fn design() -> Size {
 pub enum Said {
     /// Of the inspector, which the window keeps.
     Command(Command),
-    /// Of the viewed source: an edit one of the pages made, a slider's
-    /// gesture beginning, ending or abandoned, or an undo, a redo, a revert
-    /// or a commit. Each page has been told of it already.
+    /// Of the viewed source: an edit one of the pages made, a slider's gesture
+    /// beginning, ending or abandoned, or an undo, a redo, a revert or a
+    /// commit.
+    ///
+    /// Each page has been told of it already.
     Revise(Revision),
 }
 
@@ -657,7 +658,9 @@ impl Sidebar {
     }
 
     /// The scene last built, for routing a gesture to the controls that were
-    /// drawn, and how it docks. `None` before the first.
+    /// drawn, and how it docks.
+    ///
+    /// `None` before the first.
     pub fn last(&self) -> Option<(&Arc<Scene>, Dock)> {
         self.built.as_ref().map(|(_, scene, dock)| (scene, *dock))
     }
@@ -716,8 +719,10 @@ fn momentary(name: &str) -> Command {
 }
 
 /// What the shading page says is missing, from the descriptions the table
-/// already carries. All off is not flat paint: with no key and no ambient
-/// there is no light at all, and what is left is only what makes its own.
+/// already carries.
+///
+/// All off is not flat paint: with no key and no ambient there is no light at
+/// all, and what is left is only what makes its own.
 fn caption(layers: &Layers) -> String {
     let off: Vec<usize> = (0..LAYERS.len()).filter(|i| !layers[*i]).collect();
     match off.as_slice() {

@@ -14,8 +14,10 @@ pub const FLAGS: &str = include_str!("flags.txt");
 /// deciding which [`App`](crate::App) to run, which is what the viewer does.
 #[derive(Clone, Debug)]
 pub struct Args {
-    /// A positional path, if one was given. [`run`](crate::run) rejects it; a host that
-    /// wants it consults it and calls [`run_with`](crate::run_with).
+    /// A positional path, if one was given.
+    ///
+    /// [`run`](crate::run) rejects it; a host that wants it consults it and calls
+    /// [`run_with`](crate::run_with).
     pub scene: Option<String>,
     pub png: Option<String>,
     pub dump: Option<String>,
@@ -25,12 +27,16 @@ pub struct Args {
     /// `--complete`: `--check` loads with [`fairlightui_lang::Mode::Complete`].
     pub complete: bool,
     pub caps: bool,
-    /// Multiple of the scene's natural size. Ignored when `size` is given.
+    /// Multiple of the scene's natural size.
+    ///
+    /// Ignored when `size` is given.
     pub zoom: f32,
     /// An explicit target size, overriding `zoom`.
     pub size: Option<(u32, u32)>,
-    /// Exit cleanly after this many frames. Exists so the shutdown path can be
-    /// exercised without a human closing a window.
+    /// Exit cleanly after this many frames.
+    ///
+    /// Exists so the shutdown path can be exercised without a human closing a
+    /// window.
     pub frames: Option<u32>,
     /// Which monitor to open on: an index, or part of the monitor's name.
     ///
@@ -90,8 +96,10 @@ pub struct Args {
     /// `FAIRLIGHTUI_UI_SCALE`, which is where a machine-specific answer
     /// belongs, the way `FAIRLIGHTUI_DISPLAY` is.
     pub ui_scale: f32,
-    /// `--pixels`: draw the scene at 1:1 and enlarge it, nearest-neighbour,
-    /// rather than drawing it again at the zoom. See [`Placement`](crate::Placement).
+    /// `--pixels`: draw the scene at 1:1 and enlarge it, nearest-neighbour, rather
+    /// than drawing it again at the zoom.
+    ///
+    /// See [`Placement`](crate::Placement).
     pub pixels: bool,
     /// `--timing`: say where the frames' time goes, every two seconds.
     ///
@@ -105,12 +113,16 @@ pub struct Args {
     /// display to render it. Applied whether or not there is a sidebar --
     /// which is the point, since the headless path has no window at all.
     pub rig: Option<String>,
-    /// `--scheme light|dark`: draw in this one whatever the window system
-    /// asks for. Without it a window follows the system, and a PNG or a
-    /// dump, which has no system to ask, is dark.
+    /// `--scheme light|dark`: draw in this one whatever the window system asks
+    /// for.
+    ///
+    /// Without it a window follows the system, and a PNG or a dump, which has
+    /// no system to ask, is dark.
     pub scheme: Option<Scheme>,
-    /// `--view lit|height`: what the scene is drawn as, in the window and in
-    /// a PNG. H switches it in the window. The sidebar is always lit.
+    /// `--view lit|height`: what the scene is drawn as, in the window and in a
+    /// PNG.
+    ///
+    /// H switches it in the window. The sidebar is always lit.
     pub view: View,
 }
 

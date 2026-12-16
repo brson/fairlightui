@@ -62,6 +62,8 @@ struct Row {
     written: bool,
 }
 
+/// The lighting page's state: the document's rig, field by field, from the
+/// newest scene, the field and literal chosen, and the edits drafted.
 #[derive(Default)]
 pub struct LightingPage {
     rows: Vec<Row>,
@@ -136,8 +138,9 @@ impl LightingPage {
     }
 
     /// Slider `i` of [`View::sliders`] moved to `normalized`: the edit it
-    /// makes, if it changes what is written, for the app to draft. The
-    /// chosen literal's come first, and then the field's own, which moves
+    /// makes, if it changes what is written, for the app to draft.
+    ///
+    /// The chosen literal's come first, and then the field's own, which moves
     /// the chosen literal to whatever makes the field what it asks.
     pub fn set(&mut self, i: usize, normalized: f32) -> Option<SourceEdit> {
         let row = &self.rows[self.chosen_row()?];

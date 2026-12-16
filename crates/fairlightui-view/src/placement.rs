@@ -23,7 +23,9 @@ use fairlightui_gpu::Magnify;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
     /// Where the picture lands in the target, which is what the router
-    /// hit-tests against. Its offset is whole pixels.
+    /// hit-tests against.
+    ///
+    /// Its offset is whole pixels.
     pub fit: Fit,
     /// The fit the display list is drawn at, into a texture of `size`.
     pub drawn: Fit,

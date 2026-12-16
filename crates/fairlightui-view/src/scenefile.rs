@@ -161,10 +161,11 @@ pub fn read(path: impl AsRef<Path>) -> Result<Scene, Error> {
 /// watch -- leave the viewer open and rewrite the file.
 pub struct SceneFile {
     path: PathBuf,
-    /// The last scene that parsed. A generator rewriting the file is not
-    /// atomic, so a frame can land on a half-written one; showing the previous
-    /// scene for that frame is the only answer that is not a lie about what
-    /// the file contains.
+    /// The last scene that parsed.
+    ///
+    /// A generator rewriting the file is not atomic, so a frame can land on a
+    /// half-written one; showing the previous scene for that frame is the only
+    /// answer that is not a lie about what the file contains.
     last: RefCell<Scene>,
     /// When the file was last written, as of the last time it was read.
     stamp: Cell<Option<SystemTime>>,

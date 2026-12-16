@@ -16,14 +16,18 @@ pub struct Startup {
 }
 
 impl Startup {
+    /// Start counting now.
     pub fn new() -> Self {
         Startup { began: Instant::now(), marks: Vec::new() }
     }
 
+    /// `step` has just finished.
     pub fn mark(&mut self, step: &'static str) {
         self.marks.push((step, Instant::now()));
     }
 
+    /// The line that reports it: each step's time since the one before, and
+    /// the total.
     pub fn report(&self) -> String {
         let mut line = String::from("startup:");
         let mut last = self.began;
@@ -36,9 +40,10 @@ impl Startup {
     }
 }
 
-/// The host's half of where a frame goes, summed; the renderer keeps the
-/// rest. Every stage is per frame drawn except `build`, which is per scene
-/// built, since most frames build nothing.
+/// The host's half of where a frame goes, summed; the renderer keeps the rest.
+///
+/// Every stage is per frame drawn except `build`, which is per scene built,
+/// since most frames build nothing.
 pub struct Stages {
     since: Instant,
     pub frames: u32,
@@ -53,6 +58,7 @@ pub struct Stages {
 }
 
 impl Stages {
+    /// Start summing now.
     pub fn new() -> Self {
         Stages {
             since: Instant::now(),

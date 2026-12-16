@@ -1,10 +1,10 @@
 //! The sidebar's state: the rig being drawn with, the shading switches, the
 //! zoom and pan of the canvas, and how the sidebar itself is laid out.
 //!
-//! Everything the viewer knows that the scene does not. The sidebar's
-//! document, [`crate::sidebar`], is a view of it, and every control there and
-//! every shortcut key is a [`Command`] applied here, so the whole of what the
-//! sidebar does can be tested without drawing it.
+//! Everything the viewer knows that the scene does not. The window's thread
+//! keeps it; the sidebar, [`crate::sidebar`], shows it, and every control
+//! there and every shortcut key is a [`Command`] applied here, so the whole
+//! of what the sidebar does can be tested without drawing it.
 //!
 //! The sidebar is lit by a rig of its own rather than the one edited here.
 //! Switch every layer of the scene's shading off and the sidebar is still lit
@@ -74,6 +74,7 @@ impl Tab {
     /// how `inspector.fui` names it.
     pub const ALL: [Tab; 6] = [Tab::Shading, Tab::Key, Tab::KeyColour, Tab::FillTone, Tab::Occlusion, Tab::Studio];
 
+    /// What the page's switch says.
     pub fn name(self) -> &'static str {
         match self {
             Tab::Shading => "SHADING",
@@ -113,8 +114,10 @@ pub enum Mode {
 /// Where the rig being drawn comes from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Source {
-    /// The scene's own, whatever it is this frame. The sidebar shows it and
-    /// tracks it, so a document that animates its rig moves the sliders.
+    /// The scene's own, whatever it is this frame.
+    ///
+    /// The sidebar shows it and tracks it, so a document that animates its rig
+    /// moves the sliders.
     #[default]
     Scene,
     /// The sidebar's stored rig, which the scene's no longer overwrites.
@@ -167,16 +170,20 @@ pub struct Inspector {
     pub mode: Mode,
     pub tab: Tab,
     pub source: Source,
-    /// The rig the sliders show. While [`Source::Scene`] it is overwritten
-    /// from the scene every frame, which is what makes adopting it seamless:
-    /// flipping to [`Source::Viewer`] starts exactly where the scene was.
+    /// The rig the sliders show.
+    ///
+    /// While [`Source::Scene`] it is overwritten from the scene every frame,
+    /// which is what makes adopting it seamless: flipping to
+    /// [`Source::Viewer`] starts exactly where the scene was.
     pub rig: Lighting,
     pub layers: Layers,
     /// The last hue dialled, which is what HUE shows and SAT turns while the
     /// key is grey and has none of its own. See [`rig::key_hue`].
     pub hue: f32,
     /// Logical pixels per scene pixel, or in pixel mode device pixels per
-    /// scene pixel. Not a fit: the window does not decide this.
+    /// scene pixel.
+    ///
+    /// Not a fit: the window does not decide this.
     pub zoom: f32,
     /// How far the scene has been dragged from centred in its canvas.
     pub pan: LogicalPoint,
@@ -194,10 +201,13 @@ pub struct Inspector {
     /// it: there the zoom is in device pixels, and FIT and the pan limits
     /// work in logical ones.
     pub unit: ScaleFactor,
-    /// Whether the sidebar is drawn at all. Hidden, the canvas is the window.
+    /// Whether the sidebar is drawn at all.
+    ///
+    /// Hidden, the canvas is the window.
     pub shown: bool,
-    /// Whether the sidebar is folded away to the switch that opens it. The
-    /// canvas is the window, as when hidden, and the switch is drawn over
+    /// Whether the sidebar is folded away to the switch that opens it.
+    ///
+    /// The canvas is the window, as when hidden, and the switch is drawn over
     /// it.
     pub collapsed: bool,
     /// Logical pixels the browser takes from the window's left, which the

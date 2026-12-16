@@ -17,7 +17,8 @@ use fairlightui_lang::Document;
 
 use crate::document::DocumentApp;
 
-/// The scene's size, as the document's `scene` block declares it.
+/// The scene's width and height, as the document's `scene` block declares
+/// them.
 pub const WIDTH: f32 = 840.0;
 pub const HEIGHT: f32 = 340.0;
 

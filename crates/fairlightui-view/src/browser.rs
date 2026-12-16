@@ -77,11 +77,13 @@ impl Line {
 /// counted rather than shown.
 const MADE_OF: usize = 16;
 
-/// What a property was made from, beneath it: each part as written,
-/// indented by how deep it is, with what it came to, and each literal with
-/// where it is written. A part reached twice is shown once.
+/// What a property was made from, beneath it: each part as written, indented
+/// by how deep it is, with what it came to, and each literal with where it is
+/// written.
+///
+/// A part reached twice is shown once.
 fn made_of(out: &mut Vec<Line>, d: &Derived) {
-    fn walk<'a>(out: &mut Vec<Line>, d: &'a Derived, depth: usize, seen: &mut Vec<*const Derived>, left: &mut usize, cut: &mut usize) {
+    fn walk(out: &mut Vec<Line>, d: &Derived, depth: usize, seen: &mut Vec<*const Derived>, left: &mut usize, cut: &mut usize) {
         for part in &d.parts {
             if *left == 0 {
                 *cut += 1;
@@ -261,8 +263,10 @@ impl Tree {
 
     /// Select the innermost element under `at`, in the scene's units (see
     /// [`element_at`]), opening everything it is inside so it has a line, and
-    /// bringing that into view. Returns whether anything was; where nothing
-    /// was, the selection is let go of.
+    /// bringing that into view.
+    ///
+    /// Returns whether anything was; where nothing was, the selection is let
+    /// go of.
     fn pick(&mut self, scope: &mut Scope<'_>, scene: &Scene, at: Point) -> bool {
         let i = self.outline().and_then(|o| element_at(o, &scene.display, at));
         let Some(i) = i else {
@@ -607,8 +611,10 @@ impl Browser {
     }
 
     /// Select the innermost element under `at`, in the scene's units (see
-    /// [`element_at`]), and bring it into view. Returns whether anything
-    /// was; where nothing was, the selection is let go of.
+    /// [`element_at`]), and bring it into view.
+    ///
+    /// Returns whether anything was; where nothing was, the selection is let
+    /// go of.
     pub fn pick(&mut self, scene: &Scene, at: Point) -> bool {
         self.tell(|t, scope| {
             let picked = t.pick(scope, scene, at);
@@ -657,8 +663,10 @@ impl Browser {
         (&**scene, dock.fit(window, unit))
     }
 
-    /// The scene last built, for routing a gesture to the controls that
-    /// were drawn, and how it docks. `None` before the first.
+    /// The scene last built, for routing a gesture to the controls that were
+    /// drawn, and how it docks.
+    ///
+    /// `None` before the first.
     pub fn last(&self) -> Option<(&Arc<Scene>, Dock)> {
         self.built.as_ref().map(|(_, scene, dock)| (scene, *dock))
     }

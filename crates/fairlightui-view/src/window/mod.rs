@@ -233,8 +233,9 @@ impl Host {
 
     /// Tell the scene and the panels which scheme is in force: the sidebar's
     /// choice where there is one, which `--scheme` seeded, and otherwise the
-    /// flag; failing both, the window system's. A system that says nothing
-    /// gets the default.
+    /// flag; failing both, the window system's.
+    ///
+    /// A system that says nothing gets the default.
     ///
     /// Called after anything that may have changed it. Saying the same
     /// scheme again costs nothing, since a document that is already in it

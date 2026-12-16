@@ -74,8 +74,10 @@ pub fn run(args: &Args, rig_flags: &RigFlags, mut app: impl App) {
     println!("wrote {path} ({w}x{h}) from a {}x{} scene", natural.w, natural.h);
 }
 
-/// The border a fitted scene sits on. Black rather than the scene's own
-/// backdrop, so it reads as "outside the UI" and not as part of it.
+/// The border a fitted scene sits on.
+///
+/// Black rather than the scene's own backdrop, so it reads as "outside the UI"
+/// and not as part of it.
 const LETTERBOX: [u8; 3] = [0, 0, 0];
 
 fn write_png(path: &str, img: &fairlightui_gpu::Image) -> std::io::Result<()> {

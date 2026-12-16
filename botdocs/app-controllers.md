@@ -130,6 +130,10 @@ changed a slot, which is what the sidebar keeps its last scene against:
 an inspector told at every frame of a pan writes what is already there,
 and builds nothing.
 
+The mark, the outline of the browser's selection over the scene, has no
+Rust behind it but is hosted by a `Hosted` too, so every panel reloads and
+says what is wrong the one way, and `PanelDoc` is gone.
+
 ## Which examples are hosted so
 
 `nonogram` (a component's controller) and `glyphs` (the document's own,

@@ -25,15 +25,17 @@ pub fn prefer_hardware_driver() {
     unsafe { std::env::set_var("GALLIUM_DRIVER", "d3d12") };
 }
 
+/// Nothing to prefer: only WSL needs the driver chosen.
 #[cfg(not(target_os = "linux"))]
 pub fn prefer_hardware_driver() {}
 
 /// Print what `--caps` prints: the adapters, which one a window would get,
 /// and what the display reports where it can be asked.
 ///
-/// For a host with no [`App`](crate::App) to hand [`run_with`](crate::run_with), which is the viewer
-/// before it has a file to open. The same rule as `run_with` applies: call it
-/// before starting a thread of your own.
+/// For a host with no [`App`](crate::App) to hand
+/// [`run_with`](crate::run_with), which is the viewer before it has a file to
+/// open. The same rule as `run_with` applies: call it before starting a
+/// thread of your own.
 pub fn caps() {
     prefer_hardware_driver();
     report_capabilities();

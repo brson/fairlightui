@@ -4,8 +4,8 @@
 //! A click on the canvas finds the innermost element there, what painted
 //! there or what holds it and painted nothing there, such as a `row`
 //! between its children, and holds it by its own box's
-//! [`Key`](fairlightui_core::node::Key) and its name, which a reload keeps. The scene says where that element's
-//! `finish` was written, where it drew one
+//! [`Key`](fairlightui_core::node::Key) and its name, which a reload keeps.
+//! The scene says where that element's `finish` was written, where it drew one
 //! ([`Sources`](fairlightui_core::source::Sources)): the literal its albedo
 //! was, through however many names, and its material's definition. A
 //! slider moved on the page is turned into a [`SourceEdit`] of one of those
@@ -192,10 +192,13 @@ struct Property {
     owns: Vec<(String, Arc<Derived>, (f32, f32))>,
 }
 
+/// One of a property's own sliders: the name of the value it moves, how
+/// that value was made, the literal it rewrites, and its span.
+type Own<'a> = (&'a str, &'a Arc<Derived>, Site, (f32, f32));
+
 impl Property {
-    /// Its sliders of its own the literal chosen moves: each value it is
-    /// of, its name, the literal, and the span.
-    fn solved<'a>(&'a self, chooser: &Chooser) -> Vec<(&'a str, &'a Arc<Derived>, Site, (f32, f32))> {
+    /// Its sliders of its own the literal chosen moves.
+    fn solved(&self, chooser: &Chooser) -> Vec<Own<'_>> {
         self.owns
             .iter()
             .filter_map(|(label, d, span)| {
@@ -253,6 +256,8 @@ impl Finished {
     }
 }
 
+/// The finish page's state: what is picked in the viewed scene, what its
+/// finish was made of, the literal chosen in that, and the edits drafted.
 #[derive(Default)]
 pub struct Picker {
     /// The element picked, by its own box's key and its name, which is how

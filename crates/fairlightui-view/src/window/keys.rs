@@ -22,7 +22,9 @@ pub enum Shortcut {
     HeightView,
 }
 
-/// The shortcut `key` is, if any. Letters are the same either case.
+/// The shortcut `key` is, if any.
+///
+/// Letters are the same either case.
 pub fn shortcut(key: &Key) -> Option<Shortcut> {
     let c = match key {
         Key::Named(NamedKey::Escape) => return Some(Shortcut::Exit),
@@ -68,6 +70,7 @@ pub fn key_name(key: &Key) -> Option<KeyName> {
     })
 }
 
+/// The toolkit's name for a mouse button, every other button the middle.
 pub fn button(b: MouseButton) -> Button {
     match b {
         MouseButton::Left => Button::Left,
@@ -76,6 +79,7 @@ pub fn button(b: MouseButton) -> Button {
     }
 }
 
+/// The toolkit's modifiers, from the window system's.
 pub fn modifiers(m: ModifiersState) -> Modifiers {
     Modifiers { shift: m.shift_key(), ctrl: m.control_key(), alt: m.alt_key() }
 }

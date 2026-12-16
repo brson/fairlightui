@@ -40,7 +40,9 @@ pub struct State {
     pub swapchain: Swapchain,
     pub renderer: Renderer,
     pub window: Arc<Window>,
-    /// Kept to re-ask the display what it can do. Nothing else needs it.
+    /// Kept to re-ask the display what it can do.
+    ///
+    /// Nothing else needs it.
     adapter: wgpu::Adapter,
     present: Present,
     /// Whether the window has been made visible, which it is once the first

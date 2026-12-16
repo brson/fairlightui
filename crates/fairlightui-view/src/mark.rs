@@ -11,29 +11,35 @@ use fairlightui_core::display::DisplayList;
 use fairlightui_core::geom::Rect;
 use fairlightui_core::scene::Scene;
 use fairlightui_core::text::TextMeasure;
-use fairlightui_lang::{Scheme, Value};
+use fairlightui_lang::{Document, Hosted, Notice, Scheme, Value};
 
-use crate::panel::{self, PanelDoc, Refresh};
+use crate::panel;
 
+/// The outline: its document, what it is told, and the scene last built.
 pub struct Mark {
-    panel: PanelDoc,
+    hosted: Hosted,
     /// The selected element's box, in the viewed scene's units.
     pub rect: Option<Rect>,
     /// The viewed scene's units per logical pixel where it is drawn.
     pub px: f32,
-    /// The scene last built, and the box and width it shows.
-    built: Option<((Option<Rect>, f32), Arc<Scene>)>,
+    /// The scene last built, and what it was built from: the box, the
+    /// width, and which reload of the document and which scheme.
+    built: Option<(Built, Arc<Scene>)>,
 }
 
+type Built = (Option<Rect>, f32, u64, Scheme);
+
 impl Mark {
+    /// The outline, with nothing selected.
     pub fn open() -> Result<Mark, String> {
-        Ok(Mark { panel: PanelDoc::open("mark", panel::path("mark.fui"))?, rect: None, px: 1.0, built: None })
+        let hosted = Hosted::new(Document::open_in(panel::files()?, panel::path("mark.fui"))?);
+        Ok(Mark { hosted, rect: None, px: 1.0, built: None })
     }
 
     /// The outline, or nothing drawn when nothing is selected: the scene
     /// last built, unless what it shows has changed since.
     pub fn scene(&mut self, metrics: &mut dyn TextMeasure) -> Arc<Scene> {
-        let shows = (self.rect, self.px);
+        let shows = (self.rect, self.px, self.hosted.generation(), self.hosted.doc.scheme());
         if let Some((was, scene)) = &self.built
             && *was == shows
         {
@@ -45,40 +51,44 @@ impl Mark {
     }
 
     fn build(&mut self, metrics: &mut dyn TextMeasure) -> Scene {
-        let doc = &mut self.panel.doc;
         let Some(rect) = self.rect else {
+            let doc = &self.hosted.doc;
             return Scene::new(DisplayList::default(), doc.materials().clone(), *doc.lighting());
         };
-        let m = &mut doc.model;
+        let m = &mut self.hosted.doc.model;
         m.set("on", Value::Bool(true));
         m.set("x", Value::num(rect.x));
         m.set("y", Value::num(rect.y));
         m.set("w", Value::num(rect.w));
         m.set("h", Value::num(rect.h));
         m.set("px", Value::num(self.px));
-        doc.scene(0.0, metrics).unwrap_or_else(|e| panic!("{e}"))
+        self.hosted.frame(0.0, metrics)
     }
 
-    /// Reload the document if it has been saved since; see
-    /// [`PanelDoc::refresh`].
-    pub fn refresh(&mut self) -> Option<String> {
-        match self.panel.refresh() {
-            Refresh::Unchanged => None,
-            Refresh::Refused(said) => Some(said),
-            Refresh::Reloaded(said) => {
-                self.built = None;
-                Some(said)
-            }
-        }
+    /// Reload the document if it has been saved since, keeping the one it
+    /// had if the new one will not load.
+    pub fn refresh(&mut self) {
+        self.hosted.reload_if_changed(|_, _| {});
     }
 
+    /// How many times the document has been reloaded.
+    pub fn generation(&self) -> u64 {
+        self.hosted.generation()
+    }
+
+    /// What the outline has to say: reloads, and frames that failed.
+    pub fn take_notices(&mut self) -> Vec<Notice> {
+        self.hosted.take_notices()
+    }
+
+    /// Whether a file the document was read from has been saved since it
+    /// was last looked at.
     pub fn saved(&self) -> bool {
-        self.panel.saved()
+        self.hosted.changed()
     }
 
     /// Draw in `scheme`, as the scene beneath it is.
-    pub fn scheme(&mut self, scheme: Scheme) -> Result<(), String> {
-        self.built = None;
-        self.panel.scheme(scheme)
+    pub fn scheme(&mut self, scheme: Scheme) {
+        self.hosted.set_scheme(scheme);
     }
 }

@@ -68,8 +68,9 @@ pub fn switched(layers: &Layers, mut rig: Lighting) -> Lighting {
 /// One numeric field of the rig, as a slider and as a name.
 pub struct Param {
     /// As the `.fui` `lighting` block spells it, so what PRINT writes can be
-    /// pasted into a document unedited. A test holds this to
-    /// `fairlightui_lang::schema::LIGHTING`.
+    /// pasted into a document unedited.
+    ///
+    /// A test holds this to `fairlightui_lang::schema::LIGHTING`.
     pub name: &'static str,
     pub label: &'static str,
     pub unit: &'static str,
@@ -272,7 +273,9 @@ pub const TINT: [Tint; 2] =
     [Tint { label: "HUE", unit: "deg", max: 360.0 }, Tint { label: "SAT", unit: "", max: 1.0 }];
 
 /// The hue the sidebar starts from: what a white key turns as its saturation
-/// is raised, before any hue has been dialled. Warm, as a key usually is.
+/// is raised, before any hue has been dialled.
+///
+/// Warm, as a key usually is.
 pub const DEFAULT_HUE: f32 = 30.0;
 
 /// A colour's hue in degrees, or `None` if it is grey, and its saturation.

@@ -117,9 +117,11 @@ impl Editor {
     }
 }
 
-/// How a literal written for `place` is edited. A number written whole
-/// where a fraction or a factor goes is not held to whole ones: the place
-/// takes any, and `1` where a fraction goes is the end of one.
+/// How a literal written for `place` is edited.
+///
+/// A number written whole where a fraction or a factor goes is not held to
+/// whole ones: the place takes any, and `1` where a fraction goes is the end
+/// of one.
 fn editor(l: &Literal, place: Place, span: Option<(f32, f32)>) -> Editor {
     let fraction = place == Place::Fraction;
     match *l {
@@ -135,12 +137,13 @@ fn editor(l: &Literal, place: Place, span: Option<(f32, f32)>) -> Editor {
 }
 
 /// The range a number's slider spans: its span, where a place it is written
-/// for says where it is usefully moved, stretched to take it where it is
-/// past that; an angle once round, a fraction from nothing to one, as a
-/// lightness or a mix is; and otherwise from nothing to twice it, or either
-/// side of nothing for a negative one, and at least a whole one. A whole
-/// number's is whole numbers. A fraction's, where one is wanted, is 0 to 1
-/// whatever it is now.
+/// for says where it is usefully moved, stretched to take it where it is past
+/// that; an angle once round, a fraction from nothing to one, as a lightness
+/// or a mix is; and otherwise from nothing to twice it, or either side of
+/// nothing for a negative one, and at least a whole one.
+///
+/// A whole number's is whole numbers. A fraction's, where one is wanted, is 0
+/// to 1 whatever it is now.
 fn range(value: f32, unit: Unit, whole: bool, fraction: bool, span: Option<(f32, f32)>) -> (f32, f32) {
     if let Some((lo, hi)) = span {
         return (lo.min(value), hi.max(value));
@@ -194,10 +197,12 @@ fn leaves(d: &Derived) -> Vec<Site> {
     out
 }
 
-/// The tree of `d`, or of its parts, a line a part, the literals among them
-/// by their index in `leaves`, at most [`MADE`] lines. A part reached twice
-/// is shown once. A literal says where it is written, and how many other
-/// elements, `others`, it is a leaf of too, since rewriting it changes them.
+/// The tree of `d`, or of its parts, a line a part, the literals among them by
+/// their index in `leaves`, at most [`MADE`] lines.
+///
+/// A part reached twice is shown once. A literal says where it is written, and
+/// how many other elements, `others`, it is a leaf of too, since rewriting it
+/// changes them.
 fn made_of(d: &Arc<Derived>, whole: bool, leaves: &[Site], others: &[usize]) -> Vec<Made> {
     struct Walk<'a> {
         out: Vec<Made>,
@@ -292,10 +297,12 @@ pub struct Tree {
 }
 
 impl Tree {
-    /// The tree of `d`, of the outline `o` whose literals are `placed`:
-    /// from `d` itself when `whole`, and otherwise from its parts, which a
-    /// page that says where `d` is written does. A literal says how many
-    /// elements but `element`, and those it is inside, it reaches.
+    /// The tree of `d`, of the outline `o` whose literals are `placed`: from
+    /// `d` itself when `whole`, and otherwise from its parts, which a page
+    /// that says where `d` is written does.
+    ///
+    /// A literal says how many elements but `element`, and those it is inside,
+    /// it reaches.
     pub fn of(
         d: &Arc<Derived>,
         whole: bool,
@@ -367,11 +374,12 @@ impl Chooser {
         self.asked = Some(tree.leaves[leaf].clone());
     }
 
-    /// The literal the first sliders rewrite, by its index in the leaves:
-    /// the one asked for, while it is one of them, or else `prefer`, or else
-    /// the first with sliders, or else the first that can be edited at all.
-    /// A boolean comes after any slider, since a condition is less often
-    /// what is being tuned than what it chose.
+    /// The literal the first sliders rewrite, by its index in the leaves: the
+    /// one asked for, while it is one of them, or else `prefer`, or else the
+    /// first with sliders, or else the first that can be edited at all.
+    ///
+    /// A boolean comes after any slider, since a condition is less often what
+    /// is being tuned than what it chose.
     pub fn chosen(&self, tree: &Tree, prefer: Option<&Site>) -> Option<usize> {
         let at = |s: &Site| tree.leaves.iter().position(|l| same(l, s));
         self.asked
@@ -548,12 +556,13 @@ pub fn rounded(value: &str) -> String {
     }
 }
 
-/// The literal a value's own slider moves, and the slider's span: the
-/// literal chosen in the tree the value is of, where it is a number that
-/// feeds the value through an operator or a function, and the value is a
-/// number with a span. A value its literal is as it is needs no slider but
-/// the literal's; nor does one the literal is not of, one of a pair whose
-/// other the literal makes.
+/// The literal a value's own slider moves, and the slider's span: the literal
+/// chosen in the tree the value is of, where it is a number that feeds the
+/// value through an operator or a function, and the value is a number with a
+/// span.
+///
+/// A value its literal is as it is needs no slider but the literal's; nor does
+/// one the literal is not of, one of a pair whose other the literal makes.
 pub fn solved(d: &Derived, tree: &Tree, chooser: &Chooser, span: Option<(f32, f32)>) -> Option<(Site, (f32, f32))> {
     let site = &tree.leaves[chooser.chosen(tree, None)?];
     if !matches!(Literal::read(&site.text), Literal::Int(_) | Literal::Num(..)) {
