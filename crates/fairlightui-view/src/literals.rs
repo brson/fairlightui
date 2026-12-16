@@ -532,11 +532,17 @@ pub fn listed(d: &Derived) -> String {
 }
 
 /// What a derivation says a value came to, as a page shows it: a number,
-/// which it says exactly, to thousandths, and anything else as it says.
+/// which it says exactly, to thousandths, as each in a list or a tuple, and
+/// anything else as it says.
 pub fn rounded(value: &str) -> String {
+    let each = |xs: &[fairlightui_lang::ast::Expr]| -> Vec<String> {
+        xs.iter().map(|x| rounded(&value[x.span.start..x.span.end])).collect()
+    };
     match parse_expr(value).map(|e| e.kind) {
         Ok(ExprKind::Num(v, u)) => format!("{}{}", format_num(v), u.as_str()),
         Ok(ExprKind::Unary("-", x)) if let ExprKind::Num(v, u) = x.kind => format!("-{}{}", format_num(v), u.as_str()),
+        Ok(ExprKind::List(xs)) => format!("[{}]", each(&xs).join(", ")),
+        Ok(ExprKind::Tuple(xs)) => format!("({})", each(&xs).join(", ")),
         _ => value.to_string(),
     }
 }
@@ -670,6 +676,15 @@ fn lch_hex([l, c, h]: [f32; 3]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_rounds_a_number_alone_or_in_a_list_and_nothing_else() {
+        assert_eq!(rounded("0.1234567"), "0.123");
+        assert_eq!(rounded("-0.1234567px"), "-0.123px");
+        assert_eq!(rounded("[3, -0.1234567, [0.5, #336699]]"), "[3, -0.123, [0.5, #336699]]");
+        assert_eq!(rounded("(0.1234567px, 10px)"), "(0.123px, 10px)");
+        assert_eq!(rounded("about #336699 alpha 0.502"), "about #336699 alpha 0.502");
+    }
 
     #[test]
     fn a_literal_survives_the_trip_through_lch() {

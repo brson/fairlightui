@@ -17,6 +17,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use fairlightui_core::color::Color;
 use fairlightui_core::material::MaterialId;
 use fairlightui_core::source::{Derived, How, Site};
 
@@ -31,10 +32,28 @@ use super::{Program, shown};
 /// What a value is, as an explanation shows it: as the browser does, but a
 /// number exactly, and a finish by its paint and light and a record by its
 /// fields, which the browser leaves to its own panes.
+///
+/// A replay reads a value no literal fed back from this, so what it writes
+/// is the value exactly, or is not read at all (`tests/read_back.rs`): a
+/// colour no hex literal writes, and a tuple of one, are written so that
+/// nothing reads them.
 pub fn described(v: &Value) -> String {
     match v {
         // Exactly, for a replay to read back; a page rounds it to show it.
         Value::Num(x, u) => format!("{}{}", crate::value::exact_num(*x), u.as_str()),
+        Value::Colour(c, _) => {
+            let [r, g, b, _] = c.to_srgb8();
+            let hex = format!("#{r:02x}{g:02x}{b:02x}");
+            match (Color::hex(u32::from_be_bytes([0, r, g, b])) == *c, c.a == 1.0) {
+                (true, _) => hex,
+                (false, true) => format!("about {hex}"),
+                // Not read back, so to the thousandth a page shows.
+                (false, false) => format!("about {hex} alpha {}", crate::value::format_num(c.a)),
+            }
+        }
+        Value::List(xs) => format!("[{}]", xs.iter().map(described).collect::<Vec<_>>().join(", ")),
+        Value::Tuple(xs) if xs.len() == 1 => format!("one of ({})", described(&xs[0])),
+        Value::Tuple(xs) => format!("({})", xs.iter().map(described).collect::<Vec<_>>().join(", ")),
         Value::Finish(f, _) => {
             let [r, g, b, _] = f.solid().to_srgb8();
             let mut s = format!("albedo #{r:02x}{g:02x}{b:02x}");

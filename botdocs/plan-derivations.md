@@ -357,7 +357,9 @@ the next to be useful.
   evaluator itself (`eval` of the operator over names bound to the parts
   made again), a read of the model or the host read back from what the
   derivation says it came to (which it writes exactly, and a page rounds
-  to show), and nothing where the edit would change a decision: an `if`
+  to show; or, where the language has no literal for it exactly, a colour
+  that is not a hex colour, such as one with an alpha, so that nothing
+  reads it, `about #336699 alpha 0.5`: `tests/read_back.rs`), and nothing where the edit would change a decision: an `if`
   taken the other way, an element read by an index the edit moved, or an
   element or a field the read did not take but the frame makes all the
   same refusing (`{ a = base * 2, b = [1][floor(base)] }.a`). `replay::span` steps out from where the
