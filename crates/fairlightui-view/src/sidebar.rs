@@ -30,7 +30,7 @@ use fairlightui_core::source::{Revision, SourceEdit};
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_core::window::{LogicalSize, ScaleFactor};
-use fairlightui_lang::{Controller, Document, Hosted, Notice, Scheme, Scope, Value};
+use fairlightui_lang::{BoundTo, Controller, Document, Hosted, Notice, Scheme, Scope, Value};
 
 use crate::browser::Ident;
 use crate::inspector::{Command, Inspector, Mode, Source, Tab};
@@ -117,39 +117,23 @@ trait Writes: Controller {
     fn write(&mut self, scope: &mut Scope<'_>);
 }
 
-fn int(scope: &Scope<'_>, name: &str) -> i64 {
-    scope.get(name).as_int().expect("an int")
+/// What the control an intent came from writes when pressed: a number.
+fn num(b: &BoundTo) -> i64 {
+    b.payload.as_ref().and_then(Value::as_num).unwrap_or_else(|| panic!("a switch on `{}` writes a number", b.slot)) as i64
 }
 
-fn nums(scope: &Scope<'_>, name: &str) -> Vec<f32> {
-    let Value::List(xs) = scope.get(name) else { panic!("`{name}` is a list") };
-    xs.iter().map(|v| v.as_num().expect("a number")).collect()
-}
-
-/// Which of `now` differ from `was`, and what they are now.
-fn moved(was: &[f32], now: &[f32]) -> Vec<(usize, f32)> {
-    now.iter().enumerate().filter(|(i, v)| was.get(*i) != Some(v)).map(|(i, v)| (i, *v)).collect()
-}
-
-/// The momentary switch pressed, if one was, its slot set back so the next
-/// press of the same is heard.
-fn pressed(scope: &mut Scope<'_>) -> Option<String> {
-    let Value::Str(name) = scope.get("act") else { panic!("`act` is a name") };
-    let name = name.as_str().to_string();
-    if name.is_empty() {
-        return None;
+/// What the momentary switch an intent came from writes: its name.
+fn name(b: &BoundTo) -> &str {
+    match &b.payload {
+        Some(Value::Str(name)) => name.as_str(),
+        other => panic!("a momentary switch writes a name, not {other:?}"),
     }
-    scope.set("act", text(""));
-    Some(name)
 }
 
 /// The Rust behind `inspector.fui` itself: folding it away, the mode, the
 /// drafts, the scheme, the zoom and the width.
 struct Frame {
     shared: Rc<Shared>,
-    /// What the switches that toggle were, as last written or heard.
-    collapsed: bool,
-    pixels: bool,
 }
 
 impl Controller for Frame {
@@ -157,40 +141,31 @@ impl Controller for Frame {
         self.write(scope);
     }
 
-    fn changed(&mut self, scope: &mut Scope<'_>, slot: &str) {
-        let shared = &self.shared;
-        let command = match slot {
-            "collapsed" | "pixels" => {
-                let now = scope.get(slot).as_bool().expect("a bool");
-                let was = if slot == "collapsed" { &mut self.collapsed } else { &mut self.pixels };
-                if std::mem::replace(was, now) == now {
-                    return;
-                }
-                if slot == "collapsed" { Command::Collapse } else { Command::Pixels }
-            }
-            "mode" => Command::Mode(match int(scope, "mode") {
+    fn apply(&mut self, scope: &mut Scope<'_>, action: Action) {
+        let Some(b) = scope.bound(&action) else { return };
+        let command = match (action, b.slot.as_str()) {
+            (Action::SetValue { normalized, .. }, "edge") => Command::Edge(normalized),
+            (Action::Activate { .. }, "collapsed") => Command::Collapse,
+            (Action::Activate { .. }, "pixels") => Command::Pixels,
+            (Action::Activate { .. }, "mode") => Command::Mode(match num(&b) {
                 0 => Mode::Rig,
                 1 => Mode::Finish,
                 2 => Mode::Lighting,
                 other => panic!("`inspector.fui` has a mode switch writing {other}, which nothing answers"),
             }),
-            "scheme" => Command::Scheme(match int(scope, "scheme") {
+            (Action::Activate { .. }, "scheme") => Command::Scheme(match num(&b) {
                 0 => None,
                 1 => Some(Scheme::Light),
                 2 => Some(Scheme::Dark),
                 other => panic!("`inspector.fui` has a scheme switch writing {other}, which nothing answers"),
             }),
-            "edge" => Command::Edge(scope.get("edge").as_num().expect("a number")),
-            "act" => {
-                let Some(name) = pressed(scope) else { return };
-                if let Some(revision) = revision(&name) {
-                    return shared.ask(Out::Revise(revision));
-                }
-                momentary(&name)
-            }
+            (Action::Activate { .. }, "act") => match revision(name(&b)) {
+                Some(revision) => return self.shared.ask(Out::Revise(revision)),
+                None => momentary(name(&b)),
+            },
             _ => return,
         };
-        shared.ask(Out::Command(command));
+        self.shared.ask(Out::Command(command));
     }
 }
 
@@ -201,7 +176,6 @@ impl Writes for Frame {
         scope.set("edge", Value::num(Inspector::edge(insp.width)));
         scope.set("collapsed", Value::Bool(insp.collapsed));
         scope.set("pixels", Value::Bool(insp.pixels));
-        (self.collapsed, self.pixels) = (insp.collapsed, insp.pixels);
         let mode = match insp.mode {
             Mode::Rig => 0,
             Mode::Finish => 1,
@@ -228,9 +202,6 @@ impl Writes for Frame {
 /// controls ask of the window.
 struct RigPage {
     shared: Rc<Shared>,
-    /// What the toggles and the sliders were, as last written or heard.
-    layers: Vec<f32>,
-    vals: Vec<f32>,
 }
 
 impl Controller for RigPage {
@@ -238,37 +209,21 @@ impl Controller for RigPage {
         self.write(scope);
     }
 
-    fn changed(&mut self, scope: &mut Scope<'_>, slot: &str) {
-        let commands: Vec<Command> = match slot {
-            "source" => vec![Command::Source(if int(scope, "source") == 0 { Source::Scene } else { Source::Viewer })],
-            "tab" => {
-                let i = int(scope, "tab") as usize;
-                vec![Command::Tab(*Tab::ALL.get(i).unwrap_or_else(|| panic!("`rig_page.fui` has a tab {i}")))]
+    fn apply(&mut self, scope: &mut Scope<'_>, action: Action) {
+        let Some(b) = scope.bound(&action) else { return };
+        let command = match (action, b.slot.as_str(), b.index) {
+            (Action::SetValue { normalized, .. }, "vals", Some(i)) if i < PARAMS.len() => Command::Param(i, normalized),
+            (Action::SetValue { normalized, .. }, "vals", Some(i)) => Command::Tint(i - PARAMS.len(), normalized),
+            (Action::Activate { .. }, "layers", Some(i)) => Command::Layer(i),
+            (Action::Activate { .. }, "source", _) => Command::Source(if num(&b) == 0 { Source::Scene } else { Source::Viewer }),
+            (Action::Activate { .. }, "tab", _) => {
+                let i = num(&b) as usize;
+                Command::Tab(*Tab::ALL.get(i).unwrap_or_else(|| panic!("`rig_page.fui` has a tab {i}")))
             }
-            "layers" => {
-                let Value::List(xs) = scope.get("layers") else { panic!("`layers` is a list") };
-                let now: Vec<f32> = xs.iter().map(|v| if v.as_bool().expect("a bool") { 1.0 } else { 0.0 }).collect();
-                let toggled = moved(&self.layers, &now);
-                self.layers = now;
-                toggled.into_iter().map(|(i, _)| Command::Layer(i)).collect()
-            }
-            "vals" => {
-                let now = nums(scope, "vals");
-                let slid = moved(&self.vals, &now);
-                self.vals = now;
-                slid.into_iter()
-                    .map(|(i, v)| if i < PARAMS.len() { Command::Param(i, v) } else { Command::Tint(i - PARAMS.len(), v) })
-                    .collect()
-            }
-            "act" => match pressed(scope) {
-                Some(name) => vec![momentary(&name)],
-                None => return,
-            },
+            (Action::Activate { .. }, "act", _) => momentary(name(&b)),
             _ => return,
         };
-        for command in commands {
-            self.shared.ask(Out::Command(command));
-        }
+        self.shared.ask(Out::Command(command));
     }
 }
 
@@ -303,13 +258,11 @@ impl Writes for RigPage {
         scope.set("tab", Value::int(insp.tab.index() as i64));
         scope.set("source", Value::int(if insp.source == Source::Viewer { 1 } else { 0 }));
         scope.set("layers", Value::List(insp.layers.iter().map(|on| Value::Bool(*on)).collect()));
-        self.layers = insp.layers.iter().map(|on| if *on { 1.0 } else { 0.0 }).collect();
-        self.vals = PARAMS
+        let vals = PARAMS
             .iter()
             .map(|p| p.normalized(&insp.rig))
-            .chain((0..TINT.len()).map(|i| rig::tint_normalized(i, &insp.rig, insp.hue)))
-            .collect();
-        scope.set("vals", Value::List(self.vals.iter().map(|v| Value::num(*v)).collect()));
+            .chain((0..TINT.len()).map(|i| rig::tint_normalized(i, &insp.rig, insp.hue)));
+        scope.set("vals", Value::List(vals.map(Value::num).collect()));
         let key = rig::key_color_shown(&insp.rig);
         scope.set("key_color", Value::colour(key));
         scope.set("key_hex", text(&rig::hex(key)));
@@ -317,9 +270,12 @@ impl Writes for RigPage {
     }
 }
 
-/// A slider's gesture, which is one step of the edits it makes: begun and
-/// ended, or abandoned.
-fn gesture(shared: &Shared, action: Action) {
+/// A slider's gesture on a page that rewrites the document, which is one
+/// step of the edits it makes: begun and ended, or abandoned.
+fn gesture(shared: &Shared, action: &Action, b: &BoundTo) {
+    if b.slot != "vals" {
+        return;
+    }
     match action {
         Action::Begin { .. } | Action::End { .. } => shared.ask(Out::Revise(Revision::Close)),
         Action::Cancel { .. } => shared.ask(Out::Revise(Revision::Abandon)),
@@ -343,20 +299,14 @@ fn made(lines: &[Made]) -> Value {
     Value::List(lines.collect())
 }
 
-fn vals(sliders: &[Slider]) -> Vec<f32> {
-    sliders.iter().map(|s| s.at).collect()
-}
-
-fn list(xs: &[f32]) -> Value {
-    Value::List(xs.iter().map(|v| Value::num(*v)).collect())
+fn vals(sliders: &[Slider]) -> Value {
+    Value::List(sliders.iter().map(|s| Value::num(s.at)).collect())
 }
 
 /// The Rust behind `finish_page.fui`: the viewer's [`Picker`], and the
 /// edits its sliders and switches make.
 struct FinishPage {
     shared: Rc<Shared>,
-    /// What the sliders were, as last written or heard.
-    vals: Vec<f32>,
 }
 
 impl Controller for FinishPage {
@@ -364,26 +314,21 @@ impl Controller for FinishPage {
         self.write(scope);
     }
 
-    fn apply(&mut self, _: &mut Scope<'_>, action: Action) {
-        gesture(&self.shared, action);
-    }
-
-    fn changed(&mut self, scope: &mut Scope<'_>, slot: &str) {
+    fn apply(&mut self, scope: &mut Scope<'_>, action: Action) {
+        let Some(b) = scope.bound(&action) else { return };
         let shared = &self.shared;
+        gesture(shared, &action, &b);
         let mut picker = shared.picker.borrow_mut();
-        match slot {
-            "vals" => {
-                let now = nums(scope, "vals");
-                for (i, v) in moved(&self.vals, &now) {
-                    shared.edited(Page::Finish, picker.set(i, v), false);
-                }
-                self.vals = now;
+        match (action, b.slot.as_str()) {
+            (Action::SetValue { normalized, .. }, "vals") => {
+                let i = b.index.expect("a slider of the list");
+                shared.edited(Page::Finish, picker.set(i, normalized), false);
             }
-            "leaf" => picker.choose_literal(int(scope, "leaf") as usize),
-            "prop" => picker.choose_prop(int(scope, "prop") as usize),
+            (Action::Activate { .. }, "leaf") => picker.choose_literal(num(&b) as usize),
+            (Action::Activate { .. }, "prop") => picker.choose_prop(num(&b) as usize),
             // A switch is a gesture of its own, one step to undo.
-            "mat" => shared.edited(Page::Finish, picker.name_material(int(scope, "mat") as usize), true),
-            "flag" => shared.edited(Page::Finish, picker.flag(int(scope, "flag") == 1), true),
+            (Action::Activate { .. }, "mat") => shared.edited(Page::Finish, picker.name_material(num(&b) as usize), true),
+            (Action::Activate { .. }, "flag") => shared.edited(Page::Finish, picker.flag(num(&b) == 1), true),
             _ => {}
         }
     }
@@ -412,8 +357,7 @@ impl Writes for FinishPage {
             ])
         });
         scope.set("params", Value::List(params.collect()));
-        self.vals = vals(&f.sliders);
-        scope.set("vals", list(&self.vals));
+        scope.set("vals", vals(&f.sliders));
         scope.set("made", made(&f.made));
         scope.set("leaf", Value::int(f.chosen.map_or(-1, |i| i as i64)));
         scope.set("flag", Value::int(f.flag.map_or(-1, i64::from)));
@@ -429,8 +373,6 @@ impl Writes for FinishPage {
 /// the edits its sliders and switches make.
 struct LightingControl {
     shared: Rc<Shared>,
-    /// What the sliders were, as last written or heard.
-    vals: Vec<f32>,
 }
 
 impl Controller for LightingControl {
@@ -438,28 +380,22 @@ impl Controller for LightingControl {
         self.write(scope);
     }
 
-    fn apply(&mut self, _: &mut Scope<'_>, action: Action) {
-        gesture(&self.shared, action);
-    }
-
-    fn changed(&mut self, scope: &mut Scope<'_>, slot: &str) {
+    fn apply(&mut self, scope: &mut Scope<'_>, action: Action) {
+        let Some(b) = scope.bound(&action) else { return };
         let shared = &self.shared;
+        gesture(shared, &action, &b);
         let mut page = shared.lighting.borrow_mut();
-        match slot {
-            "vals" => {
-                let now = nums(scope, "vals");
-                for (i, v) in moved(&self.vals, &now) {
-                    shared.edited(Page::Lighting, page.set(i, v), false);
-                }
-                self.vals = now;
+        match (action, b.slot.as_str()) {
+            (Action::SetValue { normalized, .. }, "vals") => {
+                let i = b.index.expect("a slider of the list");
+                shared.edited(Page::Lighting, page.set(i, normalized), false);
             }
-            "field" => page.choose_field(int(scope, "field") as usize),
-            "leaf" => page.choose_literal(int(scope, "leaf") as usize),
-            "flag" => shared.edited(Page::Lighting, page.flag(int(scope, "flag") == 1), true),
-            "act" => match pressed(scope).as_deref() {
-                Some("override") => shared.edited(Page::Lighting, page.override_here(), true),
-                Some(other) => panic!("`lighting_page.fui` names a momentary switch `{other}` that nothing answers"),
-                None => {}
+            (Action::Activate { .. }, "field") => page.choose_field(num(&b) as usize),
+            (Action::Activate { .. }, "leaf") => page.choose_literal(num(&b) as usize),
+            (Action::Activate { .. }, "flag") => shared.edited(Page::Lighting, page.flag(num(&b) == 1), true),
+            (Action::Activate { .. }, "act") => match name(&b) {
+                "override" => shared.edited(Page::Lighting, page.override_here(), true),
+                other => panic!("`lighting_page.fui` names a momentary switch `{other}` that nothing answers"),
             },
             _ => {}
         }
@@ -488,8 +424,7 @@ impl Writes for LightingControl {
             record(&[("label", text(&s.label)), ("unit", text(&s.unit)), ("lo", Value::num(s.lo)), ("hi", Value::num(s.hi))])
         });
         scope.set("params", Value::List(params.collect()));
-        self.vals = vals(&l.sliders);
-        scope.set("vals", list(&self.vals));
+        scope.set("vals", vals(&l.sliders));
     }
 }
 
@@ -534,16 +469,16 @@ impl Sidebar {
         let mut hosted = Hosted::new(Document::open_in(panel::files()?, path())?);
         let s = shared.clone();
         hosted.control(panel::path("rig_page.fui"), move |_| {
-            Box::new(RigPage { shared: s.clone(), layers: Vec::new(), vals: Vec::new() })
+            Box::new(RigPage { shared: s.clone() })
         });
         let s = shared.clone();
-        hosted.control(panel::path("finish_page.fui"), move |_| Box::new(FinishPage { shared: s.clone(), vals: Vec::new() }));
+        hosted.control(panel::path("finish_page.fui"), move |_| Box::new(FinishPage { shared: s.clone() }));
         let s = shared.clone();
         hosted.control(panel::path("lighting_page.fui"), move |_| {
-            Box::new(LightingControl { shared: s.clone(), vals: Vec::new() })
+            Box::new(LightingControl { shared: s.clone() })
         });
         let s = shared.clone();
-        hosted.control_root(move |_| Box::new(Frame { shared: s.clone(), collapsed: false, pixels: false }));
+        hosted.control_root(move |_| Box::new(Frame { shared: s.clone() }));
         Ok(Sidebar { hosted, shared, pointer: (None, Vec::new()), built: None })
     }
 
@@ -845,12 +780,5 @@ mod tests {
             }
         }
         assert!(names >= 13, "found only {names} momentary switches");
-    }
-
-    #[test]
-    fn a_slider_moved_is_told_apart_from_those_that_were_not() {
-        assert_eq!(moved(&[0.1, 0.2, 0.3], &[0.1, 0.25, 0.3]), [(1, 0.25)]);
-        assert_eq!(moved(&[], &[0.5]), [(0, 0.5)]);
-        assert!(moved(&[0.5], &[0.5]).is_empty());
     }
 }

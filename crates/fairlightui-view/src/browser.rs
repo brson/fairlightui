@@ -159,38 +159,38 @@ impl Controller for Tree {
         self.write(scope);
     }
 
-    /// A line pressed or its chevron, a list scrolled or laid out again, or
-    /// the split dragged.
+    /// A line pressed, or its chevron.
+    fn apply(&mut self, scope: &mut Scope<'_>, action: Action) {
+        let Some(b) = scope.bound(&action) else { return };
+        if b.slot != "sel" && b.slot != "toggle" {
+            return;
+        }
+        let line = b.payload.as_ref().and_then(Value::as_num).expect("a line writes its index") as usize;
+        // A line of a tree written since the frame it was pressed in may be
+        // gone.
+        let Some(&i) = self.in_view.get(line) else { return };
+        let i = i as usize;
+        if b.slot == "sel" {
+            self.select(scope, i);
+        } else {
+            let id = self.ident(i).expect("a line in view is of the outline");
+            let open = self.is_open_at(i);
+            self.toggled.insert(id, !open);
+            self.stale = true;
+        }
+        self.write(scope);
+    }
+
+    /// A list scrolled or laid out again, or the split dragged.
     fn changed(&mut self, scope: &mut Scope<'_>, slot: &str) {
         match slot {
-            "sel" | "toggle" => {
-                let line = scope.get(slot).as_int().expect("an int");
-                if line < 0 {
-                    return;
-                }
-                scope.set(slot, Value::int(-1));
-                // A line of a tree written since the frame it was pressed in
-                // may be gone.
-                let Some(&i) = self.in_view.get(line as usize) else { return };
-                let i = i as usize;
-                if slot == "sel" {
-                    self.select(scope, i);
-                } else {
-                    let id = self.ident(i).expect("a line in view is of the outline");
-                    let open = self.is_open_at(i);
-                    self.toggled.insert(id, !open);
-                    self.stale = true;
-                }
-            }
             "split" => {
                 let split = scope.get("split").as_num().expect("a number");
                 scope.set("split", Value::num(split.clamp(0.15, 0.85)));
-                return;
             }
-            "tree_first" | "tree_room" | "info_first" | "info_room" => {}
-            _ => return,
+            "tree_first" | "tree_room" | "info_first" | "info_room" => self.write(scope),
+            _ => {}
         }
-        self.write(scope);
     }
 }
 

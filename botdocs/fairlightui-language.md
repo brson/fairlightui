@@ -1720,7 +1720,8 @@ hosted.control("board.fui", |path| Box::new(Board::new(/* ... */)));
 
 Each gets a `Scope`, which reads and writes the instance's slots by the
 component's short names (`get`, `set`), names its controls
-(`id("cells").indexed(i)`), and knows its path. The file says everything its
+(`id("cells").indexed(i)`), says what the control an intent came from is
+bound to by those names (`bound`), and knows its path. The file says everything its
 controller touches: a read of a name the component does not declare panics,
 and so, when loaded strictly, does a write to one, or to an `in` slot.
 

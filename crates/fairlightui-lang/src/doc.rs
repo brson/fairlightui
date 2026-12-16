@@ -3907,6 +3907,22 @@ pub struct Scope<'m> {
     said: &'m mut Vec<Notice>,
     /// Counted up by a write that changes what a slot holds.
     changes: &'m mut u64,
+    /// What the last frame's controls are bound to.
+    bindings: &'m [(Id, Binding)],
+}
+
+/// What the control an intent came from is bound to, in its instance's
+/// terms: see [`Scope::bound`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoundTo {
+    /// The slot, by the component's name for it.
+    pub slot: String,
+    /// The element of the slot's list the control is bound to, as
+    /// `slot = model.vals[i]` binds it.
+    pub index: Option<usize>,
+    /// What an `Activate` writes; `None` for a continuous control, whose
+    /// `SetValue` carries its own.
+    pub payload: Option<Value>,
 }
 
 impl<'m> Scope<'m> {
@@ -3981,6 +3997,22 @@ impl<'m> Scope<'m> {
     /// notices: a save that failed, say.
     pub fn say(&mut self, notice: Notice) {
         self.said.push(notice);
+    }
+
+    /// What the control `action` came from is bound to, by this instance's
+    /// names: which slot, which element of it, and what a press writes.
+    ///
+    /// How a controller tells its controls apart in
+    /// [`Controller::apply`], every press of each, whether or not it changes
+    /// what the slot holds: a button pressed twice is heard twice, and a
+    /// slider in a list says which it is. `None` for a control bound to no
+    /// slot of this instance's, as one bound to a nested instance's own.
+    pub fn bound(&self, action: &Action) -> Option<BoundTo> {
+        let id = action_id(action);
+        let b = &self.bindings.iter().find(|(k, _)| *k == id)?.1;
+        let s = self.slots.iter().find(|s| s.stored == b.slot && (s.index.is_none() || s.index == b.index))?;
+        let index = if s.index.is_some() { None } else { b.index };
+        Some(BoundTo { slot: s.name.clone(), index, payload: b.payload.clone() })
     }
 }
 
@@ -4651,8 +4683,11 @@ impl Hosted {
             return;
         }
         let mut mine = Vec::new();
+        let doc = &mut self.doc;
+        let bindings = doc.bindings.borrow();
         let mut scope = Scope {
-            model: &mut self.doc.model,
+            bindings: &bindings,
+            model: &mut doc.model,
             prefix: &c.path,
             slots: &c.slots,
             wrote: &mut mine,
@@ -4671,7 +4706,7 @@ impl Hosted {
                     .or_else(|| payload.downcast_ref::<String>().cloned())
                     .unwrap_or_else(|| "a panic that says nothing".to_string());
                 c.stopped = true;
-                self.doc.model.mistake(
+                doc.model.mistake(
                     format!("the controller of `{}` panicked: {why}", c.path.trim_end_matches('/')),
                     "it is stopped until the document is next reloaded",
                 );

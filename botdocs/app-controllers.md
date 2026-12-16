@@ -112,13 +112,18 @@ the window, or a revision for the viewed source, an edit one page made
 having been told to the other already. The overlay and the tests pass
 those on and nothing else.
 
-A press is heard as a slot changing, so a switch whose value is already in
-its slot says nothing. Toggles and sliders are told apart by what the
-controller last wrote or heard (a slider's index is which value moved),
-and a momentary switch writes its name into `act`, which the controller
-sets back to `""` so the next press of the same is heard. A slider's
-gesture, its begin, end and cancel, comes to `apply`, since it writes no
-slot.
+A press is heard in `apply`, and told apart by `Scope::bound(&action)`:
+which of the instance's slots the control is bound to, by the component's
+names, which element of a list, and what a press writes -- through the
+library components the control is inside, as a `lib_switch` in a page.
+Every press of a switch is heard, whether or not it changes its slot, a
+slider says which of a list it is, and its begin, end and cancel come the
+same way. `changed` is left for what it is for: a slot something else
+wrote, as the browser's lists write where they are scrolled to for the
+tree to hear. A first cut heard presses as slots changing, and needed
+three conventions to make up for it -- a momentary switch's slot set back
+so the next press was heard, and toggles and sliders compared with what
+was last written to tell which moved -- which `bound` retired.
 
 `Hosted::changes` counts applied intents and controller writes that
 changed a slot, which is what the sidebar keeps its last scene against:

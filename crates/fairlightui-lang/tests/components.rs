@@ -1934,3 +1934,79 @@ fn a_host_tells_a_controller_and_whoever_reads_what_it_writes_hears() {
     h.reload(open(&main)).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(frame_texts(&mut h), ["3 6"], "what it was told is its own, written again");
 }
+
+/// A pad of a button and a slider for each of its values, each its own
+/// component, as a library's are.
+const BOUND_PAD: &str = r#"
+use "key.fui" as key
+use "knob.fui" as knob
+model { act: str = ""; vals: [number] = [0, 0] }
+scene {
+  size = (100px, 100px)
+  column {
+    key { id = undo; slot = model.act; value = "undo" }
+    for (i, v) in model.vals { knob { id = (k, i); slot = model.vals[i] } }
+    stack { id = own; bind = model.vals[0]; role = slider; size = (10px, 10px) }
+  }
+}
+"#;
+
+const KEY: &str = r#"
+props { value: str = "" }
+model { slot: str = "" }
+scene { size = (10px, 10px); stack { id = hit; bind = model.slot; value = value; role = button; size = (10px, 10px) } }
+"#;
+
+const KNOB: &str = r#"
+model { slot: number = 0 }
+scene { size = (10px, 10px); stack { id = hit; bind = model.slot; role = slider; size = (10px, 10px) } }
+"#;
+
+/// Writes down what each intent's control is bound to.
+struct Heard(Rc<RefCell<Vec<Option<fairlightui_lang::BoundTo>>>>);
+
+impl Controller for Heard {
+    fn start(&mut self, _: &mut Scope<'_>) {}
+
+    fn apply(&mut self, scope: &mut Scope<'_>, action: Action) {
+        self.0.borrow_mut().push(scope.bound(&action));
+    }
+}
+
+/// A controller tells its controls apart by what they are bound to, in its
+/// own names, through the library components they are in: every press of a
+/// button, whether or not it changes the slot, and which element of a list
+/// a slider is.
+#[test]
+fn a_controller_hears_which_of_its_slots_a_control_is_bound_to() {
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"pad.fui\" as pad\nscene { size = (100px, 100px); pad { id = p } }\n"),
+        ("pad.fui", BOUND_PAD),
+        ("key.fui", KEY),
+        ("knob.fui", KNOB),
+    ]);
+    let mut h = Hosted::new(open(&main));
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let log = heard.clone();
+    h.control(main.parent().unwrap().join("pad.fui"), move |_| Box::new(Heard(log.clone())));
+    // The sliders, in the order they are drawn: each knob's, then the pad's
+    // own.
+    let scene = h.frame(0.0, &mut FixedMetrics::default());
+    let sliders: Vec<Id> = scene
+        .display
+        .semantics
+        .iter()
+        .filter(|e| e.semantics.role == fairlightui_core::semantics::Role::Slider)
+        .map(|e| e.id.expect("a control"))
+        .collect();
+    assert_eq!(sliders.len(), 3);
+    let press = Action::Activate { id: Id::new("p/undo/hit") };
+    h.apply(press.clone());
+    h.apply(press);
+    h.apply(Action::SetValue { id: sliders[1], normalized: 0.5 });
+    h.apply(Action::SetValue { id: sliders[2], normalized: 0.25 });
+    let undo = fairlightui_lang::BoundTo { slot: "act".into(), index: None, payload: Some(Value::Str("undo".into())) };
+    let knob = fairlightui_lang::BoundTo { slot: "vals".into(), index: Some(1), payload: None };
+    let own = fairlightui_lang::BoundTo { slot: "vals".into(), index: Some(0), payload: None };
+    assert_eq!(*heard.borrow(), [Some(undo.clone()), Some(undo), Some(knob), Some(own)]);
+}

@@ -31,8 +31,8 @@ model {
   flag: int = -1
   params: [{ label: str, unit: str, lo: number, hi: number }] = [{ label = "VALUE", unit = "", lo = 0, hi = 1 }]
   vals: [number] = [0.5]
-  // Where OVERRIDE HERE writes its name, which the Rust behind it hears and
-  // sets back to "".
+  // Where a momentary switch writes its name, which the Rust behind this
+  // reads from the press.
   act: str = ""
 }
 

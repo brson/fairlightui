@@ -65,7 +65,7 @@ model {
   place: str = "doc.fui:16"
 
   // Where a tree line writes its index when its line is pressed, and when
-  // its chevron is, which the controller hears and sets back to -1.
+  // its chevron is, which the controller reads from the press.
   sel: int = -1
   toggle: int = -1
 }

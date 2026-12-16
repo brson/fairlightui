@@ -47,7 +47,7 @@ model {
   // 0 follows the window system, 1 is light and 2 dark.
   scheme: int = 0
   // Where a momentary switch writes its name, which the Rust behind this
-  // file hears and sets back to "".
+  // reads from the press.
   act: str = ""
 }
 

@@ -23,7 +23,7 @@ pub mod unit;
 pub mod value;
 
 pub use ast::Scheme;
-pub use doc::{Controller, Document, Hosted, Mode, Notice, Reuse, ReuseStats, Scope};
+pub use doc::{BoundTo, Controller, Document, Hosted, Mode, Notice, Reuse, ReuseStats, Scope};
 pub use env::Model;
 pub use files::Bundle;
 pub use fairlightui_vio::{DynFs, Fs};

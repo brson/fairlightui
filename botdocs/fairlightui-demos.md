@@ -430,6 +430,7 @@ a slot set to the value it already holds tells nobody.
 | `get(name)` | a slot, by the component's name for it |
 | `set(name, v)` | write a slot; panics on an `in` slot, the caller's to write |
 | `id("hit")`, `id("cells").indexed(i)` | the id of a control inside the instance |
+| `bound(&action)` | what the control an intent came from is bound to, by the instance's names: `BoundTo { slot, index, payload }`, through any library component it is in; how `apply` tells its controls apart, every press of each |
 | `path()` | the instance's path: `board`, `row[1]/right`; `""` for the document's own |
 | `say(notice)` | say something to the host, with the document's notices: a save that failed |
 
