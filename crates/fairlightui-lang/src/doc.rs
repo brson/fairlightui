@@ -841,6 +841,25 @@ impl Document {
         said
     }
 
+    /// The document's own model slots, as its controller's scope has them:
+    /// each stored under its own name, and typed as the check pass worked
+    /// out.
+    fn root_slots(&self) -> Vec<Slot> {
+        self.prog.modules[0]
+            .defaults
+            .iter()
+            .map(|(name, _, flow, ty)| Slot {
+                name: name.clone(),
+                stored: name.clone(),
+                index: None,
+                default: None,
+                flow: *flow,
+                ty: ty.clone(),
+                held: ty.clone(),
+            })
+            .collect()
+    }
+
     /// The slot a control writes, for an application routing its own intents.
     pub fn binding_of(&self, id: Id) -> Option<Binding> {
         self.bindings.borrow().iter().find(|(k, _)| *k == id).map(|(_, b)| b.clone())
@@ -3798,11 +3817,15 @@ fn is_self(e: &ast::Expr) -> bool {
     matches!(&e.kind, ast::ExprKind::Name(n) if n == "self")
 }
 
-/// Rust behind the instances of one component.
+/// Rust behind the instances of one component, or behind the document
+/// itself.
 ///
 /// One is made for each instance with an `id`, when it is first drawn, and
 /// lives as long as the document is hosted: an instance behind an `if` that
 /// goes and comes back finds the controller it had, as it finds its slots.
+/// One behind the document ([`Hosted::control_root`]) is made with the
+/// first frame, and its scope is the document's own model: what belongs to
+/// the whole app rather than to one component, as which screen is shown.
 ///
 /// It hears of its instance three ways: `start`, `apply` for an intent on a
 /// control inside it, and `changed` for a slot it reads that something else
@@ -3834,6 +3857,18 @@ pub trait Controller: Any {
     fn changed(&mut self, scope: &mut Scope<'_>, slot: &str) {
         let _ = (scope, slot);
     }
+
+    /// The system asked to go back, as Android's back button and gesture
+    /// do: go back somewhere, and say whether it did.
+    ///
+    /// Asked of the controllers of the instances drawn, innermost first,
+    /// and of the document's own last, until one goes somewhere; where none
+    /// does, the host does what the system would, which on Android is to put
+    /// the app in the background. The default goes nowhere.
+    fn back(&mut self, scope: &mut Scope<'_>) -> bool {
+        let _ = scope;
+        false
+    }
 }
 
 /// One instance's part of the model, by the names its component uses.
@@ -3850,6 +3885,9 @@ pub struct Scope<'m> {
     /// Where everything written through this scope is stored, so that the
     /// writer is not told of its own change.
     wrote: &'m mut Vec<String>,
+    /// What the controller has to say, for the host to take with the
+    /// document's own notices.
+    said: &'m mut Vec<Notice>,
 }
 
 impl<'m> Scope<'m> {
@@ -3917,6 +3955,12 @@ impl<'m> Scope<'m> {
     pub fn id(&self, name: &str) -> Id {
         Id::new(&format!("{}{name}", self.prefix))
     }
+
+    /// Say something to the host, which takes it with the document's
+    /// notices: a save that failed, say.
+    pub fn say(&mut self, notice: Notice) {
+        self.said.push(notice);
+    }
 }
 
 type Factory = Box<dyn FnMut(&str) -> Box<dyn Controller>>;
@@ -3933,6 +3977,9 @@ struct Controlled {
     /// Kept while the instance is not drawn, so a board behind an `if` still
     /// hears that the size it was passed has changed.
     slots: Vec<Slot>,
+    /// Whether the last frame drew its instance, which only one drawn is
+    /// asked to go back. The document's own always is.
+    drawn: bool,
     controller: Box<dyn Controller>,
 }
 
@@ -3959,6 +4006,8 @@ pub struct Hosted {
     error: RefCell<Option<String>>,
     /// What makes a controller, by the component file it is for.
     factories: Vec<(PathBuf, Factory)>,
+    /// What makes the controller behind the document itself, if one is.
+    root: Option<Factory>,
     /// The controllers made so far, in the order they were.
     controllers: Vec<Controlled>,
     /// When each file the document was read from was last saved, as of the
@@ -3993,6 +4042,7 @@ impl Hosted {
             last: RefCell::new(None),
             error: RefCell::new(None),
             factories: Vec::new(),
+            root: None,
             controllers: Vec::new(),
             generation: 0,
             restart: false,
@@ -4160,6 +4210,35 @@ impl Hosted {
         self.factories.push((key, Box::new(make)));
     }
 
+    /// Put a controller behind the document itself, whose scope is the
+    /// document's own model, made with the first frame and started then and
+    /// after each reload, as an instance's is.
+    ///
+    /// It hears every intent on a control no instance's controller does,
+    /// and is asked to go back after every instance's.
+    pub fn control_root(&mut self, make: impl FnMut(&str) -> Box<dyn Controller> + 'static) {
+        assert!(self.root.is_none(), "a document has one controller of its own");
+        self.root = Some(Box::new(make));
+    }
+
+    /// The system asked to go back: ask the controllers of the instances
+    /// drawn, innermost first, and the document's own last, and say whether
+    /// one went somewhere; see [`Controller::back`].
+    pub fn back(&mut self) -> bool {
+        let mut order: Vec<usize> = (0..self.controllers.len()).filter(|&i| self.controllers[i].drawn).collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(self.controllers[i].path.matches('/').count()));
+        let mut went = false;
+        self.step(|h, wrote| {
+            for i in order {
+                h.with(i, wrote, |c, scope| went = c.back(scope));
+                if went {
+                    return;
+                }
+            }
+        });
+        went
+    }
+
     /// The controller of the instance at `path`, if it has one of type `T`.
     ///
     /// For a host or a test to look at; what a controller says to another
@@ -4199,7 +4278,10 @@ impl Hosted {
         // the fix being tried, and what it held when it panicked is not to be
         // trusted.
         for c in self.controllers.iter_mut().filter(|c| c.stopped) {
-            let (_, make) = self.factories.iter_mut().find(|(k, _)| *k == c.key).expect("it was made by one");
+            let make = match c.path.is_empty() {
+                true => self.root.as_mut().expect("the document's own was made by its factory"),
+                false => &mut self.factories.iter_mut().find(|(k, _)| *k == c.key).expect("it was made by one").1,
+            };
             c.controller = make(c.path.trim_end_matches('/'));
             c.stopped = false;
         }
@@ -4382,9 +4464,27 @@ impl Hosted {
     fn attach(&mut self) -> bool {
         let seen = self.doc.instances.borrow().clone();
         let mut new = Vec::new();
+        for c in &mut self.controllers {
+            c.drawn = c.path.is_empty();
+        }
+        // The document's own, first, so an instance's start sees what it
+        // wrote.
+        if let Some(make) = &mut self.root {
+            let slots = self.doc.root_slots();
+            match self.controllers.iter_mut().find(|c| c.path.is_empty()) {
+                Some(c) => c.slots = slots,
+                None => {
+                    let controller = make("");
+                    let key = self.doc.prog.modules[0].key.clone();
+                    new.push(self.controllers.len());
+                    self.controllers.push(Controlled { path: String::new(), key, stopped: false, slots, drawn: true, controller });
+                }
+            }
+        }
         for s in seen {
             if let Some(c) = self.controllers.iter_mut().find(|c| c.path == s.path) {
                 c.slots = s.slots;
+                c.drawn = true;
                 continue;
             }
             let key = &self.doc.prog.modules[s.module].key;
@@ -4393,7 +4493,7 @@ impl Hosted {
             };
             let controller = make(s.path.trim_end_matches('/'));
             new.push(self.controllers.len());
-            self.controllers.push(Controlled { path: s.path, key: key.clone(), stopped: false, slots: s.slots, controller });
+            self.controllers.push(Controlled { path: s.path, key: key.clone(), stopped: false, slots: s.slots, drawn: true, controller });
         }
         if self.restart {
             self.restart = false;
@@ -4463,7 +4563,7 @@ impl Hosted {
             return;
         }
         let mut mine = Vec::new();
-        let mut scope = Scope { model: &mut self.doc.model, prefix: &c.path, slots: &c.slots, wrote: &mut mine };
+        let mut scope = Scope { model: &mut self.doc.model, prefix: &c.path, slots: &c.slots, wrote: &mut mine, said: &mut self.notices };
         if strict {
             f(c.controller.as_mut(), &mut scope);
         } else {

@@ -1686,8 +1686,8 @@ suffix and two tokens' adjacency are read off spans.
 | type | crate | does |
 | --- | --- | --- |
 | `Document` | lang | the parsed files; `scene(t, metrics)`, `apply(action)`, `pointer(hover, pressed)`, `set_scheme`, `binding_of(id)`; `model` is public |
-| `Hosted` | lang | a `Document` plus the last good scene and the controllers; `control(file, factory)`, `frame`, `reload` |
-| `DocumentApp` | host | `Hosted` as an `App`, for any host |
+| `Hosted` | lang | a `Document` plus the last good scene and the controllers; `control(file, factory)`, `control_root(factory)`, `frame`, `reload`, `back` |
+| `DocumentApp` | host | `Hosted` as an `App`, for any host; `DocumentApp::hosting(hosted)` for one with controllers set |
 
 ```rust
 use fairlightui_view::document::DocumentApp;

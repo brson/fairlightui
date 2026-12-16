@@ -1677,3 +1677,151 @@ fn a_variable_passed_on_to_a_generic_parameter_stays_generic() {
     let s = said(&fixed, "choice { id = c; slot = model.x; value = 2 }", "x: int = 0");
     assert!(s.contains("`slot` is `T`, which is whatever its caller gives, and this uses it as one type"), "{s}");
 }
+
+/// A document whose own controller keeps which screen is shown, beside two
+/// tallies with controllers of their own.
+const SCREENS: &str = r#"
+use "tally.fui" as tally
+model { screen: str = "home"; heard: number = 0; show: bool = true }
+scene {
+  size = (100px, 100px)
+  column {
+    text { content = "{model.screen} {model.heard}" }
+    stack { id = go; bind = model.screen; value = "away"; role = button; size = (10px, 10px) }
+    tally { id = a }
+    if model.show { tally { id = b } }
+  }
+}
+"#;
+
+/// The document's own: counts the intents it hears, and goes back home.
+struct Screens {
+    heard: usize,
+}
+
+impl Controller for Screens {
+    fn start(&mut self, scope: &mut Scope<'_>) {
+        assert_eq!(scope.path(), "");
+        scope.set("heard", Value::num(self.heard as f32));
+        scope.say(fairlightui_lang::Notice::Note("screens started\n".into()));
+    }
+
+    fn apply(&mut self, scope: &mut Scope<'_>, _action: Action) {
+        self.heard += 1;
+        scope.set("heard", Value::num(self.heard as f32));
+    }
+
+    fn back(&mut self, scope: &mut Scope<'_>) -> bool {
+        let away = matches!(scope.get("screen"), Value::Str(s) if s.as_str() != "home");
+        if away {
+            scope.set("screen", Value::Str("home".into()));
+        }
+        away
+    }
+}
+
+/// A tally that goes back a press, until it has none.
+struct Undoing(Tally);
+
+impl Controller for Undoing {
+    fn start(&mut self, scope: &mut Scope<'_>) {
+        self.0.start(scope);
+    }
+
+    fn apply(&mut self, scope: &mut Scope<'_>, action: Action) {
+        self.0.apply(scope, action);
+    }
+
+    fn back(&mut self, scope: &mut Scope<'_>) -> bool {
+        let went = self.0.presses > 0;
+        self.0.presses = self.0.presses.saturating_sub(1);
+        self.0.write(scope);
+        went
+    }
+}
+
+fn screens(main: &Path) -> Hosted {
+    let mut h = Hosted::new(open(main));
+    let log = Rc::new(RefCell::new(Vec::new()));
+    h.control(main.parent().unwrap().join("tally.fui"), move |_| {
+        Box::new(Undoing(Tally { starts: 0, presses: 0, log: log.clone() }))
+    });
+    h.control_root(|_| Box::new(Screens { heard: 0 }));
+    h
+}
+
+/// The document's own controller writes its model before the first frame
+/// is seen, hears every intent no instance's controller does, and can say
+/// something to the host.
+#[test]
+fn a_documents_own_controller_hears_what_no_instances_does() {
+    let (_dir, main) = files(&[("main.fui", SCREENS), ("tally.fui", TALLY), ("press.fui", PRESS)]);
+    let mut h = screens(&main);
+    assert_eq!(frame_texts(&mut h), ["home 0", "a:0 1", "b:0 1"]);
+    assert!(h.take_notices().iter().any(|n| n.text() == "screens started\n"), "said, for the host");
+
+    h.apply(Action::Activate { id: Id::new("go") });
+    assert_eq!(frame_texts(&mut h), ["away 1", "a:0 1", "b:0 1"], "the binding, then the document's controller");
+    h.apply(Action::Activate { id: Id::new("a/up/hit") });
+    assert_eq!(frame_texts(&mut h), ["away 1", "a:1 1", "b:0 1"], "a's, and not the document's");
+
+    // A reload starts it again, writing the fresh model.
+    h.reload(open(&main)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(frame_texts(&mut h), ["home 1", "a:1 2", "b:0 2"], "what it heard is its own, written again");
+}
+
+/// Back is asked of the instances drawn, innermost first, and of the
+/// document's own last, until one goes somewhere; an instance not drawn is
+/// not asked.
+#[test]
+fn back_is_asked_of_the_instances_drawn_and_then_the_document() {
+    let (_dir, main) = files(&[("main.fui", SCREENS), ("tally.fui", TALLY), ("press.fui", PRESS)]);
+    let mut h = screens(&main);
+    frame_texts(&mut h);
+    h.apply(Action::Activate { id: Id::new("go") });
+    h.apply(Action::Activate { id: Id::new("b/up/hit") });
+    frame_texts(&mut h);
+
+    assert!(h.back(), "b goes back its press");
+    assert_eq!(frame_texts(&mut h), ["away 1", "a:0 1", "b:0 1"]);
+    assert!(h.back(), "then the document goes home");
+    assert_eq!(frame_texts(&mut h), ["home 1", "a:0 1", "b:0 1"]);
+    assert!(!h.back(), "and nowhere is left");
+
+    h.apply(Action::Activate { id: Id::new("b/up/hit") });
+    h.doc.model.set("show", Value::Bool(false));
+    frame_texts(&mut h);
+    assert!(!h.back(), "b, not drawn, is not asked");
+    h.doc.model.set("show", Value::Bool(true));
+    frame_texts(&mut h);
+    assert!(h.back(), "drawn again, it is");
+}
+
+/// The document's own controller, stopped by a panic in a document loaded
+/// to be edited, is made again by the next reload, as an instance's is.
+#[test]
+fn a_documents_own_controller_stopped_is_made_again_by_a_reload() {
+    struct Brittle;
+    impl Controller for Brittle {
+        fn start(&mut self, scope: &mut Scope<'_>) {
+            scope.set("heard", Value::num(0.0));
+        }
+        fn apply(&mut self, _: &mut Scope<'_>, _: Action) {
+            panic!("brittle");
+        }
+    }
+    let (_dir, main) = files(&[("main.fui", SCREENS), ("tally.fui", TALLY), ("press.fui", PRESS)]);
+    let mut h = Hosted::new(Document::open(&main).unwrap_or_else(|e| panic!("{e}")));
+    let made = Rc::new(RefCell::new(0));
+    let count = made.clone();
+    h.control_root(move |_| {
+        *count.borrow_mut() += 1;
+        Box::new(Brittle)
+    });
+    frame_texts(&mut h);
+    h.apply(Action::Activate { id: Id::new("go") });
+    assert!(h.take_notices().iter().any(|n| n.text().contains("panicked: brittle")));
+    h.reload(Document::open(&main).unwrap_or_else(|e| panic!("{e}"))).unwrap_or_else(|e| panic!("{e}"));
+    frame_texts(&mut h);
+    assert_eq!(*made.borrow(), 2, "made again");
+}

@@ -21,14 +21,12 @@ mod pattern;
 mod puzzle;
 mod wfc;
 
-use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use fairlightui_core::node::Id;
-use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_lang::{Controller, Document, Hosted, Scope, Value};
+use fairlightui_view::document::DocumentApp;
 use rmx::rand::SeedableRng as _;
 use rmx::rand_pcg::Pcg64;
 
@@ -169,56 +167,19 @@ impl Controller for Board {
     }
 }
 
-/// The screen, hosting the board.
-struct Nonogram {
-    hosted: RefCell<Hosted>,
-}
-
-impl Nonogram {
-    fn new(path: PathBuf, seed: u64, n: usize, tier: Tier, pattern: Pattern) -> Nonogram {
-        let doc = Document::open(&path).unwrap_or_else(|e| {
-            eprintln!("{e}");
-            std::process::exit(1);
-        });
-        let board = path.with_file_name("board.fui");
-        let mut hosted = Hosted::new(doc);
-        hosted.control(board, move |_| Box::new(Board::new(seed, n, tier, pattern)));
-        Nonogram { hosted: RefCell::new(hosted) }
-    }
-}
-
-impl fairlightui_view::App for Nonogram {
-    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
-        let mut hosted = self.hosted.borrow_mut();
-        // The game is the board controller's, which writes it into the new
-        // model itself.
-        hosted.reload_if_changed(|_, _| {});
-        hosted.frame(t, metrics)
-    }
-
-    fn apply(&mut self, action: Action) {
-        self.hosted.borrow_mut().apply(action);
-    }
-
-    fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
-        self.hosted.borrow().doc.pointer(hover, pressed);
-    }
-
-    fn scheme(&mut self, scheme: fairlightui_view::Scheme) {
-        self.hosted.get_mut().set_scheme(scheme);
-    }
-
-    fn title(&self) -> &str {
-        "fairlightui - nonogram"
-    }
-
-    fn generation(&self) -> u64 {
-        self.hosted.borrow().generation()
-    }
-
-    fn notices(&self) -> Vec<fairlightui_view::Notice> {
-        self.hosted.borrow_mut().take_notices()
-    }
+/// The screen, hosting the board: a document with the board's controller
+/// behind it, which `DocumentApp` hosts as it does any document.
+fn nonogram(path: PathBuf, seed: u64, n: usize, tier: Tier, pattern: Pattern) -> DocumentApp {
+    let doc = Document::open(&path).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1);
+    });
+    let board = path.with_file_name("board.fui");
+    let mut hosted = Hosted::new(doc);
+    hosted.control(board, move |_| Box::new(Board::new(seed, n, tier, pattern)));
+    // The game is the board controller's, which writes it into the new
+    // model after a reload itself.
+    DocumentApp::hosting(hosted).titled("fairlightui - nonogram")
 }
 
 fn list(xs: impl Iterator<Item = Value>) -> Value {
@@ -257,7 +218,7 @@ fn main() {
         Ok(_) => panic!("NONOGRAM_PICTURE is random, shapes, blobs, caves, truchet, mirror, pipes or circuit"),
     };
     assert!(pattern.offers(n, tier), "{pattern:?} is not offered at {tier:?} on {n}x{n}");
-    fairlightui_view::run(move || Nonogram::new(path, seed, n, tier, pattern));
+    fairlightui_view::run(move || nonogram(path, seed, n, tier, pattern));
 }
 
 #[cfg(test)]
@@ -271,11 +232,11 @@ mod tests {
     use fairlightui_core::ui::Ui;
     use fairlightui_view::App as _;
 
-    type Game = Nonogram;
+    type Game = DocumentApp;
 
     fn game(n: usize) -> Game {
         let path = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/nonogram/nonogram.fui"));
-        let g = Nonogram::new(path, 7, n, Tier::Medium, Pattern::Random);
+        let g = nonogram(path, 7, n, Tier::Medium, Pattern::Random);
         // The board's controller is made when the board is first drawn.
         g.scene(0.0, &mut FixedMetrics::default());
         g
@@ -283,7 +244,7 @@ mod tests {
 
     /// The game behind the board.
     fn board(g: &Game) -> std::cell::Ref<'_, Board> {
-        std::cell::Ref::map(g.hosted.borrow(), |h| h.controller::<Board>("board").expect("the board is controlled"))
+        std::cell::Ref::map(g.hosted(), |h| h.controller::<Board>("board").expect("the board is controlled"))
     }
 
     fn cells(g: &Game) -> Vec<Vec<u8>> {
@@ -295,7 +256,7 @@ mod tests {
     }
 
     fn marking(g: &Game) -> bool {
-        g.hosted.borrow().doc.model.get("board/marking").and_then(Value::as_bool).unwrap_or(false)
+        g.hosted().doc.model.get("board/marking").and_then(Value::as_bool).unwrap_or(false)
     }
 
     fn click(g: &mut Game, ui: &mut Ui, id: Id) {
@@ -326,7 +287,7 @@ mod tests {
     }
 
     fn solved(g: &Game) -> bool {
-        g.hosted.borrow().doc.model.get("solved").and_then(Value::as_bool).unwrap()
+        g.hosted().doc.model.get("solved").and_then(Value::as_bool).unwrap()
     }
 
     #[test]
@@ -458,7 +419,7 @@ mod tests {
                 }
             }
             assert!(solved(&g), "{n}x{n}");
-            let done = g.hosted.borrow().doc.model.get("board/row_done").cloned().unwrap();
+            let done = g.hosted().doc.model.get("board/row_done").cloned().unwrap();
             assert!((0..n).all(|i| done.index(i).and_then(|v| v.as_bool()) == Some(true)));
         }
     }

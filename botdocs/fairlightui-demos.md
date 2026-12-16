@@ -256,11 +256,26 @@ fn main() {
 }
 ```
 
-To write what the document cannot compute, host the `Hosted` yourself. It
-carries the edit-look loop `DocumentApp` uses: rereading on save, keeping
-the last good scene when a frame fails, the generation, and what to say
-about all of it. The `App` is a reload and a write before the frame, and
-delegations:
+Rust behind a document is a controller (§5), behind a component or behind
+the document itself, set on a `Hosted` that `DocumentApp::hosting` then
+hosts as it hosts any document: rereading on save, asking for frames only
+while the document reads the clock, the keyboard's edit, the editor's
+revisions, back, and what to say about all of it.
+
+```rust
+let mut hosted = Hosted::new(Document::open("game.fui").unwrap());
+hosted.control_root(|_| Box::new(Game::new()));
+fairlightui_view::run(move || DocumentApp::hosting(hosted).titled("Game"));
+```
+
+`.carrying()` keeps the slots the old and new models share across a
+reload, for a controller that writes only some of the model.
+
+Host the `Hosted` yourself only to write into the model before every frame
+whatever happened, as a meter driven by an audio engine does. The `App` is
+then a reload and a write before the frame, and delegations; copy
+`DocumentApp`'s `next_frame` and `wake` too, or it builds a scene at every
+refresh:
 
 ```rust
 use std::cell::RefCell;
@@ -343,6 +358,13 @@ behind every instance of the component in `file`, matched to the documents'
 `make` gets the instance's path and is called when an instance with an `id`
 is first drawn, and the controller lives as long as the document is hosted.
 
+When Rust belongs to the whole app -- which screen is shown, what is saved,
+where back goes -- put one behind the document itself with
+`Hosted::control_root(make)`. Its scope is the document's own `model`
+block, its path is `""`, it is made with the first frame and started
+before any instance's, and it hears every intent on a control that no
+instance's controller does.
+
 A die, and a button that rolls it:
 
 ```fui
@@ -393,13 +415,15 @@ a slot set to the value it already holds tells nobody.
 | `start(scope)` | required | before the instance's first frame, and after each reload |
 | `apply(scope, action)` | ignores it | an intent on a control inside the instance, after the document applied its binding; a control in a nested instance with no controller comes here too |
 | `changed(scope, slot)` | ignores it | a slot the instance reads holds something new that this controller did not write; never for an `out` slot |
+| `back(scope) -> bool` | goes nowhere | the system's back, as Android's button: asked of the controllers of the instances drawn, innermost first, and the document's own last, until one goes somewhere; where none does, the host does what the system would |
 
 | `Scope` | what |
 | --- | --- |
 | `get(name)` | a slot, by the component's name for it |
 | `set(name, v)` | write a slot; panics on an `in` slot, the caller's to write |
 | `id("hit")`, `id("cells").indexed(i)` | the id of a control inside the instance |
-| `path()` | the instance's path: `board`, `row[1]/right` |
+| `path()` | the instance's path: `board`, `row[1]/right`; `""` for the document's own |
+| `say(notice)` | say something to the host, with the document's notices: a save that failed |
 
 `get` panics on a name the component does not declare, and so does `set`, or
 `set` on an `in` slot, when loaded strictly. Loaded to be edited, `set` says
@@ -414,7 +438,10 @@ a save. `Hosted::controller::<T>(path)` hands one back, for a test.
 
 `examples/nonogram/` is the worked case: `Board` is the controller behind
 `board.fui`, hearing NEW, CLEAR, UNDO and the options through the slots
-`nonogram.fui` passes it.
+`nonogram.fui` passes it, and `DocumentApp::hosting` is the whole of its
+app. logicgame's `gridgame-gui` is the case for the document's own: the
+game's screens, its saving and its back are one controller behind the
+desktop's or the phone's document.
 
 ## 6. Testing without a window
 

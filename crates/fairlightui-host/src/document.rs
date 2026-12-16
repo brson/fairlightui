@@ -19,11 +19,18 @@ use crate::{App, NextFrame, Scene};
 
 /// A document opened from a file, reloaded when the file changes.
 ///
-/// The loop itself is [`Hosted`]'s, which a host writing into the model uses
-/// the same way; this is the `App` around it.
+/// The loop itself is [`Hosted`]'s; this is the `App` around it, for a
+/// document on its own or one with Rust behind it. Rust that belongs to one
+/// component is a controller behind that component
+/// ([`Hosted::control`]), and Rust that belongs to the whole app -- which
+/// screen is shown, what is saved, where back goes -- a controller behind
+/// the document itself ([`Hosted::control_root`]): set them on a `Hosted`,
+/// and host it with [`DocumentApp::hosting`].
 pub struct DocumentApp {
     hosted: RefCell<Hosted>,
     title: String,
+    /// Whether a reload keeps every slot the old and new models share.
+    carry: bool,
     /// What went wrong revising the document, until the notices are taken.
     said: RefCell<Vec<Notice>>,
 }
@@ -40,15 +47,44 @@ impl DocumentApp {
     /// A document already read, from wherever it was read: a host with no
     /// file system reads it from a [`Bundle`](fairlightui_lang::Bundle).
     pub fn new(doc: Document) -> DocumentApp {
-        let title = format!("fairlightui - {}", doc.files().next().expect("a document is read from a file"));
-        DocumentApp { hosted: RefCell::new(Hosted::new(doc)), title, said: RefCell::default() }
+        DocumentApp::hosting(Hosted::new(doc))
+    }
+
+    /// A document already hosted, with the controllers set on it.
+    pub fn hosting(hosted: Hosted) -> DocumentApp {
+        let title = format!("fairlightui - {}", hosted.doc.files().next().expect("a document is read from a file"));
+        DocumentApp { hosted: RefCell::new(hosted), title, carry: false, said: RefCell::default() }
+    }
+
+    /// Titled `title` where the host owns the window.
+    pub fn titled(mut self, title: impl Into<String>) -> DocumentApp {
+        self.title = title.into();
+        self
+    }
+
+    /// Keep every slot the old and new models share across a reload, as an
+    /// app whose controllers write only some of the model wants: a pen
+    /// chosen stays chosen when the file is saved.
+    pub fn carrying(mut self) -> DocumentApp {
+        self.carry = true;
+        self
+    }
+
+    /// The document hosted, and its controllers, for a test to look at.
+    pub fn hosted(&self) -> std::cell::Ref<'_, Hosted> {
+        self.hosted.borrow()
     }
 
     /// Reparse if a file the document was read from moved. A reload starts
     /// the model over, which is the honest reading of an edited `model`
-    /// block: keeping values would mean guessing which slots are the same.
+    /// block, unless the app says to carry it: keeping values means guessing
+    /// that slots of one name are the same. Controllers write their own
+    /// again either way.
     fn reload_if_changed(&self) {
-        self.hosted.borrow_mut().reload_if_changed(|_, _| {});
+        match self.carry {
+            true => self.hosted.borrow_mut().reload_if_changed(|old, new| new.model.carry(&old.model)),
+            false => self.hosted.borrow_mut().reload_if_changed(|_, _| {}),
+        }
     }
 }
 
@@ -133,6 +169,10 @@ impl App for DocumentApp {
         self.hosted.borrow().doc.focus(focused);
     }
 
+    fn back(&mut self) -> bool {
+        self.hosted.get_mut().back()
+    }
+
     fn inset(&mut self, inset: Edges) {
         self.hosted.get_mut().set_inset(inset);
     }
@@ -207,6 +247,33 @@ mod tests {
         let app = DocumentApp::new(ticking);
         app.scene(0.0, &mut FixedMetrics::default());
         assert_eq!(app.next_frame(0.0), NextFrame::Now);
+    }
+
+    /// A document with a controller of its own is hosted as any is, and
+    /// back is the controllers'.
+    #[test]
+    fn a_hosted_document_goes_back_by_its_controller() {
+        use fairlightui_lang::{Bundle, Controller, Scope, Value};
+
+        struct Pages;
+        impl Controller for Pages {
+            fn start(&mut self, _: &mut Scope<'_>) {}
+            fn back(&mut self, scope: &mut Scope<'_>) -> bool {
+                let page = scope.get("page").as_num().expect("a number");
+                scope.set("page", Value::num((page - 1.0).max(0.0)));
+                page > 0.0
+            }
+        }
+        let src = "model { page: number = 2 }\nscene { size = (10px, 10px); text { content = \"{model.page}\" } }";
+        let mut hosted = Hosted::new(Document::parse_in(Bundle::new().fs(), "pages.fui", src).unwrap());
+        hosted.control_root(|_| Box::new(Pages));
+        let mut app = DocumentApp::hosting(hosted).titled("Pages");
+        assert_eq!(app.title(), "Pages");
+        app.scene(0.0, &mut FixedMetrics::default());
+        assert!(app.back());
+        assert!(app.back());
+        assert!(!app.back(), "at the first page");
+        assert_eq!(app.hosted().doc.model.get("page").and_then(Value::as_num), Some(0.0));
     }
 
     /// Write `src`, and stamp the file so its mtime is certainly different.
