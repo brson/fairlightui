@@ -804,8 +804,6 @@ impl Built {
         true
     }
 
-    /// Apply `actions` from `view`'s controls and say whether there were
-    /// any.
     /// Ask `app` to go back, and build again if it went somewhere.
     fn back(&mut self, app: &mut (impl App + ?Sized)) -> bool {
         let went = app.back();
@@ -815,6 +813,8 @@ impl Built {
         went
     }
 
+    /// Apply `actions` from `view`'s controls and say whether there were
+    /// any.
     fn applied(&mut self, app: &mut (impl App + ?Sized), view: usize, actions: Vec<Action>) -> bool {
         let acted = !actions.is_empty();
         for action in actions {
