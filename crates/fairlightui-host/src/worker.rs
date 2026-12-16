@@ -140,6 +140,8 @@ enum Msg {
     Sources(bool),
     Revise(Revision),
     Message(Message),
+    /// The system asked to go back; see [`App::back`].
+    Back,
     /// Send the holder of this link every scene of the view built from now
     /// on, and the last one built.
     Watch(usize, Link),
@@ -178,6 +180,9 @@ struct Slot {
     /// The build thread has stopped, which with the front still holding it
     /// is a panic.
     gone: bool,
+    /// The app was asked to go back and went nowhere, until the front takes
+    /// it: the host's to let go of it.
+    declined_back: bool,
 }
 
 #[derive(Default)]
@@ -590,6 +595,19 @@ impl Front {
         self.send(Msg::Message(message));
     }
 
+    /// The system asked to go back: ask the app; see [`App::back`]. If it
+    /// goes nowhere, the host is woken, and [`declined_back`](Self::declined_back)
+    /// says so.
+    pub fn back(&mut self) {
+        self.send(Msg::Back);
+    }
+
+    /// Whether the app was asked to go back and went nowhere since this was
+    /// last asked, which is the host's to act on as the system would.
+    pub fn declined_back(&mut self) -> bool {
+        std::mem::take(&mut self.shared.lock().declined_back)
+    }
+
     /// Take what the app has asked of the host since last time; see
     /// [`App::outbox`].
     pub fn outbox(&mut self) -> Vec<Message> {
@@ -904,6 +922,12 @@ impl<A: App> Back<A> {
                     self.built.ask(Instant::now());
                 }
             }
+            Msg::Back => {
+                if !self.built.back(&mut self.app) {
+                    self.shared.lock().declined_back = true;
+                    (self.wake)();
+                }
+            }
             Msg::Watch(view, link) => {
                 if let Some(scene) = self.built.views[view].scene.as_ref() {
                     link.send(Box::new(Watched(scene.clone())));
@@ -1074,6 +1098,13 @@ mod tests {
             self.answers.drain(..).map(|n| Box::new(n) as Message).collect()
         }
 
+        /// Back a press, until there are none.
+        fn back(&mut self) -> bool {
+            let went = self.presses > 0;
+            self.presses = self.presses.saturating_sub(1);
+            went
+        }
+
         /// Docked right, as wide as it has been pressed.
         fn anchor(&self) -> Anchor {
             Anchor::Dock(crate::layout::Dock {
@@ -1182,6 +1213,30 @@ mod tests {
         let before = built.load(Ordering::SeqCst);
         front.settle();
         assert_eq!(built.load(Ordering::SeqCst), before);
+    }
+
+    #[test]
+    fn back_is_built_for_or_left_to_the_host() {
+        let (mut front, _, wakes) = front(NextFrame::Idle);
+        front.wait();
+        let across = |front: &Front| match front.anchor() {
+            Anchor::Dock(dock) => dock.across,
+            Anchor::Canvas => panic!("docked"),
+        };
+        front.message(Box::new(2u32));
+        front.back();
+        front.settle();
+        assert_eq!(across(&front), 1.0, "went back, and built for it");
+        assert!(!front.declined_back());
+
+        front.back();
+        front.back();
+        front.settle();
+        assert_eq!(across(&front), 0.0);
+        while !front.declined_back() {
+            wakes.recv_timeout(SOON).expect("woken for the back it went nowhere for");
+        }
+        assert!(!front.declined_back(), "said once");
     }
 
     /// What `front` has answered, waiting for `n` answers.

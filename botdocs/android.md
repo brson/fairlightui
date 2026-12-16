@@ -162,6 +162,7 @@ adb shell input tap 160 764               # device pixels
 adb shell input swipe 372 830 372 700 400 # a drag, over 400 ms
 adb exec-out screencap -p > shot.png
 adb shell input keyevent KEYCODE_HOME     # into the background
+adb shell input keyevent KEYCODE_BACK     # back, which the app takes first
 adb shell cmd uimode night yes            # dark mode
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 1   # landscape; 0 back
@@ -220,6 +221,19 @@ cutout without changing the window's size. A dozen JNI calls, against a
 frame. The phone emulator's cutout makes its status bar 104dp upright; on
 its side the bar is thin, and the cutout's 104dp is on whichever side the
 top of the phone is.
+
+**Back is the app's first.** The back button and the back gesture come
+from winit as a press of `NamedKey::BrowserBack`, which the host hands to
+`App::back` on the build thread. An app that went somewhere builds again;
+one that did not is at its start, and the host does what Android would and
+puts the task in the background with `moveTaskToBack`, through JNI. It does
+not finish the activity, which is what Android's own default does from
+Android 12 on as well, and which the next section says the host cannot
+survive. winit marks every key but volume handled, so Android does nothing
+of its own with back. `adb shell input keyevent KEYCODE_BACK` presses it.
+Predictive back, the default for apps targeting Android 16, sends no key
+and wants an `OnBackInvokedCallback`, a Java class; the apps here target
+35.
 
 **One activity a process.** winit makes one event loop a process, and
 android-activity holds the activity's `onDestroy` on Android's main thread

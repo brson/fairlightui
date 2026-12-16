@@ -266,6 +266,16 @@ pub trait App {
         Vec::new()
     }
 
+    /// The system asked to go back, as Android's back button and gesture
+    /// do: go back somewhere, and say whether it did, which builds the scene
+    /// again.
+    ///
+    /// One that did not is at its start, and the host does what the system
+    /// would: Android's puts it in the background. The default goes nowhere.
+    fn back(&mut self) -> bool {
+        false
+    }
+
     /// Where the scene goes in a window that shows several, asked with each
     /// scene built. The default is the canvas, which is where an app on its
     /// own is drawn.
@@ -378,6 +388,10 @@ impl<A: App + ?Sized> App for Box<A> {
 
     fn outbox(&mut self) -> Vec<Message> {
         (**self).outbox()
+    }
+
+    fn back(&mut self) -> bool {
+        (**self).back()
     }
 
     fn anchor(&self) -> layout::Anchor {
@@ -623,6 +637,13 @@ impl<A: App> Editor<A> {
         self.pane.ui.focused().is_some()
     }
 
+    /// The system asked to go back: ask the app, and say whether it went
+    /// somewhere; see [`App::back`]. One that did not is the host's to let
+    /// go of.
+    pub fn back(&mut self) -> bool {
+        self.built.back(&mut self.app)
+    }
+
     /// Build the scene for `t`, at `now`, if anything it is built from has
     /// changed, and say whether it did.
     ///
@@ -785,6 +806,15 @@ impl Built {
 
     /// Apply `actions` from `view`'s controls and say whether there were
     /// any.
+    /// Ask `app` to go back, and build again if it went somewhere.
+    fn back(&mut self, app: &mut (impl App + ?Sized)) -> bool {
+        let went = app.back();
+        if went {
+            self.stale();
+        }
+        went
+    }
+
     fn applied(&mut self, app: &mut (impl App + ?Sized), view: usize, actions: Vec<Action>) -> bool {
         let acted = !actions.is_empty();
         for action in actions {
@@ -956,6 +986,13 @@ mod tests {
         fn wake(&self) -> bool {
             self.fresh.get()
         }
+
+        /// Back to where it started, from anywhere else.
+        fn back(&mut self) -> bool {
+            let went = self.x != 0.0;
+            self.x = 0.0;
+            went
+        }
     }
 
     fn at(kind: EventKind, x: f32, y: f32) -> Event {
@@ -964,6 +1001,17 @@ mod tests {
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
+    }
+
+    #[test]
+    fn back_builds_again_only_where_the_app_went_somewhere() {
+        let mut ed = Editor::new(Springy { x: 100.0, ..Springy::default() });
+        let now = Instant::now();
+        assert!(ed.build(0.0, now));
+        assert!(ed.back());
+        assert!(ed.build(0.0, now), "built for where it went");
+        assert!(!ed.back(), "at its start");
+        assert!(!ed.build(0.0, now), "not built for going nowhere");
     }
 
     #[test]

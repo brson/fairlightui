@@ -21,8 +21,9 @@ use jni::objects::JObject;
 use jni::{JavaVM, jni_sig, jni_str};
 use log::LevelFilter;
 use winit::application::ApplicationHandler;
-use winit::event::{TouchPhase, WindowEvent};
+use winit::event::{ElementState, KeyEvent, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{Key, NamedKey};
 use winit::platform::android::EventLoopBuilderExtAndroid;
 use winit::platform::android::activity::AndroidApp;
 use winit::window::{Window, WindowId};
@@ -136,6 +137,19 @@ fn scheme_of(android: &AndroidApp) -> Scheme {
         UI_MODE_NIGHT_YES => Scheme::Dark,
         _ => Scheme::Light,
     }
+}
+
+/// Put the activity's task in the background, as the system does on back
+/// at a launcher's first activity, since Android 12: the app keeps its
+/// state, and comes back as it was.
+///
+/// The system does not do it itself because winit says it handled the back
+/// key, which it says of every key but the volume keys.
+fn to_background(android: &AndroidApp) {
+    with_activity(android, |env, activity| {
+        env.call_method(activity, jni_str!("moveTaskToBack"), jni_sig!("(Z)Z"), &[jni::sys::JNI_TRUE.into()])?.z()
+    })
+    .expect("put the activity's task in the background");
 }
 
 /// Whether the activity is going for good: finishing, or about to be made
@@ -403,8 +417,12 @@ impl ApplicationHandler<Built> for Host {
         }
     }
 
-    /// A scene built on the app's thread, ready to draw.
+    /// A scene built on the app's thread, ready to draw, or the app's
+    /// answer to back: where it went nowhere, it goes to the background.
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, _built: Built) {
+        if self.front.declined_back() {
+            to_background(&self.android);
+        }
         self.redraw();
     }
 
@@ -431,12 +449,18 @@ impl ApplicationHandler<Built> for Host {
                 self.touch(touch.phase, touch.id, pos);
             }
             WindowEvent::RedrawRequested => self.frame(),
+            // The back button, and the back gesture, which comes as the key.
+            WindowEvent::KeyboardInput {
+                event: KeyEvent { logical_key: Key::Named(NamedKey::BrowserBack), state: ElementState::Pressed, repeat: false, .. },
+                ..
+            } => self.front.back(),
             _ => {}
         }
     }
 }
 
-/// What the app's thread wakes the event loop with: a scene is ready.
+/// What the app's thread wakes the event loop with: a scene is ready, or
+/// the app went nowhere on back.
 struct Built;
 
 /// A notice, to logcat.
