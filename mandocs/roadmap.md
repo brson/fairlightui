@@ -7,6 +7,8 @@
 
 ## On deck
 
+- use rustmax consistently
+- look for open-coded rngs and hashes
 - vio, modules and uilib packaging
 - prelude
 - uilib
