@@ -543,7 +543,8 @@ impl Editor {
         std::cell::RefMut::map(self.hosted.borrow_mut(), |h| &mut h.doc.model)
     }
 
-    /// Answer a momentary switch the last intent pressed, if it did.
+    /// Apply the preset a preset switch wrote, if one did, and put the
+    /// slot back.
     fn react(&mut self) {
         let mut hosted = self.hosted.borrow_mut();
         let preset = num(&hosted.doc.model, "preset");
@@ -554,17 +555,16 @@ impl Editor {
             s.write(&mut hosted.doc.model);
             hosted.doc.model.set("preset", Value::int(-1));
         }
-        let act = match hosted.doc.model.get("act") {
-            Some(Value::Str(s)) => s.as_str().to_string(),
-            other => panic!("`act` is a string, not {other:?}"),
-        };
-        match act.as_str() {
-            "" => {}
-            "reset" => Settings::default().write(&mut hosted.doc.model),
-            "print" => print!("{}", Settings::read(&hosted.doc.model).print()),
-            other => panic!("`finish.fui` names a momentary switch `{other}` that nothing answers"),
+    }
+
+    /// Answer the momentary switch that says `word`.
+    fn answer(&mut self, word: Value) {
+        let model = &mut self.hosted.get_mut().doc.model;
+        match word {
+            Value::Str(s) if &*s == "reset" => Settings::default().write(model),
+            Value::Str(s) if &*s == "print" => print!("{}", Settings::read(model).print()),
+            other => panic!("`finish.fui` has a momentary switch saying {other:?}, which nothing answers"),
         }
-        hosted.doc.model.set("act", Value::Str(Str::from("")));
     }
 }
 
@@ -623,8 +623,12 @@ impl fairlightui_view::App for Editor {
     }
 
     fn apply(&mut self, action: Action) {
-        self.hosted.borrow_mut().apply(action);
+        let word = self.hosted.get_mut().doc.says(&action);
+        self.hosted.get_mut().apply(action);
         self.react();
+        if let Some(word) = word {
+            self.answer(word);
+        }
     }
 
     fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {

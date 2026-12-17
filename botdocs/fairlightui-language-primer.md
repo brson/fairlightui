@@ -247,10 +247,10 @@ the list it does.
 | `seed` | yes | yes | yes | -- |
 | `transition` `animates` `appear` | yes | yes | -- | yes |
 | `role` `label` `readout` `steps` `travel` `wheel` `strokable` `cursor` `id` `bind` | yes | yes | -- | -- |
-| `value` `alt_value` `scroll` `carve` | yes | -- | -- | -- |
+| `value` `alt_value` `says` `scroll` `carve` | yes | -- | -- | -- |
 
 A `row` or `column` also reads `direction`. A `field` reads what a `stack`
-does but `value`, `alt_value`, `scroll` and `carve`, and its `size` is the
+does but `value`, `alt_value`, `says`, `scroll` and `carve`, and its `size` is the
 type size, as a `text`'s is.
 
 and each leaf's own:
@@ -310,6 +310,7 @@ and each leaf's own:
 | `id` | a name, or a name and an index, `(tab, i)` | none; identity for gestures, one node's in a scene |
 | `bind` | a model place | none; the slot a control reads and writes |
 | `value`, `alt_value` | anything | what a click and a right click write |
+| `says` | anything | none; what a press says to the controller, writing nothing; `""` says nothing |
 
 ### `text`
 
@@ -775,16 +776,23 @@ writes, so one click can step a cell round three states:
 click. No uilib component passes it through, so a right-clickable control is
 assembled by hand.
 
+A button that means "do this" rather than "hold this" -- UNDO, PRINT --
+says it: `says = "undo"` writes nothing, is never lit, and the controller
+hears the word at every press, by `Scope::says`. `lib_button`, `lib_switch`
+and `lib_float_switch` pass `says` through: `lib_button { id = undo; says =
+"undo"; label = "UNDO" }`.
+
 | on the box | is |
 | --- | --- |
 | `id` | identity: what a gesture holds on to while the scene is rebuilt. `(tab, i)` is an indexed id |
 | `bind` | storage: `model.x`, `model[name]`, or one element of a list, `model.cells[i]` |
 | `value`, `alt_value` | what a click, a right click, writes |
+| `says` | what a click says to the controller, writing nothing |
 | `travel`, `wheel`, `steps` | how a drag, a notch, reach the value |
 | `role`, `label`, `readout` | what it announces |
 | `strokable` | one of a grid painted by a stroke (below) |
 
-An element with a `bind` must have an `id`. **Interactivity follows from
+An element with a `bind` or a `says` must have an `id`. **Interactivity follows from
 binding**: with no `bind` there is nothing to adjust and the pointer passes
 through, so a read-only knob is a knob that was not bound.
 

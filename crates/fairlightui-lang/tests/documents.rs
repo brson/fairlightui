@@ -3417,6 +3417,7 @@ fn a_bound_element_needs_its_id_at_load() {
         ("for i in 0 .. 2 { stack { size = (10px, 10px); bind = model.x } }", "`stack` is bound, and needs an `id`"),
         ("field { w = 30px; h = 12px; bind = model.name }", "a `field` is bound, and needs an `id`"),
         ("field { w = 30px; h = 12px; id = f }", "a `field` is typed into, and needs a `bind`"),
+        ("stack { size = (10px, 10px); says = \"go\" }", "`stack` says a word, and needs an `id`"),
     ] {
         let src = doc(element);
         let e = Document::parse_complete("t.fui", &src).err().unwrap_or_else(|| panic!("`{element}` should be refused at load"));
@@ -3426,7 +3427,10 @@ fn a_bound_element_needs_its_id_at_load() {
         let said = format!("{framed}{}", lenient.take_warnings().concat());
         assert!(said.contains(wanted), "`{element}` at a frame: {said}");
     }
-    for element in ["stack { size = (10px, 10px); id = k; bind = model.x; role = knob }", "field { w = 30px; h = 12px; id = f; bind = model.name }"] {
+    for element in [
+        "stack { size = (10px, 10px); id = k; bind = model.x; role = knob }",
+        "stack { size = (10px, 10px); id = g; says = \"go\" }",
+        "field { w = 30px; h = 12px; id = f; bind = model.name }"] {
         assert_eq!(completely(&doc(element)), "", "`{element}`");
     }
 }

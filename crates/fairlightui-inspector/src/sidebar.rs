@@ -123,12 +123,12 @@ fn num(b: &BoundTo) -> i64 {
     b.payload.as_ref().and_then(Value::as_num).unwrap_or_else(|| panic!("a switch on `{}` writes a number", b.slot)) as i64
 }
 
-/// What the momentary switch an intent came from writes: its name.
-fn name(b: &BoundTo) -> &str {
-    match &b.payload {
-        Some(Value::Str(name)) => name.as_str(),
-        other => panic!("a momentary switch writes a name, not {other:?}"),
-    }
+/// What the momentary switch an intent came from says: its name.
+fn said(scope: &Scope<'_>, action: &Action) -> Option<String> {
+    scope.says(action).map(|word| match word {
+        Value::Str(name) => name.to_string(),
+        other => panic!("a momentary switch says a name, not {other:?}"),
+    })
 }
 
 /// The Rust behind `inspector.fui` itself: folding it away, the mode, the
@@ -143,6 +143,12 @@ impl Controller for Frame {
     }
 
     fn apply(&mut self, scope: &mut Scope<'_>, action: Action) {
+        if let Some(name) = said(scope, &action) {
+            return match revision(&name) {
+                Some(revision) => self.shared.ask(Out::Revise(revision)),
+                None => self.shared.ask(Out::Command(momentary(&name))),
+            };
+        }
         let Some(b) = scope.bound(&action) else { return };
         let command = match (action, b.slot.as_str()) {
             (Action::SetValue { normalized, .. }, "edge") => Command::Edge(normalized),
@@ -160,10 +166,6 @@ impl Controller for Frame {
                 2 => Some(Scheme::Dark),
                 other => panic!("`inspector.fui` has a scheme switch writing {other}, which nothing answers"),
             }),
-            (Action::Activate { .. }, "act") => match revision(name(&b)) {
-                Some(revision) => return self.shared.ask(Out::Revise(revision)),
-                None => momentary(name(&b)),
-            },
             _ => return,
         };
         self.shared.ask(Out::Command(command));
@@ -212,6 +214,9 @@ impl Controller for RigPage {
     }
 
     fn apply(&mut self, scope: &mut Scope<'_>, action: Action) {
+        if let Some(name) = said(scope, &action) {
+            return self.shared.ask(Out::Command(momentary(&name)));
+        }
         let Some(b) = scope.bound(&action) else { return };
         let command = match (action, b.slot.as_str(), b.index) {
             (Action::SetValue { normalized, .. }, "vals", Some(i)) if i < PARAMS.len() => Command::Param(i, normalized),
@@ -222,7 +227,6 @@ impl Controller for RigPage {
                 let i = num(&b) as usize;
                 Command::Tab(*Tab::ALL.get(i).unwrap_or_else(|| panic!("`rig_page.fui` has a tab {i}")))
             }
-            (Action::Activate { .. }, "act", _) => momentary(name(&b)),
             _ => return,
         };
         self.shared.ask(Out::Command(command));
@@ -383,8 +387,15 @@ impl Controller for LightingControl {
     }
 
     fn apply(&mut self, scope: &mut Scope<'_>, action: Action) {
-        let Some(b) = scope.bound(&action) else { return };
         let shared = &self.shared;
+        if let Some(name) = said(scope, &action) {
+            let mut page = shared.lighting.borrow_mut();
+            return match name.as_str() {
+                "override" => shared.edited(Page::Lighting, page.override_here(), true),
+                other => panic!("`lighting_page.fui` names a momentary switch `{other}` that nothing answers"),
+            };
+        }
+        let Some(b) = scope.bound(&action) else { return };
         gesture(shared, &action, &b);
         let mut page = shared.lighting.borrow_mut();
         match (action, b.slot.as_str()) {
@@ -395,10 +406,6 @@ impl Controller for LightingControl {
             (Action::Activate { .. }, "field") => page.choose_field(num(&b) as usize),
             (Action::Activate { .. }, "leaf") => page.choose_literal(num(&b) as usize),
             (Action::Activate { .. }, "flag") => shared.edited(Page::Lighting, page.flag(num(&b) == 1), true),
-            (Action::Activate { .. }, "act") => match name(&b) {
-                "override" => shared.edited(Page::Lighting, page.override_here(), true),
-                other => panic!("`lighting_page.fui` names a momentary switch `{other}` that nothing answers"),
-            },
             _ => {}
         }
     }
@@ -623,8 +630,8 @@ impl Sidebar {
     }
 }
 
-/// The revision the finish page's momentary switch that writes `name` into
-/// `act` asks for, if it is one of those.
+/// The revision the finish page's momentary switch that says `name` asks
+/// for, if it is one of those.
 fn revision(name: &str) -> Option<Revision> {
     Some(match name {
         "undo" => Revision::Undo,
@@ -635,7 +642,7 @@ fn revision(name: &str) -> Option<Revision> {
     })
 }
 
-/// What the momentary switch that writes `name` into `act` does.
+/// What the momentary switch that says `name` does.
 fn momentary(name: &str) -> Command {
     match name {
         "all" => Command::AllLayers(true),
@@ -702,14 +709,14 @@ mod tests {
 
     #[test]
     fn every_momentary_switch_in_the_documents_is_answered() {
-        // Each name the documents write into `act`, found in their source,
+        // Each name the documents' switches say, found in their source,
         // so a switch added there without a command here fails now rather
         // than when it is clicked.
         let mut names = 0;
         for file in ["inspector.fui", "rig_page.fui", "lighting_page.fui", "finish_page.fui"] {
             let src = panel::files().unwrap().read_to_string(&panel::path(file)).unwrap();
-            for line in src.lines().filter(|l| l.contains("slot = model.act")) {
-                let (_, after) = line.split_once("value = \"").expect("a momentary switch writes a name");
+            for line in src.lines().filter(|l| l.contains("says = \"")) {
+                let (_, after) = line.split_once("says = \"").expect("a momentary switch says a name");
                 let name = after.split('"').next().unwrap();
                 if name != "override" && revision(name).is_none() {
                     momentary(name);

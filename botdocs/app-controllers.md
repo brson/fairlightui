@@ -125,6 +125,12 @@ three conventions to make up for it -- a momentary switch's slot set back
 so the next press was heard, and toggles and sliders compared with what
 was last written to tell which moved -- which `bound` retired.
 
+A momentary switch -- UNDO, FIT, PRINT RIG -- writes nothing at all. It
+says its name, `lib_switch { id = fit; says = "fit" }`, and `Scope::says`
+hands the controller the word. Before, each page declared an `act` slot
+for them to write their names to, which nothing read: a slot there only so
+`bound` had something to name.
+
 ## The panels as views
 
 Each panel -- the sidebar, the browser and the mark -- is a

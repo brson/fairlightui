@@ -485,9 +485,9 @@ the keyboard and is built in.
 
 | element | what | adds |
 | --- | --- | --- |
-| `row` | lays children left to right; sized by them | `value`, `alt_value` |
-| `column` | lays children top to bottom; sized by them | `value`, `alt_value` |
-| `stack` | lays children over its own box, each placed by its own `pin`, `at` or alignment; takes no size from them | `value`, `alt_value` |
+| `row` | lays children left to right; sized by them | `value`, `alt_value`, `says` |
+| `column` | lays children top to bottom; sized by them | `value`, `alt_value`, `says` |
+| `stack` | lays children over its own box, each placed by its own `pin`, `at` or alignment; takes no size from them | `value`, `alt_value`, `says` |
 | `text` | one string, in a bundled face | `content` (required), `weight`, `tracking`, `face`, `lines`, `overflow`, `valign` |
 | `field` | one line typed into, bound to a string slot | `placeholder`, `live`, `weight`, `tracking`, `face` |
 | `path` | an SVG-style path in a 0-to-1 box | `d` (required), `fill`, `stroke`, `cap` |
@@ -671,6 +671,7 @@ scene {
 | `enabled` | bool: when false, turns off this element and everything in it; see below | `true` |
 | `value` | (`row`, `column`, `stack`) what an activation writes to `bind` | not a button |
 | `alt_value` | (`row`, `column`, `stack`) what a right click writes | ignores the right click |
+| `says` | (`row`, `column`, `stack`) what a press says to the controller, in place of writing anything; `""` says nothing | writes, or is not a button |
 
 `role` is the `Role` enum in snake case: `none`, `group`, `label`, `button`,
 `knob`, `slider`, `meter`, `checkbox`, `text_field`, `scroll_area`, `list`,
@@ -1234,6 +1235,7 @@ scene {
       stack { id = (btn, i); bind = model.tab; value = i; role = button; w = 20px; h = 20px }
     }
     stack { id = byp; bind = model.bypass; value = not model.bypass; role = button; w = 20px; h = 20px }
+    stack { id = undo; says = "undo"; role = button; w = 20px; h = 20px }
     stack {
       id = (c, 1); bind = model.cells[1]; value = 1; alt_value = 0; role = button; w = 20px; h = 20px
       elevation = if pressed { -0.5px } else { 1px }
@@ -1250,6 +1252,7 @@ scene {
 | several boxes, one slot, a `value` each | a tab row or radio group |
 | `value = not model.x` | a toggle |
 | `alt_value` | what a right click writes |
+| `says` | a button that writes nothing: a press says the word to the controller, every press |
 | `strokable` | acts on the press, and a drag writes the same payload to each box along its row or column, turning corners with the drag, that held what the first did |
 | `bind = model.cells[i]` | reads and writes element `i` of a list slot alone; out of range is reported and binds nothing |
 | no `bind` | not interactive: no `SET_VALUE` is declared, so the router will not grab it |
@@ -1258,6 +1261,16 @@ A dragged slot holds 0 to 1 whatever it controls; a knob's dB or a slider's
 milliseconds are labels or mappings in the document (`range` on a uilib
 control), never stored. A box with a `bind` must have an `id`, and one without
 is a placeholder. A cancelled gesture puts back the value it started from.
+
+**A button that means "do this" says it.** `says = "undo"` makes a box a
+button that writes nothing: no slot holds UNDO, so none needs declaring, it
+is never lit, and every press is heard, by the controller of the innermost
+controlled instance it is in, through `Scope::says(&action)`; a host with no
+controller reads it with `Document::says`. A box with `says` needs an `id`,
+as a bound one does. One with both `says` and `bind` says, and writes
+nothing, unless `says` is the empty string, which says nothing: that is how
+a library button passes along a word it was not given and is otherwise the
+button its `bind` makes it.
 
 **The slot holds what the control writes.** A control with no `value` or
 `alt_value` is adjusted, and its slot holds a bare number: bound to anything
@@ -1721,7 +1734,7 @@ hosted.control("board.fui", |path| Box::new(Board::new(/* ... */)));
 Each gets a `Scope`, which reads and writes the instance's slots by the
 component's short names (`get`, `set`), names its controls
 (`id("cells").indexed(i)`), says what the control an intent came from is
-bound to by those names (`bound`), and knows its path. The file says everything its
+bound to by those names (`bound`) or what it says (`says`), and knows its path. The file says everything its
 controller touches: a read of a name the component does not declare panics,
 and so, when loaded strictly, does a write to one, or to an `in` slot.
 

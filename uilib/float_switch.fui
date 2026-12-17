@@ -5,7 +5,8 @@
 //     lib_float_switch { id = open; slot = model.collapsed; value = false; icon = "panel-right-open"; label = "SHOW SIDEBAR" }
 //
 // For what is left of a panel folded away over a scene: pressing it writes
-// `value` to `slot`. The white is emitted rather than lit, so no rig greys
+// `value` to `slot`, or, given `says`, says that word to the controller as
+// `button.fui`'s does. The white is emitted rather than lit, so no rig greys
 // it, and neither colour has any sheen. The control is `hit`, its whole box:
 // the 14px icon and 2px around it, 18x18, unless the caller sizes it, when
 // the icon is in the middle of what it is given.
@@ -17,6 +18,9 @@ materials {
 }
 
 props {
+  // What a press says to the controller of whoever placed it, in place
+  // of writing `value` to `slot`; see the top.
+  says: str = ""
   label: str = "OPEN"
   icon: str = "panel-right-open"
   value: T = true
@@ -41,7 +45,7 @@ scene {
   // the icon in a bigger box.
   column {
     dim = if enabled { 1 } else { style.disabled }
-    id = hit; bind = model.slot; value = value; role = button; label = label
+    id = hit; bind = model.slot; value = value; says = says; role = button; label = label
     align = center; justify = center; padding = pad
 
     // The ring and the icon, one over the other.

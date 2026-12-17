@@ -31,9 +31,6 @@ model {
   flag: int = -1
   params: [{ label: str, unit: str, lo: number, hi: number }] = [{ label = "VALUE", unit = "", lo = 0, hi = 1 }]
   vals: [number] = [0.5]
-  // Where a momentary switch writes its name, which the Rust behind this
-  // reads from the press.
-  act: str = ""
 }
 
 let inner = style.inner
@@ -64,7 +61,7 @@ scene {
         }
         if not model.written {
           lib_switch {
-            id = override; w = 100pct; h = row; slot = model.act; value = "override"; active = false
+            id = override; w = 100pct; h = row; says = "override"
             label = "OVERRIDE HERE"
           }
         }

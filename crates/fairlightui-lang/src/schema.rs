@@ -128,6 +128,7 @@ props! {
     Sheen = "sheen",
     SheenRoughness = "sheen_roughness",
     Scroll = "scroll",
+    Says = "says",
     Seed = "seed",
     Shrink = "shrink",
     Size = "size",
@@ -536,11 +537,14 @@ pub fn places(name: &str) -> bool {
 ///
 /// A box assembled into a control by hand is a button when it carries a
 /// payload, exactly as the `button` widget is: `value` is what an activation
-/// writes to the bound slot, and `alt_value` what a right click writes.
+/// writes to the bound slot, and `alt_value` what a right click writes. One
+/// with `says` is a button that writes nothing, and says its word to the
+/// controller instead.
 /// `scroll` is the axis its content scrolls along, if it does.
 const BOX: &[PropSpec] = &[
     prop(Prop::Value, Want::Payload, Default_::None),
     prop(Prop::AltValue, Want::Payload, Default_::None),
+    prop(Prop::Says, Want::Payload, Default_::None),
     prop(Prop::Carve, Want::Carve, Default_::None),
     prop(Prop::Scroll, Want::OneOf(SCROLLS), Default_::Name("none")),
 ];
@@ -550,6 +554,7 @@ const BOX: &[PropSpec] = &[
 const LINE: &[PropSpec] = &[
     prop(Prop::Value, Want::Payload, Default_::None),
     prop(Prop::AltValue, Want::Payload, Default_::None),
+    prop(Prop::Says, Want::Payload, Default_::None),
     prop(Prop::Carve, Want::Carve, Default_::None),
     prop(Prop::Scroll, Want::OneOf(SCROLLS), Default_::Name("none")),
     prop(Prop::Direction, Want::OneOf(DIRECTIONS), Default_::Layout),

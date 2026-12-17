@@ -428,7 +428,7 @@ fn the_stacked_slider_draws_what_the_widget_drew_and_says_what_it_says() {
 /// What `doc` binds the control `id` to, and writes there.
 fn bound(doc: &Document, id: &str) -> (String, Option<Value>) {
     let b = doc.binding_of(Id::new(id)).unwrap_or_else(|| panic!("nothing bound to {id}"));
-    (b.slot, b.payload)
+    (b.slot.expect("bound to a slot"), b.payload)
 }
 
 #[test]

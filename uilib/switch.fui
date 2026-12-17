@@ -12,6 +12,8 @@
 // washes the frame.
 // Pressing it writes `value` to `slot`, and it is lit while `slot` holds
 // `value`, or while `active` is, where the caller says.
+// Given `says`, a word, a press writes nothing and the controller hears the
+// word, as `button.fui`'s does.
 // The control inside is `hit`. While the pointer holds it down it sits just
 // below the panel, as a button does, and springs back when let go; the
 // change moves rather than jumps.
@@ -25,6 +27,9 @@
 use "style.fui" as style
 
 props {
+  // What a press says to the controller of whoever placed it, in place
+  // of writing `value` to `slot`; see the top.
+  says: str = ""
   label: str = "ON"
   icon: str = ""
   value: T = true
@@ -40,7 +45,7 @@ scene {
 
   stack {
     dim = if enabled { 1 } else { style.disabled }
-    id = hit; bind = model.slot; value = value; role = button; label = label
+    id = hit; bind = model.slot; value = value; says = says; role = button; label = label
     size = (58px, 20px); radius = 3px; profile = bevel(1.5px)
     // It sinks and lights rather than jumping: quick enough to feel like the
     // press, with the label riding along inside it. Only those: moved by the

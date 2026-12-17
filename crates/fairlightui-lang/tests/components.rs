@@ -2010,3 +2010,66 @@ fn a_controller_hears_which_of_its_slots_a_control_is_bound_to() {
     let own = fairlightui_lang::BoundTo { slot: "vals".into(), index: Some(0), payload: None };
     assert_eq!(*heard.borrow(), [Some(undo.clone()), Some(undo), Some(knob), Some(own)]);
 }
+
+/// A pad of buttons that say what they mean, through a library button that
+/// writes its slot when given no word, as `lib_button` does.
+const SAYING_PAD: &str = r#"
+use "word.fui" as word
+model { tab: int = 0 }
+scene {
+  size = (100px, 100px)
+  column {
+    word { id = undo; says = "undo" }
+    word { id = tab; slot = model.tab; value = 1 }
+    stack { id = level; says = 3; size = (10px, 10px) }
+  }
+}
+"#;
+
+const WORD: &str = r#"
+props { says: str = ""; value: int = 1 }
+model { slot: int = 0 }
+scene { size = (10px, 10px); stack { id = hit; bind = model.slot; value = value; says = says; role = button; size = (10px, 10px) } }
+"#;
+
+/// Writes down what each intent's control says.
+struct Said(Rc<RefCell<Vec<Option<Value>>>>);
+
+impl Controller for Said {
+    fn start(&mut self, _: &mut Scope<'_>) {}
+
+    fn apply(&mut self, scope: &mut Scope<'_>, action: Action) {
+        self.0.borrow_mut().push(scope.says(&action));
+    }
+}
+
+/// A button with `says` writes nothing and is heard at every press, by the
+/// controller of the instance that placed it; one given no word is the
+/// button its `bind` makes it.
+#[test]
+fn a_button_that_says_a_word_writes_nothing_and_is_heard_at_every_press() {
+    let (_dir, main) = files(&[
+        ("main.fui", "use \"pad.fui\" as pad\nscene { size = (100px, 100px); pad { id = p } }\n"),
+        ("pad.fui", SAYING_PAD),
+        ("word.fui", WORD),
+    ]);
+    let mut h = Hosted::new(open(&main));
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let log = heard.clone();
+    h.control(main.parent().unwrap().join("pad.fui"), move |_| Box::new(Said(log.clone())));
+    h.frame(0.0, &mut FixedMetrics::default());
+    let undo = Action::Activate { id: Id::new("p/undo/hit") };
+    // The first intent stores what every instance's own slots hold, which
+    // read as their defaults until then.
+    h.apply(undo.clone());
+    let before = h.doc.model.version();
+    h.apply(undo);
+    h.apply(Action::Activate { id: Id::new("p/level") });
+    assert_eq!(h.doc.model.version(), before, "a word is written nowhere");
+    assert_eq!(h.doc.model.get("p/undo/slot"), Some(&Value::Int(0)), "not even to the slot the button is bound to");
+    h.apply(Action::Activate { id: Id::new("p/tab/hit") });
+    assert_ne!(h.doc.model.version(), before, "a button with no word writes its slot");
+    let word = |s: &'static str| Some(Value::Str(s.into()));
+    assert_eq!(*heard.borrow(), [word("undo"), word("undo"), Some(Value::Int(3)), None]);
+}
+

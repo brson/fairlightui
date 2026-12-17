@@ -89,8 +89,6 @@ model {
   // Where a preset switch writes its index. The host reads it, applies the
   // preset and puts it back to -1.
   preset: int = -1
-  // Where a momentary switch writes its name, read and cleared the same way.
-  act: str = ""
   // The finish but its material: an albedo, a colour or a gradient, and the
   // light it makes.
   look: { albedo: albedo, emission: colour } = { albedo = #8a99a8, emission = #000000 }
@@ -257,8 +255,8 @@ scene {
         row {
           h = row; gap = tight; align = stretch
 
-          lib_switch { id = reset; grow = 1; h = row; slot = model.act; value = "reset"; active = false; label = "RESET" }
-          lib_switch { id = print; grow = 1; h = row; slot = model.act; value = "print"; active = false; label = "PRINT FINISH" }
+          lib_switch { id = reset; grow = 1; h = row; says = "reset"; label = "RESET" }
+          lib_switch { id = print; grow = 1; h = row; says = "print"; label = "PRINT FINISH" }
         }
       }
 

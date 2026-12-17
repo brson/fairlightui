@@ -10,12 +10,19 @@
 // is bound to its own slot, which starts unlit, so a click lights it. While
 // the pointer holds it down it sits just below the panel, and springs back
 // when let go, and the change moves rather than jumps.
+// Given `says`, a word, it is a button that means "do this" rather than
+// "hold this": `lib_button { id = undo; says = "undo"; label = "UNDO" }`.
+// Pressing it writes nothing, so it is never lit, and the controller hears
+// the word at every press, by `Scope::says`.
 // Turned off, `enabled = false`, it takes no click and is dimmed by
 // `style.disabled`, as every control here is.
 
 use "style.fui" as style
 
 props {
+  // What a press says to the controller of whoever placed it, in place
+  // of writing `value` to `slot`; see the top.
+  says: str = ""
   label: str = "OK"
   value: T = 1
   active: bool = model.slot == value
@@ -30,7 +37,7 @@ scene {
 
   stack {
     dim = if enabled { 1 } else { style.disabled }
-    id = hit; bind = model.slot; value = value; role = button; label = label
+    id = hit; bind = model.slot; value = value; says = says; role = button; label = label
     size = (60px, 28px); radius = 4px; profile = bevel(1.5px)
     // It sinks and lights rather than jumping: quick enough to feel like the
     // press, with the label riding along inside it. Only those: moved by the

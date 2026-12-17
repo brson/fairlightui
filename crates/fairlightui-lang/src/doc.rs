@@ -43,7 +43,11 @@ use crate::value::{FinishLits, Lit, Value};
 /// What a control's id was bound to, so an intent can be applied.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Binding {
-    pub slot: String,
+    /// The slot it writes; `None` for a control that only says a word.
+    pub slot: Option<String>,
+    /// What a press says to the controller, for a control with `says`,
+    /// which writes no slot.
+    pub says: Option<Value>,
     /// What an `Activate` writes. `None` for a continuous control, whose
     /// `SetValue` carries its own.
     pub payload: Option<Value>,
@@ -860,6 +864,14 @@ impl Document {
             .collect()
     }
 
+    /// What the control `action` came from says, for a host that answers
+    /// its own intents rather than a [`Controller`] doing so: see
+    /// [`Scope::says`].
+    pub fn says(&self, action: &Action) -> Option<Value> {
+        let Action::Activate { id } = action else { return None };
+        self.binding_of(*id)?.says
+    }
+
     /// The slot a control writes, for an application routing its own intents.
     pub fn binding_of(&self, id: Id) -> Option<Binding> {
         self.bindings.borrow().iter().find(|(k, _)| *k == id).map(|(_, b)| b.clone())
@@ -1611,7 +1623,7 @@ impl Document {
 
     /// What a control's binding holds now.
     fn read(&self, b: &Binding) -> Option<Value> {
-        let v = self.model.get(&b.slot)?;
+        let v = self.model.get(b.slot.as_ref()?)?;
         match b.index {
             Some(i) => v.index(i),
             None => Some(v.clone()),
@@ -1622,11 +1634,14 @@ impl Document {
     ///
     /// An element is checked against the list when the control is built, and
     /// the list only changes length when the controller deals a new board, so
-    /// an element past the end is a binding that outlived its frame.
+    /// an element past the end is a binding that outlived its frame. A
+    /// control that only says a word has nothing to write, and declares
+    /// nothing that would.
     fn write(&mut self, b: &Binding, v: Value) {
+        let slot = b.slot.as_ref().expect("a control that writes is bound");
         match b.index {
-            None => self.model.store(&b.slot, v),
-            Some(i) => self.model.set_element(&b.slot, i, v),
+            None => self.model.store(slot, v),
+            Some(i) => self.model.set_element(slot, i, v),
         }
     }
 
@@ -2733,7 +2748,8 @@ impl<'p> Pass<'p> {
         // so that no other is rebuilt when that changes; `enabled` is
         // whether this one is turned off only for those, and every other
         // reads it from what it is in where it asks.
-        let enabled = if given.is_some() || bound.slot.is_some() { own && env.enabled() } else { true };
+        let control = bound.slot.is_some() || bound.says.is_some();
+        let enabled = if given.is_some() || control { own && env.enabled() } else { true };
         if given.is_some() {
             let how = own_how.map(|own| explain::turned_on(own, env.enabled_explained()));
             env.set_enabled(enabled, how);
@@ -2838,14 +2854,15 @@ impl<'p> Pass<'p> {
                 // resolves it rather than the element -- but only an element
                 // that can be routed to has an `id` to record it against.
                 // `icon` has none.
-                if let Some(slot) = &bound.slot
+                if control
                     && props.declares(Prop::Id)
                     && let Some(id) = props.opt_id(Prop::Id)
                 {
                     self.said.bindings.borrow_mut().push((
                         id,
                         Binding {
-                            slot: slot.clone(),
+                            slot: bound.slot.clone(),
+                            says: bound.says.clone(),
                             payload: bound.payload.clone(),
                             alt_payload: bound.alt_payload.clone(),
                             instance: instance.to_string(),
@@ -3326,8 +3343,20 @@ impl<'p> Pass<'p> {
         }
     }
 
-    /// Resolve `bind` to a slot name and the value it holds.
+    /// Resolve `bind` to a slot name and the value it holds, or `says` to
+    /// the word a press says instead.
     fn bind_of(&self, e: &ast::Element, env: &Env<'_>) -> Result<Bound, Diag> {
+        // A control that says a word writes nothing, whatever it is bound
+        // to. The empty string is no word, so a component can pass along a
+        // `says` it was not given and be the button its `bind` makes it.
+        if matches!(e.name.as_str(), "row" | "column" | "stack")
+            && let Some(p) = e.props.iter().find(|p| p.name == "says")
+        {
+            match eval(&p.value, env)? {
+                Value::Str(s) if s.is_empty() => {}
+                says => return Ok(Bound { says: Some(says), ..Bound::default() }),
+            }
+        }
         let Some(prop) = e.props.iter().find(|p| p.name == "bind") else {
             return Ok(Bound::default());
         };
@@ -3397,6 +3426,7 @@ impl<'p> Pass<'p> {
             value: position,
             payload,
             alt_payload,
+            says: None,
             active,
             pressed: false,
             disabled: false,
@@ -3845,7 +3875,9 @@ pub trait Controller: Any {
     /// applied the control's binding.
     ///
     /// A control inside a nested instance with no controller of its own comes
-    /// here too, so a board hears the buttons it is built with.
+    /// here too, so a board hears the buttons it is built with. Which control
+    /// it was is [`Scope::says`], for a button that says a word, and
+    /// [`Scope::bound`], for one that writes a slot.
     fn apply(&mut self, scope: &mut Scope<'_>, action: Action) {
         let _ = (scope, action);
     }
@@ -3853,9 +3885,10 @@ pub trait Controller: Any {
     /// A model slot the instance reads holds something new, and this
     /// controller did not put it there.
     ///
-    /// `slot` is the component's name for it. Only a change is heard, so a
-    /// button that means "again" counts its presses: `value = model.fresh + 1`.
-    /// An `out` slot is never heard, since the controller is what writes it.
+    /// `slot` is the component's name for it. Only a change is heard: a
+    /// button that means "do this" is heard at every press in
+    /// [`apply`](Self::apply), by what it says. An `out` slot is never
+    /// heard, since the controller is what writes it.
     fn changed(&mut self, scope: &mut Scope<'_>, slot: &str) {
         let _ = (scope, slot);
     }
@@ -3995,6 +4028,21 @@ impl<'m> Scope<'m> {
         self.said.push(notice);
     }
 
+    /// What the control `action` came from says, for a press of one with
+    /// `says`: `lib_button { id = undo; says = "undo" }`.
+    ///
+    /// How a controller hears a button that means "do this" rather than
+    /// "hold this": the press writes nothing, so there is no slot to name it
+    /// by, and it is heard at every press. The word goes to the controller of
+    /// the innermost controlled instance the control is in, as every intent
+    /// does, so one written inside a `lib_button` comes to whoever placed the
+    /// button. `None` for any other intent, and for a control that writes a
+    /// slot, which [`bound`](Self::bound) is for.
+    pub fn says(&self, action: &Action) -> Option<Value> {
+        let Action::Activate { id } = action else { return None };
+        self.bindings.iter().find(|(k, _)| k == id)?.1.says.clone()
+    }
+
     /// What the control `action` came from is bound to, by this instance's
     /// names: which slot, which element of it, and what a press writes.
     ///
@@ -4006,7 +4054,8 @@ impl<'m> Scope<'m> {
     pub fn bound(&self, action: &Action) -> Option<BoundTo> {
         let id = action_id(action);
         let b = &self.bindings.iter().find(|(k, _)| *k == id)?.1;
-        let s = self.slots.iter().find(|s| s.stored == b.slot && (s.index.is_none() || s.index == b.index))?;
+        let stored = b.slot.as_ref()?;
+        let s = self.slots.iter().find(|s| s.stored == *stored && (s.index.is_none() || s.index == b.index))?;
         let index = if s.index.is_some() { None } else { b.index };
         Some(BoundTo { slot: s.name.clone(), index, payload: b.payload.clone() })
     }
@@ -5062,7 +5111,7 @@ mod tests {
                      stack { id = g; bind = model.gain; role = knob; travel = vertical(100px) } }");
         drawn(&d);
         let b = d.binding_of(Id::new("g")).expect("the knob's binding");
-        assert_eq!(b.slot, "gain");
+        assert_eq!(b.slot.as_deref(), Some("gain"));
         assert!(b.payload.is_none(), "a knob is adjusted, not activated");
 
         // A button carries what activating it writes.

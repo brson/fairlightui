@@ -48,9 +48,6 @@ model {
   pixels: bool = false
   // 0 follows the window system, 1 is light and 2 dark.
   scheme: int = 0
-  // Where a momentary switch writes its name, which the Rust behind this
-  // reads from the press.
-  act: str = ""
 }
 
 let pad = style.pad
@@ -125,14 +122,14 @@ scene {
           row {
             h = row; gap = tight; align = stretch
 
-            lib_switch { id = f_undo; grow = 1; h = row; slot = model.act; value = "undo"; active = false; label = "UNDO" }
-            lib_switch { id = f_redo; grow = 1; h = row; slot = model.act; value = "redo"; active = false; label = "REDO" }
+            lib_switch { id = f_undo; grow = 1; h = row; says = "undo"; label = "UNDO" }
+            lib_switch { id = f_redo; grow = 1; h = row; says = "redo"; label = "REDO" }
           }
           row {
             h = row; gap = tight; align = stretch
 
-            lib_switch { id = f_revert; grow = 1; h = row; slot = model.act; value = "revert"; active = false; label = "REVERT" }
-            lib_switch { id = f_commit; grow = 1; h = row; slot = model.act; value = "commit"; active = false; label = "COMMIT" }
+            lib_switch { id = f_revert; grow = 1; h = row; says = "revert"; label = "REVERT" }
+            lib_switch { id = f_commit; grow = 1; h = row; says = "commit"; label = "COMMIT" }
           }
         } else {
           rig_page { id = rig; grow = 1 }
@@ -163,26 +160,26 @@ scene {
               finish = { albedo = theme.text_label.albedo }
             }
             stack { grow = 1 }
-            lib_switch { id = zoom_out; w = row; h = row; slot = model.act; value = "zoom_out"; active = false; label = "-" }
+            lib_switch { id = zoom_out; w = row; h = row; says = "zoom_out"; label = "-" }
             text {
               content = model.zoom; w = min_w * 0.22; size = label * 1.1; weight = 700
               align = center; valign = center
               finish = { albedo = theme.text_label.albedo }
             }
-            lib_switch { id = zoom_in; w = row; h = row; slot = model.act; value = "zoom_in"; active = false; label = "+" }
+            lib_switch { id = zoom_in; w = row; h = row; says = "zoom_in"; label = "+" }
           }
           row {
             h = row; gap = tight; align = stretch
 
-            lib_switch { id = fit; grow = 1; h = row; slot = model.act; value = "fit"; active = false; label = "FIT" }
-            lib_switch { id = one; grow = 1; h = row; slot = model.act; value = "one"; active = false; label = "1:1" }
+            lib_switch { id = fit; grow = 1; h = row; says = "fit"; label = "FIT" }
+            lib_switch { id = one; grow = 1; h = row; says = "one"; label = "1:1" }
             lib_toggle { id = pixels; grow = 1; h = row; slot = model.pixels; label = "PIXELS" }
           }
           row {
             h = row; gap = tight; align = stretch
 
-            lib_switch { id = reset; grow = 1; h = row; slot = model.act; value = "reset"; active = false; label = "RESET RIG" }
-            lib_switch { id = print; grow = 1; h = row; slot = model.act; value = "print"; active = false; label = "PRINT RIG" }
+            lib_switch { id = reset; grow = 1; h = row; says = "reset"; label = "RESET RIG" }
+            lib_switch { id = print; grow = 1; h = row; says = "print"; label = "PRINT RIG" }
           }
         }
       }

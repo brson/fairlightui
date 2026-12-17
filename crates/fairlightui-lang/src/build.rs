@@ -38,6 +38,9 @@ pub struct Bound {
     pub payload: Option<Value>,
     /// What a right click writes, for a button that has a second meaning.
     pub alt_payload: Option<Value>,
+    /// What a press says to the controller, for a button that writes
+    /// nothing: `says`.
+    pub says: Option<Value>,
     /// Whether the bound slot already equals the payload, which is what makes
     /// one button in a tab row look pressed.
     pub active: bool,
@@ -314,12 +317,17 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
     // Interactivity follows from bindability: a control with no `bind`
     // declares no SET_VALUE, so the router will not grab it. One with a
     // `bind` and no `id` would declare it and could still not be held.
-    if b.slot.is_some() && !p.has(Prop::Id) {
-        return Err(Diag::new(p.span, format!("`{}` is bound, and needs an `id`", p.element))
-            .note("the id is what a gesture holds onto while the display list is rebuilt"));
+    let control = b.slot.is_some() || b.says.is_some();
+    if control && !p.has(Prop::Id) {
+        return Err(match b.slot {
+            Some(_) => Diag::new(p.span, format!("`{}` is bound, and needs an `id`", p.element))
+                .note("the id is what a gesture holds onto while the display list is rebuilt"),
+            None => Diag::new(p.span, format!("`{}` says a word, and needs an `id`", p.element))
+                .note("the id is what a press is routed to while the display list is rebuilt"),
+        });
     }
-    if b.slot.is_some() {
-        let activated = b.payload.is_some() || b.alt_payload.is_some();
+    if control {
+        let activated = b.payload.is_some() || b.alt_payload.is_some() || b.says.is_some();
         sem.actions = if activated { Actions::ACTIVATE } else { Actions::ADJUSTABLE };
         sem.disabled = b.disabled;
         // What is announced is the value as the control shows it, where the

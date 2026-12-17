@@ -36,9 +36,6 @@ model {
   key_hex: str = "#ffffff"
   // What the shading page says is missing.
   caption: str = "switch a layer off to see what it was doing"
-  // Where a momentary switch writes its name, which the Rust behind this
-  // reads from the press.
-  act: str = ""
 }
 
 let inner = style.inner
@@ -114,8 +111,8 @@ scene {
           row {
             h = row; gap = tight; align = stretch
 
-            lib_switch { id = all; grow = 1; h = row; slot = model.act; value = "all"; active = false; label = "ALL" }
-            lib_switch { id = none; grow = 1; h = row; slot = model.act; value = "none"; active = false; label = "NONE" }
+            lib_switch { id = all; grow = 1; h = row; says = "all"; label = "ALL" }
+            lib_switch { id = none; grow = 1; h = row; says = "none"; label = "NONE" }
           }
           text {
             content = model.caption; grow = 1; size = label * 0.95
@@ -156,7 +153,7 @@ scene {
             row {
               h = row; gap = tight; align = stretch
 
-              lib_switch { id = normalize; grow = 1; h = row; slot = model.act; value = "normalize"; active = false; label = "NORMALIZE" }
+              lib_switch { id = normalize; grow = 1; h = row; says = "normalize"; label = "NORMALIZE" }
             }
           }
           stack { grow = 1 }

@@ -2970,7 +2970,13 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
 fn unheld(e: &ast::Element, out: &mut Vec<Diag>) {
     let has = |name: &str| e.props.iter().any(|p| p.name == name);
     let field = e.name == "field";
-    if has("bind") && !has("id") {
+    if has("says") && !has("bind") && !has("id") {
+        out.push(
+            Diag::new(e.span, format!("`{}` says a word, and needs an `id`", e.name))
+                .about("no `id`")
+                .note("the id is what a press is routed to while the display list is rebuilt"),
+        );
+    } else if has("bind") && !has("id") {
         let (said, why) = match field {
             true => ("a `field` is bound, and needs an `id`".to_string(), "the id is what holds the keyboard while the display list is rebuilt"),
             false => (format!("`{}` is bound, and needs an `id`", e.name), "the id is what a gesture holds onto while the display list is rebuilt"),
