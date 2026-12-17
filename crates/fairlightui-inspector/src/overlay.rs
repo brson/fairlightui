@@ -121,6 +121,28 @@ struct Overlay {
 }
 
 impl Overlay {
+    /// Open the overlay's documents, showing `inspector`, with the right to
+    /// edit the viewed app's source; or say why one did not open.
+    ///
+    /// The rest of what it has of the viewed app comes as messages: its
+    /// scenes, the right to take its clicks, and the clicks.
+    fn open(inspector: Inspector, rewriter: Rewriter) -> Result<Overlay, String> {
+        let mut sidebar = Sidebar::open()?;
+        sidebar.inspect(&inspector);
+        Ok(Overlay {
+            sidebar: RefCell::new(sidebar),
+            browser: RefCell::new(Browser::open()?),
+            mark: RefCell::new(Mark::open()?),
+            inspector,
+            window: LogicalSize::new(0.0, 0.0),
+            scene: None,
+            rewriter,
+            capture: None,
+            outbox: Vec::new(),
+            browsed: None,
+        })
+    }
+
     /// Pass on what changed to the parts that show it: the browser's
     /// selection to the mark, and whether anything is picking to the
     /// capture.
@@ -394,24 +416,7 @@ impl Panels {
         let fronts = Front::try_spawn_views(
             {
                 let inspector = inspector.clone();
-                move || {
-                    Ok(Overlay {
-                        sidebar: RefCell::new({
-                            let mut sidebar = Sidebar::open()?;
-                            sidebar.inspect(&inspector);
-                            sidebar
-                        }),
-                        browser: RefCell::new(Browser::open()?),
-                        mark: RefCell::new(Mark::open()?),
-                        inspector,
-                        window: LogicalSize::new(0.0, 0.0),
-                        scene: None,
-                        rewriter,
-                        capture: None,
-                        outbox: Vec::new(),
-                        browsed: None,
-                    })
-                }
+                move || Overlay::open(inspector, rewriter)
             },
             start,
             scheme,
@@ -586,6 +591,128 @@ impl Chrome for Panels {
 mod tests {
     use super::*;
     use fairlightui_core::interact::Modifiers;
+    use fairlightui_host::document::DocumentApp;
+    use fairlightui_lang::{Document, Hosted};
+    use fairlightui_text::bundled;
+    use std::path::PathBuf;
+
+    fn compressor() -> PathBuf {
+        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../fairlightui-lang/examples/compressor.fui"))
+    }
+
+    /// The viewed app, which the overlay is granted the right to edit and
+    /// whose clicks it may take, and a scene of it that says where
+    /// everything in it was written, as the window watches one for the
+    /// overlay.
+    fn viewed() -> (Front, Arc<Scene>) {
+        let path = compressor();
+        let front = Front::spawn(move || DocumentApp::open(&path).unwrap_or_else(|e| panic!("{e}")), Instant::now(), Scheme::Dark, || {}, |_| {});
+        let mut hosted = Hosted::new(Document::open(compressor()).unwrap_or_else(|e| panic!("{e}")));
+        hosted.set_sources(true);
+        (front, Arc::new(hosted.frame(0.0, &mut bundled::shaper())))
+    }
+
+    /// The overlay as the window makes it, granted `viewed`'s clicks, told
+    /// its window and shown `scene`, with the finish page open when
+    /// `finish`.
+    fn overlay(viewed: &mut Front, scene: &Arc<Scene>, finish: bool) -> Overlay {
+        let inspector = Inspector { mode: if finish { Mode::Finish } else { Mode::Rig }, ..Inspector::default() };
+        let mut o = Overlay::open(inspector, viewed.rewriter()).unwrap_or_else(|e| panic!("{e}"));
+        o.window(Some(Size::new(1200.0, 700.0)));
+        o.message(Box::new(ToOverlay::Capture(viewed.capture(viewed.link()))));
+        o.message(Box::new(Watched(scene.clone())));
+        o
+    }
+
+    /// The middle of the scene's first element written `name`, in its units.
+    fn centre(scene: &Scene, name: &str) -> fairlightui_core::geom::Point {
+        let o = &scene.sources.as_deref().expect("sources").outline;
+        o.written.iter().find(|w| &*w.name == name).and_then(|w| w.rect).expect("drawn").center()
+    }
+
+    /// What the overlay told the window that it shows of the browser, if it
+    /// told it anything since last asked, and the commands it asked for.
+    fn heard(o: &mut Overlay) -> (Option<bool>, Vec<Command>) {
+        let (mut browsed, mut commands) = (None, Vec::new());
+        for message in o.outbox() {
+            match message.downcast::<Command>() {
+                Ok(c) => commands.push(*c),
+                Err(m) => browsed = Some(m.downcast::<Browsed>().expect("a command or the browser").0),
+            }
+        }
+        (browsed, commands)
+    }
+
+    /// The control labelled `label` in view `view`, built as the host
+    /// builds it before routing to it.
+    fn control(o: &Overlay, view: usize, label: &str) -> Id {
+        let scene = o.view_scene(view, 0.0, &mut bundled::shaper());
+        let e = scene.display.semantics.iter().find(|e| e.semantics.label.as_deref() == Some(label));
+        e.and_then(|e| e.id).unwrap_or_else(|| panic!("no control labelled {label}"))
+    }
+
+    #[test]
+    fn a_click_on_the_scene_picks_in_the_browser_and_the_finish_page_alike() {
+        let (mut viewed, scene) = viewed();
+        let mut o = overlay(&mut viewed, &scene, true);
+        o.message(Box::new(ToOverlay::ToggleBrowser));
+        o.message(Box::new(Clicked(centre(&scene, "lib_knob"))));
+        let browsed = o.browser.get_mut().selected_ident();
+        assert!(browsed.is_some(), "the browser selected nothing");
+        assert_eq!(o.sidebar.get_mut().picker().picked(), browsed.as_ref(), "the finish page picked what the browser selected");
+        // And the mark outlines it, the browser being open.
+        assert_eq!(o.mark.get_mut().rect, o.browser.get_mut().mark());
+    }
+
+    #[test]
+    fn a_line_chosen_in_the_tree_is_the_finish_pages_pick() {
+        let (mut viewed, scene) = viewed();
+        let mut o = overlay(&mut viewed, &scene, true);
+        o.message(Box::new(ToOverlay::ToggleBrowser));
+        let line = control(&o, BROWSER, "lib_knob");
+        o.view_apply(BROWSER, Action::Activate { id: line });
+        let chosen = o.browser.get_mut().selected_ident().expect("the line selected");
+        assert_eq!(&*chosen.1, "lib_knob");
+        assert_eq!(o.sidebar.get_mut().picker().picked(), Some(&chosen));
+    }
+
+    #[test]
+    fn whether_the_browser_is_open_reaches_the_window_once_each_change() {
+        let (mut viewed, scene) = viewed();
+        let mut o = overlay(&mut viewed, &scene, false);
+        assert_eq!(heard(&mut o).0, Some(false), "told once at first");
+        assert_eq!(heard(&mut o).0, None, "and not again until it changes");
+        o.message(Box::new(ToOverlay::ToggleBrowser));
+        assert_eq!(heard(&mut o).0, Some(true));
+        // Folded by its own switch, as the user does.
+        let hide = control(&o, BROWSER, "HIDE BROWSER");
+        o.view_apply(BROWSER, Action::Activate { id: hide });
+        assert_eq!(heard(&mut o).0, Some(false));
+    }
+
+    #[test]
+    fn the_viewed_apps_clicks_are_taken_while_anything_is_picking() {
+        let (mut viewed, scene) = viewed();
+        let mut o = overlay(&mut viewed, &scene, false);
+        assert!(!viewed.captured(), "nothing picks with the browser folded and the rig page shown");
+        o.message(Box::new(ToOverlay::ToggleBrowser));
+        assert!(viewed.captured(), "the open browser picks");
+        o.message(Box::new(ToOverlay::ToggleBrowser));
+        assert!(!viewed.captured());
+        let finish = Inspector { mode: Mode::Finish, ..o.inspector.clone() };
+        o.message(Box::new(ToOverlay::Inspector(Box::new(finish))));
+        assert!(viewed.captured(), "the finish page picks");
+    }
+
+    #[test]
+    fn a_sidebar_switch_asks_the_window_for_its_command() {
+        let (mut viewed, scene) = viewed();
+        let mut o = overlay(&mut viewed, &scene, false);
+        heard(&mut o);
+        let fit = control(&o, SIDEBAR, "FIT");
+        o.view_apply(SIDEBAR, Action::Activate { id: fit });
+        assert_eq!(heard(&mut o), (None, vec![Command::ZoomFit]));
+    }
 
     fn press(key: KeyName) -> Option<Keyed> {
         keyed(KeyPress { key, mods: Modifiers::default() })

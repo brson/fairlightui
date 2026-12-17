@@ -290,6 +290,11 @@ impl Picker {
         self.choose(scene, picked);
     }
 
+    /// The element picked, by its own box's key and its name, if any is.
+    pub fn picked(&self) -> Option<&Ident> {
+        self.picked.as_ref()
+    }
+
     /// Pick the element `picked` names in `scene`, or nothing.
     pub fn choose(&mut self, scene: &Scene, picked: Option<Ident>) {
         self.picked = picked;
