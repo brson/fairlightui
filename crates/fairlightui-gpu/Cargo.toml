@@ -15,3 +15,7 @@ fairlightui-core.workspace = true
 bytemuck = { version = "1", features = ["derive"] }
 web-time = "1.1"
 wgpu = "30"
+
+# To keep WSL's D3D12 runtime loaded; see `pin_d3d12`.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

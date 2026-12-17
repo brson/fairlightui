@@ -119,3 +119,40 @@ GL backend offers sRGB only (`botdocs/hdr-primer.md` §6).
 d3d12 caps GLES at 3.1 where llvmpipe offers 3.2. That is above wgpu's 3.0
 floor, and MRT is core in 3.0 so the G-buffer is fine, but a downlevel-flags
 failure that appears only on WSL points here.
+
+## A crash when a thread that drew ends
+
+Any thread that drew through d3d12, dropped its renderer and then ended died
+of SIGSEGV, in a frame with no symbol, called from libc's thread exit. Every
+test that draws is such a thread, so `browser` and `roundtrip` in
+`fairlightui-view` failed with it; the viewer, which draws on its main thread
+and exits the process, never did. Plain `Dropped Escape call with
+ulEscapeCode` lines from the driver are noise and not this.
+
+The fault is in Microsoft's `libd3d12core.so`, from `/usr/lib/wsl/lib`:
+
+1. Mesa's d3d12 driver loads `libd3d12.so` when an instance brings up GL, and
+   that loads `libd3d12core.so`, which loads the GPU vendor's driver
+   (`amdxc64.so`, or NVIDIA's).
+2. `libd3d12core.so` makes a `pthread_key` with a destructor, which each
+   thread that uses it gets a value of.
+3. When the last EGL display goes, Mesa unloads `libd3d12.so`, and
+   `libd3d12core.so` with it, without the key being deleted.
+4. The thread ends, glibc runs the key's destructor, and it is no longer
+   mapped.
+
+Under gdb the faulting address is exactly the destructor `pthread_key_create`
+was given from `libd3d12core.so`, and `LD_DEBUG=files` shows the library's
+link map destroyed before the thread ends. It happens with the AMD and the
+NVIDIA adapters alike, and the copy here is dated October 2023; no stable WSL
+release as of December 2026 replaces it.
+
+**`pin_d3d12`**, private to `fairlightui-gpu`, works round it: once adapters
+have been listed, it marks `libd3d12core.so` never to be unloaded, with
+`dlopen`'s `RTLD_NOLOAD | RTLD_NODELETE`, so the destructor stays where it
+was. It is called from the ranking every host and test goes through
+(`best_adapter`, `connect`), and loads nothing, so off WSL it does nothing. A
+host that chose its adapter without either would go unpinned; none does.
+
+To check whether a WSL update has fixed it, take the pin out and run the two
+tests above with `GALLIUM_DRIVER=d3d12`.

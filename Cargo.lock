@@ -1266,6 +1266,7 @@ dependencies = [
  "bytemuck",
  "fairlightui-core",
  "fairlightui-text",
+ "libc",
  "pollster",
  "web-time",
  "wgpu",

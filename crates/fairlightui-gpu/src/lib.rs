@@ -1723,8 +1723,36 @@ async fn ranked_best(instance: &wgpu::Instance, surface: Option<&wgpu::Surface<'
             }
         }
     }
+    pin_d3d12();
     best
 }
+
+/// Keep WSL's D3D12 runtime loaded for the rest of the process, if it was
+/// loaded.
+///
+/// Mesa's d3d12 driver loads `libd3d12.so` when an instance brings up GL on
+/// WSL, which loads `libd3d12core.so`, and unloads them when the last EGL
+/// display goes. `libd3d12core.so` gives each thread that used it a
+/// `pthread_key` destructor and does not delete the key before it is
+/// unloaded, so a thread that drew, dropped its renderer and then ended
+/// calls into unmapped memory and the process dies of SIGSEGV. Every test
+/// that draws is such a thread; so is a plugin editor's, in a host that ends
+/// its GUI thread after closing one. See `botdocs/wsl-gpu.md`.
+///
+/// Marking it never to be unloaded leaves the destructor where it was. With
+/// `RTLD_NOLOAD` nothing is loaded, so where the runtime is not, which is
+/// everywhere but WSL, this does nothing.
+#[cfg(target_os = "linux")]
+fn pin_d3d12() {
+    // SAFETY: a constant C string, and flags that load nothing. The handle
+    // is never closed, which is the point.
+    unsafe {
+        libc::dlopen(c"libd3d12core.so".as_ptr(), libc::RTLD_LAZY | libc::RTLD_NOLOAD | libc::RTLD_NODELETE);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn pin_d3d12() {}
 
 fn warn_if_software(adapter: &wgpu::Adapter) {
     if adapter.get_info().device_type == wgpu::DeviceType::Cpu {
