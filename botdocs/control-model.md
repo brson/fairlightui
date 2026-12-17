@@ -95,6 +95,75 @@ Does not:
 - **Gestures other than the pointer's.** Pinch, rotate and multi-touch have
   no actions in the router.
 
+## How other toolkits do it
+
+From what is known of them rather than checked against their current
+documentation; the shapes below have been stable for years.
+
+**State and events are two things everywhere.** Before `says` the language
+had only the first column, which is why an event had to be spelled as state.
+
+| | two-way state, as `bind` | an event, as `says` |
+| --- | --- | --- |
+| SwiftUI | `Toggle(isOn: $muted)`, `Slider(value: $volume)`: a `Binding<T>` | `Button("Undo") { undo() }`: a closure |
+| Slint | `Slider { value <=> root.volume; }`: a two-way binding | `clicked => { root.undo(); }`: a callback |
+| QML | `Slider { value: volume; onMoved: volume = value }` | `Button { onClicked: undo() }`: a signal |
+| React, the web | a controlled `value` and `onChange` | `onClick` |
+
+**The kind of control is named, not inferred.** SwiftUI's `Button`,
+`Toggle`, `Slider`, `TextField` and `Picker`, Slint's and QML's widgets and
+Flutter's are each a type, and the type decides what it can be bound to: a
+`Toggle` takes a `Binding<Bool>`, and a `Slider` has no payload to take.
+uilib reads that way -- `lib_button`, `lib_toggle`, `lib_slider` -- but
+the box under it infers its kind. Where the others build a control of their
+own, the primitive says what it *hears* rather than what it *writes*:
+Slint's `TouchArea` has `clicked` and `moved` and the pointer's state, and
+the component makes of them what it will, as Flutter's `GestureDetector`
+and the web's handlers on a `div` do. A fairlightui box says the outcome --
+a click writes 2 to `tab` -- which needs no code for a tab row, and is why
+each new interaction is a new inference.
+
+**Text entry is its own primitive everywhere.** Slint's `TextInput`,
+Flutter's `EditableText`, the web's `<input>`, SwiftUI's and QML's
+`TextField`: focus, the IME, the caret and the selection need the engine,
+and no toolkit builds them from a generic box. `field` is the same, and is
+the one control here whose kind is stated by what it is. Its rules all key
+on the element's name; the router knows it by the `TextField` its semantics
+carry, and the `text_field` role is only what it is called. A `role`
+written on a `field` is taken and ignored, even by a complete check.
+
+**Roles are as the web's.** `role="button"` on a `div` makes nothing
+clickable or focusable, and a role that disagrees with the behaviour is
+among the commonest accessibility bugs, which linters such as axe check
+for. Slint is closer still: an `accessible-role` the standard widgets set,
+and a control built on a `TouchArea` must set for itself. SwiftUI takes the
+trait from the control's type, changed by modifiers, so a built-in control
+cannot get it wrong. The core's test keeping role from behaviour is Slint's
+and the web's choice; what is missing is SwiftUI's guarantee that the two
+agree.
+
+**Where the logic lives: Slint is the nearest.** A document holds no code,
+so an event can only be a name the Rust makes something of. Slint splits
+markup from Rust the same way, and its events are declared callbacks:
+
+```slint
+export component App {
+    callback undo();
+    callback open(int);
+    Button { text: "UNDO"; clicked => { root.undo(); } }
+}
+```
+```rust
+ui.on_undo(|| { /* ... */ });
+ui.on_open(|i| { /* ... */ });
+```
+
+Against `says`, that is declared, so a misspelling is refused at compile
+time -- a misspelled word here reaches a controller's `match` and panics,
+which is why the inspector has a test that reads its documents' words; it
+is typed and carries arguments, which is the gap above; and each event is
+its own handler, rather than strings matched in one `apply`.
+
 ## A shape that would
 
 Two things stated rather than inferred:
@@ -130,6 +199,28 @@ that needs one says which kind it is.
 `bind` and `says` become two of the effects rather than two grammars, a new
 gesture is a new `on_` name rather than a new inference, and an event's
 arguments come to the controller as a `Value` list beside the word.
+
+**Events declared, as Slint's callbacks are.** A component's file already
+declares every slot its controller touches; its events would be declared
+the same way, beside the model:
+
+```fui
+events { undo(); open(int); move(int, int) }
+
+lib_button { id = undo; says = undo(); label = "UNDO" }
+stack { id = (item, i); role = list_item; on_double = open(i) }
+```
+
+Then a word that is not declared, or an argument of the wrong type, is
+refused at load like a misspelled slot, and the tests that read documents
+for their words go. A controller might take them as now, by name and a
+`Value` list, or by a typed handler per event, as Slint's `on_undo`. It can
+be done before the rest of this, on `says` as it is: a declared event with
+no arguments is today's word, checked.
+
+What to keep from fairlightui is the declarative payload: a tab row is three
+boxes writing three values, with no code, where SwiftUI needs a `Picker`
+and Slint a callback.
 
 What is open:
 
