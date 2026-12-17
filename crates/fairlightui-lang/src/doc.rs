@@ -48,6 +48,9 @@ pub struct Binding {
     /// What a press says to the controller, for a control with `says`,
     /// which writes no slot.
     pub says: Option<Value>,
+    /// Whether a press flips the slot, for a `checkbox`: what it writes is
+    /// the slot's opposite when pressed, not when the frame was built.
+    pub toggles: bool,
     /// What an `Activate` writes. `None` for a continuous control, whose
     /// `SetValue` carries its own.
     pub payload: Option<Value>,
@@ -1723,8 +1726,16 @@ impl Document {
             }
             Action::Activate { id } | Action::AltActivate { id } => {
                 let alt = matches!(action, Action::AltActivate { .. });
+                let flipped = |b: &Binding| match self.read(b) {
+                    Some(Value::Bool(on)) => Value::Bool(!on),
+                    other => panic!("a checkbox is bound to a true-or-false slot, not {other:?}"),
+                };
                 if let Some(b) = binding(id)
-                    && let Some(v) = if alt { b.alt_payload.clone() } else { b.payload.clone() }
+                    && let Some(v) = match (alt, b.toggles) {
+                        (false, true) => Some(flipped(&b)),
+                        (false, false) => b.payload.clone(),
+                        (true, _) => b.alt_payload.clone(),
+                    }
                 {
                     // Kept for a stroke, which only a stroked control begins,
                     // and dropped at the `End` every gesture finishes with.
@@ -2863,6 +2874,7 @@ impl<'p> Pass<'p> {
                         Binding {
                             slot: bound.slot.clone(),
                             says: bound.says.clone(),
+                            toggles: bound.toggles,
                             payload: bound.payload.clone(),
                             alt_payload: bound.alt_payload.clone(),
                             instance: instance.to_string(),
@@ -3346,20 +3358,52 @@ impl<'p> Pass<'p> {
     /// Resolve `bind` to a slot name and the value it holds, or `says` to
     /// the word a press says instead.
     fn bind_of(&self, e: &ast::Element, env: &Env<'_>) -> Result<Bound, Diag> {
-        // A control that says a word writes nothing, whatever it is bound
-        // to. The empty string is no word, so a component can pass along a
+        let find = |name: &str| e.props.iter().find(|p| p.name == name);
+        let boxed = matches!(e.name.as_str(), "row" | "column" | "stack");
+        // The empty string is no word, so a component can pass along a
         // `says` it was not given and be the button its `bind` makes it.
-        if matches!(e.name.as_str(), "row" | "column" | "stack")
-            && let Some(p) = e.props.iter().find(|p| p.name == "says")
-        {
-            match eval(&p.value, env)? {
-                Value::Str(s) if s.is_empty() => {}
-                says => return Ok(Bound { says: Some(says), ..Bound::default() }),
-            }
-        }
-        let Some(prop) = e.props.iter().find(|p| p.name == "bind") else {
-            return Ok(Bound::default());
+        let says = match find("says") {
+            Some(p) if boxed => match eval(&p.value, env)? {
+                Value::Str(s) if s.is_empty() => None,
+                says => Some(says),
+            },
+            _ => None,
         };
+        let bind = find("bind");
+        if says.is_none() && bind.is_none() {
+            return Ok(Bound::default());
+        }
+        // What kind of control a box is is its role's to say, and what else
+        // it is written with is held to that. A `field` is what it is.
+        let kind = match boxed {
+            false => None,
+            true => {
+                let role = match find("role") {
+                    Some(p) => match eval(&p.value, env)? {
+                        Value::Name(n) => Some(n),
+                        // Not a role at all, which the property bag says.
+                        _ => return Ok(Bound::default()),
+                    },
+                    None => None,
+                };
+                let writes = build::Writes { value: find("value").is_some() || find("alt_value").is_some(), says: says.is_some() };
+                let kind = build::kind_for(&e.name, role.as_deref(), writes).map_err(|(said, help, at)| {
+                    let span = match at {
+                        build::At::Element => None,
+                        build::At::Role => find("role").map(|p| p.value.span),
+                        build::At::Value => find("value").or_else(|| find("alt_value")).map(|p| p.value.span),
+                        build::At::Says => find("says").map(|p| p.value.span),
+                    };
+                    Diag::new(span.unwrap_or(e.span), said).help(help)
+                })?;
+                Some(kind)
+            }
+        };
+        // A control that says a word writes nothing, whatever it is bound to.
+        if let Some(says) = says {
+            return Ok(Bound { says: Some(says), ..Bound::default() });
+        }
+        let prop = bind.expect("a control that says nothing is bound");
         let (name, slot, index) = self.place(&prop.value, env).map_err(|d| {
             d.note("`bind` is written `bind = model.attack`, `bind = model[p.slot]` or `bind = model.cells[i]`")
         })?;
@@ -3396,7 +3440,14 @@ impl<'p> Pass<'p> {
         };
         let payload = payload_of("value")?;
         let alt_payload = payload_of("alt_value")?;
-        let active = payload.as_ref().map(|p| held.equals(p)).unwrap_or(false);
+        let toggles = kind == Some(build::Kind::Toggled);
+        if toggles && !matches!(held, Value::Bool(_)) {
+            return Err(Diag::new(prop.value.span, toggled_holds(&held.described())).about(held.described()));
+        }
+        let active = match toggles {
+            true => matches!(held, Value::Bool(true)),
+            false => payload.as_ref().map(|p| held.equals(p)).unwrap_or(false),
+        };
         let position = match held {
             Value::Num(v, Unit::None) => Some(v),
             Value::Int(n) => Some(n as f32),
@@ -3413,7 +3464,7 @@ impl<'p> Pass<'p> {
             _ => None,
         };
         let whole = matches!(ty, Some(crate::check::Ty::Int));
-        if payload.is_none() && alt_payload.is_none() && e.name != "field" && (position.is_none() || whole) {
+        if kind == Some(build::Kind::Dragged) && (position.is_none() || whole) {
             let what = match whole {
                 true => "a whole number".to_string(),
                 false => held.described(),
@@ -3427,6 +3478,7 @@ impl<'p> Pass<'p> {
             payload,
             alt_payload,
             says: None,
+            toggles,
             active,
             pressed: false,
             disabled: false,
@@ -3467,7 +3519,13 @@ pub(crate) fn adjusted_holds(held: &str) -> String {
 }
 
 pub(crate) const ADJUSTED_HELP: &str =
-    "a control that writes a value of its own, as a button does, says it with `value` on a `row`, `column` or `stack`";
+    "a control that writes a value of its own is pressed: `role = button` and a `value`, or `role = checkbox` to flip a true-or-false slot";
+
+/// A checkbox bound to a slot that does not hold true or false. `check.rs`
+/// says the same sentence, so the two count as one complaint.
+pub(crate) fn toggled_holds(held: &str) -> String {
+    format!("a `checkbox` flips a true-or-false slot, and this holds {held}")
+}
 
 /// A `theme` block entry for a name the theme does not have.
 ///

@@ -755,7 +755,7 @@ scene {
       }
     }
     stack {
-      w = 30px; id = bypass; bind = model.bypass; value = not model.bypass; role = button
+      w = 30px; id = bypass; bind = model.bypass; role = checkbox
       finish = if model.bypass { theme.accent * 0.35 } else { theme.bg_inset }
     }
     stack {
@@ -766,9 +766,10 @@ scene {
 }
 ```
 
-A click writes `value` to the bound slot. Three boxes on one slot, each
-writing its own index, is a tab row; a payload of `not model.bypass` is a
-toggle; `model.count + 1` counts presses. The payload may read the slot it
+A click on a `button` writes `value` to the bound slot. Three boxes on one
+slot, each writing its own index, is a tab row; a `checkbox` writes no
+`value` and flips its true-or-false slot, so it is a toggle;
+`model.count + 1` counts presses. The payload may read the slot it
 writes, so one click can step a cell round three states:
 `value = if model.c == 2 { 0 } else { model.c + 1 }`.
 
@@ -837,14 +838,21 @@ is a control inside it.
 
 The list is closed: `none` (the default), `group`, `label`, `button`, `knob`,
 `slider`, `meter`, `checkbox`, `text_field`, `scroll_area`, `list`,
-`list_item`. The last five are vocabulary no uilib component uses yet,
-though a `field` announces itself as a `text_field`.
+`list_item`. `lib_toggle` is a `checkbox`; `text_field`, `scroll_area`,
+`list` and `list_item` are vocabulary no uilib component uses yet, though a
+`field` announces itself as a `text_field`.
 `role` is what a screen reader would announce, and on a control, what kind
-it is: a `button`, `checkbox` or `list_item` is pressed, and writes a
-`value` or says a word; a `slider` or `knob` is dragged, and writes a number
-from 0 to 1. A control must say one, and one that disagrees with what it
-writes is refused. `travel` is how a drag reaches the value, which the role
-does not decide. A `field` takes no `role`: it is a `text_field` already.
+of control it is, which decides what it does:
+
+| `role` | a press or drag | written with |
+| --- | --- | --- |
+| `button`, `list_item` | writes its `value`, or says its word | `value` or `says`; `alt_value` for a right click |
+| `checkbox` | flips its true-or-false slot | nothing more |
+| `slider`, `knob` | writes a number from 0 to 1 | nothing more; `travel`, `wheel`, `steps` |
+
+A control must have one, and one written with what its kind does not take
+is refused. `travel` is how a drag reaches the value, which the role does
+not decide. A `field` takes no `role`: it is a `text_field` already.
 
 ---
 
@@ -1273,8 +1281,9 @@ draws and announces.
 | component | props, with their defaults | model | |
 | --- | --- | --- | --- |
 | `button.fui` | `label = "OK"`, `value = 1`, `active = model.slot == value` | `slot = 0` | 60x28; a click writes `value`; lit at `theme.accent * 0.35` while `active`, and sunk while held |
-| `switch.fui` | `label = "ON"`, `value = true`, `active = model.slot == value`, `icon = ""` | `slot = false` | 58x20; a button's shape lit about a quarter as bright, for "this is on"; given a Lucide `icon`, draws that instead of its label |
-| `toggle.fui` | `label: str = "ON"`, `icon: str = ""`, `active: bool = model.slot` | `slot: bool = false` | a switch that flips its slot, lit while it is true; its control is `switch/hit` |
+| `switch.fui` | `label = "ON"`, `value = true`, `active = model.slot == value`, `icon = ""`, `says = ""` | `slot = false` | 58x20; a button's shape lit about a quarter as bright, for "this is on"; given a Lucide `icon`, draws that instead of its label |
+| `switch_face.fui` | `label: str = "ON"`, `icon: str = ""`, `active: bool = false` | -- | what a switch shows, its label or icon, lit while `active`: shared by `switch.fui` and `toggle.fui` |
+| `toggle.fui` | `label: str = "ON"`, `icon: str = ""`, `active: bool = model.slot` | `slot: bool = false` | a `checkbox` that flips its slot, lit while it is true, drawn as a switch; its control is `hit` |
 | `float_switch.fui` | `label = "OPEN"`, `icon = "panel-right-open"`, `value = true`, `weight = 2`, `ring = 2.5` | `slot = false` | 18x18; a white icon on a ring of black and nothing else, for a switch floating over a scene, such as a folded panel's |
 | `knob.fui` | `label = "GAIN"`, `accent = theme.accent`, `diameter = 100px`, `range = { lo = 0, hi = 1 }` | `slot = 0.5` | a dome with a pointer, a signed dB readout above, the label below; 200px of vertical travel; 1.28 times `diameter` wide |
 | `slider.fui` | `label = "ATK"`, `unit = ""`, `range = { lo = 0, hi = 1 }`, `steps = 0` | `slot = 0.3` | label, track and readout in a row; fills its width, 18px tall |

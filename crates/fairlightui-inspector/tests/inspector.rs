@@ -536,7 +536,7 @@ fn a_held_sidebar_switch_sinks() {
     let insp = Inspector::default();
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
     let up = drawn(shown(&mut sidebar, &insp, size, ScaleFactor::ONE, &mut bundled::shaper())).display.snapshot();
-    sidebar.pointer(None, &[fairlightui_core::node::Id::new("rig/layer[0]/switch/hit")]);
+    sidebar.pointer(None, &[fairlightui_core::node::Id::new("rig/layer[0]/hit")]);
     let held = drawn(shown(&mut sidebar, &insp, size, ScaleFactor::ONE, &mut bundled::shaper())).display.snapshot();
     let changed: Vec<(&str, &str)> = up.lines().zip(held.lines()).filter(|(a, b)| a != b).collect();
     assert_eq!(changed.len(), 2, "the switch and its label move, and nothing else: {changed:?}");

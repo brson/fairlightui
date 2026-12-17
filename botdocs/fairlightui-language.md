@@ -1236,7 +1236,7 @@ scene {
     for i in 0 .. 3 {
       stack { id = (btn, i); bind = model.tab; value = i; role = button; w = 20px; h = 20px }
     }
-    stack { id = byp; bind = model.bypass; value = not model.bypass; role = button; w = 20px; h = 20px }
+    stack { id = byp; bind = model.bypass; role = checkbox; w = 20px; h = 20px }
     stack { id = undo; says = "undo"; role = button; w = 20px; h = 20px }
     stack {
       id = (c, 1); bind = model.cells[1]; value = 1; alt_value = 0; role = button; w = 20px; h = 20px
@@ -1248,13 +1248,13 @@ scene {
 
 | what is written | what it makes |
 | --- | --- |
-| `bind` and `travel` | a dragged control; the slot holds a position, 0 to 1 |
-| `bind` and no `travel` | settable by the host and the keyboard, not by dragging: a numeric field |
-| `bind` and `value` | a button: activation writes `value`; lit when the slot equals it |
-| several boxes, one slot, a `value` each | a tab row or radio group |
-| `value = not model.x` | a toggle |
-| `alt_value` | what a right click writes |
-| `says` | a button that writes nothing: a press says the word to the controller, every press |
+| `role = slider` or `knob`, `bind` and `travel` | a dragged control; the slot holds a position, 0 to 1 |
+| the same with no `travel` | settable by the host and the keyboard, not by dragging: a numeric field |
+| `role = button`, `bind` and `value` | a button: a press writes `value`; lit when the slot equals it |
+| several buttons, one slot, a `value` each | a tab row or radio group |
+| `role = checkbox` and `bind` | a toggle: a press flips the true-or-false slot |
+| `alt_value` | what a right click on a button writes |
+| `role = button` and `says` | a button that writes nothing: a press says the word to the controller, every press |
 | `strokable` | acts on the press, and a drag writes the same payload to each box along its row or column, turning corners with the drag, that held what the first did |
 | `bind = model.cells[i]` | reads and writes element `i` of a list slot alone; out of range is reported and binds nothing |
 | no `bind` | not interactive: no `SET_VALUE` is declared, so the router will not grab it |
@@ -1264,20 +1264,24 @@ milliseconds are labels or mappings in the document (`range` on a uilib
 control), never stored. A box with a `bind` must have an `id`, and one without
 is a placeholder. A cancelled gesture puts back the value it started from.
 
-**A control says what kind it is.** A box with `bind` or `says` is pressed
-or dragged, and its `role` says which:
+**A control's role says what kind it is.** A box with `bind` or `says` is a
+control, and its `role` decides what it does when acted on, and so what else
+it may be written with:
 
-| it writes | it is | `role` |
-| --- | --- | --- |
-| a `value` or `alt_value`, or says a word | pressed | `button`, `checkbox` or `list_item` |
-| nothing of its own: a number from 0 to 1 | dragged | `slider` or `knob` |
+| `role` | it is | a press or drag writes | written with |
+| --- | --- | --- | --- |
+| `button`, `list_item` | pressed | its `value`, its `alt_value` on a right click, or nothing, saying its word | `value` or `says`, and `alt_value` |
+| `checkbox` | toggled | the opposite of what its true-or-false slot holds | no `value`, `alt_value` or `says` |
+| `slider`, `knob` | dragged | a number from 0 to 1 | no `value`, `alt_value` or `says` |
 
-A control with no `role`, or one that disagrees -- `role = slider` with a
-`value`, or a `label` that is bound -- is refused, at load where the role
-is named and at the frame where it is worked out. The kind still follows
-from what the box writes, which the role is held to; the role is where a
-reader sees it. A `field` is a `text_field` without being told, and refuses
-a `role`.
+A control with no `role`, a role that is no control (a bound `label`), or
+one written with what its kind does not take -- a `slider` with a `value`,
+a `button` with neither a `value` nor a word -- is refused, at load where
+the role is named and at the frame where it is worked out. How a drag feels
+is not the role's: `travel` and `wheel` say it, so a `knob` may be dragged
+sideways. A `field` is a `text_field` without being told, and refuses a
+`role`. A `role` on a box that is no control says only what it is called, so
+a read-only knob is a `role = knob` with no `bind`.
 
 **A button that means "do this" says it.** `says = "undo"` makes a box a
 button that writes nothing: no slot holds UNDO, so none needs declaring, it
@@ -1289,12 +1293,12 @@ nothing, unless `says` is the empty string, which says nothing: that is how
 a library button passes along a word it was not given and is otherwise the
 button its `bind` makes it.
 
-**The slot holds what the control writes.** A control with no `value` or
-`alt_value` is adjusted, and its slot holds a bare number: bound to anything
-else it is refused, at load where the slot's type is known and when drawn
-where it is not, rather than drawn at 0. A `field`'s slot holds a string. A
-button's slot holds its payload's type, so `value = 2` on a slot that starts
-`false` is refused. A `readout` says where a control is, so it needs a slot
+**The slot holds what the control writes.** A dragged control's slot holds a
+bare number: bound to anything else it is refused, at load where the slot's
+type is known and when drawn where it is not, rather than drawn at 0. A
+checkbox's holds true or false, and a `field`'s a string. A button's slot
+holds its payload's type, so `value = 2` on a slot that starts `false` is
+refused. A `readout` says where a control is, so it needs a slot
 that holds a number.
 
 **`id` is identity, `bind` is storage.** The id is what a gesture holds onto

@@ -123,7 +123,7 @@ use uilib/knob as lib_knob
 use uilib/slider as lib_slider
 use uilib/response_slider as lib_response_slider
 use uilib/stereo_meter as lib_stereo_meter
-use uilib/switch as lib_switch
+use uilib/toggle as lib_toggle
 use uilib/bar as lib_bar
 
 // The state the document owns. The tab row writes `page`, page four writes the
@@ -262,10 +262,7 @@ scene {
         gap = 5px
 
         for (i, l) in layers {
-          lib_switch {
-            id = (layer, i); slot = model[l.slot]; value = not model[l.slot]
-            active = model[l.slot]; label = l.name
-          }
+          lib_toggle { id = (layer, i); slot = model[l.slot]; label = l.name }
         }
       }
       stack { grow = 1 }

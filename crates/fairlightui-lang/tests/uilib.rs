@@ -96,23 +96,29 @@ fn the_switch_draws_what_the_widget_drew_on_and_off_held_and_not() {
     assert_ne!(drawn(&doc).snapshot(), up, "a held switch should sink");
 }
 
-/// A toggle is a switch that flips a true-or-false slot: what it writes is
-/// `not` the slot, and it is lit while the slot is true, or while what the
-/// caller says is.
+/// A toggle is a checkbox that flips a true-or-false slot when pressed, and
+/// is lit while the slot is true, or while what the caller says is. It is
+/// drawn as a switch is, and is announced as a checkbox rather than a button.
 #[test]
 fn a_toggle_flips_its_slot_and_is_lit_while_it_is_true() {
-    let lit = |d: &DisplayList| said(d).join("\n");
+    let lit = |d: &DisplayList| said(d).join("\n").replace("Checkbox", "Button");
     for on in [false, true] {
-        let (_dir, doc) = using("toggle.fui", "lib_toggle", &format!("model {{ on: bool = {on} }}"), (100.0, 20.0), "row { w = 100px; lib_toggle { id = tg; slot = model.on; label = \"ON\"; w = 74px } }");
+        let (_dir, mut doc) = using("toggle.fui", "lib_toggle", &format!("model {{ on: bool = {on} }}"), (100.0, 20.0), "row { w = 100px; lib_toggle { id = tg; slot = model.on; label = \"ON\"; w = 74px } }");
         let d = drawn(&doc);
-        assert_eq!(bound(&doc, "tg/switch/hit"), ("on".to_string(), Some(Value::Bool(!on))));
-        let hit = d.semantics.iter().find(|e| e.id == Some(Id::new("tg/switch/hit"))).expect("drawn");
+        let b = doc.binding_of(Id::new("tg/hit")).expect("bound");
+        assert_eq!((b.slot.as_deref(), b.payload, b.toggles), (Some("on"), None, true), "it writes no value of its own");
+        let hit = d.semantics.iter().find(|e| e.id == Some(Id::new("tg/hit"))).expect("drawn");
         assert_eq!(hit.rect.w, 74.0, "placed by its caller");
+        assert_eq!(hit.semantics.role, fairlightui_core::semantics::Role::Checkbox);
         // Drawn as the switch is, given the same.
         let (_dir, switch) = using("switch.fui", "lib_switch", &format!("model {{ on: bool = {on} }}"), (100.0, 20.0), "row { w = 100px; lib_switch { id = tg; slot = model.on; value = not model.on; active = model.on; label = \"ON\"; w = 74px } }");
         assert_eq!(d.snapshot(), drawn(&switch).snapshot(), "on = {on}");
-        let (inner, outer) = (format!("{:?}", Some(Id::new("tg/switch/hit"))), format!("{:?}", Some(Id::new("tg/hit"))));
-        assert_eq!(lit(&d).replace(&inner, &outer), lit(&drawn(&switch)), "on = {on}");
+        assert_eq!(lit(&d), lit(&drawn(&switch)), "on = {on}");
+        // Pressed, it flips; pressed again, it flips back.
+        doc.apply(fairlightui_core::ui::Action::Activate { id: Id::new("tg/hit") });
+        assert_eq!(doc.model.get("on"), Some(&Value::Bool(!on)));
+        doc.apply(fairlightui_core::ui::Action::Activate { id: Id::new("tg/hit") });
+        assert_eq!(doc.model.get("on"), Some(&Value::Bool(on)), "twice with no frame between, each from what the slot holds");
     }
     let (_dir, doc) = using("toggle.fui", "lib_toggle", "model { on: bool = false\n driven: bool = true }", (100.0, 20.0), "lib_toggle { id = tg; slot = model.on; active = model.driven }");
     let (_dir, switch) = using("switch.fui", "lib_switch", "model { on: bool = true }", (100.0, 20.0), "lib_switch { id = tg; slot = model.on; value = not model.on; active = model.on }");

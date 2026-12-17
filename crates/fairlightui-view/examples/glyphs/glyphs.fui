@@ -22,6 +22,7 @@ use uilib/button as lib_button
 use uilib/panel as lib_panel
 use uilib/slider as lib_slider
 use uilib/switch as lib_switch
+use uilib/toggle as lib_toggle
 use "glyph.fui" as glyph
 
 materials {
@@ -184,8 +185,8 @@ scene {
               id = weight; slot = model.weight; label = "WEIGHT"
               unit = if model.pixels { "px" } else { "/24" }; range = { lo = 0.5, hi = 3 }
             }
-            lib_switch {
-              id = pixels; slot = model.pixels; value = not model.pixels; active = model.pixels
+            lib_toggle {
+              id = pixels; slot = model.pixels
               label = "WEIGHT IN PIXELS"; w = 100pct; h = 20px
             }
           }

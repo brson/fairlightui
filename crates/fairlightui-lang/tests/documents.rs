@@ -3435,21 +3435,24 @@ fn a_bound_element_needs_its_id_at_load() {
     }
 }
 
-/// A control's `role` says what kind it is -- pressed or dragged -- and
-/// agrees with what it writes, at load and at every frame; and a `field` is
-/// a text field without one.
+/// A control's `role` says what kind it is -- pressed, toggled or dragged --
+/// and what else it is written with is held to that, at load and at every
+/// frame; and a `field` is a text field without one.
 #[test]
 fn a_controls_role_says_what_kind_it_is() {
     let doc = |element: &str| {
-        format!("model {{ x: number = 0.5; tab: int = 0; name: str = \"\" }}\nscene {{ size = (40px, 40px); {element} }}")
+        format!("model {{ x: number = 0.5; tab: int = 0; on: bool = false; name: str = \"\" }}\nscene {{ size = (40px, 40px); {element} }}")
     };
     for (element, wanted) in [
-        ("stack { id = k; size = (10px, 10px); bind = model.x }", "`stack` is a control, and its `role` says which: it is dragged"),
-        ("stack { id = k; size = (10px, 10px); bind = model.tab; value = 1 }", "`stack` is a control, and its `role` says which: it is pressed"),
-        ("stack { id = k; size = (10px, 10px); role = slider; bind = model.tab; value = 1 }", "a `slider` is dragged, and this `stack` is pressed: it writes a `value`"),
-        ("stack { id = k; size = (10px, 10px); role = button; bind = model.x }", "a `button` is pressed, and this `stack` is dragged: it writes no `value`"),
-        ("stack { id = k; size = (10px, 10px); role = knob; says = \"go\" }", "a `knob` is dragged, and this `stack` is pressed: it says a word"),
-        ("stack { id = k; size = (10px, 10px); role = label; bind = model.x }", "a `label` is no control, and this `stack` is one, dragged"),
+        ("stack { id = k; size = (10px, 10px); bind = model.x }", "`stack` is a control, and its `role` says which kind"),
+        ("stack { id = k; size = (10px, 10px); bind = model.tab; value = 1 }", "`stack` is a control, and its `role` says which kind"),
+        ("stack { id = k; size = (10px, 10px); role = label; bind = model.x }", "a `label` is no control, and this `stack` is one"),
+        ("stack { id = k; size = (10px, 10px); role = slider; bind = model.tab; value = 1 }", "a `slider` is dragged, and writes no `value`"),
+        ("stack { id = k; size = (10px, 10px); role = knob; says = \"go\" }", "a `knob` is dragged, and says no word"),
+        ("stack { id = k; size = (10px, 10px); role = button; bind = model.x }", "a `button` is pressed, and writes a `value` or says a word, and this `stack` does neither"),
+        ("stack { id = k; size = (10px, 10px); role = checkbox; bind = model.on; value = not model.on }", "a `checkbox` flips its slot, and writes no `value` of its own"),
+        ("stack { id = k; size = (10px, 10px); role = checkbox; says = \"go\" }", "a `checkbox` is toggled, and says no word"),
+        ("stack { id = k; size = (10px, 10px); role = checkbox; bind = model.x }", "a `checkbox` flips a true-or-false slot, and this holds"),
         ("field { id = f; w = 30px; h = 12px; bind = model.name; role = text_field }", "a `field` is typed into, and is a `text_field` without being told"),
     ] {
         let src = doc(element);
@@ -3464,14 +3467,35 @@ fn a_controls_role_says_what_kind_it_is() {
         "stack { id = k; size = (10px, 10px); role = slider; bind = model.x }",
         "stack { id = k; size = (10px, 10px); role = knob; bind = model.x; travel = horizontal(own) }",
         "stack { id = k; size = (10px, 10px); role = button; bind = model.tab; value = 1 }",
-        "stack { id = k; size = (10px, 10px); role = checkbox; bind = model.tab; value = 1 }",
+        "stack { id = k; size = (10px, 10px); role = button; bind = model.on; value = not model.on }",
+        "stack { id = k; size = (10px, 10px); role = checkbox; bind = model.on }",
         "stack { id = k; size = (10px, 10px); role = list_item; bind = model.tab; value = 1; alt_value = 0 }",
         "stack { id = k; size = (10px, 10px); role = button; says = \"go\" }",
-        "stack { size = (10px, 10px); role = label }",
+        "stack { size = (10px, 10px); role = slider }",
         "field { id = f; w = 30px; h = 12px; bind = model.name }",
     ] {
         assert_eq!(completely(&doc(element)), "", "`{element}`");
     }
+}
+
+/// A checkbox flips the slot it is bound to at each press, from what the
+/// slot holds then, and writes nothing else; a right click does nothing.
+#[test]
+fn a_checkbox_flips_its_slot() {
+    let src = "model { on: bool = false }\nscene { size = (40px, 40px); stack { id = k; size = (10px, 10px); role = checkbox; bind = model.on } }";
+    let mut doc = Document::parse_complete("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    doc.scene(0.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("{e}"));
+    let k = Action::Activate { id: Id::new("k") };
+    doc.apply(k.clone());
+    assert_eq!(doc.model.get("on"), Some(&Value::Bool(true)));
+    doc.apply(k);
+    assert_eq!(doc.model.get("on"), Some(&Value::Bool(false)), "again with no frame between");
+    doc.apply(Action::AltActivate { id: Id::new("k") });
+    assert_eq!(doc.model.get("on"), Some(&Value::Bool(false)));
+    let scene = doc.scene(0.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("{e}"));
+    let k = scene.display.semantics.iter().find(|e| e.id == Some(Id::new("k"))).expect("drawn");
+    assert_eq!(k.semantics.role, Role::Checkbox);
+    assert!(k.semantics.actions.contains(Actions::ACTIVATE));
 }
 
 /// A bound control's slot holds what the control writes into it: a bare

@@ -3,17 +3,18 @@
 //     use uilib/toggle as lib_toggle
 //     lib_toggle { id = ao; slot = model.ao; label = "AO" }
 //
-// A switch selects a value; a toggle flips one, which is what a switch was
-// used for most, written `value = not model.ao; active = model.ao` at every
-// call. This is that, once. `active` is what lights it, the slot unless the
-// caller says otherwise: a slot a demo drives on its own lights the toggle
-// by what it drives, `active = open`.
+// A switch selects a value; a toggle flips one. It is a `checkbox`, which
+// flips the slot it is bound to when pressed and writes no `value` of its
+// own. `active` is what lights it, the slot unless the caller says
+// otherwise: a slot a demo drives on its own lights the toggle by what it
+// drives, `active = open`.
 //
-// It is `switch.fui`, so it looks and moves as one does, and takes an
-// `icon` as one does. The control inside is `switch/hit`. Its box is 58x20
-// unless the caller places it otherwise.
+// It looks and moves as `switch.fui` does, and takes an `icon` as one does.
+// The control inside is `hit`, so the one above is pressed as `ao/hit`. Its
+// box is 58x20 unless the caller places it otherwise.
 
-use "switch.fui" as lib_switch
+use "style.fui" as style
+use "switch_face.fui" as face
 
 props {
   label: str = "ON"
@@ -28,8 +29,15 @@ model {
 scene {
   size = (58px, 20px)
 
-  lib_switch {
-    id = switch; slot = model.slot; value = not model.slot; active = active
-    label = label; icon = icon
+  stack {
+    dim = if enabled { 1 } else { style.disabled }
+    id = hit; bind = model.slot; role = checkbox; label = label
+    size = (58px, 20px); radius = 3px; profile = bevel(1.5px)
+    // As `switch.fui`'s: it sinks and lights rather than jumping.
+    transition = style.press; animates = [elevation, finish, dim]
+    elevation = if pressed { style.down } else { style.up }
+    finish = if active { theme.accent * (0.55 / 6) } else { theme.bg_inset }
+
+    face { pin = 0px; label = label; icon = icon; active = active }
   }
 }

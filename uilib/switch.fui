@@ -25,6 +25,7 @@
 // the label is only what it is called to a screen reader.
 
 use "style.fui" as style
+use "switch_face.fui" as face
 
 props {
   // What a press says to the controller of whoever placed it, in place
@@ -56,21 +57,6 @@ scene {
     // `accent` is lit at six times diffuse white, and a switch at 0.55.
     finish = if active { theme.accent * (0.55 / 6) } else { theme.bg_inset }
 
-    if icon == "" {
-      text {
-        pin = 0px; align = center; valign = center
-        content = label; size = style.label_size; weight = 700; tracking = 0.5px
-        finish = if active { theme.text_on_lit } else { theme.text_label }
-      }
-    } else {
-      column {
-        pin = 0px; align = center; justify = center
-
-        icon {
-          name = icon; size = 2 * style.label_size
-          finish = if active { theme.text_on_lit } else { theme.text_label }
-        }
-      }
-    }
+    face { pin = 0px; label = label; icon = icon; active = active }
   }
 }

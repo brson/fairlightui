@@ -1192,8 +1192,12 @@ impl Gen {
             2 => {
                 let s = self.slot(Slot::Flag);
                 self.wrote(&s);
-                let role = self.pick(&["checkbox", "button"]).to_string();
-                lines.push(format!("bind = model.{s}; value = not model.{s}; role = {role}; label = \"{label}\""));
+                // A checkbox flips its slot itself; a button flips it by
+                // writing what it does not hold.
+                match self.chance(0.5) {
+                    true => lines.push(format!("bind = model.{s}; role = checkbox; label = \"{label}\"")),
+                    false => lines.push(format!("bind = model.{s}; value = not model.{s}; role = button; label = \"{label}\"")),
+                }
             }
             3 => {
                 let s = self.slot(Slot::Count);

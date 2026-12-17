@@ -41,6 +41,8 @@ pub struct Bound {
     /// What a press says to the controller, for a button that writes
     /// nothing: `says`.
     pub says: Option<Value>,
+    /// Whether a press flips the slot, for a `checkbox`.
+    pub toggles: bool,
     /// Whether the bound slot already equals the payload, which is what makes
     /// one button in a tab row look pressed.
     pub active: bool,
@@ -300,17 +302,21 @@ pub fn relief_of(p: &Props) -> Result<Relief, Diag> {
     Ok(s)
 }
 
-/// What a control is, as its `role` says: pressed, as a button is, or
-/// dragged, as a knob is.
+/// What a control is, as its `role` says: pressed, as a button is, toggled,
+/// as a checkbox is, or dragged, as a knob is.
 ///
-/// A box is a control by `bind` or `says`, and which kind follows from what
-/// it writes: a `value`, an `alt_value` or a word is pressed, and nothing is
-/// dragged. Its `role` says the same, so a reader sees what it is and the
-/// two cannot disagree. How a drag feels is not the role's to say, but
-/// `travel`'s and `wheel`'s: a `knob` may be dragged sideways.
+/// A box is a control by `bind` or `says`, and its role decides which kind:
+/// what it writes when acted on, and so what else it may be written with.
+/// How a drag feels is not the role's to say, but `travel`'s and `wheel`'s:
+/// a `knob` may be dragged sideways.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
+    /// Writes its `value` to its slot, or its `alt_value` on a right click,
+    /// or says its word and writes nothing.
     Pressed,
+    /// Flips the true-or-false slot it is bound to.
+    Toggled,
+    /// Writes a number from 0 to 1, from where it was dragged to.
     Dragged,
 }
 
@@ -318,7 +324,8 @@ impl Kind {
     /// What `role` says a control is; `None` for a role that is no control.
     pub fn of(role: Role) -> Option<Kind> {
         match role {
-            Role::Button | Role::Checkbox | Role::ListItem => Some(Kind::Pressed),
+            Role::Button | Role::ListItem => Some(Kind::Pressed),
+            Role::Checkbox => Some(Kind::Toggled),
             Role::Knob | Role::Slider => Some(Kind::Dragged),
             Role::None
             | Role::Group
@@ -330,49 +337,72 @@ impl Kind {
         }
     }
 
-    /// The roles that say a control is this.
-    fn roles(self) -> &'static str {
-        match self {
-            Kind::Pressed => "`role = button`, `checkbox` or `list_item`",
-            Kind::Dragged => "`role = slider` or `knob`",
-        }
-    }
-
-    /// The word for it: `pressed` or `dragged`.
+    /// The word for it: `pressed`, `toggled` or `dragged`.
     pub fn said(self) -> &'static str {
         match self {
             Kind::Pressed => "pressed",
+            Kind::Toggled => "toggled",
             Kind::Dragged => "dragged",
         }
     }
 }
 
-/// What is wrong with the `role` named `role`, or none written, on the
-/// `element` that is a control of kind `is` because `why`: the complaint,
-/// and what to write instead. `None` where the role says what it is.
-pub fn misnamed(element: &str, role: Option<&str>, is: Kind, why: &str) -> Option<(String, String)> {
-    let other = match is {
-        Kind::Pressed => "or no `value` to be dragged",
-        Kind::Dragged => "or a `value` to be pressed",
-    };
-    let help = format!("{}, {other}", is.roles());
-    let Some(name) = role else {
-        return Some((format!("`{element}` is a control, and its `role` says which: it is {}", is.said()), help));
-    };
-    let Some(role) = crate::props::role_named(name) else { return None };
-    match Kind::of(role) {
-        Some(k) if k == is => None,
-        Some(k) => Some((format!("a `{name}` is {}, and this `{element}` is {}: {why}", k.said(), is.said()), help)),
-        None => Some((format!("a `{name}` is no control, and this `{element}` is one, {}: {why}", is.said()), help)),
-    }
+/// What a box written as a control has beside its `role`.
+#[derive(Clone, Copy, Debug)]
+pub struct Writes {
+    /// A `value` or an `alt_value`.
+    pub value: bool,
+    /// A word in `says`.
+    pub says: bool,
 }
 
-/// What a bound box is, and why, from what it writes.
-pub fn kind_of_bound(b: &Bound) -> (Kind, &'static str) {
-    match (b.says.is_some(), b.payload.is_some() || b.alt_payload.is_some()) {
-        (true, _) => (Kind::Pressed, "it says a word"),
-        (false, true) => (Kind::Pressed, "it writes a `value`"),
-        (false, false) => (Kind::Dragged, "it writes no `value`"),
+/// Which of a control's properties a complaint about its kind is about.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum At {
+    Element,
+    Role,
+    Value,
+    Says,
+}
+
+/// The kind of control a box is, from the `role` named `name`: `None` for
+/// none written. Or what is wrong: what the role and what else the box has
+/// disagree on, what to write instead, and which property to point at.
+pub fn kind_for(element: &str, name: Option<&str>, w: Writes) -> Result<Kind, (String, String, At)> {
+    let roles = match (w.says, w.value) {
+        (true, _) => "`role = button` or `list_item`, which says its word when pressed",
+        (false, true) => "`role = button` or `list_item`, which writes its `value` when pressed",
+        (false, false) => "`role = checkbox` to flip a true-or-false slot, or `slider` or `knob` to be dragged",
+    };
+    let Some(name) = name else {
+        return Err((format!("`{element}` is a control, and its `role` says which kind"), roles.to_string(), At::Element));
+    };
+    let Some(kind) = crate::props::role_named(name).and_then(Kind::of) else {
+        return Err((format!("a `{name}` is no control, and this `{element}` is one"), roles.to_string(), At::Role));
+    };
+    let wrong = |said: String, help: &str, at| Err((said, help.to_string(), at));
+    match kind {
+        Kind::Pressed if !w.value && !w.says => wrong(
+            format!("a `{name}` is pressed, and writes a `value` or says a word, and this `{element}` does neither"),
+            "`value = ...` to write it to the slot, or `says = \"...\"` to say it",
+            At::Role,
+        ),
+        Kind::Toggled | Kind::Dragged if w.says => wrong(
+            format!("a `{name}` is {}, and says no word", kind.said()),
+            "`role = button` to say it when pressed",
+            At::Says,
+        ),
+        Kind::Toggled if w.value => wrong(
+            format!("a `{name}` flips its slot, and writes no `value` of its own"),
+            "leave the `value` out, or `role = button` to write it",
+            At::Value,
+        ),
+        Kind::Dragged if w.value => wrong(
+            format!("a `{name}` is dragged, and writes no `value`"),
+            "leave the `value` out, or `role = button` to write it when pressed",
+            At::Value,
+        ),
+        kind => Ok(kind),
     }
 }
 
@@ -402,17 +432,8 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
                 .note("the id is what a press is routed to while the display list is rebuilt"),
         });
     }
-    // A `field` is a control as well, built by its own constructor, which
-    // says what it is itself.
-    if control && p.element != "field" {
-        let (is, why) = kind_of_bound(b);
-        let role = p.has(Prop::Role).then(|| p.setting(Prop::Role));
-        if let Some((said, help)) = misnamed(p.element, role, is, why) {
-            return Err(Diag::new(p.span_of(Prop::Role).unwrap_or(p.span), said).help(help));
-        }
-    }
     if control {
-        let activated = b.payload.is_some() || b.alt_payload.is_some() || b.says.is_some();
+        let activated = b.payload.is_some() || b.alt_payload.is_some() || b.says.is_some() || b.toggles;
         sem.actions = if activated { Actions::ACTIVATE } else { Actions::ADJUSTABLE };
         sem.disabled = b.disabled;
         // What is announced is the value as the control shows it, where the

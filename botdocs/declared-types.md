@@ -205,6 +205,8 @@ Each step leaves the suite passing and is committed alone.
    value fitted any.
 3. **`uilib/toggle.fui`**, and the toggles moved to it. Done: it wraps the
    switch rather than copying its look, so its control is `switch/hit`.
+   (Later its own `checkbox`, sharing the switch's face, `switch_face.fui`,
+   so its control is `hit`: see [the control model](control-model.md).)
    Sixteen swatch call sites and three in the viewer moved; the primer's
    two examples were switches that could only ever be turned on, and are
    toggles now.

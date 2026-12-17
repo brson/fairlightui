@@ -1,18 +1,34 @@
 # What a control is, and what a gesture does
 
-A design note, written before it is needed: how the language says what a
-control is and what pressing, dragging or typing into it does, where that
-is confusing now, and a shape that would take interactions it does not have
-yet. Nothing here is built. It is for when an interaction we want does not
-fit, so the fix is designed against that case rather than invented first.
+A design note: how the language says what a control is and what pressing,
+dragging or typing into it does, where that was confusing, and a shape that
+would take interactions it does not have yet. The first part of that shape
+is built: a control's `role` says what kind it is, and decides what it
+does (see "Done so far"). The rest is for when an interaction we want does
+not fit, so it is designed against that case rather than invented first.
 
 ## How it works now
 
-A control is an element with `bind`, which names a model slot the control
-shows and changes. What kind of control it is is not said anywhere: it is
-inferred from what else is written beside `bind`.
+A control is a box with `bind`, which names a model slot the control shows
+and changes, or `says`, a word it says when pressed. Its `role` says what
+kind of control it is, and decides what it does:
 
-| beside `bind` | the control | a gesture writes |
+| `role` | it is | a press or drag writes | written with |
+| --- | --- | --- | --- |
+| `button`, `list_item` | pressed | its `value`, its `alt_value` on a right click, or nothing, saying its word | `value` or `says`, and `alt_value` |
+| `checkbox` | toggled | the opposite of what its true-or-false slot holds | nothing more |
+| `slider`, `knob` | dragged | a number from 0 to 1 | nothing more; `travel`, `wheel`, `steps` |
+
+A `field` is a text box by being a `field`, and takes no role. A role on a
+box that is no control only names it, so a read-only knob is a `role =
+knob` with no `bind`.
+
+## How it worked
+
+Before the role decided, the kind of control was not said anywhere: it was
+inferred from what else was written beside `bind`.
+
+| beside `bind` | the control | a gesture wrote |
 | --- | --- | --- |
 | nothing | a slider or knob | a drag, the wheel or a key: a number, 0 to 1 |
 | `value` | a button | a click: `value` |
@@ -23,15 +39,12 @@ inferred from what else is written beside `bind`.
 | `bind = model.cells[i]` | any of these, on one element of a list | as above |
 | `says` instead of `bind` | a button that holds nothing | nothing; the controller hears the word |
 
-`role` decides none of this. It is what a screen reader would be told, once
-there is one to tell -- no host maps roles to AccessKit or ARIA yet -- and
-what the audit harness (`fairlightui-test`'s `audit`) sizes by: a minimum
-height for a `button`, a diameter for a `knob`, a side for a `slider`. That
-is the only place a role changes an outcome. Until the first step below,
-nothing checked it against the control: a box with `role = slider` and a
-`value` was a button announced as a slider. Now a control whose role is
-missing or disagrees with what it writes is refused; the kind is still
-inferred, and the role is held to it.
+`role` decided none of this. It was what a screen reader would be told,
+once there is one to tell -- no host maps roles to AccessKit or ARIA yet --
+and what the audit harness (`fairlightui-test`'s `audit`) sizes by: a
+minimum height for a `button`, a diameter for a `knob`, a side for a
+`slider`. Nothing checked it against the control: a box with `role =
+slider` and a `value` was a button announced as a slider.
 
 That independence is on purpose. The core's
 `the_role_does_not_decide_how_a_control_is_driven` drives a `Slider` that
@@ -170,10 +183,12 @@ its own handler, rather than strings matched in one `apply`.
 
 Two things stated rather than inferred:
 
-- **What the control is, by `role`.** The role decides which gestures the
-  router sends it, and the checker holds the rest to it: a `slider` may have
-  `travel` and refuses `value`, a `checkbox` flips a bool slot and needs no
-  `not model.x`, a `button` needs something to do.
+- **What the control is, by `role`.** Built: see "Done so far". The role
+  decides what it does, and the checker holds the rest to it: a `slider`
+  may have `travel` and refuses `value`, a `checkbox` flips a bool slot and
+  needs no `not model.x`, a `button` needs something to do. Which gestures
+  the router sends it still follows from its `Actions`, which the kind
+  decides.
 - **What each gesture does, by a property per gesture.** An effect is
   either a write, for state, or a word, for an event; and a word may carry
   arguments, including what the gesture knows.
@@ -242,7 +257,9 @@ What is open:
 
 - The parser, the checker, the evaluator and `Binding`, and the router's
   `Action` for each gesture added.
-- The formal model in `formal/`, where it says what a control's slot holds.
+- The formal model in `formal/` does not model controls -- it has
+  expressions and their types, and no `bind` -- so it needs nothing unless
+  an effect's arguments become expressions it should type.
 - Every bound control: uilib's components, the inspector's pages, the
   examples, the swatches, and logicgame's two documents. Most already carry
   a `role` that agrees with what they do.
@@ -251,18 +268,26 @@ What is open:
 
 ## Done so far
 
-1. **The role says the kind, checked.** A box with `bind` or `says` must
-   have a role, and the role must agree with what the box writes:
-   `button`, `checkbox` or `list_item` for one that writes a `value` or
-   says a word, `slider` or `knob` for one dragged. `build::Kind` is the
-   table; the checker refuses a named role at load, and the builder one
-   worked out at the frame. A `field` refuses a `role`, being a
-   `text_field` already. Nothing about what a control does changed: the
-   inference stands, and the role is held to it.
+1. **The role says the kind, checked** (`c193797`). A box with `bind` or
+   `says` must have a role, and the role must agree with what the box
+   writes. A `field` refuses a `role`, being a `text_field` already. The
+   kind was still inferred, and the role held to it.
+2. **The role decides.** `build::Kind` is pressed, toggled or dragged, by
+   the role, and `build::kind_for` holds what else a box is written with
+   to it, for the checker at load and `bind_of` at the frame. A `checkbox`
+   flips its true-or-false slot with no `value = not model.x`: its binding
+   `toggles`, and `Document::apply` writes the opposite of what the slot
+   holds at the press, so two presses with no frame between are two
+   flips. `lib_toggle` is a `checkbox` of its own now rather than a
+   `lib_switch` writing `not` its slot, drawn by the face it shares with
+   the switch, `switch_face.fui`; its control is `hit`. A `button` may
+   still write `value = not model.x`, which is a button that writes what
+   its slot does not hold, as `lib_button` toggles in the mixer and the
+   nonogram do.
 
-Next would be the role deciding, and the inference going: a `checkbox`
-flipping a bool slot with no `value = not model.x`, and a new kind of
-control a new role rather than a new combination of properties.
+A new kind of control is a new role now, rather than a new combination of
+properties. Next, when an interaction needs it, are the effects per
+gesture and events with data below.
 
 ## When to do the rest
 

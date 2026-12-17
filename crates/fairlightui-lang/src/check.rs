@@ -2898,12 +2898,12 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
                             sizeless_stack(e, parent, out);
                         }
                         element_props(scope, &e.name, e.span, &e.props, out);
+                        let kind = kinded(e, out);
                         if let Some(p) = e.props.iter().find(|p| p.name == "bind") {
                             writes_input(scope, &p.value, "a control bound to it writes it", out);
-                            bound(scope, e, p, out);
+                            bound(scope, e, p, kind, out);
                         }
                         unheld(e, out);
-                        kinded(e, out);
                     }
                 }
                 // A component's children are the caller's, in the caller's
@@ -2992,48 +2992,51 @@ fn unheld(e: &ast::Element, out: &mut Vec<Diag>) {
     }
 }
 
-/// A control whose `role` does not say what kind of control it is: see
-/// `build::Kind`. A role that is worked out rather than named is left to the
-/// frame.
-fn kinded(e: &ast::Element, out: &mut Vec<Diag>) {
+/// The kind of control a box is, which its `role` says, and what else it is
+/// written with is held to: see `build::kind_for`. `None` for no control,
+/// one whose role is worked out rather than named, which is left to the
+/// frame, and one that is wrong, which is said.
+fn kinded(e: &ast::Element, out: &mut Vec<Diag>) -> Option<crate::build::Kind> {
     let get = |name: &str| e.props.iter().find(|p| p.name == name);
     if !matches!(e.name.as_str(), "row" | "column" | "stack") || (get("bind").is_none() && get("says").is_none()) {
-        return;
+        return None;
     }
-    let (is, why) = if get("says").is_some() {
-        (crate::build::Kind::Pressed, "it says a word")
-    } else if get("value").is_some() || get("alt_value").is_some() {
-        (crate::build::Kind::Pressed, "it writes a `value`")
-    } else {
-        (crate::build::Kind::Dragged, "it writes no `value`")
-    };
-    let (role, span) = match get("role") {
-        None => (None, e.span),
+    let role = match get("role") {
+        None => None,
         Some(p) => match &p.value.kind {
-            ExprKind::Name(n) => (Some(&**n), p.value.span),
-            _ => return,
+            ExprKind::Name(n) => Some(&**n),
+            _ => return None,
         },
     };
-    if let Some((said, help)) = crate::build::misnamed(&e.name, role, is, why) {
-        out.push(Diag::new(span, said).about(format!("a {} control", is.said())).help(help));
+    let writes = crate::build::Writes { value: get("value").is_some() || get("alt_value").is_some(), says: get("says").is_some() };
+    match crate::build::kind_for(&e.name, role, writes) {
+        Ok(kind) => Some(kind),
+        Err((said, help, at)) => {
+            let span = match at {
+                crate::build::At::Element => None,
+                crate::build::At::Role => get("role").map(|p| p.value.span),
+                crate::build::At::Value => get("value").or_else(|| get("alt_value")).map(|p| p.value.span),
+                crate::build::At::Says => get("says").map(|p| p.value.span),
+            };
+            out.push(Diag::new(span.unwrap_or(e.span), said).about("its kind").help(help));
+            None
+        }
     }
 }
 
 /// What a bound control's slot holds, against what the control writes to it.
 ///
-/// A `field` writes text; a box with a `value` or `alt_value` writes that,
-/// so the slot holds the payload's type; anything else is adjusted, and
-/// writes a bare number from 0 to 1.
-fn bound(scope: &Scope<'_>, e: &ast::Element, bind: &ast::Prop, out: &mut Vec<Diag>) {
+/// A `field` writes text; a pressed box writes its `value` or `alt_value`, so
+/// the slot holds the payload's type; a toggled one flips true and false;
+/// and a dragged one writes a bare number from 0 to 1. A box whose kind is
+/// not known here, its role being worked out, is left to the frame.
+fn bound(scope: &Scope<'_>, e: &ast::Element, bind: &ast::Prop, kind: Option<crate::build::Kind>, out: &mut Vec<Diag>) {
+    use crate::build::Kind;
     let mut quiet = Vec::new();
     let held = synth(scope, &bind.value, &mut quiet);
     if held == Ty::Unknown {
         return;
     }
-    let payloads: Vec<&ast::Prop> = match e.name.as_str() {
-        "row" | "column" | "stack" => e.props.iter().filter(|p| p.name == "value" || p.name == "alt_value").collect(),
-        _ => Vec::new(),
-    };
     if e.name == "field" {
         if !held.is_text() {
             out.push(
@@ -3042,27 +3045,38 @@ fn bound(scope: &Scope<'_>, e: &ast::Element, bind: &ast::Prop, out: &mut Vec<Di
                     .note("a field holds text: start the slot as a string, `name = \"\"`"),
             );
         }
-    } else if payloads.is_empty() {
-        if !matches!(held, Ty::Num(UnitOf::Known(Unit::None) | UnitOf::Unknown)) {
-            out.push(
-                Diag::new(bind.value.span, crate::doc::adjusted_holds(&held.wanted()))
-                    .about(held.wanted())
-                    .help(crate::doc::ADJUSTED_HELP),
-            );
+        return;
+    }
+    match kind {
+        None => {}
+        Some(Kind::Toggled) => {
+            if held != Ty::Bool {
+                out.push(Diag::new(bind.value.span, crate::doc::toggled_holds(&held.wanted())).about(held.wanted()));
+            }
         }
-    } else {
-        for p in payloads {
-            let written = synth(scope, &p.value, &mut quiet);
-            let (written, held) = (&written.widened(), &held.widened());
-            if !(fits(written, held, scope.complete) && fits(held, written, scope.complete)) {
+        Some(Kind::Dragged) => {
+            if !matches!(held, Ty::Num(UnitOf::Known(Unit::None) | UnitOf::Unknown)) {
                 out.push(
-                    Diag::new(p.value.span, format!(
-                        "this control writes its `{}` into its slot, so the two hold one type, and here the slot holds {} and `{}` is {}",
-                        p.name, held.describe(), p.name, written.describe()
-                    ))
-                    .about(written.describe())
-                    .and(bind.value.span, held.describe()),
+                    Diag::new(bind.value.span, crate::doc::adjusted_holds(&held.wanted()))
+                        .about(held.wanted())
+                        .help(crate::doc::ADJUSTED_HELP),
                 );
+            }
+        }
+        Some(Kind::Pressed) => {
+            for p in e.props.iter().filter(|p| p.name == "value" || p.name == "alt_value") {
+                let written = synth(scope, &p.value, &mut quiet);
+                let (written, held) = (&written.widened(), &held.widened());
+                if !(fits(written, held, scope.complete) && fits(held, written, scope.complete)) {
+                    out.push(
+                        Diag::new(p.value.span, format!(
+                            "this control writes its `{}` into its slot, so the two hold one type, and here the slot holds {} and `{}` is {}",
+                            p.name, held.describe(), p.name, written.describe()
+                        ))
+                        .about(written.describe())
+                        .and(bind.value.span, held.describe()),
+                    );
+                }
             }
         }
     }

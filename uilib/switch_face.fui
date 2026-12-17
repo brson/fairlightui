@@ -1,0 +1,36 @@
+// What a switch shows: its label in small capitals, or, given an `icon`, a
+// Lucide name, that in its place, each lit while `active`.
+//
+// Shared by `switch.fui` and `toggle.fui`, which are pressed and toggled
+// and look alike, and place this over their whole box, `pin = 0px`.
+
+use "style.fui" as style
+
+props {
+  label: str = "ON"
+  icon: str = ""
+  active: bool = false
+}
+
+scene {
+  size = (58px, 20px)
+
+  stack {
+    if icon == "" {
+      text {
+        pin = 0px; align = center; valign = center
+        content = label; size = style.label_size; weight = 700; tracking = 0.5px
+        finish = if active { theme.text_on_lit } else { theme.text_label }
+      }
+    } else {
+      column {
+        pin = 0px; align = center; justify = center
+
+        icon {
+          name = icon; size = 2 * style.label_size
+          finish = if active { theme.text_on_lit } else { theme.text_label }
+        }
+      }
+    }
+  }
+}
