@@ -28,6 +28,7 @@ Read in this order:
 - [Derivations](plan-derivations.md) -- a proposal and plan: every literal behind a value shown and editable, with a concrete model and its laws
 - [Declared types at the boundary](declared-types.md) -- a design note: every prop and slot typed, `int`, and generic selectors by declaration
 - [Finishes and materials](finishes-and-materials.md) -- a design note: finishes as a named type, materials as scoped references
+- [What a control is, and what a gesture does](control-model.md) -- a design note: `bind`'s inferred kinds, `says`, and a shape for interactions not yet supported
 
 ## Running and building
 
