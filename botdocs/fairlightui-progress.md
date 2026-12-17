@@ -293,8 +293,9 @@ document in it.
 
 What it lacks against the viewer's host: the scheme is the one it was
 opened with, since nothing reports one; `wake` is not asked, so a still
-document is rebuilt at its poll rate rather than checked by timestamp; and a
-document's model has no way to be written from the plugin's other threads.
+document is rebuilt at its poll rate rather than checked by timestamp.
+The plugin's other threads write a document's model by posting to a
+controller's `Inbox`, and the host's thread wakes the window after.
 
 ### The web page
 
@@ -491,10 +492,12 @@ Kept because they still decide things; reasons beyond this are in
 3. **The CLAP adapter.** `Begin`/`End` should map to
    `begin_gesture`/`end_gesture` and nothing consumes them, so a host cannot
    record automation from the UI. Small and specified.
-4. **Writing a document's model from the plugin's other threads.** A
-   `.fui` editor runs as a `DocumentApp` on its `Front`'s build thread, and
-   a document is not `Send`, so parameter values from the host or the audio
-   thread need a channel the app drains before each frame.
+4. **Writing a document's model from the plugin's other threads** is
+   built: another thread posts to a controller's `Inbox`
+   (`fairlightui_lang::inbox`), which takes what was posted in
+   `Controller::frame`, and asks for the frame by `ticking` while anything
+   waits. The host's thread wakes the window after posting. Left: a strict
+   audio thread, since the channel under a post allocates now and then.
 5. **The compressor's CONFIG and FX tabs** are buttons with nothing behind
    them; those views are further grids of sliders, and mechanical.
 

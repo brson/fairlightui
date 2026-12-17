@@ -2109,10 +2109,11 @@ The viewer's full set of flags is `crates/fairlightui-view/src/flags.txt`.
 ## Open questions
 
 - **How a document reaches a real signal.** The compressor's meters run off
-  `t`. A host can write slots before each scene and a controller writes them
-  through a `Scope`, with `in` and `out` declaring which side writes what. How
-  meter values cross from a plugin's audio thread into the model is
-  unbuilt.
+  `t`. Another thread posts to a controller's `Inbox`, which writes what it
+  takes in `Controller::frame`; the mixer example's signal runs so. What is
+  open is the audio thread: a post takes no lock, but the channel under it
+  allocates now and then, so a strict audio thread wants a fixed ring of
+  its own, or atomics the controller reads.
 - **`f64` numbers.** `t` narrows to `f32` where it is read, so its step grows
   with uptime: about 1 ms at two hours, 7.8 ms at a day, 250 ms at a month. A
   `sin(t)` spinner in an editor left open for days would step. The fix is every

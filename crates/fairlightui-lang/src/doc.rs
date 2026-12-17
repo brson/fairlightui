@@ -3997,11 +3997,15 @@ pub trait Controller: Any {
         let _ = (scope, t);
     }
 
-    /// Whether what [`frame`](Self::frame) writes moves with the clock, so
-    /// a frame later could show something new with nothing else changed:
-    /// what a document that reads `t` is to its host. Asked of the
-    /// controllers of the instances drawn after each frame; the default is
-    /// that it does not.
+    /// Whether a frame later could show something new with nothing else
+    /// changed, by what [`frame`](Self::frame) would write: what a document
+    /// that reads `t` is to its host.
+    ///
+    /// Asked of the controllers of the instances drawn after each frame and
+    /// whenever the host is woken; the default is that it could not. A
+    /// controller whose writes move with the clock answers `true`, and one
+    /// that writes what another thread posts to its [`Inbox`](crate::Inbox)
+    /// answers [`Inbox::waiting`](crate::Inbox::waiting).
     fn ticking(&self) -> bool {
         false
     }

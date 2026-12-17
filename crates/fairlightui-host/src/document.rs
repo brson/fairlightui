@@ -450,6 +450,85 @@ mod tests {
         assert_eq!(app.hosted().doc.model.get("page").and_then(Value::as_num), Some(0.0));
     }
 
+    /// A controller writing what another thread posts to it, and asking for
+    /// a frame while anything is waiting.
+    struct Fed(fairlightui_lang::Inbox<f32>);
+
+    impl fairlightui_lang::Controller for Fed {
+        fn start(&mut self, _: &mut fairlightui_lang::Scope<'_>) {}
+
+        fn frame(&mut self, scope: &mut fairlightui_lang::Scope<'_>, _: f64) {
+            if let Some(n) = self.0.latest() {
+                scope.set("n", Value::num(n));
+            }
+        }
+
+        fn ticking(&self) -> bool {
+            self.0.waiting()
+        }
+    }
+
+    /// A document from a bundle, whose `n` the controller behind it is fed
+    /// from another thread.
+    fn fed(inbox: fairlightui_lang::Inbox<f32>) -> DocumentApp {
+        let src = "model { n: number = 0 }\nscene { size = (20px, 20px); text { content = \"{model.n}\" } }";
+        let doc = Document::parse_in(fairlightui_lang::Bundle::new().fs(), "fed.fui", src).unwrap();
+        let mut hosted = Hosted::new(doc);
+        hosted.control_root(move |_| Box::new(Fed(inbox.clone())));
+        DocumentApp::hosting(hosted)
+    }
+
+    /// What another thread posts asks for a frame, which writes it, and then
+    /// nothing more is asked for.
+    #[test]
+    fn a_value_posted_from_another_thread_asks_for_the_frame_that_writes_it() {
+        let (post, inbox) = fairlightui_lang::inbox();
+        let app = fed(inbox);
+        let m = &mut FixedMetrics::default();
+        app.scene(0.0, m);
+        assert!(matches!(app.next_frame(0.0), NextFrame::Idle));
+
+        std::thread::spawn(move || assert!(post.send(5.0))).join().unwrap();
+        assert!(matches!(app.next_frame(0.0), NextFrame::Now), "the post waits for a frame");
+        app.scene(0.0, m);
+        assert_eq!(app.hosted().doc.model.get("n").and_then(Value::as_num), Some(5.0));
+        assert!(matches!(app.next_frame(0.0), NextFrame::Idle));
+    }
+
+    /// The same through a front, as a plugin's host thread does it: post,
+    /// then wake the editor, which builds a scene for the post and none for
+    /// a wake with nothing posted.
+    #[test]
+    fn a_front_woken_after_a_post_builds_the_scene_that_shows_it() {
+        use std::time::Instant;
+        let soon = Duration::from_secs(5);
+        let (post, inbox) = fairlightui_lang::inbox();
+        let (woke, wakes) = std::sync::mpsc::channel();
+        let mut front = crate::Front::spawn(
+            move || fed(inbox),
+            Instant::now(),
+            Scheme::Dark,
+            move || {
+                let _ = woke.send(());
+            },
+            |_| {},
+        );
+        front.wait();
+        wakes.recv_timeout(soon).expect("woken for the first scene");
+
+        front.poll();
+        let fence = front.fence();
+        if !front.reached(fence) {
+            wakes.recv_timeout(soon).expect("woken for the fence");
+        }
+        assert!(front.take().is_none(), "built with nothing posted");
+
+        std::thread::spawn(move || assert!(post.send(5.0))).join().unwrap();
+        front.poll();
+        wakes.recv_timeout(soon).expect("woken for the scene the post asked for");
+        assert!(front.take().is_some());
+    }
+
     /// Write `src`, and stamp the file so its mtime is certainly different.
     ///
     /// Two writes inside one filesystem tick can share an mtime, and the reload

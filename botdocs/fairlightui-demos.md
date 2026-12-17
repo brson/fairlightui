@@ -310,9 +310,50 @@ hosted.control_root(|_| Box::new(Level));
 fairlightui_view::run(move || DocumentApp::hosting(hosted).carrying());
 ```
 
-`mixer` is this shape at full size: the faders, pans and mutes are the
-document's own slots, and its `Engine` reads them and writes the levels
-before each frame. `showcase` writes its waveform so.
+`showcase` writes its waveform so.
+
+A document is not `Send`: it lives on the host's build thread. What
+another thread has for it -- a plugin's parameters, set by host automation
+on the host's thread, or levels from the audio thread -- that thread posts
+to an `Inbox`, and the controller takes them in `frame`. A controller is
+made again when its document reloads, so the factory clones the inbox into
+each one it makes:
+
+```rust
+use fairlightui_lang::{Controller, Document, Hosted, Inbox, Scope, Value};
+
+struct Params(Inbox<(&'static str, f32)>);
+
+impl Controller for Params {
+    fn start(&mut self, _: &mut Scope<'_>) {}
+
+    fn frame(&mut self, scope: &mut Scope<'_>, _: f64) {
+        for (slot, v) in self.0.take() {
+            scope.set(slot, Value::num(v));
+        }
+    }
+
+    // Something posted and not yet taken is something new to show.
+    fn ticking(&self) -> bool {
+        self.0.waiting()
+    }
+}
+
+let (post, inbox) = fairlightui_lang::inbox();
+let mut hosted = Hosted::new(Document::open("editor.fui")?);
+hosted.control_root(move |_| Box::new(Params(inbox.clone())));
+// On the host's thread, when automation moves a parameter:
+post.send(("cutoff", 0.4));
+window.request_poll();
+```
+
+`Post::send` says `false` once the inbox is gone, which is when a thread
+that only posts should stop. Waking the window is what has the host ask
+`ticking` again; a source that moves at every refresh, as a meter does,
+answers `true` instead and needs no waking. `mixer` is that at full size:
+its signal runs on a thread of its own and posts what each channel sends,
+and its `Engine` takes the latest, puts it through the faders, pans and
+mutes, which are the document's own slots, and writes the levels.
 
 Host the `Hosted` yourself only for what needs more of the frame than a
 model to write into: to change the scene built, as `finish` sets the
@@ -623,9 +664,11 @@ let window = fairlightui_baseview::open_with(Some(parent), options, move || {
 built only when input produced an intent or moved the hover or press, or
 `next_frame` asks; an expose, a resize, or a transition on its way, which
 draws at every refresh until it arrives, draws the scene already built. State changed on the host's side
-wakes it with `Window::request_poll`. A meter fed by the audio thread answers
-`NextFrame::After` while it moves, since waking from the audio thread is not
-safe.
+is posted to a controller's `Inbox`, and wakes it with
+`Window::request_poll`. A meter fed by the audio thread is a controller
+that ticks while it moves, since waking from the audio thread is not safe;
+posting to an inbox takes no lock, but the channel under it allocates now
+and then, which a strict audio thread would not do either.
 
 `crates/fairlightui-baseview/examples/meter.rs` hosts `meter.fui` this way;
 `just meter` opens it, `just meter --parented` nests it in another window as
@@ -662,7 +705,7 @@ and keep their state.
 | `finish` | replaces the `edited` material each frame from the sliders | one finish on every kind of surface, and every field of it on a slider; PRINT FINISH writes the `.fui` | `FINISH_PAGE=0..5`, `FINISH_PRESET=brushed` |
 | `typography` | measures the paragraph the document drew and writes its line count and widths back | faces, weight, shaping, wrapping, text as a surface | `TYPO_PAGE`, `TYPO_WEIGHT`, `TYPO_WIDTH`, `TYPO_ALIGN`, `TYPO_LINES` |
 | `glyphs` | lists the icon and emoji libraries a page at a time | every Lucide icon and Twemoji emoji, at sizes and in finishes | `GLYPHS_TAB=emoji`, `GLYPHS_PAGE`, `GLYPHS_PICK=rocket` or `1f680`, `GLYPHS_FINISH` |
-| `mixer` | the stand-in audio engine: reads faders, writes levels | four strips and a master bus, meters driven by the model | none |
+| `mixer` | a stand-in signal on its own thread, posting to an inbox; the engine reads faders, writes levels | four strips and a master bus, meters driven by the model | none |
 | `nonogram` | a controller behind `board.fui`: puzzle generation and solving | controllers talking through slots | `NONOGRAM_SEED=7`, `NONOGRAM_SIZE=5`, `NONOGRAM_LEVEL=hard`, `NONOGRAM_PICTURE=pipes` |
 
 Documents with no Rust behind them open in the viewer as they are:

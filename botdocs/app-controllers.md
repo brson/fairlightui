@@ -163,8 +163,9 @@ to each.
 
 `nonogram` (a component's controller), `glyphs` (the document's own,
 which writes the page of a library on show), and `showcase` and `mixer`
-(the document's own, writing the model from the clock before each frame by
-`Controller::frame`: a waveform, and meters an audio engine drives) are
+(the document's own, writing the model before each frame by
+`Controller::frame`: a waveform from the clock, and meters from what a
+signal thread posts) are
 `DocumentApp::hosting`. Two are not, each for a reason a controller cannot
 meet:
 
@@ -190,6 +191,21 @@ the document reading `t`, or a drawn controller ticking -- is what
 `DocumentView` asks to build at every refresh. The mixer's document reads
 no clock; its engine ticking is what runs its meters. The showcase's reads
 it anyway, for its animations.
+
+## Other threads
+
+A document is not `Send`, so another thread writes its model through a
+controller: it posts to a `fairlightui_lang::Inbox` with a `Post`, and the
+controller takes what was posted in `frame`. `ticking` answering
+`Inbox::waiting` is what has the host build that frame, asked after each
+frame and when the host is woken, which a plugin's host thread does with
+baseview's `request_poll` after posting. The mixer's signal runs on a
+thread of its own and posts its envelopes; its engine ticks regardless,
+since the signal moves at every refresh.
+
+A reload makes a root controller again from its factory, an `FnMut`, so an
+inbox cannot be moved into one controller: `Inbox` is `Clone`, its clones
+one inbox behind a lock only the document's thread takes.
 
 ## What is still an `App` of one's own
 
