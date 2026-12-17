@@ -2040,7 +2040,7 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
             }
             _ => no("a width and a finish"),
         },
-        Want::Refused(why) => Err(Diag::new(span, *why).about("not painted this way")),
+        Want::Refused(why) => Err(Diag::new(span, *why).about("not taken here")),
         // The document's business, not the element's.
         Want::Slot | Want::Payload => Ok(()),
         // The reader's sentence, so a branch that runs says it once.
@@ -2903,6 +2903,7 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
                             bound(scope, e, p, out);
                         }
                         unheld(e, out);
+                        kinded(e, out);
                     }
                 }
                 // A component's children are the caller's, in the caller's
@@ -2988,6 +2989,33 @@ fn unheld(e: &ast::Element, out: &mut Vec<Diag>) {
                 .about("no `bind`")
                 .note("`bind = model.name`, a slot that holds a string"),
         );
+    }
+}
+
+/// A control whose `role` does not say what kind of control it is: see
+/// `build::Kind`. A role that is worked out rather than named is left to the
+/// frame.
+fn kinded(e: &ast::Element, out: &mut Vec<Diag>) {
+    let get = |name: &str| e.props.iter().find(|p| p.name == name);
+    if !matches!(e.name.as_str(), "row" | "column" | "stack") || (get("bind").is_none() && get("says").is_none()) {
+        return;
+    }
+    let (is, why) = if get("says").is_some() {
+        (crate::build::Kind::Pressed, "it says a word")
+    } else if get("value").is_some() || get("alt_value").is_some() {
+        (crate::build::Kind::Pressed, "it writes a `value`")
+    } else {
+        (crate::build::Kind::Dragged, "it writes no `value`")
+    };
+    let (role, span) = match get("role") {
+        None => (None, e.span),
+        Some(p) => match &p.value.kind {
+            ExprKind::Name(n) => (Some(&**n), p.value.span),
+            _ => return,
+        },
+    };
+    if let Some((said, help)) = crate::build::misnamed(&e.name, role, is, why) {
+        out.push(Diag::new(span, said).about(format!("a {} control", is.said())).help(help));
     }
 }
 
@@ -3572,7 +3600,7 @@ mod tests {
         // `own` is the length only the layout knows, and is not a mistake.
         assert!(found(
             "model { x: number = 0.5 }\nscene { size = (10px, 10px)\n  \
-             stack { id = s; bind = model.x; travel = horizontal(own) } }\n"
+             stack { id = s; role = slider; bind = model.x; travel = horizontal(own) } }\n"
         )
         .is_empty());
     }
@@ -3736,7 +3764,7 @@ mod tests {
     /// so, once, and say a whole number as one.
     #[test]
     fn a_slider_on_a_slot_of_whole_numbers_is_refused_once() {
-        let out = said_once("model { n: int = 2 }\nscene { size = (10px, 10px)\n  stack { id = s; bind = model.n; w = 4px; h = 4px } }\n");
+        let out = said_once("model { n: int = 2 }\nscene { size = (10px, 10px)\n  stack { id = s; role = slider; bind = model.n; w = 4px; h = 4px } }\n");
         assert!(out.contains("so its slot holds a bare number, and this holds a whole number"), "{out}");
     }
 

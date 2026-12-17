@@ -1234,7 +1234,7 @@ fn an_argument_is_held_to_its_parameters_type() {
     assert!(said.contains("`toggle`'s `label` is a string, and this is a number in px"), "{said}");
 
     // A slot the component uses at a type of its own is held to it.
-    let counter = "model { n: number = 0 }\nscene { size = (40px, 20px); stack { id = hit; bind = model.n; value = model.n + 1 } }\n";
+    let counter = "model { n: number = 0 }\nscene { size = (40px, 20px); stack { id = hit; role = button; bind = model.n; value = model.n + 1 } }\n";
     let (_dir, main) = files(&[
         ("main.fui", "use \"counter.fui\" as counter\nmodel { x: bool = false }\nscene { size = (100px, 100px); counter { id = c; n = model.x } }\n"),
         ("counter.fui", counter),
@@ -2021,7 +2021,7 @@ scene {
   column {
     word { id = undo; says = "undo" }
     word { id = tab; slot = model.tab; value = 1 }
-    stack { id = level; says = 3; size = (10px, 10px) }
+    stack { id = level; role = button; says = 3; size = (10px, 10px) }
   }
 }
 "#;

@@ -300,6 +300,82 @@ pub fn relief_of(p: &Props) -> Result<Relief, Diag> {
     Ok(s)
 }
 
+/// What a control is, as its `role` says: pressed, as a button is, or
+/// dragged, as a knob is.
+///
+/// A box is a control by `bind` or `says`, and which kind follows from what
+/// it writes: a `value`, an `alt_value` or a word is pressed, and nothing is
+/// dragged. Its `role` says the same, so a reader sees what it is and the
+/// two cannot disagree. How a drag feels is not the role's to say, but
+/// `travel`'s and `wheel`'s: a `knob` may be dragged sideways.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Pressed,
+    Dragged,
+}
+
+impl Kind {
+    /// What `role` says a control is; `None` for a role that is no control.
+    pub fn of(role: Role) -> Option<Kind> {
+        match role {
+            Role::Button | Role::Checkbox | Role::ListItem => Some(Kind::Pressed),
+            Role::Knob | Role::Slider => Some(Kind::Dragged),
+            Role::None
+            | Role::Group
+            | Role::Label
+            | Role::Meter
+            | Role::TextField
+            | Role::ScrollArea
+            | Role::List => None,
+        }
+    }
+
+    /// The roles that say a control is this.
+    fn roles(self) -> &'static str {
+        match self {
+            Kind::Pressed => "`role = button`, `checkbox` or `list_item`",
+            Kind::Dragged => "`role = slider` or `knob`",
+        }
+    }
+
+    /// The word for it: `pressed` or `dragged`.
+    pub fn said(self) -> &'static str {
+        match self {
+            Kind::Pressed => "pressed",
+            Kind::Dragged => "dragged",
+        }
+    }
+}
+
+/// What is wrong with the `role` named `role`, or none written, on the
+/// `element` that is a control of kind `is` because `why`: the complaint,
+/// and what to write instead. `None` where the role says what it is.
+pub fn misnamed(element: &str, role: Option<&str>, is: Kind, why: &str) -> Option<(String, String)> {
+    let other = match is {
+        Kind::Pressed => "or no `value` to be dragged",
+        Kind::Dragged => "or a `value` to be pressed",
+    };
+    let help = format!("{}, {other}", is.roles());
+    let Some(name) = role else {
+        return Some((format!("`{element}` is a control, and its `role` says which: it is {}", is.said()), help));
+    };
+    let Some(role) = crate::props::role_named(name) else { return None };
+    match Kind::of(role) {
+        Some(k) if k == is => None,
+        Some(k) => Some((format!("a `{name}` is {}, and this `{element}` is {}: {why}", k.said(), is.said()), help)),
+        None => Some((format!("a `{name}` is no control, and this `{element}` is one, {}: {why}", is.said()), help)),
+    }
+}
+
+/// What a bound box is, and why, from what it writes.
+pub fn kind_of_bound(b: &Bound) -> (Kind, &'static str) {
+    match (b.says.is_some(), b.payload.is_some() || b.alt_payload.is_some()) {
+        (true, _) => (Kind::Pressed, "it says a word"),
+        (false, true) => (Kind::Pressed, "it writes a `value`"),
+        (false, false) => (Kind::Dragged, "it writes no `value`"),
+    }
+}
+
 pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
     let mut sem = Semantics::new(p.role(Prop::Role));
     if let Some(l) = p.opt_str(Prop::Label) {
@@ -325,6 +401,15 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
             None => Diag::new(p.span, format!("`{}` says a word, and needs an `id`", p.element))
                 .note("the id is what a press is routed to while the display list is rebuilt"),
         });
+    }
+    // A `field` is a control as well, built by its own constructor, which
+    // says what it is itself.
+    if control && p.element != "field" {
+        let (is, why) = kind_of_bound(b);
+        let role = p.has(Prop::Role).then(|| p.setting(Prop::Role));
+        if let Some((said, help)) = misnamed(p.element, role, is, why) {
+            return Err(Diag::new(p.span_of(Prop::Role).unwrap_or(p.span), said).help(help));
+        }
     }
     if control {
         let activated = b.payload.is_some() || b.alt_payload.is_some() || b.says.is_some();
@@ -515,6 +600,9 @@ fn field(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<N
             .note("a field holds text: start the slot as a string, `name = \"\"`")
     })?;
 
+    // Read, as the builder reads no other, so that one written is refused
+    // at every frame as it is at load.
+    p.read(crate::schema::Want::Refused(crate::schema::FIELD_ROLE), Prop::Role)?;
     let mut style = style_of_typeset(p, Layout::Row)?;
     style.clip = true;
     let mut node = Node::new(style);

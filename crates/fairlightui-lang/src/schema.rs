@@ -414,6 +414,9 @@ pub const OVERFLOWS: &[&str] = &["clip", "elide"];
 /// What the pointer looks like over a control: see
 /// `fairlightui_core::semantics::Cursor`.
 pub const CURSORS: &[&str] = &["arrow", "pointer", "text", "resize_x", "resize_y"];
+/// Why a `field` takes no `role`.
+pub const FIELD_ROLE: &str = "a `field` is typed into, and is a `text_field` without being told";
+
 pub const ROLES: &[&str] = &[
     "none",
     "group",
@@ -597,6 +600,8 @@ pub const ELEMENTS: &[ElementSpec] = &[
         &[
             // The type size, as a `text`'s: the box is `w` and `h`.
             prop(Prop::Size, Want::Length, Default_::Length(12.0)).spanned(6.0, 72.0),
+            // What it is is the element's to say, as a box's is its role's.
+            prop(Prop::Role, Want::Refused(FIELD_ROLE), Default_::None),
         ],
     ),
     element(
@@ -1307,10 +1312,11 @@ mod tests {
         // `radius` and a `profile` on a field the harness does not paint.
         // Seven are `cursor`, which is what the pointer looks like and not
         // what is drawn, and seven `enabled`, which turns a control off and
-        // leaves how that looks to the document.
+        // leaves how that looks to the document. A `field`'s `role` went
+        // when it was refused, a field being what it is without one.
         assert_eq!(
             blind.len(),
-            96,
+            95,
             "the harness's blind spots moved:\n{blind:#?}"
         );
         assert!(checked >= 20, "only {checked} defaults were really exercised");

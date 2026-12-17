@@ -537,7 +537,7 @@ impl Props {
             // its two forms it is.
             Want::Slot | Want::Payload | Want::LineWeight => return Ok(self.raw(name).map(|v| Read::Raw(v.clone()))),
             Want::Refused(why) => match self.find(name) {
-                Some(e) => return Err(Diag::new(e.span, why).about("not painted this way")),
+                Some(e) => return Err(Diag::new(e.span, why).about("not taken here")),
                 None => return Ok(None),
             },
         }))
@@ -1382,21 +1382,8 @@ impl Props {
     }
 
     pub fn role(&self, name: Prop) -> Role {
-        match self.setting(name) {
-            "none" => Role::None,
-            "group" => Role::Group,
-            "label" => Role::Label,
-            "button" => Role::Button,
-            "knob" => Role::Knob,
-            "slider" => Role::Slider,
-            "meter" => Role::Meter,
-            "checkbox" => Role::Checkbox,
-            "text_field" => Role::TextField,
-            "scroll_area" => Role::ScrollArea,
-            "list" => Role::List,
-            "list_item" => Role::ListItem,
-            other => unreachable!("`{other}` passed `Want::OneOf(ROLES)`"),
-        }
+        let named = self.setting(name);
+        role_named(named).unwrap_or_else(|| unreachable!("`{named}` passed `Want::OneOf(ROLES)`"))
     }
 
     fn values(&self, name: Prop) -> Result<Option<Vec<Value>>, Diag> {
@@ -1909,3 +1896,22 @@ mod tests {
     }
 }
 
+
+/// The role a document names, `None` for a name that is not one.
+pub fn role_named(name: &str) -> Option<Role> {
+    Some(match name {
+        "none" => Role::None,
+        "group" => Role::Group,
+        "label" => Role::Label,
+        "button" => Role::Button,
+        "knob" => Role::Knob,
+        "slider" => Role::Slider,
+        "meter" => Role::Meter,
+        "checkbox" => Role::Checkbox,
+        "text_field" => Role::TextField,
+        "scroll_area" => Role::ScrollArea,
+        "list" => Role::List,
+        "list_item" => Role::ListItem,
+        _ => return None,
+    })
+}

@@ -27,9 +27,11 @@ inferred from what else is written beside `bind`.
 there is one to tell -- no host maps roles to AccessKit or ARIA yet -- and
 what the audit harness (`fairlightui-test`'s `audit`) sizes by: a minimum
 height for a `button`, a diameter for a `knob`, a side for a `slider`. That
-is the only place a role changes an outcome. Nothing checks it against the
-control: a box with `role = slider` and a `value` is a button announced as
-a slider.
+is the only place a role changes an outcome. Until the first step below,
+nothing checked it against the control: a box with `role = slider` and a
+`value` was a button announced as a slider. Now a control whose role is
+missing or disagrees with what it writes is refused; the kind is still
+inferred, and the role is held to it.
 
 That independence is on purpose. The core's
 `the_role_does_not_decide_how_a_control_is_driven` drives a `Slider` that
@@ -247,7 +249,22 @@ What is open:
 - The language reference and primer, whose tables of `bind` combinations
   this replaces.
 
-## When to do it
+## Done so far
+
+1. **The role says the kind, checked.** A box with `bind` or `says` must
+   have a role, and the role must agree with what the box writes:
+   `button`, `checkbox` or `list_item` for one that writes a `value` or
+   says a word, `slider` or `knob` for one dragged. `build::Kind` is the
+   table; the checker refuses a named role at load, and the builder one
+   worked out at the frame. A `field` refuses a `role`, being a
+   `text_field` already. Nothing about what a control does changed: the
+   inference stands, and the role is held to it.
+
+Next would be the role deciding, and the inference going: a `checkbox`
+flipping a bool slot with no `value = not model.x`, and a new kind of
+control a new role rather than a new combination of properties.
+
+## When to do the rest
 
 When an interaction we want does not fit. The first good cases:
 

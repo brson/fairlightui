@@ -675,10 +675,12 @@ scene {
 
 `role` is the `Role` enum in snake case: `none`, `group`, `label`, `button`,
 `knob`, `slider`, `meter`, `checkbox`, `text_field`, `scroll_area`, `list`,
-`list_item`. It is what a screen reader would announce and decides nothing
-about behaviour; nothing announces it yet, but the audit harness reads it to
-pick a minimum size. `travel` and `wheel` are the behaviour, declared rather
-than inferred from the role. Vertical rises upward and horizontal rightward;
+`list_item`. It is what a screen reader would announce -- nothing announces
+it yet, but the audit harness reads it to pick a minimum size -- and, on a
+control, what kind of control it is, which has to agree with what the
+control writes: see "A control says what kind it is" below. It decides no
+more than the kind: how a drag feels is `travel`'s and `wheel`'s, so a `knob`
+may be dragged sideways. Vertical rises upward and horizontal rightward;
 there is no inverted form. `own` is this node's resolved length along the
 axis, which only the layout knows, and is what makes a track's thumb follow
 the pointer. `own - 48px` is that less a thumb: the control can then be the
@@ -1261,6 +1263,21 @@ A dragged slot holds 0 to 1 whatever it controls; a knob's dB or a slider's
 milliseconds are labels or mappings in the document (`range` on a uilib
 control), never stored. A box with a `bind` must have an `id`, and one without
 is a placeholder. A cancelled gesture puts back the value it started from.
+
+**A control says what kind it is.** A box with `bind` or `says` is pressed
+or dragged, and its `role` says which:
+
+| it writes | it is | `role` |
+| --- | --- | --- |
+| a `value` or `alt_value`, or says a word | pressed | `button`, `checkbox` or `list_item` |
+| nothing of its own: a number from 0 to 1 | dragged | `slider` or `knob` |
+
+A control with no `role`, or one that disagrees -- `role = slider` with a
+`value`, or a `label` that is bound -- is refused, at load where the role
+is named and at the frame where it is worked out. The kind still follows
+from what the box writes, which the role is held to; the role is where a
+reader sees it. A `field` is a `text_field` without being told, and refuses
+a `role`.
 
 **A button that means "do this" says it.** `says = "undo"` makes a box a
 button that writes nothing: no slot holds UNDO, so none needs declaring, it

@@ -789,10 +789,11 @@ and `lib_float_switch` pass `says` through: `lib_button { id = undo; says =
 | `value`, `alt_value` | what a click, a right click, writes |
 | `says` | what a click says to the controller, writing nothing |
 | `travel`, `wheel`, `steps` | how a drag, a notch, reach the value |
-| `role`, `label`, `readout` | what it announces |
+| `role`, `label`, `readout` | what it announces; `role` is also what kind of control it is |
 | `strokable` | one of a grid painted by a stroke (below) |
 
-An element with a `bind` or a `says` must have an `id`. **Interactivity follows from
+An element with a `bind` or a `says` must have an `id`, and a `role` that
+says what kind of control it is (§6, Roles). **Interactivity follows from
 binding**: with no `bind` there is nothing to adjust and the pointer passes
 through, so a read-only knob is a knob that was not bound.
 
@@ -838,8 +839,12 @@ The list is closed: `none` (the default), `group`, `label`, `button`, `knob`,
 `slider`, `meter`, `checkbox`, `text_field`, `scroll_area`, `list`,
 `list_item`. The last five are vocabulary no uilib component uses yet,
 though a `field` announces itself as a `text_field`.
-`role` is what a screen reader would announce; `travel` is how a gesture
-reaches the value; the two are independent.
+`role` is what a screen reader would announce, and on a control, what kind
+it is: a `button`, `checkbox` or `list_item` is pressed, and writes a
+`value` or says a word; a `slider` or `knob` is dragged, and writes a number
+from 0 to 1. A control must say one, and one that disagrees with what it
+writes is refused. `travel` is how a drag reaches the value, which the role
+does not decide. A `field` takes no `role`: it is a `text_field` already.
 
 ---
 

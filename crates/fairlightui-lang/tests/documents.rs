@@ -753,10 +753,10 @@ fn a_misspelled_material_shades_as_though_none_were_asked_for() {
 
 #[test]
 fn an_unknown_property_names_the_element_and_lists_the_real_ones() {
-    let e = error(r#"scene { size = (100px, 100px); stack { id = k; bind = model.x; unit = "ms" } }"#);
+    let e = error(r#"scene { size = (100px, 100px); stack { id = k; role = slider; bind = model.x; unit = "ms" } }"#);
     assert!(e.contains("no model slot named `x`") || e.contains("has no property"), "{e}");
     let e = error(
-        "model { x: number = 0.5 }\nscene { size = (100px, 100px); stack { id = k; bind = model.x; nope = 1 } }",
+        "model { x: number = 0.5 }\nscene { size = (100px, 100px); stack { id = k; role = slider; bind = model.x; nope = 1 } }",
     );
     assert!(e.contains("`stack` has no property `nope`"), "{e}");
     assert!(e.contains("available:"), "{e}");
@@ -765,7 +765,7 @@ fn an_unknown_property_names_the_element_and_lists_the_real_ones() {
 #[test]
 fn a_misspelled_slot_suggests_the_real_one() {
     let e = error(
-        "model { attack: number = 0.1 }\nscene { size = (100px, 100px); stack { id = s; bind = model.attak } }",
+        "model { attack: number = 0.1 }\nscene { size = (100px, 100px); stack { id = s; role = slider; bind = model.attak } }",
     );
     assert!(e.contains("no model slot named `attak`"), "{e}");
     assert!(e.contains("did you mean `attack`?"), "{e}");
@@ -3414,10 +3414,10 @@ fn a_bound_element_needs_its_id_at_load() {
     let doc = |element: &str| format!("model {{ x: number = 0.5; name: str = \"\" }}\nscene {{ size = (40px, 40px); {element} }}");
     for (element, wanted) in [
         ("stack { size = (10px, 10px); bind = model.x; role = knob }", "`stack` is bound, and needs an `id`"),
-        ("for i in 0 .. 2 { stack { size = (10px, 10px); bind = model.x } }", "`stack` is bound, and needs an `id`"),
+        ("for i in 0 .. 2 { stack { size = (10px, 10px); role = slider; bind = model.x } }", "`stack` is bound, and needs an `id`"),
         ("field { w = 30px; h = 12px; bind = model.name }", "a `field` is bound, and needs an `id`"),
         ("field { w = 30px; h = 12px; id = f }", "a `field` is typed into, and needs a `bind`"),
-        ("stack { size = (10px, 10px); says = \"go\" }", "`stack` says a word, and needs an `id`"),
+        ("stack { size = (10px, 10px); role = button; says = \"go\" }", "`stack` says a word, and needs an `id`"),
     ] {
         let src = doc(element);
         let e = Document::parse_complete("t.fui", &src).err().unwrap_or_else(|| panic!("`{element}` should be refused at load"));
@@ -3429,8 +3429,47 @@ fn a_bound_element_needs_its_id_at_load() {
     }
     for element in [
         "stack { size = (10px, 10px); id = k; bind = model.x; role = knob }",
-        "stack { size = (10px, 10px); id = g; says = \"go\" }",
+        "stack { size = (10px, 10px); id = g; role = button; says = \"go\" }",
         "field { w = 30px; h = 12px; id = f; bind = model.name }"] {
+        assert_eq!(completely(&doc(element)), "", "`{element}`");
+    }
+}
+
+/// A control's `role` says what kind it is -- pressed or dragged -- and
+/// agrees with what it writes, at load and at every frame; and a `field` is
+/// a text field without one.
+#[test]
+fn a_controls_role_says_what_kind_it_is() {
+    let doc = |element: &str| {
+        format!("model {{ x: number = 0.5; tab: int = 0; name: str = \"\" }}\nscene {{ size = (40px, 40px); {element} }}")
+    };
+    for (element, wanted) in [
+        ("stack { id = k; size = (10px, 10px); bind = model.x }", "`stack` is a control, and its `role` says which: it is dragged"),
+        ("stack { id = k; size = (10px, 10px); bind = model.tab; value = 1 }", "`stack` is a control, and its `role` says which: it is pressed"),
+        ("stack { id = k; size = (10px, 10px); role = slider; bind = model.tab; value = 1 }", "a `slider` is dragged, and this `stack` is pressed: it writes a `value`"),
+        ("stack { id = k; size = (10px, 10px); role = button; bind = model.x }", "a `button` is pressed, and this `stack` is dragged: it writes no `value`"),
+        ("stack { id = k; size = (10px, 10px); role = knob; says = \"go\" }", "a `knob` is dragged, and this `stack` is pressed: it says a word"),
+        ("stack { id = k; size = (10px, 10px); role = label; bind = model.x }", "a `label` is no control, and this `stack` is one, dragged"),
+        ("field { id = f; w = 30px; h = 12px; bind = model.name; role = text_field }", "a `field` is typed into, and is a `text_field` without being told"),
+    ] {
+        let src = doc(element);
+        let e = Document::parse_complete("t.fui", &src).err().unwrap_or_else(|| panic!("`{element}` should be refused at load"));
+        assert!(e.contains(wanted), "`{element}`: {e}");
+        let lenient = Document::parse("t.fui", &src).unwrap_or_else(|e| panic!("{e}"));
+        let framed = lenient.scene(0.0, &mut FixedMetrics::default()).err().unwrap_or_default();
+        let said = format!("{framed}{}", lenient.take_warnings().concat());
+        assert!(said.contains(wanted), "`{element}` at a frame: {said}");
+    }
+    for element in [
+        "stack { id = k; size = (10px, 10px); role = slider; bind = model.x }",
+        "stack { id = k; size = (10px, 10px); role = knob; bind = model.x; travel = horizontal(own) }",
+        "stack { id = k; size = (10px, 10px); role = button; bind = model.tab; value = 1 }",
+        "stack { id = k; size = (10px, 10px); role = checkbox; bind = model.tab; value = 1 }",
+        "stack { id = k; size = (10px, 10px); role = list_item; bind = model.tab; value = 1; alt_value = 0 }",
+        "stack { id = k; size = (10px, 10px); role = button; says = \"go\" }",
+        "stack { size = (10px, 10px); role = label }",
+        "field { id = f; w = 30px; h = 12px; bind = model.name }",
+    ] {
         assert_eq!(completely(&doc(element)), "", "`{element}`");
     }
 }
@@ -3550,7 +3589,7 @@ fn a_complete_check_follows_tables_and_unions() {
         ("let ogee = { cove = 4px, round = 6px, meet = 40pct }\nlet swept = { cove = 4px, round = 6px, meet = 40pct, plateau_radius = 4px }",
          "for o in [{ e = ogee, p = bevel(2px) }, { e = swept, p = dome }, { e = none, p = flat }] { stack { w = 10px; h = 10px; profile = edge(o.e); dim = 0.5 }\n stack { w = 10px; h = 10px; profile = o.p } }"),
         ("let rows = [{ slot = \"on\", name = \"ON\" }]",
-         "for r in rows { stack { id = b; bind = model[r.slot]; value = not model[r.slot]; label = r.name } }"),
+         "for r in rows { stack { id = b; role = button; bind = model[r.slot]; value = not model[r.slot]; label = r.name } }"),
         ("let rows = [{ slot = \"on\" }, { slot = \"k\" }]", "for r in rows { text { content = \"{model[r.slot]}\" } }"),
     ] {
         assert_eq!(completely(&in_scene(lets, body)), "", "{body}");
