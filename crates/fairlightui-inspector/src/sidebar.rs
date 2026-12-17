@@ -123,12 +123,10 @@ fn num(b: &BoundTo) -> i64 {
     b.payload.as_ref().and_then(Value::as_num).unwrap_or_else(|| panic!("a switch on `{}` writes a number", b.slot)) as i64
 }
 
-/// What the momentary switch an intent came from says: its name.
+/// The event the momentary switch an intent came from says, by name: each
+/// carries nothing.
 fn said(scope: &Scope<'_>, action: &Action) -> Option<String> {
-    scope.says(action).map(|word| match word {
-        Value::Str(name) => name.to_string(),
-        other => panic!("a momentary switch says a name, not {other:?}"),
-    })
+    scope.says(action).map(|event| event.name.to_string())
 }
 
 /// The Rust behind `inspector.fui` itself: folding it away, the mode, the
@@ -709,21 +707,22 @@ mod tests {
 
     #[test]
     fn every_momentary_switch_in_the_documents_is_answered() {
-        // Each name the documents' switches say, found in their source,
-        // so a switch added there without a command here fails now rather
-        // than when it is clicked.
+        // Each event the documents declare, found in their source, so one
+        // added there without a command here fails now rather than when it
+        // is clicked. The language holds every switch to a declared event.
         let mut names = 0;
         for file in ["inspector.fui", "rig_page.fui", "lighting_page.fui", "finish_page.fui"] {
             let src = panel::files().unwrap().read_to_string(&panel::path(file)).unwrap();
-            for line in src.lines().filter(|l| l.contains("says = \"")) {
-                let (_, after) = line.split_once("says = \"").expect("a momentary switch says a name");
-                let name = after.split('"').next().unwrap();
-                if name != "override" && revision(name).is_none() {
-                    momentary(name);
+            for line in src.lines().filter(|l| l.starts_with("events {")) {
+                let inside = line.trim_start_matches("events {").trim_end_matches('}');
+                for name in inside.split(';').map(|e| e.trim().trim_end_matches("()")).filter(|e| !e.is_empty()) {
+                    if name != "override" && revision(name).is_none() {
+                        momentary(name);
+                    }
+                    names += 1;
                 }
-                names += 1;
             }
         }
-        assert!(names >= 13, "found only {names} momentary switches");
+        assert!(names >= 14, "found only {names} events");
     }
 }

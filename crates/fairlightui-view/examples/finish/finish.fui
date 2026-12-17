@@ -98,6 +98,9 @@ model {
   wave: [number] = [0.2, -0.4, 0.6, -0.2]
 }
 
+// What its momentary switches say, which the editor answers.
+events { reset(); print() }
+
 palette {
   surface = {
     albedo = model.look.albedo
@@ -255,8 +258,8 @@ scene {
         row {
           h = row; gap = tight; align = stretch
 
-          lib_switch { id = reset; grow = 1; h = row; says = "reset"; label = "RESET" }
-          lib_switch { id = print; grow = 1; h = row; says = "print"; label = "PRINT FINISH" }
+          lib_switch { id = reset; grow = 1; h = row; says = reset(); label = "RESET" }
+          lib_switch { id = print; grow = 1; h = row; says = print(); label = "PRINT FINISH" }
         }
       }
 

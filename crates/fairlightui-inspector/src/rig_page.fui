@@ -38,6 +38,9 @@ model {
   caption: str = "switch a layer off to see what it was doing"
 }
 
+// What its momentary switches say, which the Rust behind it answers.
+events { all(); none(); normalize() }
+
 let inner = style.inner
 let gap = style.gap
 let tight = style.tight
@@ -111,8 +114,8 @@ scene {
           row {
             h = row; gap = tight; align = stretch
 
-            lib_switch { id = all; grow = 1; h = row; says = "all"; label = "ALL" }
-            lib_switch { id = none; grow = 1; h = row; says = "none"; label = "NONE" }
+            lib_switch { id = all; grow = 1; h = row; says = all(); label = "ALL" }
+            lib_switch { id = none; grow = 1; h = row; says = none(); label = "NONE" }
           }
           text {
             content = model.caption; grow = 1; size = label * 0.95
@@ -153,7 +156,7 @@ scene {
             row {
               h = row; gap = tight; align = stretch
 
-              lib_switch { id = normalize; grow = 1; h = row; says = "normalize"; label = "NORMALIZE" }
+              lib_switch { id = normalize; grow = 1; h = row; says = normalize(); label = "NORMALIZE" }
             }
           }
           stack { grow = 1 }

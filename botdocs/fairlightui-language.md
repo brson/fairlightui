@@ -671,7 +671,7 @@ scene {
 | `enabled` | bool: when false, turns off this element and everything in it; see below | `true` |
 | `value` | (`row`, `column`, `stack`) what an activation writes to `bind` | not a button |
 | `alt_value` | (`row`, `column`, `stack`) what a right click writes | ignores the right click |
-| `says` | (`row`, `column`, `stack`) what a press says to the controller, in place of writing anything; `""` says nothing | writes, or is not a button |
+| `says` | (`row`, `column`, `stack`) the event a press says to the controller, `undo()`, which the file declares in `events`, in place of writing anything; `""` says nothing | writes, or is not a button |
 
 `role` is the `Role` enum in snake case: `none`, `group`, `label`, `button`,
 `knob`, `slider`, `meter`, `checkbox`, `text_field`, `scroll_area`, `list`,
@@ -874,9 +874,10 @@ stroke sits on the plane its path sits on.
 | `theme` | `role = finish` | replaces prelude roles; may be per scheme |
 | `model` | `slot = initial`, optionally `in` or `out` | the state the document owns |
 | `props` | `name = default` | what a caller may pass a component |
+| `events` | `name(type, …)` | what the file's controls may say |
 | `scene` | the picture | required to draw, and one only |
 
-Every block but `scene` holds only `name = value` members. A second block of
+Every block but `scene` and `events` holds only `name = value` members. A second block of
 the same kind adds to the first, and a name given twice takes the last. A
 property, `for`, `if`, `children` or other element at the top level is
 refused. `lighting`, `palette` and `theme` may be given for one scheme,
@@ -1171,6 +1172,32 @@ built by interpolation, is refused, and a family of like values is a list slot,
 the model is the interface, and `in` and `out` mark which way a slot carries
 state.
 
+### `events`
+
+```fui
+events { undo(); redo(); level(int); move(int, int) }
+```
+
+What the file's controls may say, each by its name and the types of what it
+carries. A control says one with `says`, written as a call: `says =
+undo()`, `says = level(i)`. The event goes to the controller of the
+innermost controlled instance the control is in, which hears it in `apply`
+as an `Event`, its name and its arguments: `Scope::says(&action)`, or
+`Document::says` for a host with no controller.
+
+An event is declared by the file that writes the call, and checked there: a
+call to an event the file does not declare is refused, as is one carrying
+the wrong number of values or one of the wrong type, and so is a string in
+`says`, which is how words were said before there were events. A component
+whose control says one of its props -- `lib_button`'s `says = says` --
+takes an event from its caller, and the caller's call is checked against
+the caller's `events`, through as many components as pass it on. The prop
+is generic, `says: E = ""`, and the empty string says nothing, which is how
+a library button given no event is the button its `bind` makes it.
+
+An event may not share a function's name, `round`, which a call to it would
+be, and is declared once. A second `events` block adds to the first.
+
 ### `scene`
 
 What is drawn: a `stack` filling the viewport, whose `size`, in pixels, is
@@ -1224,6 +1251,7 @@ the scene's size and a plugin host does not tell it a window.
 
 ```fui
 model { input: number = 0.5; tab: int = 0; bypass: bool = false; cells: [int] = fill(0, 4) }
+events { undo() }
 
 let p = { slot = "input" }
 
@@ -1237,7 +1265,7 @@ scene {
       stack { id = (btn, i); bind = model.tab; value = i; role = button; w = 20px; h = 20px }
     }
     stack { id = byp; bind = model.bypass; role = checkbox; w = 20px; h = 20px }
-    stack { id = undo; says = "undo"; role = button; w = 20px; h = 20px }
+    stack { id = undo; says = undo(); role = button; w = 20px; h = 20px }
     stack {
       id = (c, 1); bind = model.cells[1]; value = 1; alt_value = 0; role = button; w = 20px; h = 20px
       elevation = if pressed { -0.5px } else { 1px }
@@ -1254,7 +1282,7 @@ scene {
 | several buttons, one slot, a `value` each | a tab row or radio group |
 | `role = checkbox` and `bind` | a toggle: a press flips the true-or-false slot |
 | `alt_value` | what a right click on a button writes |
-| `role = button` and `says` | a button that writes nothing: a press says the word to the controller, every press |
+| `role = button` and `says` | a button that writes nothing: a press says the event to the controller, every press |
 | `strokable` | acts on the press, and a drag writes the same payload to each box along its row or column, turning corners with the drag, that held what the first did |
 | `bind = model.cells[i]` | reads and writes element `i` of a list slot alone; out of range is reported and binds nothing |
 | no `bind` | not interactive: no `SET_VALUE` is declared, so the router will not grab it |
@@ -1270,7 +1298,7 @@ it may be written with:
 
 | `role` | it is | a press or drag writes | written with |
 | --- | --- | --- | --- |
-| `button`, `list_item` | pressed | its `value`, its `alt_value` on a right click, or nothing, saying its word | `value` or `says`, and `alt_value` |
+| `button`, `list_item` | pressed | its `value`, its `alt_value` on a right click, or nothing, saying its event | `value` or `says`, and `alt_value` |
 | `checkbox` | toggled | the opposite of what its true-or-false slot holds | no `value`, `alt_value` or `says` |
 | `slider`, `knob` | dragged | a number from 0 to 1 | no `value`, `alt_value` or `says` |
 
@@ -1283,15 +1311,16 @@ sideways. A `field` is a `text_field` without being told, and refuses a
 `role`. A `role` on a box that is no control says only what it is called, so
 a read-only knob is a `role = knob` with no `bind`.
 
-**A button that means "do this" says it.** `says = "undo"` makes a box a
-button that writes nothing: no slot holds UNDO, so none needs declaring, it
-is never lit, and every press is heard, by the controller of the innermost
-controlled instance it is in, through `Scope::says(&action)`; a host with no
-controller reads it with `Document::says`. A box with `says` needs an `id`,
-as a bound one does. One with both `says` and `bind` says, and writes
-nothing, unless `says` is the empty string, which says nothing: that is how
-a library button passes along a word it was not given and is otherwise the
-button its `bind` makes it.
+**A button that means "do this" says it.** `says = undo()` makes a box a
+button that writes nothing: no slot holds UNDO, it is never lit, and every
+press is heard, by the controller of the innermost controlled instance it is
+in, through `Scope::says(&action)`; a host with no controller reads it with
+`Document::says`. The event is declared in the file's `events` block, which
+is what it is checked against (see `events` above). A box with `says` needs
+an `id`, as a bound one does. One with both `says` and `bind` says, and
+writes nothing, unless `says` is the empty string, which says nothing: that
+is how a library button passes along an event it was not given and is
+otherwise the button its `bind` makes it.
 
 **The slot holds what the control writes.** A dragged control's slot holds a
 bare number: bound to anything else it is refused, at load where the slot's

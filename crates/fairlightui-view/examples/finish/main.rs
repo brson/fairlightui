@@ -42,7 +42,7 @@ use fairlightui_core::text::{Str, TextMeasure};
 use fairlightui_core::texture::{Pattern, Texture};
 use fairlightui_core::ui::Action;
 use fairlightui_lang::unit::Unit;
-use fairlightui_lang::{Document, Hosted, Model, Value};
+use fairlightui_lang::{Document, Event, Hosted, Model, Value};
 
 /// The material the sliders edit, as `finish.fui` names it.
 const EDITED: &str = "edited";
@@ -557,13 +557,13 @@ impl Editor {
         }
     }
 
-    /// Answer the momentary switch that says `word`.
-    fn answer(&mut self, word: Value) {
+    /// Answer the momentary switch that says `event`.
+    fn answer(&mut self, event: Event) {
         let model = &mut self.hosted.get_mut().doc.model;
-        match word {
-            Value::Str(s) if &*s == "reset" => Settings::default().write(model),
-            Value::Str(s) if &*s == "print" => print!("{}", Settings::read(model).print()),
-            other => panic!("`finish.fui` has a momentary switch saying {other:?}, which nothing answers"),
+        match &*event.name {
+            "reset" => Settings::default().write(model),
+            "print" => print!("{}", Settings::read(model).print()),
+            other => panic!("`finish.fui` declares an event `{other}`, which nothing answers"),
         }
     }
 }
@@ -623,11 +623,11 @@ impl fairlightui_view::App for Editor {
     }
 
     fn apply(&mut self, action: Action) {
-        let word = self.hosted.get_mut().doc.says(&action);
+        let event = self.hosted.get_mut().doc.says(&action);
         self.hosted.get_mut().apply(action);
         self.react();
-        if let Some(word) = word {
-            self.answer(word);
+        if let Some(event) = event {
+            self.answer(event);
         }
     }
 

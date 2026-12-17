@@ -541,7 +541,7 @@ pub fn places(name: &str) -> bool {
 /// A box assembled into a control by hand is a button when it carries a
 /// payload, exactly as the `button` widget is: `value` is what an activation
 /// writes to the bound slot, and `alt_value` what a right click writes. One
-/// with `says` is a button that writes nothing, and says its word to the
+/// with `says` is a button that writes nothing, and says its event to the
 /// controller instead.
 /// `scroll` is the axis its content scrolls along, if it does.
 const BOX: &[PropSpec] = &[

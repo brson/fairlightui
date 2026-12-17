@@ -10,19 +10,21 @@
 // is bound to its own slot, which starts unlit, so a click lights it. While
 // the pointer holds it down it sits just below the panel, and springs back
 // when let go, and the change moves rather than jumps.
-// Given `says`, a word, it is a button that means "do this" rather than
-// "hold this": `lib_button { id = undo; says = "undo"; label = "UNDO" }`.
-// Pressing it writes nothing, so it is never lit, and the controller hears
-// the word at every press, by `Scope::says`.
+// Given `says`, an event, it is a button that means "do this" rather than
+// "hold this": `lib_button { id = undo; says = undo(); label = "UNDO" }`,
+// where the file declares `events { undo() }`. Pressing it writes nothing,
+// so it is never lit, and the controller hears the event at every press, by
+// `Scope::says`.
 // Turned off, `enabled = false`, it takes no click and is dimmed by
 // `style.disabled`, as every control here is.
 
 use "style.fui" as style
 
 props {
-  // What a press says to the controller of whoever placed it, in place
-  // of writing `value` to `slot`; see the top.
-  says: str = ""
+  // The event a press says to the controller of whoever placed it, in
+  // place of writing `value` to `slot`, which the placing file declares;
+  // see the top. Nothing, `""`, unless given one.
+  says: E = ""
   label: str = "OK"
   value: T = 1
   active: bool = model.slot == value

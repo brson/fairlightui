@@ -402,6 +402,8 @@ pub struct Scope<'a> {
     inputs: &'a [&'a str],
     /// The theme's entries, which the prelude declares.
     theme: &'a [String],
+    /// The events the file declares, each with the types of what it carries.
+    events: &'a [(String, Vec<Ty>)],
     /// Whether an expression this pass cannot type is itself a complaint;
     /// see [`crate::doc::Mode::Complete`].
     complete: bool,
@@ -427,6 +429,9 @@ pub struct Component<'a> {
     /// The props and slots that are generic, in the groups that share a
     /// type; see `generics`.
     pub generic: Vec<Vec<Param>>,
+    /// The props a control inside says, `says = says`, by index: what a
+    /// caller gives one is an event of the caller's, checked there.
+    pub said: Vec<usize>,
 }
 
 /// One of a component's parameters: a prop or a model slot, by index.
@@ -775,10 +780,23 @@ fn whole(scope: &Scope<'_>, t: &Ty, span: Span, what: &str, out: &mut Vec<Diag>)
 /// A call: a function from the closed set, or a tagged value.
 fn call(scope: &Scope<'_>, name: &str, args: &[Expr], span: Span, out: &mut Vec<Diag>) -> Ty {
     if !FUNCTIONS.contains(&name) {
-        return Ty::Tagged(
-            name.to_string(),
-            args.iter().map(|a| synth(scope, a, out)).collect(),
-        );
+        let tys: Vec<Ty> = args.iter().map(|a| synth(scope, a, out)).collect();
+        // An event the file declares carries what it says it does.
+        if let Some((_, wants)) = scope.events.iter().find(|(n, _)| n == name) {
+            if tys.len() != wants.len() {
+                out.push(
+                    Diag::new(span, format!("`{name}` carries {}, and this gives it {}", count(wants.len()), count(tys.len())))
+                        .about("the wrong number of values"),
+                );
+            }
+            for ((a, got), want) in args.iter().zip(&tys).zip(wants) {
+                if !fits(got, want, scope.complete) {
+                    let (w, g) = Ty::contrasted(want, got);
+                    out.push(Diag::new(a.span, format!("`{name}` carries {w} here, and this is {g}")).about(got.describe()));
+                }
+            }
+        }
+        return Ty::Tagged(name.to_string(), tys);
     }
 
     let tys: Vec<Ty> = args.iter().map(|a| synth(scope, a, out)).collect();
@@ -936,7 +954,7 @@ fn binary(
 /// pass says anything is wrong in it.
 #[cfg(feature = "formal")]
 pub(crate) fn synth_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], e: &Expr) -> (Ty, bool) {
-    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete: false, undecided: Cell::new(0) };
+    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, events: &[], complete: false, undecided: Cell::new(0) };
     for (n, t) in vars {
         scope.push(n, t.clone());
     }
@@ -949,7 +967,7 @@ pub(crate) fn synth_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: 
 /// says anything of `e` where `want` is wanted.
 #[cfg(feature = "formal")]
 pub(crate) fn check_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], want: &Want, e: &Expr, complete: bool) -> bool {
-    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete, undecided: Cell::new(0) };
+    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, events: &[], complete, undecided: Cell::new(0) };
     for (n, t) in vars {
         scope.push(n, t.clone());
     }
@@ -962,7 +980,7 @@ pub(crate) fn check_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: 
 /// anything of `e` as a `for`'s end.
 #[cfg(feature = "formal")]
 pub(crate) fn count_end_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], e: &Expr, complete: bool) -> bool {
-    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete, undecided: Cell::new(0) };
+    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, events: &[], complete, undecided: Cell::new(0) };
     for (n, t) in vars {
         scope.push(n, t.clone());
     }
@@ -975,7 +993,7 @@ pub(crate) fn count_end_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], the
 /// anything of `e` as a `for`'s key.
 #[cfg(feature = "formal")]
 pub(crate) fn repetition_key_alone(vars: &[(String, Ty)], slots: &[(String, Ty)], theme: &[String], e: &Expr, complete: bool) -> bool {
-    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, complete, undecided: Cell::new(0) };
+    let mut scope = Scope { model: slots, locals: Vec::new(), uses: &[], inputs: &[], theme, events: &[], complete, undecided: Cell::new(0) };
     for (n, t) in vars {
         scope.push(n, t.clone());
     }
@@ -988,7 +1006,7 @@ pub(crate) fn repetition_key_alone(vars: &[(String, Ty)], slots: &[(String, Ty)]
 /// `x op y`, and whether the pass says anything is wrong with it.
 #[cfg(feature = "formal")]
 pub(crate) fn binary_alone(op: &str, x: Ty, y: Ty) -> (Ty, bool) {
-    let scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], complete: false, undecided: Cell::new(0) };
+    let scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], events: &[], complete: false, undecided: Cell::new(0) };
     let mut out = Vec::new();
     let t = binary_ty(&scope, op, x, y, Span::default(), Span::default(), Span::default(), &mut out);
     (t, !out.is_empty())
@@ -2076,7 +2094,7 @@ pub fn document(
     let empty: Vec<(String, Ty)> = Vec::new();
     let mut model: Vec<(String, Ty)> = Vec::new();
     for (name, init, _, _, ty) in &ast.model {
-        let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme, complete, undecided: Cell::new(0) };
+        let scope = Scope { model: &empty, locals: Vec::new(), uses, inputs: &[], theme: shared.theme, events: &[], complete, undecided: Cell::new(0) };
         let t = slot_type(&scope, name, init, ty, &mut out);
         model.push((name.clone(), t));
     }
@@ -2098,7 +2116,8 @@ pub fn document(
         );
     }
 
-    let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs, theme: shared.theme, complete, undecided: Cell::new(0) };
+    let events = events(ast, &mut out);
+    let mut scope = Scope { model: &model, locals: Vec::new(), uses, inputs: &inputs, theme: shared.theme, events: &events, complete, undecided: Cell::new(0) };
     // The prelude's palette is beneath every file's own names, and its
     // materials and the file's own are bound before anything made of them.
     for name in shared.palette {
@@ -2223,7 +2242,7 @@ fn unbound_yet(scope: &Scope<'_>, e: &Expr, later: &[(&str, &str, &str)], out: &
 /// Says nothing: `document` checks the same module and says it there.
 pub fn exports(ast: &ast::Document, defs: &[(&str, Ty)], shared: &Shared<'_>) -> Ty {
     let mut quiet = Vec::new();
-    let mut scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
+    let mut scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, events: &[], complete: false, undecided: Cell::new(0) };
     for name in shared.palette {
         scope.push(name, Ty::Finish);
     }
@@ -2350,7 +2369,7 @@ pub(crate) fn untyped(name: &str, span: Span, default: &Expr) -> Diag {
 /// which word a word is and that a number is whole, since a binding may
 /// change.
 fn default_type(default: &Expr) -> Ty {
-    let scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], complete: false, undecided: Cell::new(0) };
+    let scope = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: &[], events: &[], complete: false, undecided: Cell::new(0) };
     synth(&scope, default, &mut Vec::new()).widened()
 }
 
@@ -2480,7 +2499,7 @@ pub fn interface<'a>(
     shared: &Shared<'_>,
 ) -> Component<'a> {
     let mut quiet = Vec::new();
-    let unbound = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
+    let unbound = Scope { model: &[], locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, events: &[], complete: false, undecided: Cell::new(0) };
     let slots: Vec<(String, Ty)> = ast
         .model
         .iter()
@@ -2488,7 +2507,7 @@ pub fn interface<'a>(
         .collect();
     let mut props = Vec::new();
     {
-        let mut scope = Scope { model: &slots, locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, complete: false, undecided: Cell::new(0) };
+        let mut scope = Scope { model: &slots, locals: Vec::new(), uses: &[], inputs: &[], theme: shared.theme, events: &[], complete: false, undecided: Cell::new(0) };
         for name in shared.palette {
             scope.push(name, Ty::Finish);
         }
@@ -2507,8 +2526,8 @@ pub fn interface<'a>(
             props.push((name.clone(), t));
         }
     }
-    let generic = generics(ast, uses).groups;
-    Component { ast, props, slots, generic }
+    let Generics { groups: generic, said, .. } = generics(ast, uses);
+    Component { ast, props, slots, generic, said }
 }
 
 /// Which of a component's props and slots are generic, grouped by the type
@@ -2539,6 +2558,7 @@ fn generics(ast: &ast::Document, uses: &[(&str, &Component<'_>)]) -> Generics {
         parent: Vec::new(),
         concrete: Vec::new(),
         typed: Vec::new(),
+        said: Vec::new(),
     };
     u.parent = (0..u.params.len()).collect();
     u.concrete = vec![None; u.params.len()];
@@ -2599,6 +2619,7 @@ fn generics(ast: &ast::Document, uses: &[(&str, &Component<'_>)]) -> Generics {
         }
     }
     out.groups = groups.into_iter().map(|(_, g)| g).collect();
+    out.said = u.said;
     out
 }
 
@@ -2608,6 +2629,8 @@ fn generics(ast: &ast::Document, uses: &[(&str, &Component<'_>)]) -> Generics {
 struct Generics {
     groups: Vec<Vec<Param>>,
     misused: Vec<(Param, String, Span)>,
+    /// The props a control says, directly or through a component's own.
+    said: Vec<usize>,
 }
 
 /// The walk [`generics`] makes over a component, recording each use of a
@@ -2623,6 +2646,8 @@ struct Uses<'a> {
     parent: Vec<usize>,
     /// Where a parameter was first used at a type of its own.
     concrete: Vec<Option<Span>>,
+    /// The props a control says; see `Component::said`.
+    said: Vec<usize>,
 }
 
 impl Uses<'_> {
@@ -2740,8 +2765,14 @@ impl Uses<'_> {
         let slot = get("bind").and_then(|b| self.param(b)).filter(|i| matches!(self.params[*i], Param::Slot(_)));
         let payloads: Vec<Option<usize>> = ["value", "alt_value"].iter().filter_map(|n| get(n)).map(|v| self.param(v)).collect();
         let written = boxed && slot.is_some() && !payloads.is_empty() && payloads.iter().all(Option::is_some);
+        // A prop a box says is said by whoever gives it: it is passed on,
+        // which a generic parameter may be.
+        let says = get("says").filter(|_| boxed).and_then(|v| self.param(v)).filter(|i| matches!(self.params[*i], Param::Prop(_)));
+        if let Some(i) = says {
+            self.said.push(i);
+        }
         for p in &e.props {
-            let opaque = written && matches!(p.name.as_str(), "bind" | "value" | "alt_value");
+            let opaque = (written && matches!(p.name.as_str(), "bind" | "value" | "alt_value")) || (p.name == "says" && says.is_some());
             if !opaque {
                 self.expr(&p.value);
             }
@@ -2781,8 +2812,14 @@ impl Uses<'_> {
                     into.len() - 1
                 }
             };
+            let said = callee.ast.props.iter().position(|(n, ..)| *n == p.name).is_some_and(|k| callee.said.contains(&k));
             match self.param(&p.value) {
-                Some(i) if !self.typed[i] => into[at].1.push(i),
+                Some(i) if !self.typed[i] => {
+                    if said && matches!(self.params[i], Param::Prop(_)) {
+                        self.said.push(i);
+                    }
+                    into[at].1.push(i);
+                }
                 _ => {
                     self.expr(&p.value);
                     into[at].2.get_or_insert(p.value.span);
@@ -2899,6 +2936,11 @@ fn items(scope: &mut Scope<'_>, body: &[Item], parent: Option<&ast::Element>, ou
                         }
                         element_props(scope, &e.name, e.span, &e.props, out);
                         let kind = kinded(e, out);
+                        if matches!(e.name.as_str(), "row" | "column" | "stack")
+                            && let Some(p) = e.props.iter().find(|p| p.name == "says")
+                        {
+                            said(scope, &p.value, out);
+                        }
                         if let Some(p) = e.props.iter().find(|p| p.name == "bind") {
                             writes_input(scope, &p.value, "a control bound to it writes it", out);
                             bound(scope, e, p, kind, out);
@@ -2973,7 +3015,7 @@ fn unheld(e: &ast::Element, out: &mut Vec<Diag>) {
     let field = e.name == "field";
     if has("says") && !has("bind") && !has("id") {
         out.push(
-            Diag::new(e.span, format!("`{}` says a word, and needs an `id`", e.name))
+            Diag::new(e.span, format!("`{}` says an event, and needs an `id`", e.name))
                 .about("no `id`")
                 .note("the id is what a press is routed to while the display list is rebuilt"),
         );
@@ -2989,6 +3031,55 @@ fn unheld(e: &ast::Element, out: &mut Vec<Diag>) {
                 .about("no `bind`")
                 .note("`bind = model.name`, a slot that holds a string"),
         );
+    }
+}
+
+/// The events a file declares, each with the types of what it carries; and
+/// what is wrong with them, said: one declared twice, or under a function's
+/// name, which a call to it would be.
+fn events(ast: &ast::Document, out: &mut Vec<Diag>) -> Vec<(String, Vec<Ty>)> {
+    let mut events: Vec<(String, Vec<Ty>)> = Vec::new();
+    for d in &ast.events {
+        if FUNCTIONS.contains(&d.name.as_str()) {
+            out.push(Diag::new(d.span, format!("`{}` is a function, and an event called it would be called instead", d.name)).about("a function's name"));
+        } else if events.iter().any(|(n, _)| *n == d.name) {
+            out.push(Diag::new(d.span, format!("`{}` is declared twice", d.name)).about("declared before"));
+        } else {
+            events.push((d.name.clone(), d.args.iter().map(declared).collect()));
+        }
+    }
+    events
+}
+
+/// What a control says, against the events its file declares: an event,
+/// `undo()`, which the file declares in `events`; or nothing, `""`, as a
+/// component passes on an event it was not given. One whose type is not
+/// known here, as a prop passed on is, is left to whoever gives it.
+fn said(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) {
+    let mut quiet = Vec::new();
+    match synth(scope, e, &mut quiet) {
+        Ty::Tagged(name, _) if scope.events.iter().any(|(n, _)| *n == name) => {}
+        Ty::Tagged(name, _) => out.push(
+            Diag::new(e.span, format!("`{name}` is no event this file declares"))
+                .about("an event not declared")
+                .help(format!("declare it at the top of the file: `events {{ {name}() }}`, with the types of what it carries")),
+        ),
+        Ty::Lit(s) if s.is_empty() => {}
+        t @ (Ty::Str | Ty::Lit(_)) => out.push(
+            Diag::new(e.span, "a control says an event its file declares, not a string")
+                .about(t.describe())
+                .help("`says = undo()`, with `events { undo() }` at the top of the file"),
+        ),
+        _ => {}
+    }
+}
+
+/// `one value`, `2 values`, for a count of what an event carries.
+fn count(n: usize) -> String {
+    match n {
+        0 => "nothing".to_string(),
+        1 => "one value".to_string(),
+        n => format!("{n} values"),
     }
 }
 
@@ -3091,6 +3182,12 @@ fn instance(scope: &Scope<'_>, e: &ast::Element, comp: &Component<'_>, out: &mut
     // What each generic parameter was given, for holding each group to one type.
     let mut given: Vec<(Param, Ty, Span)> = Vec::new();
     for p in &e.props {
+        // A prop a control inside says is an event of this file's.
+        if let Some(i) = index(&comp.props, &p.name)
+            && comp.said.contains(&i)
+        {
+            said(scope, &p.value, out);
+        }
         if p.name == "id" {
             // Read as a control's is, a name or one with a whole number.
             check(scope, &p.value, &Want::Ident, &p.name, out);

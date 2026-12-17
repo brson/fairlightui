@@ -70,6 +70,9 @@ pub struct Document {
     /// what they are when it is not. Each is a `let` the caller may override,
     /// and says its type.
     pub props: Vec<(String, Expr, Span, TypeExpr)>,
+    /// The events a control in this file may say, `events { undo(); open(int) }`:
+    /// each one's name and the types of what it carries.
+    pub events: Vec<EventDecl>,
     /// The components this document uses.
     pub uses: Vec<Use>,
     /// The components and definitions written inside it, in order, since
@@ -78,6 +81,14 @@ pub struct Document {
     /// Document-scope `let`s, in order, since a later one may use an earlier.
     pub lets: Vec<(String, Expr)>,
     pub scene: Option<Scene>,
+}
+
+/// One event of an `events` block: `open(int)`.
+#[derive(Clone, Debug)]
+pub struct EventDecl {
+    pub name: String,
+    pub args: Vec<TypeExpr>,
+    pub span: Span,
 }
 
 /// The three blocks that may differ between light and dark.

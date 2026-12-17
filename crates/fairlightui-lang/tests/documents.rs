@@ -3411,13 +3411,13 @@ fn a_paths_commands_are_read_at_load_where_their_text_is_known() {
 /// frame.
 #[test]
 fn a_bound_element_needs_its_id_at_load() {
-    let doc = |element: &str| format!("model {{ x: number = 0.5; name: str = \"\" }}\nscene {{ size = (40px, 40px); {element} }}");
+    let doc = |element: &str| format!("model {{ x: number = 0.5; name: str = \"\" }}\nevents {{ go() }}\nscene {{ size = (40px, 40px); {element} }}");
     for (element, wanted) in [
         ("stack { size = (10px, 10px); bind = model.x; role = knob }", "`stack` is bound, and needs an `id`"),
         ("for i in 0 .. 2 { stack { size = (10px, 10px); role = slider; bind = model.x } }", "`stack` is bound, and needs an `id`"),
         ("field { w = 30px; h = 12px; bind = model.name }", "a `field` is bound, and needs an `id`"),
         ("field { w = 30px; h = 12px; id = f }", "a `field` is typed into, and needs a `bind`"),
-        ("stack { size = (10px, 10px); role = button; says = \"go\" }", "`stack` says a word, and needs an `id`"),
+        ("stack { size = (10px, 10px); role = button; says = go() }", "`stack` says an event, and needs an `id`"),
     ] {
         let src = doc(element);
         let e = Document::parse_complete("t.fui", &src).err().unwrap_or_else(|| panic!("`{element}` should be refused at load"));
@@ -3429,7 +3429,7 @@ fn a_bound_element_needs_its_id_at_load() {
     }
     for element in [
         "stack { size = (10px, 10px); id = k; bind = model.x; role = knob }",
-        "stack { size = (10px, 10px); id = g; role = button; says = \"go\" }",
+        "stack { size = (10px, 10px); id = g; role = button; says = go() }",
         "field { w = 30px; h = 12px; id = f; bind = model.name }"] {
         assert_eq!(completely(&doc(element)), "", "`{element}`");
     }
@@ -3441,17 +3441,17 @@ fn a_bound_element_needs_its_id_at_load() {
 #[test]
 fn a_controls_role_says_what_kind_it_is() {
     let doc = |element: &str| {
-        format!("model {{ x: number = 0.5; tab: int = 0; on: bool = false; name: str = \"\" }}\nscene {{ size = (40px, 40px); {element} }}")
+        format!("model {{ x: number = 0.5; tab: int = 0; on: bool = false; name: str = \"\" }}\nevents {{ go() }}\nscene {{ size = (40px, 40px); {element} }}")
     };
     for (element, wanted) in [
         ("stack { id = k; size = (10px, 10px); bind = model.x }", "`stack` is a control, and its `role` says which kind"),
         ("stack { id = k; size = (10px, 10px); bind = model.tab; value = 1 }", "`stack` is a control, and its `role` says which kind"),
         ("stack { id = k; size = (10px, 10px); role = label; bind = model.x }", "a `label` is no control, and this `stack` is one"),
         ("stack { id = k; size = (10px, 10px); role = slider; bind = model.tab; value = 1 }", "a `slider` is dragged, and writes no `value`"),
-        ("stack { id = k; size = (10px, 10px); role = knob; says = \"go\" }", "a `knob` is dragged, and says no word"),
-        ("stack { id = k; size = (10px, 10px); role = button; bind = model.x }", "a `button` is pressed, and writes a `value` or says a word, and this `stack` does neither"),
+        ("stack { id = k; size = (10px, 10px); role = knob; says = go() }", "a `knob` is dragged, and says no event"),
+        ("stack { id = k; size = (10px, 10px); role = button; bind = model.x }", "a `button` is pressed, and writes a `value` or says an event, and this `stack` does neither"),
         ("stack { id = k; size = (10px, 10px); role = checkbox; bind = model.on; value = not model.on }", "a `checkbox` flips its slot, and writes no `value` of its own"),
-        ("stack { id = k; size = (10px, 10px); role = checkbox; says = \"go\" }", "a `checkbox` is toggled, and says no word"),
+        ("stack { id = k; size = (10px, 10px); role = checkbox; says = go() }", "a `checkbox` is toggled, and says no event"),
         ("stack { id = k; size = (10px, 10px); role = checkbox; bind = model.x }", "a `checkbox` flips a true-or-false slot, and this holds"),
         ("field { id = f; w = 30px; h = 12px; bind = model.name; role = text_field }", "a `field` is typed into, and is a `text_field` without being told"),
     ] {
@@ -3470,12 +3470,52 @@ fn a_controls_role_says_what_kind_it_is() {
         "stack { id = k; size = (10px, 10px); role = button; bind = model.on; value = not model.on }",
         "stack { id = k; size = (10px, 10px); role = checkbox; bind = model.on }",
         "stack { id = k; size = (10px, 10px); role = list_item; bind = model.tab; value = 1; alt_value = 0 }",
-        "stack { id = k; size = (10px, 10px); role = button; says = \"go\" }",
+        "stack { id = k; size = (10px, 10px); role = button; says = go() }",
         "stack { size = (10px, 10px); role = slider }",
         "field { id = f; w = 30px; h = 12px; bind = model.name }",
     ] {
         assert_eq!(completely(&doc(element)), "", "`{element}`");
     }
+}
+
+/// A control says an event its file declares, carrying what the
+/// declaration says it does: not a string, and not one the file does not
+/// declare. An `events` block is the file's, at its top level, and names
+/// each event once, and none as a function.
+#[test]
+fn a_control_says_an_event_its_file_declares() {
+    let doc = |events: &str, element: &str| {
+        format!("model {{ n: int = 0 }}\n{events}\nscene {{ size = (40px, 40px); {element} }}")
+    };
+    let says = |what: &str| format!("stack {{ id = k; size = (10px, 10px); role = button; says = {what} }}");
+    for (events, element, wanted) in [
+        ("events { go() }", says("stop()"), "`stop` is no event this file declares"),
+        ("", says("go()"), "`go` is no event this file declares"),
+        ("events { go() }", says("\"go\""), "a control says an event its file declares, not a string"),
+        ("events { go() }", says("go(1)"), "`go` carries nothing, and this gives it one value"),
+        ("events { open(int) }", says("open()"), "`open` carries one value, and this gives it nothing"),
+        ("events { open(int) }", says("open(\"two\")"), "`open` carries"),
+        ("events { go(); go() }", says("go()"), "`go` is declared twice"),
+        ("events { round(number) }", String::new(), "`round` is a function"),
+    ] {
+        let src = doc(events, &element);
+        let e = Document::parse_complete("t.fui", &src).err().unwrap_or_else(|| panic!("`{events}` `{element}` should be refused at load"));
+        assert!(e.contains(wanted), "`{events}` `{element}`: {e}");
+    }
+    // A string is refused at a frame as well, where it was worked out.
+    let lenient = Document::parse("t.fui", &doc("events { go() }", &says("if model.n == 0 { \"go\" } else { \"stop\" }"))).unwrap_or_else(|e| panic!("{e}"));
+    let framed = lenient.scene(0.0, &mut FixedMetrics::default()).err().unwrap_or_default();
+    let said = format!("{framed}{}", lenient.take_warnings().concat());
+    assert!(said.contains("a control says an event its file declares, not a string"), "{said}");
+    for (events, element) in [
+        ("events { go() }", says("go()")),
+        ("events { open(int) }", says("open(model.n + 1)")),
+        ("events { go(); open(int, str) }", "for i in 0 .. 2 { stack { id = (k, i); size = (10px, 10px); role = button; says = open(i, \"{i}\") } }".to_string()),
+    ] {
+        assert_eq!(completely(&doc(events, &element)), "", "`{events}` `{element}`");
+    }
+    let e = Document::parse_complete("t.fui", "scene { size = (40px, 40px); column { events { go() } } }").err().expect("refused");
+    assert!(e.contains("an `events` block goes at the top level"), "{e}");
 }
 
 /// A checkbox flips the slot it is bound to at each press, from what the

@@ -310,7 +310,7 @@ and each leaf's own:
 | `id` | a name, or a name and an index, `(tab, i)` | none; identity for gestures, one node's in a scene |
 | `bind` | a model place | none; the slot a control reads and writes |
 | `value`, `alt_value` | anything | what a click and a right click write |
-| `says` | anything | none; what a press says to the controller, writing nothing; `""` says nothing |
+| `says` | an event the file declares, `undo()` | none; what a press says to the controller, writing nothing; `""` says nothing |
 
 ### `text`
 
@@ -778,17 +778,27 @@ click. No uilib component passes it through, so a right-clickable control is
 assembled by hand.
 
 A button that means "do this" rather than "hold this" -- UNDO, PRINT --
-says it: `says = "undo"` writes nothing, is never lit, and the controller
-hears the word at every press, by `Scope::says`. `lib_button`, `lib_switch`
-and `lib_float_switch` pass `says` through: `lib_button { id = undo; says =
-"undo"; label = "UNDO" }`.
+says it: `says = undo()` writes nothing, is never lit, and the controller
+hears the event at every press, by `Scope::says`. The file declares what
+its controls may say at the top, beside its model, with the types of what
+each carries, and a call it does not declare is refused at load:
+
+```fui
+events { undo(); level(int) }
+
+lib_button { id = undo; says = undo(); label = "UNDO" }
+for (i, l) in levels { lib_button { id = (level, i); says = level(i); label = l.name } }
+```
+
+`lib_button`, `lib_switch` and `lib_float_switch` pass `says` through, and
+what is given them is checked against the file that gives it.
 
 | on the box | is |
 | --- | --- |
 | `id` | identity: what a gesture holds on to while the scene is rebuilt. `(tab, i)` is an indexed id |
 | `bind` | storage: `model.x`, `model[name]`, or one element of a list, `model.cells[i]` |
 | `value`, `alt_value` | what a click, a right click, writes |
-| `says` | what a click says to the controller, writing nothing |
+| `says` | the event a click says to the controller, writing nothing |
 | `travel`, `wheel`, `steps` | how a drag, a notch, reach the value |
 | `role`, `label`, `readout` | what it announces; `role` is also what kind of control it is |
 | `strokable` | one of a grid painted by a stroke (below) |
@@ -846,7 +856,7 @@ of control it is, which decides what it does:
 
 | `role` | a press or drag | written with |
 | --- | --- | --- |
-| `button`, `list_item` | writes its `value`, or says its word | `value` or `says`; `alt_value` for a right click |
+| `button`, `list_item` | writes its `value`, or says its event | `value` or `says`; `alt_value` for a right click |
 | `checkbox` | flips its true-or-false slot | nothing more |
 | `slider`, `knob` | writes a number from 0 to 1 | nothing more; `travel`, `wheel`, `steps` |
 

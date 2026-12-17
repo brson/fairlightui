@@ -126,10 +126,12 @@ so the next press was heard, and toggles and sliders compared with what
 was last written to tell which moved -- which `bound` retired.
 
 A momentary switch -- UNDO, FIT, PRINT RIG -- writes nothing at all. It
-says its name, `lib_switch { id = fit; says = "fit" }`, and `Scope::says`
-hands the controller the word. Before, each page declared an `act` slot
-for them to write their names to, which nothing read: a slot there only so
-`bound` had something to name.
+says an event, `lib_switch { id = fit; says = fit() }`, which its page
+declares, `events { … fit() … }`, and `Scope::says` hands the controller
+the event, whose name the controller matches. Before, each page declared an
+`act` slot for them to write their names to, which nothing read: a slot
+there only so `bound` had something to name. Then for a while they said
+bare strings, which nothing checked until a press reached the `match`.
 
 ## The panels as views
 

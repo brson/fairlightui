@@ -12,8 +12,8 @@
 // washes the frame.
 // Pressing it writes `value` to `slot`, and it is lit while `slot` holds
 // `value`, or while `active` is, where the caller says.
-// Given `says`, a word, a press writes nothing and the controller hears the
-// word, as `button.fui`'s does.
+// Given `says`, an event, a press writes nothing and the controller hears
+// the event, as `button.fui`'s does.
 // The control inside is `hit`. While the pointer holds it down it sits just
 // below the panel, as a button does, and springs back when let go; the
 // change moves rather than jumps.
@@ -28,9 +28,10 @@ use "style.fui" as style
 use "switch_face.fui" as face
 
 props {
-  // What a press says to the controller of whoever placed it, in place
-  // of writing `value` to `slot`; see the top.
-  says: str = ""
+  // The event a press says to the controller of whoever placed it, in
+  // place of writing `value` to `slot`, which the placing file declares;
+  // see the top. Nothing, `""`, unless given one.
+  says: E = ""
   label: str = "ON"
   icon: str = ""
   value: T = true

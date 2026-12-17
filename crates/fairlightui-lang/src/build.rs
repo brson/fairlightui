@@ -312,7 +312,7 @@ pub fn relief_of(p: &Props) -> Result<Relief, Diag> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     /// Writes its `value` to its slot, or its `alt_value` on a right click,
-    /// or says its word and writes nothing.
+    /// or says its event and writes nothing.
     Pressed,
     /// Flips the true-or-false slot it is bound to.
     Toggled,
@@ -352,7 +352,7 @@ impl Kind {
 pub struct Writes {
     /// A `value` or an `alt_value`.
     pub value: bool,
-    /// A word in `says`.
+    /// An event in `says`.
     pub says: bool,
 }
 
@@ -370,7 +370,7 @@ pub enum At {
 /// disagree on, what to write instead, and which property to point at.
 pub fn kind_for(element: &str, name: Option<&str>, w: Writes) -> Result<Kind, (String, String, At)> {
     let roles = match (w.says, w.value) {
-        (true, _) => "`role = button` or `list_item`, which says its word when pressed",
+        (true, _) => "`role = button` or `list_item`, which says its event when pressed",
         (false, true) => "`role = button` or `list_item`, which writes its `value` when pressed",
         (false, false) => "`role = checkbox` to flip a true-or-false slot, or `slider` or `knob` to be dragged",
     };
@@ -383,12 +383,12 @@ pub fn kind_for(element: &str, name: Option<&str>, w: Writes) -> Result<Kind, (S
     let wrong = |said: String, help: &str, at| Err((said, help.to_string(), at));
     match kind {
         Kind::Pressed if !w.value && !w.says => wrong(
-            format!("a `{name}` is pressed, and writes a `value` or says a word, and this `{element}` does neither"),
-            "`value = ...` to write it to the slot, or `says = \"...\"` to say it",
+            format!("a `{name}` is pressed, and writes a `value` or says an event, and this `{element}` does neither"),
+            "`value = ...` to write it to the slot, or `says = undo()` to say an event its file declares",
             At::Role,
         ),
         Kind::Toggled | Kind::Dragged if w.says => wrong(
-            format!("a `{name}` is {}, and says no word", kind.said()),
+            format!("a `{name}` is {}, and says no event", kind.said()),
             "`role = button` to say it when pressed",
             At::Says,
         ),
@@ -428,7 +428,7 @@ pub fn semantics_of(p: &Props, b: &Bound) -> Result<Semantics, Diag> {
         return Err(match b.slot {
             Some(_) => Diag::new(p.span, format!("`{}` is bound, and needs an `id`", p.element))
                 .note("the id is what a gesture holds onto while the display list is rebuilt"),
-            None => Diag::new(p.span, format!("`{}` says a word, and needs an `id`", p.element))
+            None => Diag::new(p.span, format!("`{}` says an event, and needs an `id`", p.element))
                 .note("the id is what a press is routed to while the display list is rebuilt"),
         });
     }

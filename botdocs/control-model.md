@@ -173,11 +173,12 @@ ui.on_undo(|| { /* ... */ });
 ui.on_open(|i| { /* ... */ });
 ```
 
-Against `says`, that is declared, so a misspelling is refused at compile
-time -- a misspelled word here reaches a controller's `match` and panics,
-which is why the inspector has a test that reads its documents' words; it
-is typed and carries arguments, which is the gap above; and each event is
-its own handler, rather than strings matched in one `apply`.
+Against `says` as it first was, a bare string, that is declared, so a
+misspelling is refused at compile time -- a misspelled word reached a
+controller's `match` and panicked; it is typed and carries arguments, which
+is the gap above; and each event is its own handler, rather than strings
+matched in one `apply`. The first two are built here now: see "Done so
+far".
 
 ## A shape that would
 
@@ -228,12 +229,11 @@ lib_button { id = undo; says = undo(); label = "UNDO" }
 stack { id = (item, i); role = list_item; on_double = open(i) }
 ```
 
-Then a word that is not declared, or an argument of the wrong type, is
-refused at load like a misspelled slot, and the tests that read documents
-for their words go. A controller might take them as now, by name and a
-`Value` list, or by a typed handler per event, as Slint's `on_undo`. It can
-be done before the rest of this, on `says` as it is: a declared event with
-no arguments is today's word, checked.
+Then an event that is not declared, or an argument of the wrong type, is
+refused at load like a misspelled slot. Built, on `says` as it was, without
+the rest of this shape: see "Done so far". A controller takes an event by
+its name and its arguments, `Event { name, args }`, matched in `apply`; a
+typed handler per event, as Slint's `on_undo`, is not built.
 
 What to keep from fairlightui is the declarative payload: a tab row is three
 boxes writing three values, with no code, where SwiftUI needs a `Picker`
@@ -285,9 +285,30 @@ What is open:
    its slot does not hold, as `lib_button` toggles in the mixer and the
    nonogram do.
 
+3. **Events declared.** A file declares what its controls may say,
+   `events { undo(); level(int) }`, and a control says one as a call,
+   `says = level(i)`, which is a tagged value as `bevel(2px)` is, so the
+   type system needed nothing new. The checker refuses a call to an event
+   the file does not declare, one carrying the wrong number or type of
+   values, and a string in `says`. An event given to a component whose
+   control says one of its props -- `lib_button`'s generic `says: E` -- is
+   checked against the caller's events: `Component::said` records which
+   props flow to a box's `says`, through components that pass them on, as
+   the generics walk already records what flows to `bind` and `value`. The
+   controller gets an `Event`, its name and its arguments. Grid Game's
+   `level {i}`, `less {i}` and `more {i}`, numbers spliced into strings and
+   split apart in Rust, are `level(i)`, `less(i)` and `more(i)`.
+
+   What is not checked: that an event is declared by the file whose
+   controller hears it, which is a runtime matter -- events are declared by
+   the file that writes the call, which in every document here is the one
+   whose controller hears it; at a frame, only that `says` is an event and
+   not a string; and that the Rust answers every event declared, which the
+   inspector still has a test for, reading its `events` blocks.
+
 A new kind of control is a new role now, rather than a new combination of
 properties. Next, when an interaction needs it, are the effects per
-gesture and events with data below.
+gesture below, and events whose arguments come from the gesture.
 
 ## When to do the rest
 

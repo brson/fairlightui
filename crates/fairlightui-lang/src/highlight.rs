@@ -77,7 +77,7 @@ pub struct Highlight {
 }
 
 /// The top-level blocks, each a name before a brace.
-const BLOCKS: &[&str] = &["lighting", "materials", "palette", "theme", "model", "props", "scene"];
+const BLOCKS: &[&str] = &["lighting", "materials", "palette", "theme", "model", "props", "events", "scene"];
 
 /// Words that are grammar wherever they appear.
 const KEYWORDS: &[&str] = &["if", "else", "for", "in", "and", "or", "not", "let", "use", "as", "children", "component", "defs", "self"];

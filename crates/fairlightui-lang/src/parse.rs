@@ -117,6 +117,10 @@ enum Member {
     /// holds.
     Local(crate::ast::LocalKind, String, Span, Vec<Member>),
     Children(Span),
+    /// `open(int)`: an event, which only an `events` block declares.
+    Event(crate::ast::EventDecl),
+    /// `events { … }`, which only the top level has.
+    Events(Vec<crate::ast::EventDecl>, Span),
 }
 
 /// Split a brace's tokens into members.
@@ -223,6 +227,23 @@ fn member<'db>(db: &'db dyn Db, source: Source, toks: Cursor<'db>) -> Result<Mem
         _ => {}
     }
 
+    // `open(int)`: an event, declared with the types of what it carries.
+    if let Some(inner) = s.glued_branch(Sigil::ParenOpen) {
+        let mut args = Vec::new();
+        for line in lines(inner)? {
+            for group in split::split_commas(line, 1) {
+                if group.tokens.is_empty() {
+                    continue;
+                }
+                let mut sub = Stream::new(db, group.tokens, source, span_of(group.tokens));
+                args.push(type_expr(&mut sub)?);
+                sub.expect_end("an event's argument's type")?;
+            }
+        }
+        s.expect_end(&format!("`{name}(…)`"))?;
+        return Ok(Member::Event(crate::ast::EventDecl { name, args, span: name_span }));
+    }
+
     // `name: type = value`, which a model slot or a prop may say.
     let ty = if s.eat(Sigil::Colon) {
         let ty = type_expr(&mut s)?;
@@ -258,6 +279,17 @@ fn member<'db>(db: &'db dyn Db, source: Source, toks: Cursor<'db>) -> Result<Mem
     if let Some(inner) = s.branch(Sigil::BraceOpen) {
         let body = members_of(db, source, inner)?;
         s.expect_end(&format!("`{name} {{ … }}`"))?;
+        if name == "events" {
+            let mut decls = Vec::new();
+            for m in body {
+                match m {
+                    Member::Event(d) => decls.push(d),
+                    _ => return Err(Diag::new(span, "an `events` block declares events, each a name and what it carries")
+                        .note("`events { undo(); open(int) }`")),
+                }
+            }
+            return Ok(Member::Events(decls, span));
+        }
         return Ok(Member::Element(element(name, span, body)?));
     }
 
@@ -555,6 +587,13 @@ fn item(m: Member) -> Result<Item, Diag> {
         Member::Local(kind, _, span, _) => {
             return Err(Diag::new(span, format!("a `{}` goes at the top level", kind.word())).note(TOP));
         }
+        Member::Events(_, span) => {
+            return Err(Diag::new(span, "an `events` block goes at the top level").note(TOP));
+        }
+        Member::Event(d) => {
+            return Err(Diag::new(d.span, format!("`{}(…)` declares an event, which goes in `events {{ … }}`", d.name))
+                .note("a control says one: `says = undo()`"));
+        }
     })
 }
 
@@ -574,6 +613,7 @@ fn document(members: Vec<Member>) -> Result<Document, Diag> {
         materials: Vec::new(),
         model: Vec::new(),
         props: Vec::new(),
+        events: Vec::new(),
         uses: Vec::new(),
         locals: Vec::new(),
         lets: Vec::new(),
@@ -584,6 +624,13 @@ fn document(members: Vec<Member>) -> Result<Document, Diag> {
         match m {
             Member::Let(name, value) => doc.lets.push((name, value)),
             Member::Use(u) => doc.uses.push(u),
+            // Appended, as every block is; one declared twice is the
+            // checker's to say.
+            Member::Events(decls, _) => doc.events.extend(decls),
+            Member::Event(d) => {
+                return Err(Diag::new(d.span, format!("`{}(…)` declares an event, which goes in `events {{ … }}`", d.name))
+                    .note(BLOCKS));
+            }
             Member::Local(kind, name, span, body) => {
                 let inner = document(body)?;
                 doc.locals.push(crate::ast::Local { kind, name, doc: inner, span });
@@ -654,7 +701,7 @@ fn document(members: Vec<Member>) -> Result<Document, Diag> {
                     return Err(Diag::new(e.span, format!("`{other}` is not a top-level block"))
                         .did_you_mean(
                             other,
-                            ["lighting", "materials", "palette", "theme", "model", "props", "scene"],
+                            ["lighting", "materials", "palette", "theme", "model", "props", "events", "scene"],
                         )
                         .note(BLOCKS));
                 }
@@ -695,7 +742,7 @@ fn schemed(blocks: &mut Blocks, e: Element) -> Result<(), Diag> {
 }
 
 /// What may appear at the top level, for a complaint's `available:`.
-const TOP: &str = "available: use component defs lighting materials palette theme model props let scene";
+const TOP: &str = "available: use component defs lighting materials palette theme model props events let scene";
 
 /// A block whose members are all properties: `lighting`, `model`, `props`,
 /// `palette`, `materials`.
@@ -901,6 +948,8 @@ fn primary(s: &mut Stream<'_>) -> Result<Expr, Diag> {
                 | Member::For { span, .. }
                 | Member::Children(span)
                 | Member::Local(_, _, span, _)
+                | Member::Events(_, span)
+                | Member::Event(crate::ast::EventDecl { span, .. })
                 | Member::Use(crate::ast::Use { span, .. }) => {
                     return Err(Diag::new(span, "a record holds named values"));
                 }

@@ -33,6 +33,9 @@ model {
   vals: [number] = [0.5]
 }
 
+// What its momentary switches say, which the Rust behind it answers.
+events { override() }
+
 let inner = style.inner
 let tight = style.tight
 let row = style.row
@@ -61,7 +64,7 @@ scene {
         }
         if not model.written {
           lib_switch {
-            id = override; w = 100pct; h = row; says = "override"
+            id = override; w = 100pct; h = row; says = override()
             label = "OVERRIDE HERE"
           }
         }

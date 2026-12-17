@@ -429,8 +429,9 @@ hosted.control("dice.fui", |_path| Box::new(Dice { rolls: 0 }));
 The button counts its presses into `roll`, because only a change is heard:
 a slot set to the value it already holds tells nobody. That is for a press
 another instance's controller hears; one for the controller of the instance
-the button is in says a word instead, `says = "roll"`, which writes nothing
-and is heard in `apply` at every press.
+the button is in says an event instead, `says = roll()`, declared in the
+file's `events { roll() }`, which writes nothing and is heard in `apply` at
+every press.
 
 | `Controller` method | default | called |
 | --- | --- | --- |
@@ -446,7 +447,7 @@ and is heard in `apply` at every press.
 | `set(name, v)` | write a slot; panics on an `in` slot, the caller's to write |
 | `id("hit")`, `id("cells").indexed(i)` | the id of a control inside the instance |
 | `bound(&action)` | what the control an intent came from is bound to, by the instance's names: `BoundTo { slot, index, payload }`, through any library component it is in; how `apply` tells its controls apart, every press of each |
-| `says(&action)` | what a press of a control with `says` says, through any library component it is in: a button that means "do this", which writes no slot |
+| `says(&action)` | the `Event` a press of a control with `says` says, its `name` and its `args`, through any library component it is in: a button that means "do this", which writes no slot |
 | `path()` | the instance's path: `board`, `row[1]/right`; `""` for the document's own |
 | `say(notice)` | say something to the host, with the document's notices: a save that failed |
 

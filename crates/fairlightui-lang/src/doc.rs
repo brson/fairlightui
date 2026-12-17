@@ -43,7 +43,7 @@ use crate::value::{FinishLits, Lit, Value};
 /// What a control's id was bound to, so an intent can be applied.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Binding {
-    /// The slot it writes; `None` for a control that only says a word.
+    /// The slot it writes; `None` for a control that only says an event.
     pub slot: Option<String>,
     /// What a press says to the controller, for a control with `says`,
     /// which writes no slot.
@@ -867,12 +867,12 @@ impl Document {
             .collect()
     }
 
-    /// What the control `action` came from says, for a host that answers
-    /// its own intents rather than a [`Controller`] doing so: see
+    /// The event the control `action` came from says, for a host that
+    /// answers its own intents rather than a [`Controller`] doing so: see
     /// [`Scope::says`].
-    pub fn says(&self, action: &Action) -> Option<Value> {
+    pub fn says(&self, action: &Action) -> Option<Event> {
         let Action::Activate { id } = action else { return None };
-        self.binding_of(*id)?.says
+        self.binding_of(*id)?.says.map(Event::of)
     }
 
     /// The slot a control writes, for an application routing its own intents.
@@ -1638,7 +1638,7 @@ impl Document {
     /// An element is checked against the list when the control is built, and
     /// the list only changes length when the controller deals a new board, so
     /// an element past the end is a binding that outlived its frame. A
-    /// control that only says a word has nothing to write, and declares
+    /// control that only says an event has nothing to write, and declares
     /// nothing that would.
     fn write(&mut self, b: &Binding, v: Value) {
         let slot = b.slot.as_ref().expect("a control that writes is bound");
@@ -3365,7 +3365,12 @@ impl<'p> Pass<'p> {
         let says = match find("says") {
             Some(p) if boxed => match eval(&p.value, env)? {
                 Value::Str(s) if s.is_empty() => None,
-                says => Some(says),
+                says @ Value::Call(..) => Some(says),
+                other => {
+                    return Err(Diag::new(p.value.span, "a control says an event its file declares, not a string")
+                        .about(other.described())
+                        .help("`says = undo()`, with `events { undo() }` at the top of the file"));
+                }
             },
             _ => None,
         };
@@ -3399,7 +3404,7 @@ impl<'p> Pass<'p> {
                 Some(kind)
             }
         };
-        // A control that says a word writes nothing, whatever it is bound to.
+        // A control that says an event writes nothing, whatever it is bound to.
         if let Some(says) = says {
             return Ok(Bound { says: Some(says), ..Bound::default() });
         }
@@ -3934,7 +3939,7 @@ pub trait Controller: Any {
     ///
     /// A control inside a nested instance with no controller of its own comes
     /// here too, so a board hears the buttons it is built with. Which control
-    /// it was is [`Scope::says`], for a button that says a word, and
+    /// it was is [`Scope::says`], for a button that says an event, and
     /// [`Scope::bound`], for one that writes a slot.
     fn apply(&mut self, scope: &mut Scope<'_>, action: Action) {
         let _ = (scope, action);
@@ -3998,6 +4003,32 @@ pub struct Scope<'m> {
     said: &'m mut Vec<Notice>,
     /// What the last frame's controls are bound to.
     bindings: &'m [(Id, Binding)],
+}
+
+/// An event a control said, as its file declares it: `undo()`, or
+/// `level(2)`. See [`Scope::says`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event {
+    pub name: Arc<str>,
+    /// What it carries, of the types its declaration says.
+    pub args: Arc<[Value]>,
+}
+
+impl Event {
+    fn of(said: Value) -> Event {
+        match said {
+            Value::Call(name, args) => Event { name, args },
+            other => unreachable!("a control says an event, which `bind_of` holds it to, and this is {other:?}"),
+        }
+    }
+
+    /// Its argument `i`, a whole number, as its declaration says it is.
+    pub fn int(&self, i: usize) -> i64 {
+        match self.args.get(i) {
+            Some(Value::Int(n)) => *n,
+            other => panic!("`{}` carries a whole number at {i}, not {other:?}", self.name),
+        }
+    }
 }
 
 /// What the control an intent came from is bound to, in its instance's
@@ -4086,19 +4117,20 @@ impl<'m> Scope<'m> {
         self.said.push(notice);
     }
 
-    /// What the control `action` came from says, for a press of one with
-    /// `says`: `lib_button { id = undo; says = "undo" }`.
+    /// The event the control `action` came from says, for a press of one
+    /// with `says`: `lib_button { id = undo; says = undo() }`, where the file
+    /// declares `events { undo() }`.
     ///
     /// How a controller hears a button that means "do this" rather than
     /// "hold this": the press writes nothing, so there is no slot to name it
-    /// by, and it is heard at every press. The word goes to the controller of
-    /// the innermost controlled instance the control is in, as every intent
-    /// does, so one written inside a `lib_button` comes to whoever placed the
-    /// button. `None` for any other intent, and for a control that writes a
+    /// by, and it is heard at every press. The event goes to the controller
+    /// of the innermost controlled instance the control is in, as every
+    /// intent does, so one written inside a `lib_button` comes to whoever
+    /// placed the button, whose file declares it. `None` for any other intent, and for a control that writes a
     /// slot, which [`bound`](Self::bound) is for.
-    pub fn says(&self, action: &Action) -> Option<Value> {
+    pub fn says(&self, action: &Action) -> Option<Event> {
         let Action::Activate { id } = action else { return None };
-        self.bindings.iter().find(|(k, _)| k == id)?.1.says.clone()
+        self.bindings.iter().find(|(k, _)| k == id)?.1.says.clone().map(Event::of)
     }
 
     /// What the control `action` came from is bound to, by this instance's
