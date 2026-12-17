@@ -252,7 +252,7 @@ fn a_document_draws_in_a_plugin_window_and_says_what_is_wrong_to_its_log() {
         .with_frames(1)
         .with_log(log)
         .with_capture(capture.clone());
-    let window = fairlightui_baseview::open_with(None::<&Never>, options, move || {
+    let window = fairlightui_baseview::open_with(None::<&Never>, options, move |_| {
         DocumentApp::open(&path).expect("the document opens")
     })
     .expect("window");

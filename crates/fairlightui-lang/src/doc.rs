@@ -3997,15 +3997,28 @@ pub trait Controller: Any {
         let _ = (scope, t);
     }
 
-    /// Whether a frame later could show something new with nothing else
-    /// changed, by what [`frame`](Self::frame) would write: what a document
-    /// that reads `t` is to its host.
+    /// A message from another thread, by way of the host: say whether it
+    /// was this controller's to hear.
     ///
-    /// Asked of the controllers of the instances drawn after each frame and
-    /// whenever the host is woken; the default is that it could not. A
-    /// controller whose writes move with the clock answers `true`, and one
-    /// that writes what another thread posts to its [`Inbox`](crate::Inbox)
-    /// answers [`Inbox::waiting`](crate::Inbox::waiting).
+    /// A document is not `Send`, and lives on its host's build thread, so
+    /// another thread -- a plugin's host thread with a parameter the host
+    /// automated, a file watcher, a network client -- writes its model by
+    /// sending a message on the host's `Link`, which wakes the host and
+    /// builds a frame after it. Every controller that is running is offered
+    /// each message, whether its instance is drawn or not, and takes the
+    /// ones of a type it knows, by
+    /// `downcast_ref`. The default hears
+    /// none.
+    fn message(&mut self, scope: &mut Scope<'_>, message: &dyn Any) -> bool {
+        let _ = (scope, message);
+        false
+    }
+
+    /// Whether what [`frame`](Self::frame) writes moves with the clock, so
+    /// a frame later could show something new with nothing else changed:
+    /// what a document that reads `t` is to its host. Asked of the
+    /// controllers of the instances drawn after each frame; the default is
+    /// that it does not.
     fn ticking(&self) -> bool {
         false
     }
@@ -4776,6 +4789,22 @@ impl Hosted {
                 h.with(i, wrote, |c, scope| c.frame(scope, t));
             }
         });
+    }
+
+    /// Offer `message` to every controller running, and say whether one
+    /// heard it; see [`Controller::message`].
+    ///
+    /// One no controller hears is dropped: so is one sent while the
+    /// controller it is for is stopped by a document edited into one it
+    /// panics on, until the next reload makes it again.
+    pub fn message(&mut self, message: &dyn Any) -> bool {
+        let mut heard = false;
+        self.step(|h, wrote| {
+            for i in 0..h.controllers.len() {
+                h.with(i, wrote, |c, scope| heard |= c.message(scope, message));
+            }
+        });
+        heard
     }
 
     /// Whether a frame later could look different with nothing else

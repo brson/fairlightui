@@ -14,7 +14,7 @@
 //! ```ignore
 //! #[unsafe(no_mangle)]
 //! fn android_main(android: fairlightui_android::AndroidApp) {
-//!     fairlightui_android::run(android, || MyApp::new());
+//!     fairlightui_android::run(android, |_| MyApp::new());
 //! }
 //! ```
 //!
@@ -46,5 +46,5 @@ pub use activity::{logcat, run};
 #[cfg(target_os = "android")]
 pub use winit::platform::android::activity::AndroidApp;
 
-pub use fairlightui_host::{App, NextFrame, Notice, Scheme};
+pub use fairlightui_host::{App, Link, Message, NextFrame, Notice, Scheme};
 pub use fairlightui_lang::Bundle;

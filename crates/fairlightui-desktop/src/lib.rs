@@ -26,7 +26,7 @@
 //!     fn scheme(&mut self, _scheme: fairlightui_desktop::Scheme) {}
 //! }
 //!
-//! fairlightui_desktop::run(|| Mine { gain: 0.5 });
+//! fairlightui_desktop::run(|_| Mine { gain: 0.5 });
 //! ```
 //!
 //! The app is made by a closure rather than handed over made, because it
@@ -66,7 +66,7 @@ pub mod placement;
 pub mod scenefile;
 mod window;
 
-pub use fairlightui_host::{App, NextFrame, Notice, Scene, Scheme, check, document, layout, text};
+pub use fairlightui_host::{App, Link, Message, NextFrame, Notice, Scene, Scheme, check, document, layout, text};
 
 pub use args::{Args, FLAGS};
 pub use gpu::caps;
@@ -112,7 +112,7 @@ impl Dress {
 /// Host the app `make` makes, parsing this process's arguments.
 ///
 /// The whole of a demo app's `main`.
-pub fn run<A: App + 'static>(make: impl FnOnce() -> A + Send + 'static) {
+pub fn run<A: App + 'static>(make: impl FnOnce(Link) -> A + Send + 'static) {
     let args = Args::parse("");
     if let Some(path) = &args.scene {
         eprintln!("unexpected argument: {path}");
@@ -126,12 +126,14 @@ pub fn run<A: App + 'static>(make: impl FnOnce() -> A + Send + 'static) {
 ///
 /// `make` is called once: on this thread for `--check`, `--dump` and
 /// `--png`, which need no window, and otherwise on the thread the app's
-/// scenes are built on, which is not this one.
+/// scenes are built on, which is not this one. It is given a [`Link`] to
+/// that thread, for the app's other threads to send it what they have for
+/// it; for a picture of one frame, [`Link::unheard`].
 ///
 /// Call this from `main` before starting a thread of your own: on WSL it sets
 /// an environment variable to reach the GPU, and that is only sound while the
 /// program is still single-threaded.
-pub fn run_with<A: App + 'static>(args: Args, make: impl FnOnce() -> A + Send + 'static) {
+pub fn run_with<A: App + 'static>(args: Args, make: impl FnOnce(Link) -> A + Send + 'static) {
     run_dressed(args, make, Dress::default());
 }
 
@@ -140,14 +142,14 @@ pub fn run_with<A: App + 'static>(args: Args, make: impl FnOnce() -> A + Send + 
 ///
 /// The chrome is made only for a window: `--check`, `--dump` and `--png`
 /// show the scene alone.
-pub fn run_dressed<A: App + 'static>(args: Args, make: impl FnOnce() -> A + Send + 'static, dress: Dress) {
+pub fn run_dressed<A: App + 'static>(args: Args, make: impl FnOnce(Link) -> A + Send + 'static, dress: Dress) {
     if args.caps {
         caps();
         return;
     }
     gpu::prefer_hardware_driver();
     if args.check || args.dump.is_some() || args.png.is_some() {
-        return headless::run(&args, &dress, make());
+        return headless::run(&args, &dress, make(Link::unheard()));
     }
     window::run(args, make, dress);
 }

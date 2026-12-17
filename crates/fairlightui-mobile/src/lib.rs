@@ -20,7 +20,7 @@ mod app {
         fairlightui_android::logcat();
         let mut bundle = Bundle::new();
         bundle.insert(DOCUMENT, include_str!("../../../swatches/mobile.fui"));
-        fairlightui_android::run(android, move || {
+        fairlightui_android::run(android, move |_| {
             let doc = Document::open_in(bundle.fs(), DOCUMENT).unwrap_or_else(|e| panic!("{e}"));
             DocumentApp::new(doc)
         });

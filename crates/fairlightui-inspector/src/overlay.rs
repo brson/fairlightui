@@ -416,7 +416,7 @@ impl Panels {
         let fronts = Front::try_spawn_views(
             {
                 let inspector = inspector.clone();
-                move || Overlay::open(inspector, rewriter)
+                move |_| Overlay::open(inspector, rewriter)
             },
             start,
             scheme,
@@ -606,7 +606,7 @@ mod tests {
     /// overlay.
     fn viewed() -> (Front, Arc<Scene>) {
         let path = compressor();
-        let front = Front::spawn(move || DocumentApp::open(&path).unwrap_or_else(|e| panic!("{e}")), Instant::now(), Scheme::Dark, || {}, |_| {});
+        let front = Front::spawn(move |_| DocumentApp::open(&path).unwrap_or_else(|e| panic!("{e}")), Instant::now(), Scheme::Dark, || {}, |_| {});
         let mut hosted = Hosted::new(Document::open(compressor()).unwrap_or_else(|e| panic!("{e}")));
         hosted.set_sources(true);
         (front, Arc::new(hosted.frame(0.0, &mut bundled::shaper())))

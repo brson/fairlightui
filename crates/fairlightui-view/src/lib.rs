@@ -9,10 +9,10 @@
 //! and `--layers` -- and [`run`] and [`run_with`], which host an app as
 //! `fairlightui_desktop`'s do, with the inspector beside it when asked for.
 //!
-//! A demo app's `main` is `fairlightui_view::run(|| MyApp::new())`; see
+//! A demo app's `main` is `fairlightui_view::run(|_| MyApp::new())`; see
 //! `fairlightui_desktop` for what an app is and what the host does with it.
 
-pub use fairlightui_desktop::{App, NextFrame, Notice, Placement, Scene, SceneFile, Scheme, caps, check, document, layout, placement, scenefile, text};
+pub use fairlightui_desktop::{App, Link, Message, NextFrame, Notice, Placement, Scene, SceneFile, Scheme, caps, check, document, layout, placement, scenefile, text};
 
 use fairlightui_desktop::{Dress, Dressing};
 use fairlightui_host::chrome::Chrome;
@@ -146,7 +146,7 @@ impl Args {
 /// Host the app `make` makes, parsing this process's arguments.
 ///
 /// The whole of a demo app's `main`.
-pub fn run<A: App + 'static>(make: impl FnOnce() -> A + Send + 'static) {
+pub fn run<A: App + 'static>(make: impl FnOnce(Link) -> A + Send + 'static) {
     let args = Args::parse("");
     if let Some(path) = &args.scene {
         eprintln!("unexpected argument: {path}");
@@ -163,7 +163,7 @@ pub fn run<A: App + 'static>(make: impl FnOnce() -> A + Send + 'static) {
 /// The rig `--rig` and `--layers` describe lights the scene where there is
 /// no inspector, in a window and in a PNG, and seeds the inspector where
 /// there is one, which answers for itself from then on.
-pub fn run_with<A: App + 'static>(args: Args, make: impl FnOnce() -> A + Send + 'static) {
+pub fn run_with<A: App + 'static>(args: Args, make: impl FnOnce(Link) -> A + Send + 'static) {
     // Complaints go to stderr rather than stopping the program, which is the
     // judgment `--display` already makes about a flag out of a shell history.
     let (rig_flags, complaints) = RigFlags::parse(args.layers.as_deref(), args.rig.as_deref());

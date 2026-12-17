@@ -226,13 +226,16 @@ impl Drop for Leaving {
     }
 }
 
-/// The right to send an app messages, which a host grants another app by
-/// handing it one: from [`Front::link`].
+/// The right to send an app messages, from any thread: handed to the app's
+/// maker for its own threads, and by a host to another app it means to talk
+/// to that one, from [`Front::link`].
 ///
 /// A message goes straight to the app's build thread, without passing
-/// through the host's. Holding a link is all it takes, so a host hands one
-/// only to an app it means to talk to that one; an app holds no other way to
-/// reach another.
+/// through the host's, and wakes it: what another thread has for an app
+/// whose state lives on that thread, as a document's model does, it sends
+/// here. Holding a link is all it takes, so a host hands one only to an app
+/// it means to talk to that one; an app holds no other way to reach
+/// another.
 #[derive(Clone)]
 pub struct Link {
     to: Sender<Msg>,
@@ -241,9 +244,11 @@ pub struct Link {
 }
 
 impl Link {
-    /// Send the app a message; see [`App::message`].
-    pub fn send(&self, message: Message) {
-        self.deliver(Msg::Message(message), false);
+    /// Send the app a message, and say whether it is still there to hear
+    /// it: `false` once it has stopped, which is when a thread that does
+    /// nothing but send should stop too. See [`App::message`].
+    pub fn send(&self, message: Message) -> bool {
+        self.deliver(Msg::Message(message), false)
     }
 
     /// Send the app a message, and ask the host to hold the frame until the
@@ -253,15 +258,22 @@ impl Link {
         self.deliver(Msg::Message(message), true);
     }
 
-    fn deliver(&self, msg: Msg, ask: bool) {
+    /// A link to no app, for a host that makes one with no build thread to
+    /// hear it, as a picture of its first frame does: every send says the
+    /// app is not there.
+    pub fn unheard() -> Link {
+        Link { to: mpsc::channel().0, sent: Arc::default(), shared: Arc::default() }
+    }
+
+    fn deliver(&self, msg: Msg, ask: bool) -> bool {
         let at = self.sent.fetch_add(1, Ordering::SeqCst) + 1;
-        // Gone is an app stopped, which is no business of the sender's.
-        let _ = self.to.send(msg);
+        let there = self.to.send(msg).is_ok();
         if ask {
             let mut slot = self.shared.lock();
             slot.asked = Some(slot.asked.map_or(at, |a| a.max(at)));
             slot.await_fence(at);
         }
+        there
     }
 }
 
@@ -325,25 +337,28 @@ impl Front {
     /// Start a thread for an app, make it there with `make`, and return once
     /// it is made, without waiting for a scene.
     ///
+    /// `make` is given a [`Link`] to the thread, for the app's other threads
+    /// to send it what they have for it.
+    ///
     /// `start` is the clock both threads count `t` from, and `scheme` the
     /// one the app is told before its first scene. `wake` is called on
     /// the build thread whenever a scene is ready to take, and must ask the
     /// window system for a frame; `say` hears each notice the app has, on
     /// the build thread, after each scene built and each change of scheme.
     pub fn spawn<A: App + 'static>(
-        make: impl FnOnce() -> A + Send + 'static,
+        make: impl FnOnce(Link) -> A + Send + 'static,
         start: Instant,
         scheme: Scheme,
         wake: impl Fn() + Send + 'static,
         say: impl Fn(&Notice) + Send + 'static,
     ) -> Front {
-        Front::try_spawn(move || Ok(make()), start, scheme, wake, say).expect("made without fail")
+        Front::try_spawn(move |link| Ok(make(link)), start, scheme, wake, say).expect("made without fail")
     }
 
     /// [`spawn`](Self::spawn), for an app that can fail to be made: an
     /// error from `make` stops the thread and is returned.
     pub fn try_spawn<A: App + 'static>(
-        make: impl FnOnce() -> Result<A, String> + Send + 'static,
+        make: impl FnOnce(Link) -> Result<A, String> + Send + 'static,
         start: Instant,
         scheme: Scheme,
         wake: impl Fn() + Send + 'static,
@@ -357,7 +372,7 @@ impl Front {
     /// [`try_spawn`](Self::try_spawn), for an app of any number of
     /// [views](App::views): a front for each, in order.
     pub fn try_spawn_views<A: App + 'static>(
-        make: impl FnOnce() -> Result<A, String> + Send + 'static,
+        make: impl FnOnce(Link) -> Result<A, String> + Send + 'static,
         start: Instant,
         scheme: Scheme,
         wake: impl Fn() + Send + 'static,
@@ -365,6 +380,8 @@ impl Front {
     ) -> Result<Vec<Front>, String> {
         let shared = Arc::new(Shared::default());
         let (to, from) = mpsc::channel();
+        let sent = Arc::<AtomicU64>::default();
+        let link = Link { to: to.clone(), sent: sent.clone(), shared: shared.clone() };
         let (made, title) = mpsc::sync_channel(0);
         let thread = std::thread::Builder::new()
             .name("fairlightui build".into())
@@ -372,7 +389,7 @@ impl Front {
                 let shared = shared.clone();
                 move || {
                     let _leaving = Leaving { shared: shared.clone(), wake: Rc::new(wake) };
-                    let app = match make() {
+                    let app = match make(link) {
                         Ok(app) => app,
                         Err(e) => {
                             made.send(Err(e)).expect("the front waits for the title");
@@ -399,7 +416,6 @@ impl Front {
             }
         };
         let run = Arc::new(Running { to, thread: Some(thread) });
-        let sent = Arc::<AtomicU64>::default();
         Ok((0..views)
             .map(|view| Front {
                 view,
@@ -1123,7 +1139,7 @@ mod tests {
         let front = Front::spawn(
             {
                 let built = built.clone();
-                move || Counter { presses: 0, answers: Vec::new(), hovered: false, built, next, _local: Rc::new(()) }
+                move |_| Counter { presses: 0, answers: Vec::new(), hovered: false, built, next, _local: Rc::new(()) }
             },
             Instant::now(),
             Scheme::Dark,
@@ -1330,7 +1346,7 @@ mod tests {
     #[test]
     fn an_app_that_will_not_be_made_says_why() {
         let made = Front::try_spawn(
-            || Err::<Counter, _>("no document".to_string()),
+            |_| Err::<Counter, _>("no document".to_string()),
             Instant::now(),
             Scheme::Dark,
             || {},
@@ -1542,7 +1558,7 @@ mod tests {
         let mut fronts = Front::try_spawn_views(
             {
                 let built = built.clone();
-                move || Ok(Pair { presses: 0, hovered: false, kept: Default::default(), built })
+                move |_| Ok(Pair { presses: 0, hovered: false, kept: Default::default(), built })
             },
             Instant::now(),
             Scheme::Dark,
@@ -1593,7 +1609,7 @@ mod tests {
     fn the_views_of_one_app_settle_one_after_another() {
         let built = [Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))];
         let mut fronts = Front::try_spawn_views(
-            move || Ok(Pair { presses: 0, hovered: false, kept: Default::default(), built }),
+            move |_| Ok(Pair { presses: 0, hovered: false, kept: Default::default(), built }),
             Instant::now(),
             Scheme::Dark,
             || {},

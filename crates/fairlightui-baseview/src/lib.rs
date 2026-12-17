@@ -74,13 +74,16 @@
 //! host.
 //!
 //! An editor whose state changes somewhere else -- host automation, a preset
-//! load on the host's thread -- wakes the window with [`Window::request_poll`]
-//! or a [`baseview::WindowWaker`] from [`Window::waker`], and is asked again.
+//! load on the host's thread -- is sent it on the [`Link`] the app was made
+//! with, which wakes the build thread and builds a frame after it. One that
+//! reads such state for itself wakes the window with
+//! [`Window::request_poll`] or a [`baseview::WindowWaker`] from
+//! [`Window::waker`], and is asked again.
 //! A timed frame is kept by the build thread, which asks [`App::wake`] when
 //! it comes due.
 //!
-//! Neither is safe from the audio thread: waking takes a lock or posts a
-//! platform message. A meter fed by the audio thread is therefore polled, by
+//! None is safe from the audio thread: a send can allocate, and waking
+//! takes a lock or posts a platform message. A meter fed by the audio thread is therefore polled, by
 //! answering [`NextFrame::After`] at its own rate for as long as it moves.
 
 use std::cell::{Cell, RefCell};
@@ -97,7 +100,7 @@ use fairlightui_core::interact::{Button, Event, EventKind, Modifiers, PIXELS_PER
 use fairlightui_gpu::{best_adapter, surface_choice, Renderer, Swapchain};
 use fairlightui_host::{Front, Held};
 
-pub use fairlightui_host::{App, NextFrame, Notice, Scheme};
+pub use fairlightui_host::{App, Link, Message, NextFrame, Notice, Scheme};
 
 /// How to open the editor.
 pub struct Options {
@@ -267,19 +270,20 @@ pub fn open<A: App + Send + 'static>(
     options: Options,
     app: A,
 ) -> Result<Window, baseview::Error> {
-    open_with(parent, options, move || app)
+    open_with(parent, options, move |_| app)
 }
 
 /// Open an editor whose app is made on the thread it is built on.
 ///
 /// For an app that is not `Send`, such as a
 /// `fairlightui_host::document::DocumentApp`, whose document is not. `make`
-/// is called once, on the app's own thread, before the first frame.
-/// Otherwise the same as [`open`].
+/// is called once, on the app's own thread, before the first frame, with a
+/// [`Link`] to that thread, for the plugin's other threads to send the app
+/// what they have for it. Otherwise the same as [`open`].
 pub fn open_with<A: App + 'static>(
     parent: Option<&impl raw_window_handle::HasWindowHandle>,
     options: Options,
-    make: impl FnOnce() -> A + Send + 'static,
+    make: impl FnOnce(Link) -> A + Send + 'static,
 ) -> Result<Window, baseview::Error> {
     let natural = options.natural;
 
@@ -847,6 +851,6 @@ mod tests {
             }
             fn scheme(&mut self, _scheme: Scheme) {}
         }
-        let _ = open_with(Some(parent), Options::new(1.0, 1.0), || Local(std::rc::Rc::new(())));
+        let _ = open_with(Some(parent), Options::new(1.0, 1.0), |_| Local(std::rc::Rc::new(())));
     }
 }

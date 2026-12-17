@@ -9,12 +9,18 @@
 //! them with no Rust involved. What a document cannot be is an audio engine,
 //! so that is what this file is, in two parts, as a plugin's would be.
 //!
-//! The signal runs on a thread of its own, as audio would, and posts what
-//! each channel is sending, its envelope, to an inbox. The document's own
-//! controller, [`Engine`], which `DocumentApp` hosts as it does any, takes
-//! the latest envelopes before each frame, puts them through the slots the
-//! controls wrote, and writes back what each channel and the bus are
-//! sending, and the meters and the clip lamp draw those. A channel's meter
+//! The signal runs on a thread of its own and sends what each channel is
+//! sending, its envelope, on the `Link` the host made the app with, which
+//! wakes the host to build a frame. The document's own controller,
+//! [`Engine`], which `DocumentApp` hosts as it does any, hears the
+//! envelopes, puts them through the slots the controls wrote, and writes
+//! back what each channel and the bus are sending, and the meters and the
+//! clip lamp draw those.
+//!
+//! A real audio thread would not send this way, since a send can allocate
+//! and wake another thread, neither of which an audio thread may do in its
+//! block; this is the shape of any other thread with something for the
+//! model. A channel's meter
 //! is its envelope times its fader, the master meter is the sum of what the
 //! channels send, and the lamp lights when that sum runs out of room.
 //!
@@ -26,7 +32,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use fairlightui_lang::{Controller, Document, Hosted, Inbox, Post, Scope, Value};
+use fairlightui_lang::{Controller, Document, Hosted, Scope, Value};
+use fairlightui_view::Link;
 use fairlightui_view::document::DocumentApp;
 
 const CHANNELS: usize = 4;
@@ -49,25 +56,24 @@ fn envelopes(t: f64) -> Envelopes {
     })
 }
 
-/// How often the signal thread posts.
+/// How often the signal thread sends.
 const BLOCK: Duration = Duration::from_millis(5);
 
-/// Run the signal on a thread of its own, posting to `post` until the
+/// Run the signal on a thread of its own, sending on `link` until the
 /// mixer is gone.
-fn signal(post: Post<Envelopes>) {
+fn signal(link: Link) {
     std::thread::spawn(move || {
         let start = Instant::now();
-        while post.send(envelopes(start.elapsed().as_secs_f64())) {
+        while link.send(Box::new(envelopes(start.elapsed().as_secs_f64()))) {
             std::thread::sleep(BLOCK);
         }
     });
 }
 
-/// What the meters show: the envelopes the signal posts, through the
+/// What the meters show: the envelopes the signal sends, through the
 /// controls.
 struct Engine {
-    inbox: Inbox<Envelopes>,
-    /// The envelopes posted last, kept for a frame with none new.
+    /// The envelopes heard last.
     heard: Envelopes,
 }
 
@@ -101,17 +107,15 @@ impl Engine {
 impl Controller for Engine {
     fn start(&mut self, _: &mut Scope<'_>) {}
 
+    /// Written at every frame rather than only when the signal sends, so
+    /// a fader moved shows at once.
     fn frame(&mut self, scope: &mut Scope<'_>, _: f64) {
-        if let Some(heard) = self.inbox.latest() {
-            self.heard = heard;
-        }
         self.run(scope);
     }
 
-    /// The signal posts faster than the screen refreshes, so the meters
-    /// have something new at every refresh while it runs; and a frame
-    /// built for nothing new is at worst a frame early.
-    fn ticking(&self) -> bool {
+    fn message(&mut self, _: &mut Scope<'_>, message: &dyn std::any::Any) -> bool {
+        let Some(heard) = message.downcast_ref::<Envelopes>() else { return false };
+        self.heard = *heard;
         true
     }
 }
@@ -135,23 +139,22 @@ fn list(xs: impl Iterator<Item = Value>) -> Value {
     Value::List(xs.collect::<Arc<[Value]>>())
 }
 
-/// The mixer document, with the engine under it hearing from `inbox`,
-/// keeping its settings when the document is saved.
-fn hearing(path: PathBuf, inbox: Inbox<Envelopes>) -> DocumentApp {
+/// The mixer document, with the engine under it, keeping its settings when
+/// the document is saved.
+fn engine(path: PathBuf) -> DocumentApp {
     let doc = Document::open(&path).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1);
     });
     let mut hosted = Hosted::new(doc);
-    hosted.control_root(move |_| Box::new(Engine { inbox: inbox.clone(), heard: [0.0; CHANNELS] }));
+    hosted.control_root(|_| Box::new(Engine { heard: [0.0; CHANNELS] }));
     DocumentApp::hosting(hosted).titled("fairlightui - mixer").carrying()
 }
 
-/// The mixer, with its signal running.
-fn mixer(path: PathBuf) -> DocumentApp {
-    let (post, inbox) = fairlightui_lang::inbox();
-    signal(post);
-    hearing(path, inbox)
+/// The mixer, with its signal sending on `link`.
+fn mixer(path: PathBuf, link: Link) -> DocumentApp {
+    signal(link);
+    engine(path)
 }
 
 fn path() -> PathBuf {
@@ -159,7 +162,7 @@ fn path() -> PathBuf {
 }
 
 fn main() {
-    fairlightui_view::run(|| mixer(path()));
+    fairlightui_view::run(|link| mixer(path(), link));
 }
 
 #[cfg(test)]
@@ -218,35 +221,29 @@ mod tests {
     /// A time at which every channel is sending something.
     const T: f64 = 1.0;
 
-    /// The mixer, with no signal running: what it hears is posted by the
-    /// test.
-    fn fed() -> (DocumentApp, Post<Envelopes>) {
-        let (post, inbox) = fairlightui_lang::inbox();
-        (hearing(path(), inbox), post)
-    }
-
-    /// Post what the signal sends at `t`, and build the frame that hears it.
-    fn at(m: &DocumentApp, post: &Post<Envelopes>, t: f64) {
-        assert!(post.send(envelopes(t)));
+    /// Send what the signal sends at `t`, and build the frame that hears
+    /// it.
+    fn at(m: &mut DocumentApp, t: f64) {
+        assert!(m.message(Box::new(envelopes(t))));
         m.scene(t, &mut FixedMetrics::default());
     }
 
     #[test]
     fn muting_a_channel_silences_its_meters_and_unmute_restores_them() {
-        let (mut m, post) = fed();
+        let mut m = engine(path());
         let mut ui = Ui::new();
-        let level = |m: &DocumentApp| {
-            at(m, &post, T);
+        let level = |m: &mut DocumentApp| {
+            at(m, T);
             nums_of(m, "left")[1] + nums_of(m, "right")[1]
         };
-        assert!(level(&m) > 0.0);
+        assert!(level(&mut m) > 0.0);
 
         click(&mut m, &mut ui, Id::new("mute[1]/hit"));
         assert_eq!(bools_of(&m, "muted"), [false, true, false, false]);
-        assert_eq!(level(&m), 0.0);
+        assert_eq!(level(&mut m), 0.0);
 
         click(&mut m, &mut ui, Id::new("mute[1]/hit"));
-        assert!(level(&m) > 0.0);
+        assert!(level(&mut m) > 0.0);
 
         click(&mut m, &mut ui, Id::new("mute[0]/hit"));
         click(&mut m, &mut ui, Id::new("mute[3]/hit"));
@@ -254,45 +251,45 @@ mod tests {
         assert_eq!(bools_of(&m, "muted"), [false; CHANNELS]);
     }
 
-    /// The document reads no clock; the engine's meters move at every
-    /// refresh, and saying so is what has the host build a frame at each,
-    /// so the meters run.
+    /// The signal's thread wakes the host itself, with no input and a
+    /// document that reads no clock, and a frame is built for each send it
+    /// makes, as the meters move.
     #[test]
-    fn the_engine_asks_for_a_frame_at_every_refresh() {
-        let m = mixer(path());
-        m.scene(T, &mut FixedMetrics::default());
-        assert!(!m.hosted().doc.reads_clock());
-        assert!(matches!(m.next_frame(T), fairlightui_view::NextFrame::Now));
-    }
-
-    /// What the signal thread posts reaches the meters.
-    #[test]
-    fn the_meters_show_what_the_signal_thread_sends() {
-        let m = mixer(path());
-        let soon = Instant::now() + Duration::from_secs(5);
-        while num(&m, "bus_left") == 0.0 {
-            assert!(Instant::now() < soon, "nothing heard from the signal");
-            m.scene(0.0, &mut FixedMetrics::default());
-            std::thread::sleep(BLOCK);
+    fn the_signal_thread_has_the_host_build_its_frames() {
+        let (woke, wakes) = std::sync::mpsc::channel();
+        let mut front = fairlightui_host::Front::spawn(
+            |link| mixer(path(), link),
+            Instant::now(),
+            fairlightui_lang::Scheme::Dark,
+            move || {
+                let _ = woke.send(());
+            },
+            |_| {},
+        );
+        front.wait();
+        let soon = Duration::from_secs(5);
+        for _ in 0..3 {
+            wakes.recv_timeout(soon).expect("woken for the signal");
+            front.take();
         }
     }
 
     #[test]
     fn the_bus_is_the_channels_through_the_master() {
-        let (mut m, post) = fed();
-        at(&m, &post, T);
+        let mut m = engine(path());
+        at(&mut m, T);
         let bus = num(&m, "bus_left");
         assert!(bus > 0.0);
 
         model_mut(&mut m).set("master", Value::num(0.375));
-        at(&m, &post, T);
+        at(&mut m, T);
         assert!((num(&m, "bus_left") - bus / 2.0).abs() < 1e-6);
     }
 
     #[test]
     fn the_lamp_lights_when_the_bus_clips() {
-        let (mut m, post) = fed();
-        at(&m, &post, T);
+        let mut m = engine(path());
+        at(&mut m, T);
         assert_eq!(model(&m).get("clipping").and_then(Value::as_bool), Some(false));
 
         model_mut(&mut m).set("gain", list([1.0; CHANNELS].into_iter().map(Value::num)));
@@ -300,7 +297,7 @@ mod tests {
         // Every envelope near its peak at once is rare, so look for a time
         // when the sum runs out of room rather than naming one.
         let clips = (0..2000).any(|i| {
-            at(&m, &post, i as f64 * 0.05);
+            at(&mut m, i as f64 * 0.05);
             model(&m).get("clipping").and_then(Value::as_bool).unwrap()
         });
         assert!(clips);
@@ -308,7 +305,7 @@ mod tests {
 
     #[test]
     fn dragging_a_fader_writes_its_slot() {
-        let (mut m, _post) = fed();
+        let mut m = engine(path());
         let mut ui = Ui::new();
         let before = nums_of(&m, "gain")[2];
         let p = centre(&m, Id::new("gain[2]/hit"));

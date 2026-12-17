@@ -164,8 +164,8 @@ to each.
 `nonogram` (a component's controller), `glyphs` (the document's own,
 which writes the page of a library on show), and `showcase` and `mixer`
 (the document's own, writing the model before each frame by
-`Controller::frame`: a waveform from the clock, and meters from what a
-signal thread posts) are
+`Controller::frame` and `Controller::message`: a waveform from the clock,
+and meters from what a signal thread sends) are
 `DocumentApp::hosting`. Two are not, each for a reason a controller cannot
 meet:
 
@@ -195,17 +195,25 @@ it anyway, for its animations.
 ## Other threads
 
 A document is not `Send`, so another thread writes its model through a
-controller: it posts to a `fairlightui_lang::Inbox` with a `Post`, and the
-controller takes what was posted in `frame`. `ticking` answering
-`Inbox::waiting` is what has the host build that frame, asked after each
-frame and when the host is woken, which a plugin's host thread does with
-baseview's `request_poll` after posting. The mixer's signal runs on a
-thread of its own and posts its envelopes; its engine ticks regardless,
-since the signal moves at every refresh.
+controller. Every host makes the app with a `Link` to the build thread, the
+maker's argument: `run(|link| ...)`, `open_with(parent, options, |link|
+...)`. A thread sends on it, which wakes the build thread in every host,
+`DocumentApp::message` offers the message to every controller running, by
+`Controller::message`, and a frame is built after one heard it. The mixer's
+signal runs on a thread of its own and sends its envelopes so.
 
-A reload makes a root controller again from its factory, an `FnMut`, so an
-inbox cannot be moved into one controller: `Inbox` is `Clone`, its clones
-one inbox behind a lock only the document's thread takes.
+`--check`, `--dump` and `--png` have no build thread, and make the app with
+`Link::unheard`, on which every send says the app is gone.
+
+This replaced an `Inbox` a controller emptied in `frame`, answering
+`ticking` with whether anything waited. That delivered but could not wake
+the host: baseview's `request_poll` could, and the desktop and Android
+hosts gave the app nothing to wake them with. `Link` already reached the
+build thread and woke it, from the overlay to the app it inspects.
+
+The audio thread is outside this: it may not allocate or wake another
+thread in its block, which a send can do. It wants atomics, or a fixed
+ring, that a ticking controller reads; not yet built.
 
 ## What is still an `App` of one's own
 

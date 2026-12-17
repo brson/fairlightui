@@ -16,7 +16,7 @@ use fairlightui_core::window::{DevicePoint, DeviceSize, ScaleFactor};
 use fairlightui_core::interact::{Event, Modifiers, Pointer};
 use fairlightui_core::node::Edges;
 use fairlightui_gpu::{Renderer, Swapchain, best_adapter, surface_choice};
-use fairlightui_host::{App, Front, Notice, Scheme};
+use fairlightui_host::{App, Front, Link, Notice, Scheme};
 use jni::objects::JObject;
 use jni::{JavaVM, jni_sig, jni_str};
 use log::LevelFilter;
@@ -60,7 +60,8 @@ pub fn logcat() {
 /// process.
 ///
 /// `make` is called on the thread the app's scenes are built on, which is
-/// not this one, since a document cannot move between threads.
+/// not this one, since a document cannot move between threads, with a
+/// [`Link`] to that thread for the app's other threads to send on.
 ///
 /// winit makes one event loop a process, so an activity made again in the
 /// same process could not run. And android-activity holds the activity's
@@ -68,7 +69,7 @@ pub fn logcat() {
 /// Android's main thread waits forever, and every touch after is an ANR.
 /// So the host watches for the activity leaving for good, and the process
 /// goes with it.
-pub fn run<A: App + 'static>(android: AndroidApp, make: impl FnOnce() -> A + Send + 'static) -> ! {
+pub fn run<A: App + 'static>(android: AndroidApp, make: impl FnOnce(Link) -> A + Send + 'static) -> ! {
     logcat();
 
     // A second activity in one process -- Android makes the new one before

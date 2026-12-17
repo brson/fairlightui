@@ -23,7 +23,7 @@ mod app {
         for (path, text) in FILES {
             bundle.insert(path, *text);
         }
-        fairlightui_android::run(android, move || {
+        fairlightui_android::run(android, move |_| {
             let doc = Document::open_in(bundle.fs(), DOCUMENT).unwrap_or_else(|e| panic!("{e}"));
             DocumentApp::new(doc)
         });

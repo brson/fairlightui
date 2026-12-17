@@ -1756,7 +1756,7 @@ suffix and two tokens' adjacency are read off spans.
 use fairlightui_view::document::DocumentApp;
 
 fn main() {
-    fairlightui_view::run(|| DocumentApp::open("compressor.fui").unwrap_or_else(|e| panic!("{e}")))
+    fairlightui_view::run(|_| DocumentApp::open("compressor.fui").unwrap_or_else(|e| panic!("{e}")))
 }
 ```
 
@@ -1781,6 +1781,7 @@ hosted.control("board.fui", |path| Box::new(Board::new(/* ... */)));
 | `changed` | when a slot the instance reads (not `out`) was written by something other than this controller |
 | `laid_out` | after every frame built, with the scene: what only the layout knows, as how many lines of a list fit; a write that changes a slot builds the frame once more |
 | `frame` | before every frame, with the time: what moves with the clock, as a meter's level; with `ticking`, which says it does, so a host builds a frame at every refresh |
+| `message` | a message another thread sent on the host's `Link`: what that thread has for the model, which a frame is built after |
 
 Each gets a `Scope`, which reads and writes the instance's slots by the
 component's short names (`get`, `set`), names its controls
@@ -2109,11 +2110,11 @@ The viewer's full set of flags is `crates/fairlightui-view/src/flags.txt`.
 ## Open questions
 
 - **How a document reaches a real signal.** The compressor's meters run off
-  `t`. Another thread posts to a controller's `Inbox`, which writes what it
-  takes in `Controller::frame`; the mixer example's signal runs so. What is
-  open is the audio thread: a post takes no lock, but the channel under it
-  allocates now and then, so a strict audio thread wants a fixed ring of
-  its own, or atomics the controller reads.
+  `t`. Another thread sends on the `Link` its host made the app with, and a
+  controller hears it in `Controller::message`; the mixer example's signal
+  runs so. What is open is the audio thread, which may not send, since a
+  send can allocate and wakes the build thread: it wants atomics, or a
+  fixed ring, that a ticking controller reads.
 - **`f64` numbers.** `t` narrows to `f32` where it is read, so its step grows
   with uptime: about 1 ms at two hours, 7.8 ms at a day, 250 ms at a month. A
   `sin(t)` spinner in an editor left open for days would step. The fix is every

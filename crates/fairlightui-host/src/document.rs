@@ -319,6 +319,12 @@ impl App for DocumentApp {
         self.view.get_mut().hosted_mut().back()
     }
 
+    /// Offered to the controllers, and built again for if one heard it;
+    /// see [`Controller::message`](fairlightui_lang::Controller::message).
+    fn message(&mut self, message: crate::Message) -> bool {
+        self.view.get_mut().hosted_mut().message(&*message)
+    }
+
     fn inset(&mut self, inset: Edges) {
         self.view.get_mut().hosted_mut().set_inset(inset);
     }
@@ -450,62 +456,56 @@ mod tests {
         assert_eq!(app.hosted().doc.model.get("page").and_then(Value::as_num), Some(0.0));
     }
 
-    /// A controller writing what another thread posts to it, and asking for
-    /// a frame while anything is waiting.
-    struct Fed(fairlightui_lang::Inbox<f32>);
+    /// A number another thread sends, which the controller writes to `n`.
+    struct Level(f32);
+
+    struct Fed;
 
     impl fairlightui_lang::Controller for Fed {
         fn start(&mut self, _: &mut fairlightui_lang::Scope<'_>) {}
 
-        fn frame(&mut self, scope: &mut fairlightui_lang::Scope<'_>, _: f64) {
-            if let Some(n) = self.0.latest() {
-                scope.set("n", Value::num(n));
-            }
-        }
-
-        fn ticking(&self) -> bool {
-            self.0.waiting()
+        fn message(&mut self, scope: &mut fairlightui_lang::Scope<'_>, message: &dyn std::any::Any) -> bool {
+            let Some(Level(n)) = message.downcast_ref() else { return false };
+            scope.set("n", Value::num(*n));
+            true
         }
     }
 
-    /// A document from a bundle, whose `n` the controller behind it is fed
+    /// A document from a bundle, whose `n` the controller behind it is sent
     /// from another thread.
-    fn fed(inbox: fairlightui_lang::Inbox<f32>) -> DocumentApp {
+    fn fed() -> DocumentApp {
         let src = "model { n: number = 0 }\nscene { size = (20px, 20px); text { content = \"{model.n}\" } }";
         let doc = Document::parse_in(fairlightui_lang::Bundle::new().fs(), "fed.fui", src).unwrap();
         let mut hosted = Hosted::new(doc);
-        hosted.control_root(move |_| Box::new(Fed(inbox.clone())));
+        hosted.control_root(|_| Box::new(Fed));
         DocumentApp::hosting(hosted)
     }
 
-    /// What another thread posts asks for a frame, which writes it, and then
-    /// nothing more is asked for.
+    /// A message is offered to the controllers, and builds again where one
+    /// heard it.
     #[test]
-    fn a_value_posted_from_another_thread_asks_for_the_frame_that_writes_it() {
-        let (post, inbox) = fairlightui_lang::inbox();
-        let app = fed(inbox);
-        let m = &mut FixedMetrics::default();
-        app.scene(0.0, m);
-        assert!(matches!(app.next_frame(0.0), NextFrame::Idle));
-
-        std::thread::spawn(move || assert!(post.send(5.0))).join().unwrap();
-        assert!(matches!(app.next_frame(0.0), NextFrame::Now), "the post waits for a frame");
-        app.scene(0.0, m);
+    fn a_message_is_heard_by_the_controller_that_knows_its_type() {
+        let mut app = fed();
+        app.scene(0.0, &mut FixedMetrics::default());
+        assert!(app.message(Box::new(Level(5.0))));
         assert_eq!(app.hosted().doc.model.get("n").and_then(Value::as_num), Some(5.0));
-        assert!(matches!(app.next_frame(0.0), NextFrame::Idle));
+        assert!(!app.message(Box::new("not a level")), "heard by none");
     }
 
-    /// The same through a front, as a plugin's host thread does it: post,
-    /// then wake the editor, which builds a scene for the post and none for
-    /// a wake with nothing posted.
+    /// A thread with the link the app was made with sends, and the host,
+    /// woken by the send alone, builds the scene that shows it; once the app
+    /// is gone the link says so.
     #[test]
-    fn a_front_woken_after_a_post_builds_the_scene_that_shows_it() {
+    fn a_message_from_another_thread_wakes_the_host_to_build() {
         use std::time::Instant;
         let soon = Duration::from_secs(5);
-        let (post, inbox) = fairlightui_lang::inbox();
+        let (linked, link) = std::sync::mpsc::channel();
         let (woke, wakes) = std::sync::mpsc::channel();
         let mut front = crate::Front::spawn(
-            move || fed(inbox),
+            move |link| {
+                linked.send(link).unwrap();
+                fed()
+            },
             Instant::now(),
             Scheme::Dark,
             move || {
@@ -513,20 +513,17 @@ mod tests {
             },
             |_| {},
         );
+        let link: crate::Link = link.recv().unwrap();
         front.wait();
         wakes.recv_timeout(soon).expect("woken for the first scene");
 
-        front.poll();
-        let fence = front.fence();
-        if !front.reached(fence) {
-            wakes.recv_timeout(soon).expect("woken for the fence");
-        }
-        assert!(front.take().is_none(), "built with nothing posted");
-
-        std::thread::spawn(move || assert!(post.send(5.0))).join().unwrap();
-        front.poll();
-        wakes.recv_timeout(soon).expect("woken for the scene the post asked for");
+        let sending = link.clone();
+        std::thread::spawn(move || assert!(sending.send(Box::new(Level(5.0))))).join().unwrap();
+        wakes.recv_timeout(soon).expect("woken for the scene the message asked for");
         assert!(front.take().is_some());
+
+        drop(front);
+        assert!(!link.send(Box::new(Level(6.0))), "the app is gone");
     }
 
     /// Write `src`, and stamp the file so its mtime is certainly different.

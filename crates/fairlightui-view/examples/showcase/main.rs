@@ -118,7 +118,7 @@ fn path() -> PathBuf {
 }
 
 fn main() {
-    fairlightui_view::run(|| showcase(path()));
+    fairlightui_view::run(|_| showcase(path()));
 }
 
 #[cfg(test)]

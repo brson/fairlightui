@@ -25,7 +25,7 @@ use fairlightui_core::window::{DevicePoint, DeviceRect, DeviceSize, LogicalSize,
 use fairlightui_gpu::View;
 use fairlightui_host::hold::Hold;
 use fairlightui_host::layers::{Target, route};
-use fairlightui_host::{Front, Held};
+use fairlightui_host::{Front, Held, Link};
 use web_time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::{KeyEvent, MouseScrollDelta, StartCause, WindowEvent};
@@ -50,7 +50,7 @@ pub struct Built;
 
 /// Run the app `make` makes in a window, building its scenes on a thread of
 /// its own, dressed with `dress`.
-pub fn run<A: App + 'static>(args: Args, make: impl FnOnce() -> A + Send + 'static, mut dress: Dress) {
+pub fn run<A: App + 'static>(args: Args, make: impl FnOnce(Link) -> A + Send + 'static, mut dress: Dress) {
     let event_loop = EventLoop::<Built>::with_user_event().build().expect("event loop");
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();
@@ -65,8 +65,8 @@ pub fn run<A: App + 'static>(args: Args, make: impl FnOnce() -> A + Send + 'stat
         }
     };
     let mut front = Front::spawn(
-        move || {
-            let mut app = make();
+        move |link| {
+            let mut app = make(link);
             if let Some(window) = window {
                 app.window(Some(window));
             }

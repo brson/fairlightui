@@ -202,7 +202,7 @@ fn path() -> PathBuf {
 }
 
 fn main() {
-    fairlightui_view::run(|| glyphs(open(path()), |k| std::env::var(k).ok()));
+    fairlightui_view::run(|_| glyphs(open(path()), |k| std::env::var(k).ok()));
 }
 
 #[cfg(test)]
