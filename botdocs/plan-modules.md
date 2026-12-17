@@ -158,8 +158,8 @@ of them is ever added to bcts.
 application embedding the language does not take rustmax's whole tree".
 It takes that tree anyway: bcts depends on rustmax. A
 `rustmax-profile`-free bcts, or a bcts that names the few crates it uses
-directly, would make the comment true. The workspace is on rustmax
-0.0.16 and bcts 0.9.0 on 0.0.15, so there are two copies until bcts moves.
+directly, would make the comment true. bcts 0.9.1 is on rustmax 0.0.16,
+as the workspace is, so there is one copy.
 
 ## Phases
 
