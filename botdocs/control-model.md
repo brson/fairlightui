@@ -23,9 +23,20 @@ inferred from what else is written beside `bind`.
 | `bind = model.cells[i]` | any of these, on one element of a list | as above |
 | `says` instead of `bind` | a button that holds nothing | nothing; the controller hears the word |
 
-`role` decides none of this. It is what a screen reader is told and what the
-audit harness sizes by, and nothing checks it against the control: a box
-with `role = slider` and a `value` is a button announced as a slider.
+`role` decides none of this. It is what a screen reader would be told, once
+there is one to tell -- no host maps roles to AccessKit or ARIA yet -- and
+what the audit harness (`fairlightui-test`'s `audit`) sizes by: a minimum
+height for a `button`, a diameter for a `knob`, a side for a `slider`. That
+is the only place a role changes an outcome. Nothing checks it against the
+control: a box with `role = slider` and a `value` is a button announced as
+a slider.
+
+That independence is on purpose. The core's
+`the_role_does_not_decide_how_a_control_is_driven` drives a `Slider` that
+drags as a knob does and a `Knob` that drags as a slider does, each moved by
+what it declared -- its `Actions` and its `Control`, the travel and the
+wheel -- and not by what it is called. A knob and a slider differ in how a
+drag feels, which is no business of what a screen reader says.
 
 Under the language, adding an interaction touches four layers:
 
@@ -107,6 +118,14 @@ stack {
 stack { id = vol; role = slider; on_drag = set(model.volume) }
 stack { id = undo; role = button; on_press = say("undo") }
 ```
+
+This keeps what the core's test protects. The role would say the kind of
+control -- one that is pressed, toggled, adjusted or typed into -- and so
+which gestures reach it, which is what a screen reader needs too; how an
+adjusted one feels under a drag stays with `travel` and `wheel`, so a
+`knob` dragged sideways is still a knob. A role that names no kind --
+`group`, `label`, `list`, `scroll_area` -- takes no gesture, and a control
+that needs one says which kind it is.
 
 `bind` and `says` become two of the effects rather than two grammars, a new
 gesture is a new `on_` name rather than a new inference, and an event's
