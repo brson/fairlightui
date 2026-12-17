@@ -161,31 +161,40 @@ to each.
 
 ## Which examples are hosted so
 
-`nonogram` (a component's controller) and `glyphs` (the document's own,
-which writes the page of a library on show) are `DocumentApp::hosting`.
-Four are not, each for a reason a controller cannot meet:
+`nonogram` (a component's controller), `glyphs` (the document's own,
+which writes the page of a library on show), and `showcase` and `mixer`
+(the document's own, writing the model from the clock before each frame by
+`Controller::frame`: a waveform, and meters an audio engine drives) are
+`DocumentApp::hosting`. Two are not, each for a reason a controller cannot
+meet:
 
-- `showcase` and `mixer` write the model at every frame, from the clock:
-  a waveform, and meters an audio engine drives.
 - `finish` changes the scene built, setting the material it edits in the
   scene's table.
 - `typography` measures the paragraph drawn, with the frame's text
   metrics, and builds the frame again with the numbers. `laid_out` may now
   meet it, if what it measures can be read from the scene.
 
-Each answers `next_frame` itself: `finish` waits on the file, and the other
-three draw at every refresh, as their documents read `t`. `typography`'s
-does at every page, since the `let` its animated readout is in is made at
-every frame whether the page draws it or not.
+Each answers `next_frame` itself: `finish` waits on the file, and
+`typography` draws at every refresh, as its document reads `t`, at every
+page, since the `let` its animated readout is in is made at every frame
+whether the page draws it or not.
+
+## The clock
+
+`Controller::frame(scope, t)` is called before every frame, on the
+controllers of the instances drawn and the document's own, and what it
+writes is in the frame and heard by whoever reads it. A host builds a frame
+only when something may have changed, so a controller whose writes move
+with the clock says so, `Controller::ticking`, and `Hosted::reads_clock` --
+the document reading `t`, or a drawn controller ticking -- is what
+`DocumentView` asks to build at every refresh. The mixer's document reads
+no clock; its engine ticking is what runs its meters. The showcase's reads
+it anyway, for its animations.
 
 ## What is still an `App` of one's own
 
-A model written before every frame whatever happened -- the mixer's
-meters, which an audio engine drives -- has no controller hook: a
-controller hears intents and slots, not frames. Such an app still wraps a
-`Hosted`, and the guide says to copy `DocumentApp`'s `next_frame` and
-`wake`. A controller hook for the frame, `frame(scope, t)`, with a say in
-`next_frame`, would close it; nothing needs it yet but the demos.
+`finish` and `typography`, for the reasons above: each needs more of the
+frame than a model to write into.
 
 Also not done: a control the document marks as what back does
 (`back = true`), which would let a document with no Rust behind it go back

@@ -2108,3 +2108,52 @@ scene { size = (10px, 10px); key { id = inner; says = act } }
         }
     }
 }
+
+/// Writes the clock into the document before each frame, when it ticks.
+struct Clock {
+    ticks: bool,
+}
+
+impl Controller for Clock {
+    fn start(&mut self, _: &mut Scope<'_>) {}
+
+    fn frame(&mut self, scope: &mut Scope<'_>, t: f64) {
+        scope.set("n", Value::num(t as f32));
+    }
+
+    fn ticking(&self) -> bool {
+        self.ticks
+    }
+}
+
+/// What a controller writes before a frame is in that frame, and heard by
+/// an instance that reads it; and one that says it ticks is a host's reason
+/// to build again unasked, as a document that reads the clock is.
+#[test]
+fn a_controller_writes_the_clock_into_each_frame() {
+    let (_dir, main) = files(&[
+        (
+            "main.fui",
+            "use \"doubled.fui\" as doubled\nmodel { n: number = 0; twice: number = 0 }\n\
+             scene { size = (100px, 100px); column { doubled { id = d; n = model.n; twice = model.twice }; text { content = \"{model.n} {model.twice}\" } } }\n",
+        ),
+        ("doubled.fui", DOUBLED),
+    ]);
+    for ticks in [true, false] {
+        let mut h = Hosted::new(open(&main));
+        h.control(main.parent().unwrap().join("doubled.fui"), |_| Box::new(Double));
+        h.control_root(move |_| Box::new(Clock { ticks }));
+        let at = |h: &mut Hosted, t: f64| -> String {
+            let scene = h.frame(t, &mut FixedMetrics::default());
+            assert_eq!(h.error(), None);
+            scene.display.cmds.iter().find_map(|c| match c {
+                Cmd::Text { spec, .. } => Some(spec.text.as_str().to_string()),
+                _ => None,
+            }).expect("the text")
+        };
+        assert_eq!(at(&mut h, 1.0), "1 2", "written before the frame, and heard by the instance in it");
+        assert_eq!(at(&mut h, 3.0), "3 6");
+        assert!(!h.doc.reads_clock(), "the document itself reads no clock");
+        assert_eq!(h.reads_clock(), ticks, "the controller says whether a later frame would differ");
+    }
+}

@@ -1780,6 +1780,7 @@ hosted.control("board.fui", |path| Box::new(Board::new(/* ... */)));
 | `apply` | on every intent on a control inside the instance, after the document has applied the binding |
 | `changed` | when a slot the instance reads (not `out`) was written by something other than this controller |
 | `laid_out` | after every frame built, with the scene: what only the layout knows, as how many lines of a list fit; a write that changes a slot builds the frame once more |
+| `frame` | before every frame, with the time: what moves with the clock, as a meter's level; with `ticking`, which says it does, so a host builds a frame at every refresh |
 
 Each gets a `Scope`, which reads and writes the instance's slots by the
 component's short names (`get`, `set`), names its controls

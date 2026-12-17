@@ -100,7 +100,8 @@ impl DocumentView {
     }
 
     /// The scene at `t`: the one last built, the same `Arc`, unless what it
-    /// is built from has changed since or the document reads the clock.
+    /// is built from has changed since or it moves with the clock; see
+    /// [`Hosted::reads_clock`].
     pub fn scene(&mut self, t: f64, metrics: &mut dyn TextMeasure) -> Arc<Scene> {
         self.refresh();
         if self.stale() {
@@ -112,7 +113,7 @@ impl DocumentView {
     /// Whether [`scene`](Self::scene) would build a scene other than the
     /// last, for a saved file aside, which [`wake`](Self::wake) says.
     pub fn stale(&self) -> bool {
-        self.hosted.doc.reads_clock() || self.built.as_ref().is_none_or(|(was, _)| *was != self.inputs())
+        self.hosted.reads_clock() || self.built.as_ref().is_none_or(|(was, _)| *was != self.inputs())
     }
 
     /// The scene last built, if one has been.
@@ -156,11 +157,11 @@ impl DocumentView {
     }
 
     /// When to build again unasked: at every refresh while the document
-    /// reads the clock, to look for a save while it can change, and
-    /// otherwise not.
+    /// reads the clock or a controller writes what moves with it, to look
+    /// for a save while it can change, and otherwise not.
     pub fn next_frame(&self) -> NextFrame {
         let doc = &self.hosted.doc;
-        match (doc.reads_clock(), doc.can_change()) {
+        match (self.hosted.reads_clock(), doc.can_change()) {
             (true, _) => NextFrame::Now,
             (false, true) => NextFrame::After(crate::RELOAD_POLL),
             (false, false) => NextFrame::Idle,
@@ -228,6 +229,12 @@ impl DocumentApp {
     pub fn hosted(&self) -> std::cell::Ref<'_, Hosted> {
         std::cell::Ref::map(self.view.borrow(), DocumentView::hosted)
     }
+
+    /// The same, for a test to write into; a write that changes the model
+    /// is seen by the next frame.
+    pub fn hosted_mut(&mut self) -> &mut Hosted {
+        self.view.get_mut().hosted_mut()
+    }
 }
 
 /// Everything wrong with the document at `path`, for `--check`: whatever
@@ -270,9 +277,10 @@ pub fn check_in(files: fairlightui_lang::DynFs, path: &std::path::Path, mode: fa
 }
 
 impl App for DocumentApp {
-    /// Every refresh while the document reads `t`; otherwise only often
-    /// enough to notice the file being saved, since nothing else about it
-    /// changes without input; and never, for files that cannot be saved.
+    /// Every refresh while the document reads `t` or a controller ticks;
+    /// otherwise only often enough to notice the file being saved, since
+    /// nothing else about it changes without input; and never, for files
+    /// that cannot be saved.
     fn next_frame(&self, _t: f64) -> NextFrame {
         self.view.borrow().next_frame()
     }

@@ -5,10 +5,11 @@
 //!     cargo run --release -p fairlightui-view --example showcase -- --png /tmp/s.png
 //!
 //! `showcase.fui` is all of it but the signal. A waveform moving every frame
-//! is computed, not drawn, so before each frame this writes 2048 samples of a
-//! stand-in signal into the document's `series`, as the envelope the column
-//! series draws, and 256 of the same signal into `wave`, as the path drawn
-//! beside it. The document reads them like any other slot.
+//! is computed, not drawn, so the document's own controller, [`Signal`],
+//! writes 2048 samples of a stand-in signal into its `series` before each
+//! frame, as the envelope the column series draws, and 256 of the same
+//! signal into `wave`, as the path drawn beside it. The document reads them
+//! like any other slot, and `DocumentApp` hosts it as it does any document.
 //!
 //! `SHOWCASE_PAGE=2` picks the starting page and `SHOWCASE_LAYERS=101010` the
 //! shading switches, one character each, which is what lets `--png` capture
@@ -16,15 +17,12 @@
 //! and nothing else. The document is reloaded when it is saved, and keeps its
 //! settings.
 
-use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use fairlightui_core::node::Id;
-use fairlightui_core::text::TextMeasure;
-use fairlightui_core::ui::Action;
-use fairlightui_lang::{Document, Hosted, Model, Value};
+use fairlightui_lang::{Controller, Document, Hosted, Model, Scope, Value};
+use fairlightui_view::document::DocumentApp;
 
 const PAGES: usize = 5;
 
@@ -49,8 +47,8 @@ fn sample(i: usize, n: usize, t: f64) -> f32 {
     0.5 + a * env * 0.45
 }
 
-/// Write the signal at time `t` into the document's model.
-fn signal(model: &mut Model, t: f64) {
+/// The signal at time `t`: the series' columns, and the path through it.
+fn signal(t: f64) -> (Value, Value) {
     // Each column spans the sample and its mirror about the centre line, so
     // the series reads as an envelope rather than a one-sided trace.
     let series: Arc<[Value]> = (0..SERIES)
@@ -62,14 +60,30 @@ fn signal(model: &mut Model, t: f64) {
             ]))
         })
         .collect();
-    model.set("series", Value::List(series));
-
     let mut wave = String::with_capacity(POINTS * 16);
     for i in 0..POINTS {
         let verb = if i == 0 { 'M' } else { 'L' };
         write!(wave, "{verb} {:.4},{:.4} ", i as f32 / (POINTS - 1) as f32, sample(i, POINTS, t)).expect("a string takes any write");
     }
-    model.set("wave", Value::Str(wave.trim_end().to_string().into()));
+    (Value::List(series), Value::Str(wave.trim_end().to_string().into()))
+}
+
+/// The Rust behind `showcase.fui`: the signal, written before each frame.
+struct Signal;
+
+impl Controller for Signal {
+    fn start(&mut self, _: &mut Scope<'_>) {}
+
+    fn frame(&mut self, scope: &mut Scope<'_>, t: f64) {
+        let (series, wave) = signal(t);
+        scope.set("series", series);
+        scope.set("wave", wave);
+    }
+
+    /// The signal moves with the clock.
+    fn ticking(&self) -> bool {
+        true
+    }
 }
 
 /// The starting state the environment asks for, written over the document's.
@@ -86,52 +100,17 @@ fn start_from_env(model: &mut Model, var: impl Fn(&str) -> Option<String>) {
     }
 }
 
-struct Showcase {
-    hosted: RefCell<Hosted>,
-}
-
-impl Showcase {
-    fn new(path: PathBuf) -> Showcase {
-        let mut doc = Document::open(&path).unwrap_or_else(|e| {
-            eprintln!("{e}");
-            std::process::exit(1);
-        });
-        start_from_env(&mut doc.model, |k| std::env::var(k).ok());
-        Showcase { hosted: RefCell::new(Hosted::new(doc)) }
-    }
-}
-
-impl fairlightui_view::App for Showcase {
-    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
-        let mut hosted = self.hosted.borrow_mut();
-        hosted.reload_if_changed(|old, new| new.model.carry(&old.model));
-        signal(&mut hosted.doc.model, t);
-        hosted.frame(t, metrics)
-    }
-
-    fn apply(&mut self, action: Action) {
-        self.hosted.borrow_mut().apply(action);
-    }
-
-    fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
-        self.hosted.borrow().doc.pointer(hover, pressed);
-    }
-
-    fn scheme(&mut self, scheme: fairlightui_view::Scheme) {
-        self.hosted.get_mut().set_scheme(scheme);
-    }
-
-    fn title(&self) -> &str {
-        "fairlightui — showcase"
-    }
-
-    fn generation(&self) -> u64 {
-        self.hosted.borrow().generation()
-    }
-
-    fn notices(&self) -> Vec<fairlightui_view::Notice> {
-        self.hosted.borrow_mut().take_notices()
-    }
+/// The showcase, starting as the environment asks, and keeping its settings
+/// when the document is saved.
+fn showcase(path: PathBuf) -> DocumentApp {
+    let mut doc = Document::open(&path).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1);
+    });
+    start_from_env(&mut doc.model, |k| std::env::var(k).ok());
+    let mut hosted = Hosted::new(doc);
+    hosted.control_root(|_| Box::new(Signal));
+    DocumentApp::hosting(hosted).titled("fairlightui — showcase").carrying()
 }
 
 fn path() -> PathBuf {
@@ -139,7 +118,7 @@ fn path() -> PathBuf {
 }
 
 fn main() {
-    fairlightui_view::run(|| Showcase::new(path()));
+    fairlightui_view::run(|| showcase(path()));
 }
 
 #[cfg(test)]
@@ -149,9 +128,9 @@ mod tests {
     use fairlightui_core::text::FixedMetrics;
     use fairlightui_view::App as _;
 
-    fn on_page(page: usize) -> Showcase {
-        let s = Showcase::new(path());
-        s.hosted.borrow_mut().doc.model.set("page", Value::int(page as i64));
+    fn on_page(page: usize) -> DocumentApp {
+        let mut s = showcase(path());
+        s.hosted_mut().doc.model.set("page", Value::int(page as i64));
         s
     }
 
@@ -160,13 +139,15 @@ mod tests {
         let mut doc = Document::open_strict(path()).unwrap_or_else(|e| panic!("{e}"));
         for page in 0..PAGES {
             doc.model.set("page", Value::int(page as i64));
-            signal(&mut doc.model, 1.0);
+            let (series, wave) = signal(1.0);
+            doc.model.set("series", series);
+            doc.model.set("wave", wave);
             doc.scene(1.0, &mut FixedMetrics::default()).unwrap_or_else(|e| panic!("page {page}: {e}"));
         }
     }
 
     /// The column series and the path, as the first page drew them at `t`.
-    fn waveform(s: &Showcase, t: f64) -> (usize, Vec<String>) {
+    fn waveform(s: &DocumentApp, t: f64) -> (usize, Vec<String>) {
         let scene = s.scene(t, &mut FixedMetrics::default());
         let columns = scene
             .display

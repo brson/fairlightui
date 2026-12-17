@@ -7,7 +7,8 @@
 //! `mixer.fui` is everything you see and everything you can change: the
 //! faders, pans and mutes are its own model's slots, and its controls write
 //! them with no Rust involved. What a document cannot be is an audio engine,
-//! so that is what this file is. Before each frame [`Engine::run`] reads the
+//! so that is what this file is: the document's own controller, which
+//! `DocumentApp` hosts as it does any. Before each frame [`Engine`] reads the
 //! slots the controls wrote and writes back what each channel and the bus are
 //! sending, and the meters and the clip lamp draw those. A channel's meter is
 //! its own envelope times its fader, the master meter is the sum of what the
@@ -17,14 +18,11 @@
 //! settings across the reload: the new document's model starts from the old
 //! one's wherever the two have a slot in common.
 
-use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use fairlightui_core::node::Id;
-use fairlightui_core::text::TextMeasure;
-use fairlightui_core::ui::Action;
-use fairlightui_lang::{Document, Hosted, Model, Value};
+use fairlightui_lang::{Controller, Document, Hosted, Scope, Value};
+use fairlightui_view::document::DocumentApp;
 
 const CHANNELS: usize = 4;
 
@@ -46,12 +44,12 @@ impl Engine {
         v * v
     }
 
-    /// Read the controls from `model` and write the levels into it.
-    fn run(model: &mut Model, t: f64) {
-        let gain = nums(model, "gain");
-        let pan = nums(model, "pan");
-        let muted = bools(model, "muted");
-        let master = model.get("master").and_then(Value::as_num).expect("`master` is a number");
+    /// Read the controls from `scope` and write the levels into it.
+    fn run(scope: &mut Scope<'_>, t: f64) {
+        let gain = nums(scope.get("gain"), "gain");
+        let pan = nums(scope.get("pan"), "pan");
+        let muted = bools(scope.get("muted"), "muted");
+        let master = scope.get("master").as_num().expect("`master` is a number");
 
         let (mut left, mut right) = (Vec::new(), Vec::new());
         for i in 0..CHANNELS {
@@ -64,79 +62,56 @@ impl Engine {
         let bus_left = left.iter().sum::<f32>() * k;
         let bus_right = right.iter().sum::<f32>() * k;
 
-        model.set("left", list(left.into_iter().map(Value::num)));
-        model.set("right", list(right.into_iter().map(Value::num)));
-        model.set("bus_left", Value::num(bus_left));
-        model.set("bus_right", Value::num(bus_right));
-        model.set("clipping", Value::Bool(bus_left.max(bus_right) >= CLIP));
+        scope.set("left", list(left.into_iter().map(Value::num)));
+        scope.set("right", list(right.into_iter().map(Value::num)));
+        scope.set("bus_left", Value::num(bus_left));
+        scope.set("bus_right", Value::num(bus_right));
+        scope.set("clipping", Value::Bool(bus_left.max(bus_right) >= CLIP));
     }
 }
 
-/// A list slot of `CHANNELS` values, each read by `read`.
-fn channels<T>(model: &Model, name: &str, read: fn(&Value) -> Option<T>) -> Vec<T> {
-    let Some(Value::List(xs)) = model.get(name) else { panic!("`{name}` is a list") };
+impl Controller for Engine {
+    fn start(&mut self, _: &mut Scope<'_>) {}
+
+    fn frame(&mut self, scope: &mut Scope<'_>, t: f64) {
+        Engine::run(scope, t);
+    }
+
+    /// The channels' envelopes move with the clock.
+    fn ticking(&self) -> bool {
+        true
+    }
+}
+
+/// The list slot `name`, of `CHANNELS` values, each read by `read`.
+fn channels<T>(slot: &Value, name: &str, read: fn(&Value) -> Option<T>) -> Vec<T> {
+    let Value::List(xs) = slot else { panic!("`{name}` is a list") };
     assert_eq!(xs.len(), CHANNELS, "`{name}` has one entry per channel");
     xs.iter().map(|x| read(x).unwrap_or_else(|| panic!("`{name}` holds {x:?}"))).collect()
 }
 
-fn nums(model: &Model, name: &str) -> Vec<f32> {
-    channels(model, name, Value::as_num)
+fn nums(slot: &Value, name: &str) -> Vec<f32> {
+    channels(slot, name, Value::as_num)
 }
 
-fn bools(model: &Model, name: &str) -> Vec<bool> {
-    channels(model, name, Value::as_bool)
+fn bools(slot: &Value, name: &str) -> Vec<bool> {
+    channels(slot, name, Value::as_bool)
 }
 
 fn list(xs: impl Iterator<Item = Value>) -> Value {
     Value::List(xs.collect::<Arc<[Value]>>())
 }
 
-/// The mixer document, with the engine running under it.
-struct Mixer {
-    hosted: RefCell<Hosted>,
-}
-
-impl Mixer {
-    fn new(path: PathBuf) -> Mixer {
-        let doc = Document::open(&path).unwrap_or_else(|e| {
-            eprintln!("{e}");
-            std::process::exit(1);
-        });
-        Mixer { hosted: RefCell::new(Hosted::new(doc)) }
-    }
-}
-
-impl fairlightui_view::App for Mixer {
-    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
-        let mut hosted = self.hosted.borrow_mut();
-        hosted.reload_if_changed(|old, new| new.model.carry(&old.model));
-        Engine::run(&mut hosted.doc.model, t);
-        hosted.frame(t, metrics)
-    }
-
-    fn apply(&mut self, action: Action) {
-        self.hosted.borrow_mut().apply(action);
-    }
-
-    fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
-        self.hosted.borrow().doc.pointer(hover, pressed);
-    }
-
-    fn scheme(&mut self, scheme: fairlightui_view::Scheme) {
-        self.hosted.get_mut().set_scheme(scheme);
-    }
-
-    fn title(&self) -> &str {
-        "fairlightui - mixer"
-    }
-
-    fn generation(&self) -> u64 {
-        self.hosted.borrow().generation()
-    }
-
-    fn notices(&self) -> Vec<fairlightui_view::Notice> {
-        self.hosted.borrow_mut().take_notices()
-    }
+/// The mixer document, with the engine running under it, keeping its
+/// settings when the document is saved.
+fn mixer(path: PathBuf) -> DocumentApp {
+    let doc = Document::open(&path).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1);
+    });
+    let mut hosted = Hosted::new(doc);
+    hosted.control_root(|_| Box::new(Engine));
+    DocumentApp::hosting(hosted).titled("fairlightui - mixer").carrying()
 }
 
 fn path() -> PathBuf {
@@ -144,37 +119,48 @@ fn path() -> PathBuf {
 }
 
 fn main() {
-    fairlightui_view::run(|| Mixer::new(path()));
+    fairlightui_view::run(|| mixer(path()));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use fairlightui_core::fit::Fit;
+    use fairlightui_core::node::Id;
+    use fairlightui_lang::Model;
     use fairlightui_core::interact::Event;
     use fairlightui_core::window::DevicePoint;
     use fairlightui_core::text::FixedMetrics;
     use fairlightui_core::ui::Ui;
     use fairlightui_view::App as _;
 
-    fn model(m: &Mixer) -> std::cell::Ref<'_, Model> {
-        std::cell::Ref::map(m.hosted.borrow(), |h| &h.doc.model)
+    fn model(m: &DocumentApp) -> std::cell::Ref<'_, Model> {
+        std::cell::Ref::map(m.hosted(), |h| &h.doc.model)
     }
 
-    fn num(m: &Mixer, name: &str) -> f32 {
+    fn num(m: &DocumentApp, name: &str) -> f32 {
         model(m).get(name).and_then(Value::as_num).unwrap()
+    }
+
+    /// The list slot `name`, a number or a flag per channel.
+    fn nums_of(m: &DocumentApp, name: &str) -> Vec<f32> {
+        nums(model(m).get(name).expect("a slot"), name)
+    }
+
+    fn bools_of(m: &DocumentApp, name: &str) -> Vec<bool> {
+        bools(model(m).get(name).expect("a slot"), name)
     }
 
     /// Where `id` is drawn, in the window's pixels, which with no fit are
     /// the scene's.
-    fn centre(m: &Mixer, id: Id) -> DevicePoint {
+    fn centre(m: &DocumentApp, id: Id) -> DevicePoint {
         let s = m.scene(0.0, &mut FixedMetrics::default());
         let e = s.display.semantics.iter().find(|e| e.id == Some(id)).expect("the control is drawn");
         Fit::IDENTITY.point(e.rect.center())
     }
 
     /// Run events through the real router, drawing a frame before each.
-    fn events(m: &mut Mixer, ui: &mut Ui, evs: impl IntoIterator<Item = Event>) {
+    fn events(m: &mut DocumentApp, ui: &mut Ui, evs: impl IntoIterator<Item = Event>) {
         let mut metrics = FixedMetrics::default();
         for ev in evs {
             let s = m.scene(0.0, &mut metrics);
@@ -184,7 +170,7 @@ mod tests {
         }
     }
 
-    fn click(m: &mut Mixer, ui: &mut Ui, id: Id) {
+    fn click(m: &mut DocumentApp, ui: &mut Ui, id: Id) {
         let p = centre(m, id);
         events(m, ui, [Event::down(p, 0.0), Event::up(p, 0.05)]);
     }
@@ -194,16 +180,16 @@ mod tests {
 
     #[test]
     fn muting_a_channel_silences_its_meters_and_unmute_restores_them() {
-        let mut m = Mixer::new(path());
+        let mut m = mixer(path());
         let mut ui = Ui::new();
-        let level = |m: &Mixer| {
+        let level = |m: &DocumentApp| {
             m.scene(T, &mut FixedMetrics::default());
-            nums(&model(m), "left")[1] + nums(&model(m), "right")[1]
+            nums_of(m, "left")[1] + nums_of(m, "right")[1]
         };
         assert!(level(&m) > 0.0);
 
         click(&mut m, &mut ui, Id::new("mute[1]/hit"));
-        assert_eq!(bools(&model(&m), "muted"), [false, true, false, false]);
+        assert_eq!(bools_of(&m, "muted"), [false, true, false, false]);
         assert_eq!(level(&m), 0.0);
 
         click(&mut m, &mut ui, Id::new("mute[1]/hit"));
@@ -212,12 +198,22 @@ mod tests {
         click(&mut m, &mut ui, Id::new("mute[0]/hit"));
         click(&mut m, &mut ui, Id::new("mute[3]/hit"));
         click(&mut m, &mut ui, Id::new("clear/hit"));
-        assert_eq!(bools(&model(&m), "muted"), [false; CHANNELS]);
+        assert_eq!(bools_of(&m, "muted"), [false; CHANNELS]);
+    }
+
+    /// The document reads no clock; the engine moves with it, and that is
+    /// what has the host build a frame at every refresh, so the meters run.
+    #[test]
+    fn the_engine_asks_for_a_frame_at_every_refresh() {
+        let m = mixer(path());
+        m.scene(T, &mut FixedMetrics::default());
+        assert!(!m.hosted().doc.reads_clock());
+        assert!(matches!(m.next_frame(T), fairlightui_view::NextFrame::Now));
     }
 
     #[test]
     fn the_bus_is_the_channels_through_the_master() {
-        let mut m = Mixer::new(path());
+        let mut m = mixer(path());
         m.scene(T, &mut FixedMetrics::default());
         let bus = num(&m, "bus_left");
         assert!(bus > 0.0);
@@ -229,7 +225,7 @@ mod tests {
 
     #[test]
     fn the_lamp_lights_when_the_bus_clips() {
-        let mut m = Mixer::new(path());
+        let mut m = mixer(path());
         m.scene(T, &mut FixedMetrics::default());
         assert_eq!(model(&m).get("clipping").and_then(Value::as_bool), Some(false));
 
@@ -246,19 +242,19 @@ mod tests {
 
     #[test]
     fn dragging_a_fader_writes_its_slot() {
-        let mut m = Mixer::new(path());
+        let mut m = mixer(path());
         let mut ui = Ui::new();
-        let before = nums(&model(&m), "gain")[2];
+        let before = nums_of(&m, "gain")[2];
         let p = centre(&m, Id::new("gain[2]/hit"));
         let up = p.offset(0.0, -30.0);
         events(&mut m, &mut ui, [Event::down(p, 0.0), Event::moved(up, 0.1), Event::up(up, 0.2)]);
-        let after = nums(&model(&m), "gain")[2];
+        let after = nums_of(&m, "gain")[2];
         assert!(after > before, "{before} to {after}");
         // The other channels are where they were.
-        assert_eq!(nums(&model(&m), "gain")[0], 0.8);
+        assert_eq!(nums_of(&m, "gain")[0], 0.8);
     }
 
-    fn model_mut(m: &mut Mixer) -> std::cell::RefMut<'_, Model> {
-        std::cell::RefMut::map(m.hosted.borrow_mut(), |h| &mut h.doc.model)
+    fn model_mut(m: &mut DocumentApp) -> &mut Model {
+        &mut m.hosted_mut().doc.model
     }
 }

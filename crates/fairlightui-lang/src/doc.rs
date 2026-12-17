@@ -3923,10 +3923,11 @@ fn is_self(e: &ast::Expr) -> bool {
 ///
 /// It hears of its instance three ways: `start`, `apply` for an intent on a
 /// control inside it, and `changed` for a slot it reads that something else
-/// wrote. And it sees where its instance was laid out, by `laid_out`, and
-/// what its host tells it, by [`Hosted::tell`]. The last is how instances talk to each other: a header's NEW
-/// button writes `model.fresh`, which the board was passed, and the board's
-/// controller is told.
+/// wrote. It sees the clock before each frame, by `frame`, where its
+/// instance was laid out after, by `laid_out`, and what its host tells it,
+/// by [`Hosted::tell`]. Instances talk to each other through the slots they
+/// are passed: a header's NEW button writes `model.fresh`, which the board
+/// was passed, and the board's controller is told.
 pub trait Controller: Any {
     /// Write what the instance shows.
     ///
@@ -3981,6 +3982,28 @@ pub trait Controller: Any {
     /// `scene.display.semantics`; its rect is in the document's units.
     fn laid_out(&mut self, scope: &mut Scope<'_>, scene: &fairlightui_core::scene::Scene) {
         let _ = (scope, scene);
+    }
+
+    /// A frame at time `t` is about to be built: write what moves with the
+    /// clock, as a meter's level or a waveform.
+    ///
+    /// Called on the controllers of the instances drawn, and the document's
+    /// own, before every frame, and what they write is in it, and heard by
+    /// whoever reads it first. A host builds a frame only when something
+    /// it is built from may have changed, so one whose writes here move
+    /// with the clock says so, by [`ticking`](Self::ticking), to be given a
+    /// frame at every refresh.
+    fn frame(&mut self, scope: &mut Scope<'_>, t: f64) {
+        let _ = (scope, t);
+    }
+
+    /// Whether what [`frame`](Self::frame) writes moves with the clock, so
+    /// a frame later could show something new with nothing else changed:
+    /// what a document that reads `t` is to its host. Asked of the
+    /// controllers of the instances drawn after each frame; the default is
+    /// that it does not.
+    fn ticking(&self) -> bool {
+        false
     }
 }
 
@@ -4654,6 +4677,7 @@ impl Hosted {
         // -- and nothing is said about it either: the first pass complains
         // of slots the controller had not yet stored, which under `--strict`
         // fails the frame, so what it said is forgotten.
+        self.tick(t);
         let mark = self.doc.warnings.borrow().mark();
         let mut scene = self.doc.scene(t, metrics);
         if self.attach() {
@@ -4734,6 +4758,29 @@ impl Hosted {
         }
         self.step(|h, wrote| h.start(&new, wrote));
         true
+    }
+
+    /// Tell the controllers of the instances drawn, and the document's own,
+    /// that a frame at `t` is about to be built; see [`Controller::frame`].
+    fn tick(&mut self, t: f64) {
+        let drawn: Vec<usize> = (0..self.controllers.len()).filter(|&i| self.controllers[i].drawn).collect();
+        if drawn.is_empty() {
+            return;
+        }
+        self.step(|h, wrote| {
+            for i in drawn {
+                h.with(i, wrote, |c, scope| c.frame(scope, t));
+            }
+        });
+    }
+
+    /// Whether a frame later could look different with nothing else
+    /// changed: the last frame read the clock, or a controller of an
+    /// instance it drew writes what moves with it; see
+    /// [`Controller::ticking`]. What a host asks to know when to build
+    /// again unasked.
+    pub fn reads_clock(&self) -> bool {
+        self.doc.reads_clock() || self.controllers.iter().any(|c| c.drawn && !c.stopped && c.controller.ticking())
     }
 
     /// Show the controllers of the instances drawn where `scene` laid them

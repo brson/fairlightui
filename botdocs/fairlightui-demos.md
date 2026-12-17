@@ -28,8 +28,8 @@ is the [primer](fairlightui-language-primer.md) and the
 | shape | Rust | example |
 | --- | --- | --- |
 | A document alone | none: `fairlightui-view panel.fui` | `uilib/knob.fui`, `swatches/*.fui` |
-| A document the host writes into | a `Hosted`, and model writes before each frame | `mixer`, `showcase`, `glyphs`, `typography`, `finish` |
-| A document with controllers | `Hosted::control` and a `Controller` per component | `nonogram` |
+| A document the host writes into | a `Hosted`, and model writes before each frame | `typography`, `finish` |
+| A document with controllers | `Hosted::control` and a `Controller` per component, or `control_root` for the document's own, hosted by `DocumentApp` | `nonogram`, `glyphs`, `mixer`, `showcase` |
 | A scene built in Rust | core's `Builder`, `layout`, `display` | `stages`, `tiles`, the tests |
 | A scene file | none: `fairlightui-view scene.flui` | `--dump` output |
 
@@ -283,11 +283,43 @@ fairlightui_view::run(move || DocumentApp::hosting(hosted).titled("Game"));
 `.carrying()` keeps the slots the old and new models share across a
 reload, for a controller that writes only some of the model.
 
-Host the `Hosted` yourself only to write into the model before every frame
-whatever happened, as a meter driven by an audio engine does. The `App` is
-then a reload and a write before the frame, and delegations; copy
-`DocumentApp`'s `next_frame` and `wake` too, or it builds a scene at every
-refresh:
+A model written before every frame whatever happened, as a meter driven by
+an audio engine is, is a controller's `frame`, with `ticking` saying it
+moves with the clock, so `DocumentApp` builds a frame at every refresh:
+
+```rust
+use fairlightui_lang::{Controller, Document, Hosted, Scope, Value};
+use fairlightui_view::document::DocumentApp;
+
+struct Level;
+
+impl Controller for Level {
+    fn start(&mut self, _: &mut Scope<'_>) {}
+
+    fn frame(&mut self, scope: &mut Scope<'_>, t: f64) {
+        scope.set("level", Value::num((t.sin() * 0.5 + 0.5) as f32));
+    }
+
+    fn ticking(&self) -> bool {
+        true
+    }
+}
+
+let mut hosted = Hosted::new(Document::open("meter.fui")?);
+hosted.control_root(|_| Box::new(Level));
+fairlightui_view::run(move || DocumentApp::hosting(hosted).carrying());
+```
+
+`mixer` is this shape at full size: the faders, pans and mutes are the
+document's own slots, and its `Engine` reads them and writes the levels
+before each frame. `showcase` writes its waveform so.
+
+Host the `Hosted` yourself only for what needs more of the frame than a
+model to write into: to change the scene built, as `finish` sets the
+material it edits in the scene's table, or to measure with the frame's
+text metrics, as `typography` does. The `App` is then a reload, what it
+does around the frame, and delegations; copy `DocumentApp`'s `next_frame`
+and `wake` too, or it builds a scene at every refresh:
 
 ```rust
 use std::cell::RefCell;
@@ -326,10 +358,6 @@ impl App for Host {
     }
 }
 ```
-
-`mixer` is this shape at full size: the faders, pans and mutes are the
-document's own slots, and `Engine::run` reads them and writes the levels
-before each frame.
 
 | piece | what |
 | --- | --- |
@@ -439,6 +467,8 @@ every press.
 | `apply(scope, action)` | ignores it | an intent on a control inside the instance, after the document applied its binding; a control in a nested instance with no controller comes here too |
 | `changed(scope, slot)` | ignores it | a slot the instance reads holds something new that this controller did not write; never for an `out` slot |
 | `laid_out(scope, scene)` | ignores it | after every frame built, for the instances drawn: where their controls landed, as `scene.display.semantics` has them by `scope.id(..)`; a write that changes a slot builds the frame once more, and that is the one seen |
+| `frame(scope, t)` | ignores it | before every frame, for the instances drawn and the document's own: write what moves with the clock, as a meter or a waveform; what it writes is in that frame |
+| `ticking()` | false | whether what `frame` writes moves with the clock, so the host builds a frame at every refresh, as for a document that reads `t`; see `Hosted::reads_clock` |
 | `back(scope) -> bool` | goes nowhere | the system's back, as Android's button: asked of the controllers of the instances drawn, innermost first, and the document's own last, until one goes somewhere; where none does, the host does what the system would |
 
 | `Scope` | what |
