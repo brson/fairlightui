@@ -283,7 +283,7 @@ checksum = "5cbd9c428498e281ab69f12481329beaf49df5490f39aa4625950daa285d746a"
 dependencies = [
  "ariadne",
  "enum-iterator",
- "rustmax",
+ "rustmax 0.0.15",
  "salsa",
  "serde",
 ]
@@ -1128,7 +1128,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1152,7 +1152,7 @@ dependencies = [
 name = "fairlightui"
 version = "0.1.0"
 dependencies = [
- "rustmax",
+ "rustmax 0.0.16",
 ]
 
 [[package]]
@@ -1198,7 +1198,7 @@ dependencies = [
  "fairlightui-lang",
  "fairlightui-text",
  "megaspace-pipeliner",
- "rustmax",
+ "rustmax 0.0.16",
 ]
 
 [[package]]
@@ -1206,7 +1206,7 @@ name = "fairlightui-core"
 version = "0.1.0"
 dependencies = [
  "rustc-hash 2.1.3",
- "rustmax",
+ "rustmax 0.0.16",
  "taffy",
  "unicode-segmentation",
 ]
@@ -1217,7 +1217,7 @@ version = "0.1.0"
 dependencies = [
  "fairlightui-core",
  "fairlightui-lang",
- "rustmax",
+ "rustmax 0.0.16",
 ]
 
 [[package]]
@@ -1232,7 +1232,7 @@ dependencies = [
  "png",
  "pollster",
  "postcard",
- "rustmax",
+ "rustmax 0.0.16",
  "web-time",
  "wgpu",
  "winit",
@@ -1245,7 +1245,7 @@ dependencies = [
  "fairlightui-core",
  "fairlightui-derive",
  "fairlightui-lang",
- "rustmax",
+ "rustmax 0.0.16",
 ]
 
 [[package]]
@@ -1256,7 +1256,7 @@ dependencies = [
  "fairlightui-icons",
  "fairlightui-lang",
  "fairlightui-text",
- "rustmax",
+ "rustmax 0.0.16",
 ]
 
 [[package]]
@@ -1279,7 +1279,7 @@ dependencies = [
  "fairlightui-gpu",
  "fairlightui-lang",
  "fairlightui-text",
- "rustmax",
+ "rustmax 0.0.16",
  "web-time",
 ]
 
@@ -1301,7 +1301,7 @@ dependencies = [
  "fairlightui-text",
  "fairlightui-vio",
  "pollster",
- "rustmax",
+ "rustmax 0.0.16",
  "web-time",
  "wgpu",
 ]
@@ -1317,7 +1317,7 @@ dependencies = [
  "fairlightui-uilib",
  "fairlightui-vio",
  "rustc-hash 2.1.3",
- "rustmax",
+ "rustmax 0.0.16",
  "salsa",
 ]
 
@@ -1367,7 +1367,7 @@ dependencies = [
  "fairlightui-lang",
  "fairlightui-text",
  "pollster",
- "rustmax",
+ "rustmax 0.0.16",
  "web-time",
  "wgpu",
 ]
@@ -1376,7 +1376,7 @@ dependencies = [
 name = "fairlightui-vio"
 version = "0.1.0"
 dependencies = [
- "rustmax",
+ "rustmax 0.0.16",
 ]
 
 [[package]]
@@ -2153,6 +2153,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "itertools"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de7aab33a5f321dcd218eee5771b2b5fab21fcc09c39b40b7e2adb8fd882bfe8"
+dependencies = [
+ "either",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2264,7 +2273,7 @@ dependencies = [
  "log",
  "simd_cesu8",
  "thiserror 2.0.21",
- "walkdir",
+ "walkdir 2.5.0",
  "windows-link",
 ]
 
@@ -2463,7 +2472,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tera",
- "walkdir",
+ "walkdir 2.5.0",
 ]
 
 [[package]]
@@ -3259,9 +3268,9 @@ dependencies = [
 
 [[package]]
 name = "powerletters"
-version = "0.3.1"
+version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae8443df9118e7c1736ec59851e000316efed2e00b8074c0898793ddc92c7243"
+checksum = "ecc2bfa1160b1ad2a43e73c5f4e69e6464a8f04fd12e21fed2a8a2cb301b2248"
 
 [[package]]
 name = "ppv-lite86"
@@ -3401,7 +3410,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3705,7 +3714,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3762,7 +3771,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3835,7 +3844,7 @@ dependencies = [
  "regex",
  "reqwest",
  "rustc-hash 2.1.3",
- "rustmax-macros",
+ "rustmax-macros 0.0.15",
  "rustyline",
  "semver",
  "serde",
@@ -3852,9 +3861,83 @@ dependencies = [
  "tower",
  "unicode-segmentation",
  "url",
- "walkdir",
+ "walkdir 2.5.0",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+]
+
+[[package]]
+name = "rustmax"
+version = "0.0.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "490fbb969b709bf84efaeb4eb8076b37a37fec8f7b982f6464b11888e6ec5557"
+dependencies = [
+ "ahash",
+ "anyhow",
+ "base64",
+ "bindgen",
+ "bitflags 2.13.2",
+ "blake3",
+ "bytes",
+ "cfg-if",
+ "chrono",
+ "clap",
+ "comrak 1.3.0",
+ "crossbeam",
+ "derive_more",
+ "env_logger",
+ "extension-trait",
+ "flate2",
+ "futures",
+ "glob",
+ "hex",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "itertools 0.16.0",
+ "jiff 1.1.1",
+ "js-sys",
+ "json5",
+ "libc",
+ "libm",
+ "log",
+ "memchr",
+ "mime",
+ "nom 8.0.0",
+ "num-bigint",
+ "num_enum",
+ "powerletters",
+ "proc-macro2",
+ "proptest",
+ "quote",
+ "rand",
+ "rand_chacha",
+ "rand_pcg",
+ "rayon",
+ "regex",
+ "reqwest",
+ "rustc-hash 2.1.3",
+ "rustmax-macros 0.0.16",
+ "rustyline",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "syn 3.0.10",
+ "tar",
+ "tempfile",
+ "tera",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tower",
+ "unicode-segmentation",
+ "url",
+ "walkdir 3.1.1",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -3862,6 +3945,17 @@ name = "rustmax-macros"
 version = "0.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a67e344484115f137b569dc672c27afbafc55723b924823c8e2de4f8645c1e2"
+dependencies = [
+ "proc-macro-crate",
+ "proc-macro2",
+ "quote",
+]
+
+[[package]]
+name = "rustmax-macros"
+version = "0.0.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54d6314566a27217f19e308f0ee0a7cf4ff6e55324733fe75240e823e4478d14"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -4358,7 +4452,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4795,6 +4889,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "walkdir"
+version = "3.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d99cfc326f8bdfc7d9b8db9c2f02873a493eb56853f75a568893b4a9eaa843c2"
+dependencies = [
+ "cc",
+ "libc",
+ "same-file",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "want"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5204,7 +5310,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5565,6 +5671,12 @@ name = "xml-rs"
 version = "0.8.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "yansi"
