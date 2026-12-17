@@ -20,7 +20,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
-use fairlightui_core::display::DisplayList;
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Size};
 use fairlightui_core::node::Id;
@@ -29,7 +28,8 @@ use fairlightui_core::source::{Revision, SourceEdit};
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_core::window::{LogicalSize, ScaleFactor};
-use fairlightui_lang::{BoundTo, Controller, Document, Hosted, Notice, Scheme, Scope, Value};
+use fairlightui_host::document::DocumentView;
+use fairlightui_lang::{BoundTo, Controller, Document, Hosted, Scheme, Scope, Value};
 
 use crate::browser::Ident;
 use crate::inspector::{Command, Inspector, Mode, Source, Tab};
@@ -173,6 +173,7 @@ impl Controller for Frame {
 impl Writes for Frame {
     fn write(&mut self, scope: &mut Scope<'_>) {
         let insp = self.shared.insp.borrow();
+        scope.set("hidden", Value::Bool(!insp.shown));
         scope.set("w", Value::num(insp.width));
         scope.set("edge", Value::num(Inspector::edge(insp.width)));
         scope.set("collapsed", Value::Bool(insp.collapsed));
@@ -433,28 +434,10 @@ impl Writes for LightingControl {
 /// the scene last built, for a host that docks it against the window's
 /// right edge.
 pub struct Sidebar {
-    hosted: Hosted,
+    view: DocumentView,
     shared: Rc<Shared>,
-    /// What the router has under the pointer and what it holds down.
-    pointer: (Option<Id>, Vec<Id>),
-    /// The last scene built, what it was built from, and how it docks.
-    built: Option<(Built, Arc<Scene>, Dock)>,
-}
-
-/// Everything the sidebar's scene is built from but its model, so two equal
-/// ones, with no change to the model between, build the same scene.
-#[derive(Clone, PartialEq, Debug)]
-struct Built {
-    window: LogicalSize,
-    unit: ScaleFactor,
-    pointer: (Option<Id>, Vec<Id>),
-    scheme: Scheme,
-    generation: u64,
-    changes: u64,
-    shown: bool,
-    ui: f32,
-    panel_w: f32,
-    sidebar_w: f32,
+    /// How the scene last built docks, for the router.
+    dock: Option<Dock>,
 }
 
 impl Sidebar {
@@ -480,7 +463,13 @@ impl Sidebar {
         });
         let s = shared.clone();
         hosted.control_root(move |_| Box::new(Frame { shared: s.clone() }));
-        Ok(Sidebar { hosted, shared, pointer: (None, Vec::new()), built: None })
+        Ok(Sidebar { view: DocumentView::new(hosted), shared, dock: None })
+    }
+
+    /// The documents drawn, which reload themselves when saved, say what
+    /// they have to, and keep their last scene.
+    pub fn view(&mut self) -> &mut DocumentView {
+        &mut self.view
     }
 
     /// Have each controller made so far write what it shows again, after
@@ -496,10 +485,11 @@ impl Sidebar {
                 hosted.tell::<T, _>(path, |c, scope| c.write(scope));
             }
         }
-        write::<Frame>(&mut self.hosted, "");
-        write::<RigPage>(&mut self.hosted, "rig");
-        write::<FinishPage>(&mut self.hosted, "finish");
-        write::<LightingControl>(&mut self.hosted, "lighting");
+        let hosted = self.view.hosted_mut();
+        write::<Frame>(hosted, "");
+        write::<RigPage>(hosted, "rig");
+        write::<FinishPage>(hosted, "finish");
+        write::<LightingControl>(hosted, "lighting");
     }
 
     /// Show `insp`: the rig, and everything else of the viewer's the sidebar
@@ -556,7 +546,7 @@ impl Sidebar {
     /// Apply a gesture on the documents, and say what it asks of the window
     /// and of the viewed source.
     pub fn apply(&mut self, action: Action) -> Vec<Said> {
-        self.hosted.apply(action);
+        self.view.hosted_mut().apply(action);
         let outs = std::mem::take(&mut *self.shared.out.borrow_mut());
         let mut said = Vec::new();
         for out in outs {
@@ -581,36 +571,12 @@ impl Sidebar {
         said
     }
 
-    /// Reload the documents if one has been saved since, keeping what they
-    /// had if the new ones will not load.
-    pub fn refresh(&mut self) {
-        self.hosted.reload_if_changed(|_, _| {});
-    }
-
-    /// How many times the documents have been reloaded.
-    pub fn generation(&self) -> u64 {
-        self.hosted.generation()
-    }
-
-    /// What the sidebar has to say: reloads, and frames that failed.
-    pub fn take_notices(&mut self) -> Vec<Notice> {
-        self.hosted.take_notices()
-    }
-
-    /// Whether a file the documents were read from has been saved since it
-    /// was last looked at.
-    pub fn saved(&self) -> bool {
-        self.hosted.changed()
-    }
-
-    /// Draw in `scheme`, as the scene beside it is.
-    pub fn scheme(&mut self, scheme: Scheme) {
-        self.hosted.set_scheme(scheme);
-    }
-
     /// The sidebar for a `window` this big, at `unit` device pixels per
     /// logical one, lit and coloured as the prelude says rather than as the
-    /// viewed scene does, and where it goes: at the window's right edge.
+    /// viewed scene does, and where it goes: at the window's right edge,
+    /// across the panel's width whether or not it is folded, so the switch
+    /// that opens it stays where the one that closed it was, and taking from
+    /// the canvas only what it covers.
     ///
     /// The scene is in the document's own units and the fit is separate, as a
     /// scene's is, because that is what the router hit-tests with: handed a
@@ -619,42 +585,27 @@ impl Sidebar {
     /// Draw `scene.display.fitted(fit)`, and give the router the scene and the
     /// fit.
     ///
-    /// Empty when the sidebar is hidden, so the router finds nothing to hold.
+    /// Nothing is drawn when the sidebar is hidden, so the router finds
+    /// nothing to hold.
     ///
     /// Built again only when something it shows has changed; otherwise this
     /// is the scene the last call built, which is what lets a frame that only
     /// pans the canvas leave the sidebar's documents unevaluated.
-    pub fn scene(&mut self, window: LogicalSize, unit: ScaleFactor, metrics: &mut dyn TextMeasure) -> (&Scene, Fit) {
-        let built = self.built(window, unit);
-        if self.built.as_ref().is_none_or(|(was, ..)| *was != built) {
-            let (scene, dock) = self.build(&built, metrics);
-            self.built = Some((built, Arc::new(scene), dock));
-        }
-        let (_, scene, dock) = self.built.as_ref().expect("just built");
-        (&**scene, dock.fit(window, unit))
+    pub fn scene(&mut self, window: LogicalSize, unit: ScaleFactor, metrics: &mut dyn TextMeasure) -> (Arc<Scene>, Fit) {
+        let (ui, across, takes) = {
+            let insp = self.shared.insp.borrow();
+            (insp.ui, insp.panel_w(), insp.sidebar_w())
+        };
+        let dock = Dock { edge: Edge::Right, scale: panel::scale(ui), across, takes };
+        self.dock = Some(dock);
+        self.view.hosted_mut().doc.model.set("h", Value::num(window.h / panel::scale(ui)));
+        (self.view.scene(0.0, metrics), dock.fit(window, unit))
     }
 
     /// Whether [`scene`](Self::scene) would build a scene other than the
-    /// last, for a host that builds only when something changed.
-    pub fn stale(&self, window: LogicalSize, unit: ScaleFactor) -> bool {
-        let built = self.built(window, unit);
-        self.built.as_ref().is_none_or(|(was, ..)| *was != built)
-    }
-
-    fn built(&self, window: LogicalSize, unit: ScaleFactor) -> Built {
-        let insp = self.shared.insp.borrow();
-        Built {
-            window,
-            unit,
-            pointer: self.pointer.clone(),
-            scheme: self.hosted.doc.scheme(),
-            generation: self.hosted.generation(),
-            changes: self.hosted.changes(),
-            shown: insp.shown,
-            ui: insp.ui,
-            panel_w: insp.panel_w(),
-            sidebar_w: insp.sidebar_w(),
-        }
+    /// last, for a window the size it was last built for.
+    pub fn stale(&self) -> bool {
+        self.view.stale()
     }
 
     /// The scene last built, for routing a gesture to the controls that were
@@ -662,31 +613,13 @@ impl Sidebar {
     ///
     /// `None` before the first.
     pub fn last(&self) -> Option<(&Arc<Scene>, Dock)> {
-        self.built.as_ref().map(|(_, scene, dock)| (scene, *dock))
-    }
-
-    /// The scene, and how it docks: against the window's right edge, across
-    /// the panel's width whether or not it is folded, so the switch that
-    /// opens it stays where the one that closed it was, and taking from the
-    /// canvas only what it covers.
-    fn build(&mut self, built: &Built, metrics: &mut dyn TextMeasure) -> (Scene, Dock) {
-        if !built.shown {
-            let doc = &self.hosted.doc;
-            let empty = DisplayList { viewport: built.window.as_scene(), ..Default::default() };
-            let dock = Dock { edge: Edge::Right, scale: 1.0, across: 0.0, takes: 0.0 };
-            return (Scene::new(empty, doc.materials().clone(), *doc.lighting()), dock);
-        }
-        self.hosted.doc.model.set("h", Value::num(built.window.h / panel::scale(built.ui)));
-        self.hosted.doc.pointer(built.pointer.0, &built.pointer.1);
-        let s = self.hosted.frame(0.0, metrics);
-        let dock = Dock { edge: Edge::Right, scale: panel::scale(built.ui), across: built.panel_w, takes: built.sidebar_w };
-        (s, dock)
+        Some((self.view.last()?, self.dock?))
     }
 
     /// The control the router has under the pointer and the ones it holds
     /// down, so a held switch sinks.
-    pub fn pointer(&mut self, hover: Option<Id>, pressed: Vec<Id>) {
-        self.pointer = (hover, pressed);
+    pub fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
+        self.view.pointer(hover, pressed);
     }
 }
 

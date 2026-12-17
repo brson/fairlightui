@@ -680,6 +680,7 @@ for `--release`:
 | `fairlightui_view::Args::parse_from(iter, prelude)` | parse a list, `Err` on a bad flag |
 | `fairlightui_view::help()` | every flag's help text: the viewer's, then the host's |
 | `fairlightui_desktop::run_dressed(args, make, dress)` | host the app dressed with `Dress`: the chrome around it, and how a scene is lit where there is none |
+| `fairlightui_host::document::DocumentView` | a document drawn as one view of an app: reloaded when saved, and its last scene kept while nothing it is built from changed; `DocumentApp` is the `App` around one |
 | `fairlightui_host::chrome::Chrome` | what a host draws around its app, and the say it has in where the app's scene goes |
 | `fairlightui_view::caps()` | what `--caps` prints |
 | `fairlightui_view::SceneFile::open(path)` | an `App` that is a `.flui` |

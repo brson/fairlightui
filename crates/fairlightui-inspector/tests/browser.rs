@@ -48,7 +48,7 @@ fn scene_fit(scene: &Scene, left: f32) -> Fit {
 
 fn browser_scene(b: &mut Browser, _scene: &Scene) -> (Scene, Fit) {
     let (s, f) = b.scene(window(), ScaleFactor::ONE, 1.0, &mut bundled::shaper());
-    (s.clone(), f)
+    ((*s).clone(), f)
 }
 
 /// The window point at the middle of the browser's control labelled

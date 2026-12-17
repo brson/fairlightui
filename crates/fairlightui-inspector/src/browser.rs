@@ -33,7 +33,8 @@ use fairlightui_core::text::{Str, TextMeasure};
 use fairlightui_core::ui::Action;
 use fairlightui_core::window::{LogicalSize, ScaleFactor};
 use fairlightui_lang::literal;
-use fairlightui_lang::{Controller, Document, Hosted, Notice, Scheme, Scope, Value};
+use fairlightui_host::document::DocumentView;
+use fairlightui_lang::{Controller, Document, Hosted, Scope, Value};
 
 use fairlightui_host::layout::{Dock, Edge};
 use crate::panel::{self, record, text};
@@ -462,27 +463,9 @@ impl Tree {
 /// built from them, for a host that docks it against the window's left
 /// edge.
 pub struct Browser {
-    hosted: Hosted,
-    /// What the router has under the pointer and what it holds down.
-    pointer: (Option<Id>, Vec<Id>),
-    /// How many times something has been told to the browser that may change
-    /// what it shows.
-    told: u64,
-    /// The last scene built, what it was built from, and how it docks.
-    built: Option<(Shown, Arc<Scene>, Dock)>,
-}
-
-/// Everything the browser's scene is built from, besides what it was told,
-/// so two equal ones build the same scene.
-#[derive(Clone, PartialEq, Debug)]
-struct Shown {
-    window: LogicalSize,
-    unit: ScaleFactor,
-    ui: f32,
-    pointer: (Option<Id>, Vec<Id>),
-    scheme: Scheme,
-    generation: u64,
-    told: u64,
+    view: DocumentView,
+    /// How the scene last built docks, for the router.
+    dock: Option<Dock>,
 }
 
 impl Browser {
@@ -492,39 +475,18 @@ impl Browser {
         hosted.control(scroll_list::path(), |_| Box::new(ScrollList));
         hosted.control_root(|_| Box::new(Tree::default()));
         hosted.doc.model.set("collapsed", Value::Bool(true));
-        Ok(Browser { hosted, pointer: (None, Vec::new()), told: 0, built: None })
+        Ok(Browser { view: DocumentView::new(hosted).carrying(), dock: None })
     }
 
-    /// Reload the document if it has been saved since, keeping the one it
-    /// had if the new one will not load, and where the browser was left:
-    /// open or not, how wide, and where it is scrolled to.
-    pub fn refresh(&mut self) {
-        self.hosted.reload_if_changed(|old, new| new.model.carry(&old.model));
-    }
-
-    /// How many times the document has been reloaded.
-    pub fn generation(&self) -> u64 {
-        self.hosted.generation()
-    }
-
-    /// What the browser has to say: reloads, and frames that failed.
-    pub fn take_notices(&mut self) -> Vec<Notice> {
-        self.hosted.take_notices()
-    }
-
-    /// Whether a file the document was read from has been saved since it
-    /// was last looked at.
-    pub fn saved(&self) -> bool {
-        self.hosted.changed()
-    }
-
-    /// Draw in `scheme`, as the scene beside it is.
-    pub fn scheme(&mut self, scheme: Scheme) {
-        self.hosted.set_scheme(scheme);
+    /// The document drawn, which reloads itself when saved -- keeping where
+    /// the browser was left, open or not, how wide, and where it is scrolled
+    /// to -- says what it has to, and keeps its last scene.
+    pub fn view(&mut self) -> &mut DocumentView {
+        &mut self.view
     }
 
     fn model(&self, name: &str) -> &Value {
-        self.hosted.doc.model.get(name).unwrap_or_else(|| panic!("`browser.fui` has a slot `{name}`"))
+        self.view.hosted().doc.model.get(name).unwrap_or_else(|| panic!("`browser.fui` has a slot `{name}`"))
     }
 
     /// Whether the whole browser is drawn, rather than the switch that opens
@@ -535,8 +497,7 @@ impl Browser {
 
     /// Open the browser, or fold it to its switch.
     pub fn set_open(&mut self, open: bool) {
-        self.hosted.doc.model.set("collapsed", Value::Bool(!open));
-        self.told += 1;
+        self.view.hosted_mut().doc.model.set("collapsed", Value::Bool(!open));
     }
 
     /// Whether a click on the scene selects what is under it.
@@ -567,15 +528,14 @@ impl Browser {
     }
 
     fn tree(&self) -> &Tree {
-        self.hosted.controller::<Tree>("").expect("made when the browser opened")
+        self.view.hosted().controller::<Tree>("").expect("made when the browser opened")
     }
 
     /// Tell the tree something, which may change what the browser shows.
     fn tell<R: Default>(&mut self, f: impl FnOnce(&mut Tree, &mut Scope<'_>) -> R) -> R {
-        self.told += 1;
         // Stopped by a panic in an edit to the document, it hears nothing
         // until the next reload, and the rest of the viewer goes on.
-        self.hosted.tell::<Tree, R>("", f).unwrap_or_default()
+        self.view.hosted_mut().tell::<Tree, R>("", f).unwrap_or_default()
     }
 
     /// Take the outline of the scene just built, if it has one.
@@ -641,26 +601,14 @@ impl Browser {
     /// The scene is in the document's own units and the fit is separate, as
     /// the sidebar's is, for the router. Built again only when something it
     /// shows has changed.
-    pub fn scene(
-        &mut self,
-        window: LogicalSize,
-        unit: ScaleFactor,
-        ui: f32,
-        metrics: &mut dyn TextMeasure,
-    ) -> (&Scene, Fit) {
+    pub fn scene(&mut self, window: LogicalSize, unit: ScaleFactor, ui: f32, metrics: &mut dyn TextMeasure) -> (Arc<Scene>, Fit) {
         // Against the window's left edge, taking from the canvas what it
         // covers, which is nothing while it is folded to its switch.
         let w = self.panel_w(ui);
         let dock = Dock { edge: Edge::Left, scale: panel::scale(ui), across: w, takes: w };
-        let shown = self.shown(window, unit, ui);
-        if self.built.as_ref().is_none_or(|(was, ..)| *was != shown) {
-            self.hosted.doc.model.set("h", Value::num(window.h / panel::scale(ui)));
-            self.hosted.doc.pointer(self.pointer.0, &self.pointer.1);
-            let scene = self.hosted.frame(0.0, metrics);
-            self.built = Some((shown, Arc::new(scene), dock));
-        }
-        let (_, scene, dock) = self.built.as_ref().expect("just built");
-        (&**scene, dock.fit(window, unit))
+        self.dock = Some(dock);
+        self.view.hosted_mut().doc.model.set("h", Value::num(window.h / panel::scale(ui)));
+        (self.view.scene(0.0, metrics), dock.fit(window, unit))
     }
 
     /// The scene last built, for routing a gesture to the controls that were
@@ -668,38 +616,18 @@ impl Browser {
     ///
     /// `None` before the first.
     pub fn last(&self) -> Option<(&Arc<Scene>, Dock)> {
-        self.built.as_ref().map(|(_, scene, dock)| (scene, *dock))
-    }
-
-    /// Whether [`scene`](Self::scene) would build a scene other than the
-    /// last, for a host that builds only when something changed.
-    pub fn stale(&self, window: LogicalSize, unit: ScaleFactor, ui: f32) -> bool {
-        let shown = self.shown(window, unit, ui);
-        self.built.as_ref().is_none_or(|(was, ..)| *was != shown)
-    }
-
-    fn shown(&self, window: LogicalSize, unit: ScaleFactor, ui: f32) -> Shown {
-        Shown {
-            window,
-            unit,
-            ui,
-            pointer: self.pointer.clone(),
-            scheme: self.hosted.doc.scheme(),
-            generation: self.hosted.generation(),
-            told: self.told,
-        }
+        Some((self.view.last()?, self.dock?))
     }
 
     /// The control the router has under the pointer and the ones it holds
     /// down, so a held switch sinks.
-    pub fn pointer(&mut self, hover: Option<Id>, pressed: Vec<Id>) {
-        self.pointer = (hover, pressed);
+    pub fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
+        self.view.pointer(hover, pressed);
     }
 
     /// Apply a gesture on the document.
     pub fn apply(&mut self, action: Action) {
-        self.hosted.apply(action);
-        self.told += 1;
+        self.view.hosted_mut().apply(action);
     }
 }
 

@@ -35,7 +35,7 @@
 //! first, which settles on scenes built from everything it was told before
 //! it, and those the overlay or the window asked to be answered.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use web_time::Instant;
@@ -52,7 +52,8 @@ use fairlightui_core::window::{LogicalPoint, LogicalSize, ScaleFactor};
 use fairlightui_host::chrome::{Chrome, Placed};
 use fairlightui_host::layers::{Layer, Layers, Target};
 use fairlightui_host::layout::{self, Anchor};
-use fairlightui_host::{App, Capture, Clicked, Fence, Front, Message, NextFrame, Notice, RELOAD_POLL, Rewriter, Watched};
+use fairlightui_host::document::DocumentView;
+use fairlightui_host::{App, Capture, Clicked, Fence, Front, Message, NextFrame, Notice, Rewriter, Watched};
 use fairlightui_lang::Scheme;
 
 use crate::browser::Browser;
@@ -84,26 +85,13 @@ enum ToOverlay {
 #[derive(Clone, Copy, PartialEq)]
 struct Browsed(bool);
 
-/// What the panels' documents have come to: how many times one has been
-/// reloaded, which the host snaps the animator for, and what they have to
-/// say.
-#[derive(Default)]
-struct Reloads {
-    generation: Cell<u64>,
-    said: RefCell<Vec<Notice>>,
-}
-
-impl Reloads {
-    /// What a panel's document said, and whether it was reloaded.
-    fn heard(&self, reloaded: bool, said: Vec<Notice>) {
-        if reloaded {
-            self.generation.set(self.generation.get() + 1);
-        }
-        self.said.borrow_mut().extend(said);
-    }
-
-    fn take(&self) -> Vec<Notice> {
-        std::mem::take(&mut *self.said.borrow_mut())
+/// The sooner of two asks for a frame.
+fn sooner(a: NextFrame, b: NextFrame) -> NextFrame {
+    match (a, b) {
+        (NextFrame::Now, _) | (_, NextFrame::Now) => NextFrame::Now,
+        (NextFrame::After(x), NextFrame::After(y)) => NextFrame::After(x.min(y)),
+        (NextFrame::After(x), NextFrame::Idle) | (NextFrame::Idle, NextFrame::After(x)) => NextFrame::After(x),
+        (NextFrame::Idle, NextFrame::Idle) => NextFrame::Idle,
     }
 }
 
@@ -130,7 +118,6 @@ struct Overlay {
     outbox: Vec<Message>,
     /// Whether the window was last told the browser is open.
     browsed: Option<Browsed>,
-    reloads: Reloads,
 }
 
 impl Overlay {
@@ -166,6 +153,15 @@ impl Overlay {
     }
 }
 
+impl Overlay {
+    /// Do `f` to each part's document, reloading it first if it was saved.
+    fn each(&self, mut f: impl FnMut(&mut DocumentView)) {
+        for view in [self.sidebar.borrow_mut().view(), self.browser.borrow_mut().view(), self.mark.borrow_mut().view()] {
+            f(view);
+        }
+    }
+}
+
 impl App for Overlay {
     fn scene(&self, _t: f64, _metrics: &mut dyn TextMeasure) -> Scene {
         unreachable!("the overlay is drawn by view")
@@ -178,30 +174,9 @@ impl App for Overlay {
     /// Each part's scene, which each keeps until what it shows changes.
     fn view_scene(&self, view: usize, _t: f64, metrics: &mut dyn TextMeasure) -> Arc<Scene> {
         match view {
-            MARK => {
-                let mut mark = self.mark.borrow_mut();
-                let generation = mark.generation();
-                mark.refresh();
-                let scene = mark.scene(metrics);
-                self.reloads.heard(mark.generation() != generation, mark.take_notices());
-                scene
-            }
-            SIDEBAR => {
-                let mut sidebar = self.sidebar.borrow_mut();
-                let generation = sidebar.generation();
-                sidebar.refresh();
-                sidebar.scene(self.window, ScaleFactor::ONE, metrics);
-                self.reloads.heard(sidebar.generation() != generation, sidebar.take_notices());
-                sidebar.last().expect("just built").0.clone()
-            }
-            BROWSER => {
-                let mut browser = self.browser.borrow_mut();
-                let generation = browser.generation();
-                browser.refresh();
-                browser.scene(self.window, ScaleFactor::ONE, self.inspector.ui, metrics);
-                self.reloads.heard(browser.generation() != generation, browser.take_notices());
-                browser.last().expect("just built").0.clone()
-            }
+            MARK => self.mark.borrow_mut().scene(metrics),
+            SIDEBAR => self.sidebar.borrow_mut().scene(self.window, ScaleFactor::ONE, metrics).0,
+            BROWSER => self.browser.borrow_mut().scene(self.window, ScaleFactor::ONE, self.inspector.ui, metrics).0,
             _ => unreachable!("three views"),
         }
     }
@@ -232,8 +207,8 @@ impl App for Overlay {
     fn view_pointer(&mut self, view: usize, hover: Option<Id>, pressed: &[Id]) {
         match view {
             MARK => {}
-            SIDEBAR => self.sidebar.get_mut().pointer(hover, pressed.to_vec()),
-            BROWSER => self.browser.get_mut().pointer(hover, pressed.to_vec()),
+            SIDEBAR => self.sidebar.get_mut().pointer(hover, pressed),
+            BROWSER => self.browser.get_mut().pointer(hover, pressed),
             _ => unreachable!("three views"),
         }
     }
@@ -247,12 +222,9 @@ impl App for Overlay {
         }
     }
 
+    /// Each document, which says so if it will not draw in `scheme`.
     fn scheme(&mut self, scheme: Scheme) {
-        // A document that will not draw in it says so when it is next
-        // drawn.
-        self.sidebar.get_mut().scheme(scheme);
-        self.browser.get_mut().scheme(scheme);
-        self.mark.get_mut().scheme(scheme);
+        self.each(|view| view.hosted_mut().set_scheme(scheme));
     }
 
     fn window(&mut self, window: Option<Size>) {
@@ -263,20 +235,32 @@ impl App for Overlay {
         "overlay"
     }
 
+    /// The soonest any document asks for one: to look for a save, while
+    /// one is read from files that can be.
     fn next_frame(&self, _t: f64) -> NextFrame {
-        NextFrame::After(RELOAD_POLL)
+        let mut next = NextFrame::Idle;
+        self.each(|view| next = sooner(next, view.next_frame()));
+        next
     }
 
     fn wake(&self) -> bool {
-        self.sidebar.borrow().saved() || self.browser.borrow().saved() || self.mark.borrow().saved()
+        let mut saved = false;
+        self.each(|view| saved |= view.wake());
+        saved
     }
 
+    /// Up by one with each reload of any of the documents.
     fn generation(&self) -> u64 {
-        self.reloads.generation.get()
+        let mut generation = 0;
+        self.each(|view| generation += view.hosted().generation());
+        generation
     }
 
+    /// What the documents have to say: reloads, and frames that failed.
     fn notices(&self) -> Vec<Notice> {
-        self.reloads.take()
+        let mut said = Vec::new();
+        self.each(|view| said.extend(view.hosted_mut().take_notices()));
+        said
     }
 
     /// Every message but the inspector may change what a part shows, and each
@@ -308,7 +292,7 @@ impl App for Overlay {
             ToOverlay::Inspector(inspector) => {
                 let sidebar = self.sidebar.get_mut();
                 sidebar.inspect(&inspector);
-                let shown = sidebar.stale(self.window, ScaleFactor::ONE)
+                let shown = sidebar.stale()
                     || inspector.ui != self.inspector.ui
                     || inspector.is_picking() != self.inspector.is_picking();
                 self.inspector = *inspector;
@@ -426,7 +410,6 @@ impl Panels {
                         capture: None,
                         outbox: Vec::new(),
                         browsed: None,
-                        reloads: Reloads::default(),
                     })
                 }
             },

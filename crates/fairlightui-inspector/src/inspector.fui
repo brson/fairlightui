@@ -38,6 +38,8 @@ model {
   edge: number = 1
   // Collapsed to the one switch that opens it again, drawn over the scene.
   collapsed: bool = false
+  // Not drawn at all, so the whole window is the scene's.
+  hidden: bool = false
   // 0 for the rig, 1 for the finish page, 2 for the lighting page.
   mode: int = 0
   // How many edits the page shown has drafted and not yet written.
@@ -74,7 +76,8 @@ scene {
 
   // Collapsed, nothing but the switch that opens it, where the switch that
   // closed it was, on nothing: the scene shows through to the window's edge.
-  if model.collapsed {
+  if model.hidden {
+  } else if model.collapsed {
     lib_float_switch {
       id = expand; slot = model.collapsed; value = false; icon = "panel-right-open"; label = "SHOW SIDEBAR"
       at = (width - pad - row, pad); size = (row, row)

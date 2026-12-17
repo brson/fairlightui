@@ -95,7 +95,7 @@ impl Host {
     fn chrome(&mut self) -> (Scene, fairlightui_core::fit::Fit) {
         self.sidebar.inspect(&self.insp);
         let (s, fit) = self.sidebar.scene(WINDOW, UNIT, &mut self.metrics as &mut dyn TextMeasure);
-        (s.clone(), fit)
+        ((*s).clone(), fit)
     }
 
     /// Where the control labelled `label` is drawn, in the window.

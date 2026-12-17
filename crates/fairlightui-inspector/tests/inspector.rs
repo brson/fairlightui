@@ -82,7 +82,7 @@ fn shown(
 ) -> (fairlightui_core::scene::Scene, fairlightui_core::fit::Fit) {
     sidebar.inspect(insp);
     let (s, fit) = sidebar.scene(size, unit, metrics);
-    (s.clone(), fit)
+    ((*s).clone(), fit)
 }
 
 /// The sidebar as the host draws it over a window of `size`, in the window's
@@ -536,7 +536,7 @@ fn a_held_sidebar_switch_sinks() {
     let insp = Inspector::default();
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
     let up = drawn(shown(&mut sidebar, &insp, size, ScaleFactor::ONE, &mut bundled::shaper())).display.snapshot();
-    sidebar.pointer(None, vec![fairlightui_core::node::Id::new("rig/layer[0]/switch/hit")]);
+    sidebar.pointer(None, &[fairlightui_core::node::Id::new("rig/layer[0]/switch/hit")]);
     let held = drawn(shown(&mut sidebar, &insp, size, ScaleFactor::ONE, &mut bundled::shaper())).display.snapshot();
     let changed: Vec<(&str, &str)> = up.lines().zip(held.lines()).filter(|(a, b)| a != b).collect();
     assert_eq!(changed.len(), 2, "the switch and its label move, and nothing else: {changed:?}");
@@ -671,7 +671,7 @@ fn every_page_is_drawn_and_the_frame_answers_its_switches() {
         let insp = Inspector { mode, ..Inspector::default() };
         let (chrome, _) = shown(&mut sidebar, &insp, size, ScaleFactor::ONE, &mut bundled::shaper());
         assert!(chrome.display.semantics.iter().any(|e| e.semantics.label.as_deref() == Some(shows)), "{mode:?} shows no {shows}");
-        let said = sidebar.take_notices();
+        let said = sidebar.view().hosted_mut().take_notices();
         assert!(said.is_empty(), "{mode:?}: {}", said.iter().map(ToString::to_string).collect::<String>());
     }
 

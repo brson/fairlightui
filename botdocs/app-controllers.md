@@ -125,14 +125,31 @@ three conventions to make up for it -- a momentary switch's slot set back
 so the next press was heard, and toggles and sliders compared with what
 was last written to tell which moved -- which `bound` retired.
 
-`Hosted::changes` counts applied intents and controller writes that
-changed a slot, which is what the sidebar keeps its last scene against:
-an inspector told at every frame of a pan writes what is already there,
-and builds nothing.
+## The panels as views
 
-The mark, the outline of the browser's selection over the scene, has no
-Rust behind it but is hosted by a `Hosted` too, so every panel reloads and
-says what is wrong the one way, and `PanelDoc` is gone.
+Each panel -- the sidebar, the browser and the mark -- is a
+`fairlightui_host::document::DocumentView`: a `Hosted`, reloaded when
+saved, and the scene it last built, given again, the same `Arc`, while
+nothing it is built from has changed. That is what an app of several views
+owes the host, which asks every view whenever any may have changed, and it
+was written three times over, three ways, before. `DocumentApp` is the
+`App` around one, for a document on its own.
+
+What a scene is built from is the model, the reload, the window, the
+scheme, the pointer and the focused field. The model's part is
+`Model::version`, counted up by any write that changes what a slot holds
+-- the host's, a controller's, a control's binding -- so a host writing
+`h` into a panel's model is seen as a controller's write is, and an
+inspector told at every frame of a pan writes what is already there and
+builds nothing. The panels keep writing their height into their models
+rather than reading the language's `window`: a scene's `size` may not be
+made from `window`, and making a panel `fill` its viewport would change how
+one shorter than its contents is laid out and routed.
+
+The overlay's `App` is a loop over the three: its `next_frame` is the
+soonest of theirs, which is idle for documents that cannot be saved; its
+`wake`, `generation` and notices are theirs together; and the scheme goes
+to each.
 
 ## Which examples are hosted so
 

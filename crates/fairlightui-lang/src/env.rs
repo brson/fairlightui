@@ -50,6 +50,9 @@ pub struct Model {
     /// What was said of writes the document does not take, each once, and
     /// what of it the document has not yet handed over.
     mistakes: RefCell<(Vec<String>, Vec<String>)>,
+    /// How many writes have changed what a slot holds; see
+    /// [`Model::version`].
+    version: u64,
 }
 
 impl Model {
@@ -61,8 +64,24 @@ impl Model {
         self.index.get(name).map(|&i| &self.slots[i].1)
     }
 
-    fn slot_mut(&mut self, name: &str) -> Option<&mut Value> {
-        self.index.get(name).map(|&i| &mut self.slots[i].1)
+    /// Write slot `name` if the model has it, counting the write if it
+    /// changes what the slot holds, and say whether it had it.
+    fn put(&mut self, name: &str, v: Value) -> bool {
+        let Some(&i) = self.index.get(name) else { return false };
+        let slot = &mut self.slots[i].1;
+        if !slot.equals(&v) {
+            self.version += 1;
+        }
+        *slot = v;
+        true
+    }
+
+    /// How many writes have changed what a slot holds, by anyone: the host,
+    /// a controller, a control's binding. Equal at two times, the model was
+    /// the same at both, which is what a host keeping the scene it built
+    /// compares.
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     /// Write a slot the model has.
@@ -85,12 +104,9 @@ impl Model {
         {
             self.mistake(format!("`{name}` holds `{}`, and this is `{}`", t.written(), Ty::of(&v).widened().written()), STORED);
         }
-        match self.slot_mut(name) {
-            Some(slot) => *slot = v,
-            None => {
-                let names: Vec<&str> = self.names().collect();
-                self.mistake(format!("the model has no slot `{name}`; it has {}", names.join(", ")), DROPPED);
-            }
+        if !self.put(name, v) {
+            let names: Vec<&str> = self.names().collect();
+            self.mistake(format!("the model has no slot `{name}`; it has {}", names.join(", ")), DROPPED);
         }
     }
 
@@ -98,12 +114,10 @@ impl Model {
     /// document's own declarations, and an instance's slot on its first
     /// write.
     pub(crate) fn store(&mut self, name: &str, v: Value) {
-        match self.slot_mut(name) {
-            Some(slot) => *slot = v,
-            None => {
-                self.index.insert(name.to_string(), self.slots.len());
-                self.slots.push((name.to_string(), v));
-            }
+        if !self.put(name, v.clone()) {
+            self.index.insert(name.to_string(), self.slots.len());
+            self.slots.push((name.to_string(), v));
+            self.version += 1;
         }
     }
 
@@ -152,8 +166,8 @@ impl Model {
     pub fn carry(&mut self, old: &Model) {
         for (k, v) in &old.slots {
             let fits = self.types.iter().find(|(n, _)| n == k).is_none_or(|(_, t)| conforms(v, t));
-            if fits && let Some(slot) = self.slot_mut(k) {
-                *slot = v.clone();
+            if fits {
+                self.put(k, v.clone());
             }
         }
     }

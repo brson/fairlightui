@@ -1,11 +1,15 @@
-//! Hosting a `.fui` document as an [`App`].
+//! Hosting a `.fui` document as an [`App`], or as one view of one.
 //!
 //! The document itself lives in `fairlightui-lang`, which knows nothing about
-//! windows. What is here is the reload loop: stat the file, reparse when it
-//! moves, and keep drawing the last good scene when it does not parse.
+//! windows. What is here is the reload loop -- stat the file, reparse when it
+//! moves, and keep drawing the last good scene when it does not parse -- and
+//! keeping the scene built while nothing it is built from changes:
+//! [`DocumentView`], which [`DocumentApp`] is the `App` around, and which an
+//! app of several views holds one of for each.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use fairlightui_core::edit::TextEdit;
 use fairlightui_core::geom::Size;
@@ -17,20 +21,172 @@ use fairlightui_lang::{Document, Hosted, Notice, Scheme};
 
 use crate::{App, NextFrame, Scene};
 
-/// A document opened from a file, reloaded when the file changes.
+/// A document drawn as a scene: on its own, or as one view of an app that
+/// draws several.
 ///
-/// The loop itself is [`Hosted`]'s; this is the `App` around it, for a
-/// document on its own or one with Rust behind it. Rust that belongs to one
-/// component is a controller behind that component
-/// ([`Hosted::control`]), and Rust that belongs to the whole app -- which
-/// screen is shown, what is saved, where back goes -- a controller behind
-/// the document itself ([`Hosted::control_root`]): set them on a `Hosted`,
-/// and host it with [`DocumentApp::hosting`].
-pub struct DocumentApp {
-    hosted: RefCell<Hosted>,
-    title: String,
+/// [`Hosted`] -- the document and its controllers -- reloaded when a file it
+/// was read from is saved, and the scene it last built, which
+/// [`scene`](Self::scene) gives again while nothing it is built from has
+/// changed: the model, by anyone's write, a reload, the window, the scheme,
+/// the pointer and the field with the keyboard. That is what an app of
+/// several [views](App::views) returns for a view that has not changed,
+/// and what lets a host ask for every view whenever any may have.
+pub struct DocumentView {
+    hosted: Hosted,
     /// Whether a reload keeps every slot the old and new models share.
     carry: bool,
+    /// What the router has under the pointer and holds down.
+    pointer: (Option<Id>, Vec<Id>),
+    /// The field with the keyboard and the edit it is in.
+    focus: Option<(Id, TextEdit)>,
+    /// The scene last built, and what it was built from.
+    built: Option<(Built, Arc<Scene>)>,
+}
+
+/// Everything a document's scene is built from but the clock and the text
+/// metrics, so two equal ones build the same scene of a document that does
+/// not read the clock.
+#[derive(Clone, PartialEq, Debug)]
+struct Built {
+    generation: u64,
+    model: u64,
+    window: Option<Size>,
+    inset: Edges,
+    scheme: Scheme,
+    sources: bool,
+    pointer: (Option<Id>, Vec<Id>),
+    focus: Option<(Id, TextEdit)>,
+}
+
+impl DocumentView {
+    /// Draw `hosted`, its model started over by a reload.
+    pub fn new(hosted: Hosted) -> DocumentView {
+        DocumentView { hosted, carry: false, pointer: (None, Vec::new()), focus: None, built: None }
+    }
+
+    /// Keep, across a reload, every slot the old and new models share,
+    /// rather than starting the model over: for a document whose model is
+    /// state the user set, as a panel's width.
+    pub fn carrying(mut self) -> DocumentView {
+        self.carry = true;
+        self
+    }
+
+    /// The document and its controllers.
+    pub fn hosted(&self) -> &Hosted {
+        &self.hosted
+    }
+
+    /// The document and its controllers, to tell or write into; a write
+    /// that changes the model is seen by [`scene`](Self::scene).
+    pub fn hosted_mut(&mut self) -> &mut Hosted {
+        &mut self.hosted
+    }
+
+    /// Reload the document if a file it was read from has been saved
+    /// since.
+    pub fn refresh(&mut self) {
+        match self.carry {
+            true => self.hosted.reload_if_changed(|old, new| new.model.carry(&old.model)),
+            false => self.hosted.reload_if_changed(|_, _| {}),
+        }
+    }
+
+    /// A frame at `t`, built now; see [`Hosted::frame`].
+    pub fn frame(&mut self, t: f64, metrics: &mut dyn TextMeasure) -> Scene {
+        self.refresh();
+        self.build(t, metrics);
+        (*self.built.as_ref().expect("just built").1).clone()
+    }
+
+    /// The scene at `t`: the one last built, the same `Arc`, unless what it
+    /// is built from has changed since or the document reads the clock.
+    pub fn scene(&mut self, t: f64, metrics: &mut dyn TextMeasure) -> Arc<Scene> {
+        self.refresh();
+        if self.stale() {
+            self.build(t, metrics);
+        }
+        self.built.as_ref().expect("just built").1.clone()
+    }
+
+    /// Whether [`scene`](Self::scene) would build a scene other than the
+    /// last, for a saved file aside, which [`wake`](Self::wake) says.
+    pub fn stale(&self) -> bool {
+        self.hosted.doc.reads_clock() || self.built.as_ref().is_none_or(|(was, _)| *was != self.inputs())
+    }
+
+    /// The scene last built, if one has been.
+    pub fn last(&self) -> Option<&Arc<Scene>> {
+        self.built.as_ref().map(|(_, scene)| scene)
+    }
+
+    fn inputs(&self) -> Built {
+        let doc = &self.hosted.doc;
+        Built {
+            generation: self.hosted.generation(),
+            model: doc.model.version(),
+            window: doc.window(),
+            inset: doc.inset(),
+            scheme: doc.scheme(),
+            sources: self.hosted.sources(),
+            pointer: self.pointer.clone(),
+            focus: self.focus.clone(),
+        }
+    }
+
+    /// Build, and note what from: after the frame, since its controllers may
+    /// have written to the model building it, and the scene shows what they
+    /// wrote.
+    fn build(&mut self, t: f64, metrics: &mut dyn TextMeasure) {
+        let scene = self.hosted.frame(t, metrics);
+        self.built = Some((self.inputs(), Arc::new(scene)));
+    }
+
+    /// What the router has under the pointer and holds down, so a held
+    /// switch sinks.
+    pub fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
+        self.hosted.doc.pointer(hover, pressed);
+        self.pointer = (hover, pressed.to_vec());
+    }
+
+    /// The field with the keyboard and the edit it is in.
+    pub fn focus(&mut self, focused: Option<(Id, &TextEdit)>) {
+        self.hosted.doc.focus(focused);
+        self.focus = focused.map(|(id, e)| (id, e.clone()));
+    }
+
+    /// When to build again unasked: at every refresh while the document
+    /// reads the clock, to look for a save while it can change, and
+    /// otherwise not.
+    pub fn next_frame(&self) -> NextFrame {
+        let doc = &self.hosted.doc;
+        match (doc.reads_clock(), doc.can_change()) {
+            (true, _) => NextFrame::Now,
+            (false, true) => NextFrame::After(crate::RELOAD_POLL),
+            (false, false) => NextFrame::Idle,
+        }
+    }
+
+    /// Whether a file the document was read from has been saved since it
+    /// was last read.
+    pub fn wake(&self) -> bool {
+        self.hosted.changed()
+    }
+}
+
+/// A document opened from a file, reloaded when the file changes.
+///
+/// The loop itself is [`Hosted`]'s, and keeping its scene a
+/// [`DocumentView`]'s; this is the `App` around one, for a document on its
+/// own or one with Rust behind it. Rust that belongs to one component is a
+/// controller behind that component ([`Hosted::control`]), and Rust that
+/// belongs to the whole app -- which screen is shown, what is saved, where
+/// back goes -- a controller behind the document itself
+/// ([`Hosted::control_root`]): set them on a `Hosted`, and host it with
+/// [`DocumentApp::hosting`].
+pub struct DocumentApp {
+    view: RefCell<DocumentView>,
+    title: String,
     /// What went wrong revising the document, until the notices are taken.
     said: RefCell<Vec<Notice>>,
 }
@@ -38,53 +194,39 @@ pub struct DocumentApp {
 impl DocumentApp {
     /// Read `path` now, so a bad document fails before a window opens.
     ///
-    /// The error is the diagnostic, rendered. A viewer prints it and exits;
-    /// a plugin cannot exit the host it is loaded into, so it is a `Result`.
+    /// Leniently: a document is read to be edited, so what can be repaired
+    /// is said and repaired rather than refused.
     pub fn open(path: impl Into<PathBuf>) -> Result<DocumentApp, String> {
         Ok(DocumentApp::new(Document::open(path.into())?))
     }
 
-    /// A document already read, from wherever it was read: a host with no
-    /// file system reads it from a [`Bundle`](fairlightui_lang::Bundle).
+    /// Host a document already read.
     pub fn new(doc: Document) -> DocumentApp {
         DocumentApp::hosting(Hosted::new(doc))
     }
 
-    /// A document already hosted, with the controllers set on it.
+    /// Host a document with its controllers set, titled by its file.
     pub fn hosting(hosted: Hosted) -> DocumentApp {
         let title = format!("fairlightui - {}", hosted.doc.files().next().expect("a document is read from a file"));
-        DocumentApp { hosted: RefCell::new(hosted), title, carry: false, said: RefCell::default() }
+        DocumentApp { view: RefCell::new(DocumentView::new(hosted)), title, said: RefCell::default() }
     }
 
-    /// Titled `title` where the host owns the window.
+    /// Title the window `title` rather than by the file.
     pub fn titled(mut self, title: impl Into<String>) -> DocumentApp {
         self.title = title.into();
         self
     }
 
-    /// Keep every slot the old and new models share across a reload, as an
-    /// app whose controllers write only some of the model wants: a pen
-    /// chosen stays chosen when the file is saved.
+    /// Keep, across a reload, every slot the old and new models share; see
+    /// [`DocumentView::carrying`].
     pub fn carrying(mut self) -> DocumentApp {
-        self.carry = true;
+        self.view.get_mut().carry = true;
         self
     }
 
-    /// The document hosted, and its controllers, for a test to look at.
+    /// The document and its controllers, for a test to look at.
     pub fn hosted(&self) -> std::cell::Ref<'_, Hosted> {
-        self.hosted.borrow()
-    }
-
-    /// Reparse if a file the document was read from moved. A reload starts
-    /// the model over, which is the honest reading of an edited `model`
-    /// block, unless the app says to carry it: keeping values means guessing
-    /// that slots of one name are the same. Controllers write their own
-    /// again either way.
-    fn reload_if_changed(&self) {
-        match self.carry {
-            true => self.hosted.borrow_mut().reload_if_changed(|old, new| new.model.carry(&old.model)),
-            false => self.hosted.borrow_mut().reload_if_changed(|_, _| {}),
-        }
+        std::cell::Ref::map(self.view.borrow(), DocumentView::hosted)
     }
 }
 
@@ -132,49 +274,45 @@ impl App for DocumentApp {
     /// enough to notice the file being saved, since nothing else about it
     /// changes without input; and never, for files that cannot be saved.
     fn next_frame(&self, _t: f64) -> NextFrame {
-        let hosted = self.hosted.borrow();
-        match (hosted.doc.reads_clock(), hosted.doc.can_change()) {
-            (true, _) => NextFrame::Now,
-            (false, true) => NextFrame::After(crate::RELOAD_POLL),
-            (false, false) => NextFrame::Idle,
-        }
+        self.view.borrow().next_frame()
     }
 
     fn wake(&self) -> bool {
-        self.hosted.borrow().changed()
+        self.view.borrow().wake()
     }
 
+    /// Built every time it is asked for: the host asks only when something
+    /// it is built from may have changed.
     fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> Scene {
-        self.reload_if_changed();
-        self.hosted.borrow_mut().frame(t, metrics)
+        self.view.borrow_mut().frame(t, metrics)
     }
 
     fn apply(&mut self, action: Action) {
-        self.hosted.borrow_mut().apply(action);
+        self.view.get_mut().hosted_mut().apply(action);
     }
 
     fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
-        self.hosted.borrow().doc.pointer(hover, pressed);
+        self.view.get_mut().pointer(hover, pressed);
     }
 
     fn scheme(&mut self, scheme: Scheme) {
-        self.hosted.get_mut().set_scheme(scheme);
+        self.view.get_mut().hosted_mut().set_scheme(scheme);
     }
 
     fn window(&mut self, window: Option<Size>) {
-        self.hosted.get_mut().set_window(window);
+        self.view.get_mut().hosted_mut().set_window(window);
     }
 
     fn focus(&mut self, focused: Option<(Id, &TextEdit)>) {
-        self.hosted.borrow().doc.focus(focused);
+        self.view.get_mut().focus(focused);
     }
 
     fn back(&mut self) -> bool {
-        self.hosted.get_mut().back()
+        self.view.get_mut().hosted_mut().back()
     }
 
     fn inset(&mut self, inset: Edges) {
-        self.hosted.get_mut().set_inset(inset);
+        self.view.get_mut().hosted_mut().set_inset(inset);
     }
 
     fn title(&self) -> &str {
@@ -182,27 +320,27 @@ impl App for DocumentApp {
     }
 
     fn generation(&self) -> u64 {
-        self.hosted.borrow().generation()
+        self.view.borrow().hosted().generation()
     }
 
     fn notices(&self) -> Vec<Notice> {
         let mut said = std::mem::take(&mut *self.said.borrow_mut());
-        said.extend(self.hosted.borrow_mut().take_notices());
+        said.extend(self.view.borrow_mut().hosted_mut().take_notices());
         said
     }
 
     fn sources(&mut self, on: bool) {
-        self.hosted.get_mut().set_sources(on);
+        self.view.get_mut().hosted_mut().set_sources(on);
     }
 
     fn revise(&mut self, revision: Revision) {
-        if let Err(e) = self.hosted.get_mut().revise(revision) {
+        if let Err(e) = self.view.get_mut().hosted_mut().revise(revision) {
             self.said.get_mut().push(Notice::Fault(format!("{e}\n")));
         }
     }
 
     fn revise_all(&mut self, revisions: Vec<Revision>) {
-        for e in self.hosted.get_mut().revise_all(revisions) {
+        for e in self.view.get_mut().hosted_mut().revise_all(revisions) {
             self.said.get_mut().push(Notice::Fault(format!("{e}\n")));
         }
     }
@@ -212,7 +350,7 @@ impl App for DocumentApp {
 /// there being no one left to take a notice.
 impl Drop for DocumentApp {
     fn drop(&mut self) {
-        let hosted = self.hosted.get_mut();
+        let hosted = self.view.get_mut().hosted();
         let lost = hosted.uncommitted();
         if lost > 0 {
             eprintln!("{}: {lost} uncommitted edit step(s) not written", hosted.doc.files().next().expect("a document is read from a file"));
@@ -223,6 +361,7 @@ impl Drop for DocumentApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fairlightui_lang::Value;
     use fairlightui_core::text::FixedMetrics;
     use std::path::Path;
     use std::time::{Duration, SystemTime};
@@ -234,6 +373,33 @@ mod tests {
 
     /// A document from a bundle has nothing to watch, so it asks for no
     /// frames until it reads the clock.
+    /// A view gives the scene it last built, the same `Arc`, until
+    /// something it is built from changes: a write that changes the model,
+    /// whoever makes it, the pointer, the scheme.
+    #[test]
+    fn a_view_keeps_its_scene_until_what_it_is_built_from_changes() {
+        use fairlightui_lang::Bundle;
+        let src = "model { n: number = 1 }\nscene { size = (20px, 20px); text { content = \"{model.n}\" } }";
+        let doc = Document::parse_in(Bundle::new().fs(), "view.fui", src).unwrap();
+        let mut view = DocumentView::new(Hosted::new(doc));
+        let m = &mut FixedMetrics::default();
+        let first = view.scene(0.0, m);
+        assert!(Arc::ptr_eq(&first, &view.scene(0.0, m)), "built again with nothing changed");
+
+        view.hosted_mut().doc.model.set("n", Value::num(1.0));
+        assert!(!view.stale(), "a write of what was there changes nothing");
+        view.hosted_mut().doc.model.set("n", Value::num(2.0));
+        let written = view.scene(0.0, m);
+        assert!(!Arc::ptr_eq(&first, &written), "the host's write was not seen");
+
+        view.pointer(Some(Id::new("x")), &[]);
+        let pointed = view.scene(0.0, m);
+        assert!(!Arc::ptr_eq(&written, &pointed), "the pointer was not seen");
+
+        view.hosted_mut().set_scheme(Scheme::Light);
+        assert!(view.stale(), "the scheme was not seen");
+    }
+
     #[test]
     fn a_bundled_document_waits_for_input() {
         use fairlightui_lang::Bundle;
@@ -307,10 +473,10 @@ mod tests {
         let (path, app) = open_at(dir.path(), GOOD);
         assert_eq!(app.generation(), 0);
         write_at(&path, "scene { size = (20px, 20px); finish = theme.bg_inset }", 2);
-        app.reload_if_changed();
+        app.view.borrow_mut().refresh();
         assert_eq!(app.generation(), 1);
         write_at(&path, "scene { size = ", 3);
-        app.reload_if_changed();
+        app.view.borrow_mut().refresh();
         assert_eq!(app.generation(), 1, "the old document is still the one drawn");
     }
 
@@ -322,12 +488,12 @@ mod tests {
         let (_path, app) = open_at(dir.path(), "use \"part.fui\" as part\nscene { size = (20px, 20px); part { } }");
 
         write_at(&part, "scene { size = (1px, 1px); column { } }", 2);
-        app.reload_if_changed();
+        app.view.borrow_mut().refresh();
         let said = heard(&app);
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].ends_with(": reloaded\n"), "{:?}", said[0]);
 
-        app.reload_if_changed();
+        app.view.borrow_mut().refresh();
         assert!(heard(&app).is_empty(), "nothing changed since");
     }
 
@@ -336,12 +502,12 @@ mod tests {
         let dir = rmx::tempfile::tempdir().expect("a temporary directory");
         let (path, mut app) = open_at(dir.path(), GOOD);
         app.scheme(Scheme::Light);
-        assert_eq!(app.hosted.borrow().doc.scheme(), Scheme::Light);
+        assert_eq!(app.hosted().doc.scheme(), Scheme::Light);
 
         write_at(&path, &GOOD.replace("20px", "21px"), 2);
-        app.reload_if_changed();
+        app.view.borrow_mut().refresh();
         heard(&app);
-        assert_eq!(app.hosted.borrow().doc.scheme(), Scheme::Light, "the reload went back to dark");
+        assert_eq!(app.hosted().doc.scheme(), Scheme::Light, "the reload went back to dark");
     }
 
     #[test]
@@ -374,7 +540,7 @@ mod tests {
 
         for (tick, size) in [(2u64, "21px"), (3, "22px"), (4, "23px")] {
             write_at(&path, &GOOD.replace("20px", size), tick);
-            app.reload_if_changed();
+            app.view.borrow_mut().refresh();
             let said = heard(&app);
             assert_eq!(said.len(), 1, "one save, one line: {said:?}");
             assert!(said[0].ends_with(": reloaded\n"), "{:?}", said[0]);
@@ -383,7 +549,7 @@ mod tests {
 
         // And a frame that changed nothing says nothing, which is the property
         // the deduplication was there for.
-        app.reload_if_changed();
+        app.view.borrow_mut().refresh();
         assert!(heard(&app).is_empty(), "the file did not move");
     }
 
@@ -398,7 +564,7 @@ mod tests {
             // Two members on one line with nothing between them, which is a
             // parse failure rather than something the reader recovers from.
             write_at(&path, "scene { size = (20px, 20px); stack { w = 1px h = 2px } }", tick);
-            app.reload_if_changed();
+            app.view.borrow_mut().refresh();
             let said = heard(&app);
             assert!(
                 said.iter().any(|s| s.contains("changed, and will not parse")),
@@ -414,7 +580,7 @@ mod tests {
         let mut m = FixedMetrics::default();
         let scene = App::scene(&app, 0.0, &mut m);
         assert_eq!(scene.display.viewport.w, 20.0, "the last good document");
-        let _ = app.hosted.borrow_mut().frame(0.0, &mut FixedMetrics::default());
+        let _ = app.view.borrow_mut().hosted_mut().frame(0.0, &mut FixedMetrics::default());
         assert!(
             heard(&app).is_empty(),
             "a frame of the old document is not a recovery"
@@ -422,7 +588,7 @@ mod tests {
 
         // And fixing it says so.
         write_at(&path, GOOD, 4);
-        app.reload_if_changed();
+        app.view.borrow_mut().refresh();
         let said = heard(&app);
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].ends_with(": reloaded\n"), "{:?}", said[0]);
@@ -445,7 +611,7 @@ mod tests {
         let mut m = FixedMetrics::default();
 
         let say = |t: f64| {
-            let _ = app.hosted.borrow_mut().frame(t, &mut FixedMetrics::default());
+            let _ = app.view.borrow_mut().hosted_mut().frame(t, &mut FixedMetrics::default());
             heard(&app)
         };
 
@@ -471,7 +637,7 @@ mod tests {
         heard(&app);
         let mut lines = 0;
         for _ in 0..5 {
-            let _ = app.hosted.borrow_mut().frame(9.0, &mut FixedMetrics::default());
+            let _ = app.view.borrow_mut().hosted_mut().frame(9.0, &mut FixedMetrics::default());
             lines += heard(&app).len();
         }
         assert_eq!(lines, 1, "five broken frames, one complaint");
