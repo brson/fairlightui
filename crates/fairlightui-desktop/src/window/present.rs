@@ -184,7 +184,15 @@ impl State {
             let frame = self.frame(&display, materials, lighting.scaled(fit.scale), atlas, gamma, View::Lit);
             self.renderer.render_over(&frame, &target.view, target.format, width, height);
         }
-        self.renderer.finish();
+        // On Wayland a FIFO present does not block: Mesa queues the commit
+        // in the compositor, which applies one a refresh, and a resize hands
+        // the swapchain free images, so nothing stops frames queueing there
+        // during a drag. Mutter sends the next configure only once the last
+        // is committed, which then waits behind the queue, and the window
+        // falls seconds behind the pointer. Told a frame is coming, winit
+        // asks for a frame callback with it, and holds the next redraw until
+        // the compositor has taken this frame.
+        self.window.pre_present_notify();
         target.present(&self.renderer.queue);
         true
     }

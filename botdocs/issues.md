@@ -37,7 +37,7 @@ rule is what it is.
 - [`animates` and a path's commands were said only at a frame](#animates-and-a-paths-commands-were-said-only-at-a-frame) -- fixed
 - [An `out` slot was read inside as a type its caller's need not hold](#an-out-slot-was-read-inside-as-a-type-its-callers-need-not-hold) -- fixed
 - [An `in` slot bound by its name loaded, and was written](#an-in-slot-bound-by-its-name-loaded-and-was-written) -- fixed
-- [The window fell behind a resize until each frame was waited for](#the-window-fell-behind-a-resize-until-each-frame-was-waited-for) -- worked around; the cause is not found, and the CPU and GPU no longer overlap
+- [The window fell behind a slow resize](#the-window-fell-behind-a-slow-resize) -- fixed
 
 ## A component's root positioned its instances
 
@@ -1232,82 +1232,86 @@ a slot it writes is still said only at load. The regression tests are
 `a_control_may_not_write_an_input_by_its_name` and
 `a_control_bound_to_an_input_by_name_writes_nothing`.
 
-## The window fell behind a resize until each frame was waited for
+## The window fell behind a slow resize
 
-**Status:** worked around, not diagnosed. The viewer waits for the GPU to
-draw each frame before presenting it, so the CPU and the GPU no longer
-overlap. What queued the frames is not known.
+**Status:** fixed. FIFO presents queued in the compositor; the viewer now
+tells winit before each present, which holds the next redraw until the
+compositor has taken the frame.
 
-December 2026, resizing the viewer over `swatches/colors.fui`.
+December 2026, resizing the viewer over `swatches/colors.fui`, on GNOME's
+Mutter under Wayland, RADV on a Radeon 780M.
 
 ### What happened
 
 Dragging the bottom edge of the viewer's window up and down, what it
 showed fell behind the pointer: seconds behind by the end of a long drag,
 catching up only once the drag stopped. A slow drag fell further behind
-than a quick one, as though each resize event queued something: a slow
-drag delivers many small steps, a quick one fewer, larger ones. The
-sidebar made no difference, though it made it harder to see, since it
-holds the window to a minimum height.
+than a quick one, a slow drag being more resize steps. The sidebar made
+no difference, though it made it harder to see, since it holds the window
+to a minimum height. It lagged in a release build and not in a debug one,
+and not with `--timing`.
 
-With `--timing` it kept up. `--timing` waits for the GPU after each
-frame is submitted, before it is presented (`Renderer::measure`), to time
-it.
+### Why
 
-The work on the CPU was ruled out first. The build threads were made to
-build nothing for a resize of a document of a size of its own, and a
-resize event made only to note the size, the swapchain configured once a
-frame for the last; neither changed the lag.
+On Wayland a FIFO present does not block. Mesa commits each frame behind
+a `wp_fifo_v1` barrier and the compositor applies one a refresh, so
+frames presented faster than the display refreshes queue in the
+compositor. Ordinarily the swapchain bounds that queue: `acquire` waits
+once every image is taken. A resize configures the swapchain anew, with
+every image free, so during a drag nothing bounds it, and a resize gives
+more than one frame -- the overlay asks for frames as it rebuilds.
+Mutter sends the next `configure` of an interactive resize only once the
+last is committed, and that commit waited behind the queue, which grew
+with every step.
 
-### What was tried
-
-- **Waiting for the frame before, after presenting this one**, so the CPU
-  was at most a frame ahead and the two still overlapped: no better and
-  no worse.
-- **Waiting for this frame before presenting it**, as `--timing` does:
-  fixed.
-- **Waiting so only for the first frame of a swapchain configured anew**,
-  which a resize makes at every step and which has every image free, so
-  that every other frame kept the overlap: the lag came back. During a
-  drag not every frame follows a resize -- the overlay asks for frames as
-  it rebuilds -- and those were presented unfinished.
-
-So it is not frames getting ahead of the GPU, which the first bounded,
-nor only a swapchain just configured. It is presenting a frame the GPU
-has not finished. Something downstream of the present -- the driver, the
-window system's presentation, the compositor -- queues such frames and
-shows them one by one, and keeps up only when every frame comes
-finished. Which, and why, is not known; nor which backend and window
-system it was seen on.
+A release build presents a frame in a few milliseconds, faster than the
+display refreshes; a debug build takes about 13, and `--timing` waits for
+the GPU after each frame, and neither got ahead. `MESA_VK_WSI_PRESENT_MODE`
+confirmed it: `mailbox`, which replaces a waiting frame rather than
+queueing it, kept up; `fifo` lagged.
 
 ### What was done
 
-`Renderer::finish` waits for everything submitted, and the viewer calls it
-before every present (`fairlightui-desktop/src/window/present.rs`).
+`State::compose` calls `Window::pre_present_notify` before presenting.
+On Wayland winit then asks for a frame callback with the commit and holds
+the next `RedrawRequested` until the compositor answers it, so at most
+one frame waits in the compositor. FIFO and its vsync are kept; Mailbox
+would have fixed the lag too, but nothing then waits, and an animation
+draws as fast as the GPU can.
 
-### What it costs
+### What was tried first
 
-The window thread does not record the next frame while the GPU draws
-this one: a frame takes the CPU's time plus the GPU's, rather than the
-longer of the two. The build threads, which evaluate and lay out, are not
-held, and go on building ahead as before; what is held is fitting,
-glyphs, instances, geometry, encoding and submitting, a few milliseconds
-in a release build. It matters only where the two together pass the
-refresh interval: a large window, where the lighting pass is longest.
-`--timing` says what each takes. While it waits the window thread takes
-no input, as it did not while a vsynced present blocked.
+Before the cause was found, the swapchain was made to configure once a
+frame for the last resize rather than once a resize event, and the viewer
+waited for the GPU to draw each frame before presenting it, which seemed
+to fix it, at the cost of the CPU and GPU no longer overlapping. It
+slowed a release build's frames to where they no longer got ahead.
+Waiting only for the frame before, or only for the first frame of a new
+swapchain, lagged, since neither bounds the compositor's queue. The wait
+was taken out with the fix; configuring once a frame was kept.
 
-The other hosts do not wait: the plugin, Android, and the web, which
-cannot. Whether they fall behind a resize too has not been looked at.
+### Measuring it
+
+A temporary probe logged, on `CLOCK_MONOTONIC`, each `Resized`, redraw,
+swapchain configure and present, while the edge was dragged by hand. In
+a debug build every frame was at the newest size, about 24 ms from a
+`Resized` to its present, the resizes about one a frame. What was learned
+about looking:
+
+- **`WAYLAND_DEBUG=client`** writes thousands of lines a second, which
+  slows the client as `--timing` does, and may hide what is being looked
+  for. Log the protocol to see what is sent, not to judge the feel.
+- **Mesa's presentation feedback cannot be read across a resize.** Mesa
+  asks `wp_presentation` for every present, but reads the answers on a
+  queue of the swapchain's own, which a resize destroys: in a drag, 3 of
+  88 frames had a time on screen.
+- **A client that resizes itself is not a drag.** winit applies a
+  window's own `request_inner_size` on Wayland without a `Resized`, and
+  the compositor does not pace it; it did not reproduce anything.
+- **Judge it in a release build.** A debug build is too slow to show it.
 
 ### What is open
 
-- **The cause.** Finding where the frames queue would say whether the
-  wait is needed at all, or only on some backends or window systems: the
-  backend is the `adapter:` line the viewer prints at startup.
-- **The overlap.** It can be had back without presenting an unfinished
-  frame by waiting on another thread: submit, hand the frame to a thread
-  that waits for the GPU, and present it on the window thread when told
-  it is done, which takes input meanwhile. The frame waiting to be
-  presented has to be held somewhere a resize or a newer frame can find
-  it, and GL wants its presents on the thread that owns its context.
+- **The other hosts**, the plugin and Android, do not tell their window
+  system before presenting. Whether they fall behind a resize has not
+  been looked at.
