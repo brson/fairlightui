@@ -235,7 +235,7 @@ the apps; an app holds no other way to reach another:
 | --- | --- | --- |
 | `Front::link()` | a `Link`: `send(message)`, or `ask(message)` to have the frame held until it is answered | `App::message` |
 | `Front::rewriter()` | a `Rewriter`: only `revise(revision)`, which asks | `App::revise` |
-| `Front::watch(link)` | every scene the front's view builds, the last one first | `Watched(Arc<Scene>)` by `App::message` |
+| `Front::watch(link)` | every scene the front's view builds, the last one first; one behind hears only the newest waiting | `Watched(Arc<Scene>)` by `App::message` |
 | `Front::capture(link)` | a `Capture`: `take(on)` the clicks on the app's scene in place of its router | `Clicked(Point)`, in that scene's units, by `App::message` |
 
 A `Message` is a `Box<dyn Any + Send>`: what two apps say is theirs to

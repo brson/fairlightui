@@ -570,6 +570,11 @@ impl Front {
 
     /// Grant whoever holds `link` every scene of this view the app builds
     /// from now on, starting with the last built, as a [`Watched`] message.
+    ///
+    /// A watcher that falls behind hears only the newest: of the scenes
+    /// waiting for it when it next takes its messages, the others are
+    /// dropped. So a watcher watches one view, since the scenes do not say
+    /// which they are of.
     pub fn watch(&mut self, link: Link) {
         self.send(Msg::Watch(self.view, link));
     }
@@ -882,7 +887,19 @@ impl<A: App> Back<A> {
     /// Hear `msgs` in order, each run of revisions in them made together,
     /// which an app may do for the cost of one: an edit's document is read
     /// again once for every edit waiting, rather than once each.
+    ///
+    /// Of the scenes watched among them, only the newest is heard. A scene
+    /// is sent for every one the watched app builds, and one watcher slower
+    /// to hear a scene than the other is to build one would fall further
+    /// behind with each, never to catch up while the other went on
+    /// building: as a window is resized, say. The rest are counted as
+    /// heard, since what they would have told is in the newest.
     fn hear_all(&mut self, msgs: Vec<Msg>) {
+        let watched = |m: &Msg| matches!(m, Msg::Message(m) if m.is::<Watched>());
+        let newest = msgs.iter().rposition(watched);
+        let all = msgs.len();
+        let msgs: Vec<Msg> = msgs.into_iter().enumerate().filter(|(i, m)| Some(*i) == newest || !watched(m)).map(|(_, m)| m).collect();
+        self.heard += (all - msgs.len()) as u64;
         let mut revisions = Vec::new();
         for msg in msgs {
             match msg {
@@ -1313,6 +1330,27 @@ mod tests {
         watched.message(Box::new(1u32));
         watched_wakes.recv_timeout(SOON).expect("woken");
         assert_eq!(answers(&mut watcher, &wakes, 1), [1000], "not sent the next");
+    }
+
+    /// A watcher behind hears the newest scene waiting and not the rest,
+    /// which are counted heard all the same, so a fence after them is
+    /// reached.
+    #[test]
+    fn a_watcher_behind_hears_only_the_newest_scene() {
+        let counter = || Counter {
+            presses: 0,
+            answers: Vec::new(),
+            hovered: false,
+            built: Arc::default(),
+            next: NextFrame::Idle,
+            _local: Rc::new(()),
+        };
+        let scene = Arc::new(counter().scene(0.0, &mut fairlightui_text::bundled::shaper()));
+        let mut back = Back::new(counter(), Instant::now(), Arc::default(), Rc::new(|| {}), Box::new(|_| {}));
+        let watched = || Msg::Message(Box::new(Watched(scene.clone())));
+        back.hear_all(vec![watched(), Msg::Message(Box::new(5u32)), watched(), watched()]);
+        assert_eq!(back.app.answers, [10, 1000], "the number, then the one scene");
+        assert_eq!(back.heard, 4);
     }
 
     #[test]

@@ -18,7 +18,7 @@
 use std::sync::Arc;
 
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{Derived, Drafted, Insertion, Revision, SourceEdit, UseOf};
+use fairlightui_core::source::{Derived, Drafted, Insertion, Revision, SourceEdit, Sources, UseOf};
 use fairlightui_lang::literal::{placed, spans};
 use fairlightui_lang::schema;
 
@@ -79,17 +79,34 @@ pub struct LightingPage {
     /// Where the app's drafts stood, as of the last scene built after
     /// everything sent.
     drafted: Drafted,
+    /// What the newest scene built after everything sent says, until it is
+    /// [`read`](LightingPage::read).
+    unread: Option<Arc<Sources>>,
 }
 
 impl LightingPage {
-    /// Read what the newest scene says of the rig, unless it was built
-    /// before the last revision sent.
+    /// Take the newest scene, unless it was built before the last revision
+    /// sent, to [`read`](Self::read) what it says of the rig when the page
+    /// is shown.
+    ///
+    /// Only the drafts are taken at once, which the sidebar's frame shows
+    /// whatever the page. Reading the rig means finding where each literal
+    /// of the whole document is usefully moved, which can take far longer
+    /// than building the scene did, and a scene comes with every frame the
+    /// viewed app builds, as while the window is resized.
     pub fn observe(&mut self, scene: &Scene) {
-        let Some(sources) = scene.sources.as_deref() else { return };
+        let Some(sources) = scene.sources.as_ref() else { return };
         if sources.edits != self.sent {
             return;
         }
         self.drafted = sources.drafted;
+        self.unread = Some(sources.clone());
+    }
+
+    /// Read what the newest scene observed says of the rig, if that has not
+    /// been read yet.
+    pub fn read(&mut self) {
+        let Some(sources) = self.unread.take() else { return };
         let o = &sources.outline;
         let (placed, spans) = (placed(o), spans(o));
         // In the order the schema has the fields, each as the last use of
@@ -195,7 +212,12 @@ impl LightingPage {
     }
 
     /// Everything held, moved by `edit`.
+    ///
+    /// A scene not yet read was built before it, so it is let go of
+    /// rather than read where it no longer is: the scene built after it
+    /// comes.
     fn moved(&mut self, edit: &SourceEdit) {
+        self.unread = None;
         self.chooser.after(edit);
         for r in &mut self.rows {
             r.tree.after(edit);

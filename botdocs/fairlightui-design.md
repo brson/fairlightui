@@ -616,7 +616,7 @@ them, and then directly, build thread to build thread, without passing
 through the window's: a `Link` (`Front::link`) is the right to send an app
 messages, a `Rewriter` (`Front::rewriter`) only the right to edit its source,
 `Front::watch` grants a link's holder every scene an app builds, as
-`Watched`, and `Front::capture` the clicks on an app's scene, which the
+`Watched`, of which one behind hears only the newest waiting, and `Front::capture` the clicks on an app's scene, which the
 holder takes while it says so and is sent as `Clicked`, in that scene's
 units, in place of the app's router. The viewer grants the overlay the
 viewed app's scenes, a capture of its clicks, which it takes while the

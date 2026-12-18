@@ -140,6 +140,14 @@ impl Host {
         self.sidebar.picker().view()
     }
 
+    /// What the lighting page shows, told the inspector first, as the window
+    /// tells the sidebar when it changes: the page reads the scene only once
+    /// it is shown.
+    fn lighting(&mut self) -> fairlightui_inspector::lighting_page::View {
+        self.sidebar.inspect(&self.insp);
+        self.sidebar.lighting().view()
+    }
+
     /// Click the button labelled `label`.
     fn press(&mut self, label: &str) {
         let at = self.centre_of(label);
@@ -613,7 +621,7 @@ fn lit(name: &str, text: &str) -> (PathBuf, Host) {
 #[test]
 fn the_lighting_page_lists_each_field_where_it_is_written() {
     let (_, mut host) = lit("lighting-list", LIT);
-    let v = host.sidebar.lighting().view();
+    let v = host.lighting();
     assert!(v.title.starts_with("LIGHTING  doc.fui"), "{}", v.title);
     let field = |name: &str| v.fields.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("no `{name}` in {v:?}"));
     assert!(field("ambient").written);
@@ -627,7 +635,7 @@ fn the_lighting_page_lists_each_field_where_it_is_written() {
     // A field written as an expression shows what it was made of, its first
     // literal chosen.
     host.press("key_intensity");
-    let v = host.sidebar.lighting().view();
+    let v = host.lighting();
     assert!(v.written);
     assert_eq!(v.from, "key_intensity = 0.5 * 2");
     assert!(v.made.iter().all(|m| !m.note.starts_with("prelude")), "{:?}", v.made);
@@ -641,14 +649,14 @@ fn the_lighting_page_lists_each_field_where_it_is_written() {
 fn a_field_the_document_does_not_write_is_overridden_and_then_moved() {
     let (path, mut host) = lit("lighting-override", LIT);
     host.press("exposure");
-    let v = host.sidebar.lighting().view();
+    let v = host.lighting();
     assert!(!v.written);
     assert!(v.from.contains("the prelude's"), "{}", v.from);
     assert!(v.made[0].note.starts_with("prelude.fui:"), "{:?}", v.made);
 
     host.press("OVERRIDE HERE");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), LIT, "drafted, not yet written");
-    let v = host.sidebar.lighting().view();
+    let v = host.lighting();
     assert!(v.written, "{v:?}");
     assert_eq!(v.drafted, "1 uncommitted step");
     assert_eq!(v.fields.iter().find(|f| f.name == "exposure").unwrap().value, "1.0");
@@ -656,7 +664,7 @@ fn a_field_the_document_does_not_write_is_overridden_and_then_moved() {
 
     // Across where the schema says an exposure is usefully moved, not the
     // 0 to 1 a bare number of 1 would be guessed to go, so it goes up.
-    let s = &host.sidebar.lighting().view().sliders[0];
+    let s = &host.lighting().sliders[0];
     assert_eq!((s.lo, s.hi), (0.0, 4.0));
     host.drag("VALUE", 60.0);
     let exposure = host.scene.lighting.exposure;
@@ -670,7 +678,7 @@ fn a_field_the_document_does_not_write_is_overridden_and_then_moved() {
     // Undone, it is the prelude's again.
     host.press("UNDO");
     host.press("UNDO");
-    let v = host.sidebar.lighting().view();
+    let v = host.lighting();
     assert!(!v.fields.iter().find(|f| f.name == "exposure").unwrap().written, "{v:?}");
 }
 
@@ -692,7 +700,7 @@ fn the_two_pages_follow_each_others_edits() {
     host.drag("L*", 40.0);
     assert_ne!(host.view().hex, "#4b4b4b");
     host.insp.mode = Mode::Lighting;
-    let v = host.sidebar.lighting().view();
+    let v = host.lighting();
     assert_eq!(v.drafted, "2 uncommitted steps", "the lighting page did not read the scene after the finish page's edit");
     assert_eq!(v.drafted, host.view().drafted);
     assert_eq!(v.fields.iter().find(|f| f.name == "ambient").unwrap().value, format!("{ambient}"));
@@ -708,18 +716,18 @@ fn the_two_pages_follow_each_others_edits() {
 fn a_field_the_document_does_not_write_is_moved_in_the_prelude() {
     let (path, mut host) = lit("lighting-prelude", LIT);
     host.press("exposure");
-    assert!(!host.sidebar.lighting().view().written);
+    assert!(!host.lighting().written);
     host.drag("VALUE", -60.0);
     let exposure = host.scene.lighting.exposure;
     assert!(exposure < 1.0, "{exposure}");
-    let v = host.sidebar.lighting().view();
+    let v = host.lighting();
     assert!(!v.written, "still the prelude's: {v:?}");
     assert_eq!(v.fields.iter().find(|f| f.name == "exposure").unwrap().value.parse::<f32>().unwrap(), exposure);
     assert_eq!(v.drafted, "1 uncommitted step");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), LIT, "the document is not what changed");
     host.press("REVERT");
     assert_eq!(host.scene.lighting.exposure, 1.0);
-    assert_eq!(host.sidebar.lighting().view().drafted, "nothing uncommitted");
+    assert_eq!(host.lighting().drafted, "nothing uncommitted");
 }
 
 /// A field made of arithmetic has a slider of its own, over the field's
@@ -729,7 +737,7 @@ fn a_field_the_document_does_not_write_is_moved_in_the_prelude() {
 fn a_fields_own_slider_solves_for_the_chosen_literal() {
     let (path, mut host) = lit("lighting-solve", LIT);
     host.press("key_intensity");
-    let v = host.sidebar.lighting().view();
+    let v = host.lighting();
     let labels: Vec<&str> = v.sliders.iter().map(|s| s.label.as_str()).collect();
     assert_eq!(labels, ["VALUE", "KEY_INTENSITY"]);
     let field = &v.sliders[1];
@@ -751,7 +759,7 @@ fn a_fields_own_slider_solves_for_the_chosen_literal() {
 
     // A field written as a literal has no slider but the literal's.
     host.press("ambient");
-    let labels: Vec<String> = host.sidebar.lighting().view().sliders.iter().map(|s| s.label.clone()).collect();
+    let labels: Vec<String> = host.lighting().sliders.iter().map(|s| s.label.clone()).collect();
     assert_eq!(labels, ["VALUE"]);
 }
 

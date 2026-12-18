@@ -9,11 +9,13 @@
 //! What they show is not theirs. The rig is the [`Inspector`], which the
 //! window keeps and tells the sidebar of; the finish page is a [`Picker`]
 //! and the lighting page a [`LightingPage`], which hear the viewed scene and
-//! each other's edits whether they are shown or not. So [`Sidebar`]
-//! keeps those, shares them with the controllers, and has the controllers
-//! write them out again whenever it changes them. What a gesture asks of the
-//! window and of the viewed source comes back from [`Sidebar::apply`] as
-//! [`Said`], an edit one page made having been told to the other.
+//! each other's edits whether they are shown or not, though the lighting
+//! page reads what a scene says of the rig only once it is shown, since that
+//! is slow. So [`Sidebar`] keeps those, shares them with the controllers, and
+//! has the controllers write them out again whenever it changes them. What a
+//! gesture asks of the window and of the viewed source comes back from
+//! [`Sidebar::apply`] as [`Said`], an edit one page made having been told to
+//! the other.
 
 use std::cell::{Ref, RefCell, RefMut};
 use std::path::PathBuf;
@@ -489,6 +491,13 @@ impl Sidebar {
                 // nothing until the next reload.
                 hosted.tell::<T, _>(path, |c, scope| c.write(scope));
             }
+        }
+        let shown = {
+            let insp = self.shared.insp.borrow();
+            insp.open() && insp.mode == Mode::Lighting
+        };
+        if shown {
+            self.shared.lighting.borrow_mut().read();
         }
         let hosted = self.view.hosted_mut();
         write::<Frame>(hosted, "");
