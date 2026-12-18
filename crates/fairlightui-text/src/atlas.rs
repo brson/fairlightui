@@ -4,6 +4,8 @@
 //! crate knows nothing about wgpu. What crosses between them is a flat list of
 //! quadratics and where each glyph sits.
 
+use std::hash::Hasher as _;
+
 use fairlightui_core::color::Color;
 use fairlightui_core::display::{Cmd, DisplayList};
 use fairlightui_core::text::{Available, Overflow, TextAlign, TextValign};
@@ -199,14 +201,8 @@ impl RunKey {
             max_lines: spec.max_lines,
             width: if spec.wrap || elide { width.to_bits() } else { 0 },
         };
-        // FNV-1a, as `Id` and the measure cache use.
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        let mut eat = |bytes: &[u8]| {
-            for b in bytes {
-                h ^= *b as u64;
-                h = h.wrapping_mul(0x1000_0000_01b3);
-            }
-        };
+        let mut h = rmx::rustc_hash::FxHasher::default();
+        let mut eat = |bytes: &[u8]| h.write(bytes);
         eat(spec.text.as_str().as_bytes());
         eat(&[key.face as u8, key.wrap as u8, key.elide as u8]);
         eat(&key.weight.to_le_bytes());
@@ -214,7 +210,7 @@ impl RunKey {
         eat(&key.spacing.to_le_bytes());
         eat(&key.max_lines.map_or(0, |m| u32::from(m) + 1).to_le_bytes());
         eat(&key.width.to_le_bytes());
-        (h, key)
+        (h.finish(), key)
     }
 }
 

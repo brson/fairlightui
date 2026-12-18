@@ -44,6 +44,7 @@ pub mod outline;
 pub mod wrap;
 pub mod system;
 
+use std::hash::Hasher as _;
 use std::sync::Arc;
 
 use fairlightui_core::geom::Size;
@@ -324,15 +325,9 @@ const CACHE_CAP: usize = 512;
 
 impl MeasureCache {
     fn key(spec: &TextSpec, available: Available) -> (u64, Key) {
-        // FNV-1a, as used for `Id`, over the text and the metrics that change
-        // the answer.
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        let mut eat = |bytes: &[u8]| {
-            for b in bytes {
-                h ^= *b as u64;
-                h = h.wrapping_mul(0x1000_0000_01b3);
-            }
-        };
+        // Over the text and the metrics that change the answer.
+        let mut h = rmx::rustc_hash::FxHasher::default();
+        let mut eat = |bytes: &[u8]| h.write(bytes);
         let key = Key {
             face: spec.font.face,
             weight: spec.font.weight,
@@ -357,7 +352,7 @@ impl MeasureCache {
         eat(&[key.wrap as u8]);
         eat(&key.max_lines.map_or(0, |m| m as u32 + 1).to_le_bytes());
         eat(&key.width.to_le_bytes());
-        (h, key)
+        (h.finish(), key)
     }
 
     fn get(&self, spec: &TextSpec, available: Available) -> Option<Size> {

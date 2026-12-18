@@ -348,16 +348,20 @@ impl Value {
     /// unit is not: a list of ids has no business mixing `3px` and `3`.
     pub fn identity(&self) -> Option<u64> {
         use fairlightui_core::node::Key;
-        let fnv = |bytes: &[u8]| bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x1000_0000_01b3));
+        // xxh3, whose output its specification fixes, rather than FxHash,
+        // whose output has changed between versions: a key picks a
+        // repetition's texture variant, which should not change under a
+        // document that did not.
+        use rmx::xxhash_rust::xxh3::xxh3_64;
         let (kind, h) = match self {
             // Zero is zero, whatever its sign.
             Value::Num(v, _) => (1, (*v + 0.0).to_bits() as u64),
             // The same key as the number it is, so a host's `3.0` and a
             // literal's `3` name one repetition.
             Value::Int(n) => (1, (*n as f32 + 0.0).to_bits() as u64),
-            Value::Str(s) => (2, fnv(s.as_str().as_bytes())),
+            Value::Str(s) => (2, xxh3_64(s.as_str().as_bytes())),
             Value::Bool(b) => (3, *b as u64),
-            Value::Name(n) => (4, fnv(n.as_bytes())),
+            Value::Name(n) => (4, xxh3_64(n.as_bytes())),
             _ => return None,
         };
         Some(Key(kind).then(h).0)
