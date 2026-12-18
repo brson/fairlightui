@@ -105,6 +105,7 @@ pub fn run<A: App + 'static>(android: AndroidApp, make: impl FnOnce(Link) -> A +
         android,
         start,
         timing,
+        resized: None,
     };
     event_loop.run_app(&mut host).expect("run");
     rmx::log::info!("the activity is going; so is the process");
@@ -252,6 +253,13 @@ struct Host {
     /// Where the frames' time is going, when it was asked for; see
     /// [`timing`].
     timing: Option<Stages>,
+    /// The size the window was last resized to, in physical pixels, until
+    /// the next frame configures the swapchain for it.
+    ///
+    /// Noted rather than done, since configuring a swapchain waits for the
+    /// GPU, and a window dragged to a new size in freeform or split screen
+    /// is resized faster than it draws.
+    resized: Option<(u32, u32)>,
 }
 
 impl Host {
@@ -332,6 +340,9 @@ impl Host {
         else {
             return;
         };
+        if let Some((width, height)) = self.resized.take() {
+            swapchain.resize(width, height);
+        }
         let t = self.start.elapsed().as_secs_f64();
         // In dp, the window's pixels over Android's density: a scene that
         // fills it is laid out in dp and drawn at the density, so its 48px
@@ -362,6 +373,11 @@ impl Host {
         };
         let drawing = Instant::now();
         let moving = self.front.draw_sdr(&mut gpu.renderer, &target, (w, h), t, fit);
+        // winit asks this of every window before it presents. The desktop
+        // host needs it to keep frames from queueing in a Wayland
+        // compositor; on Android winit does nothing with it, and taking the
+        // next image already waits once every one is queued.
+        window.pre_present_notify();
         target.present(&gpu.renderer.queue);
         if let Some(stages) = self.timing.as_mut() {
             stages.acquire += drawing - acquiring;
@@ -431,9 +447,7 @@ impl ApplicationHandler<Built> for Host {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
-                if let Some(swapchain) = self.swapchain.as_mut() {
-                    swapchain.resize(size.width, size.height);
-                }
+                self.resized = Some((size.width, size.height));
                 self.redraw();
             }
             // winit's word for any change of configuration, which is also
