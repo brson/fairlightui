@@ -35,6 +35,8 @@ rule is what it is.
 - [Two nodes of one id drew, and the second could not be worked](#two-nodes-of-one-id-drew-and-the-second-could-not-be-worked) -- fixed
 - [A complete load took a form's word, a form held in a type and a list of carves held](#a-complete-load-took-a-forms-word-a-form-held-in-a-type-and-a-list-of-carves-held) -- fixed
 - [`animates` and a path's commands were said only at a frame](#animates-and-a-paths-commands-were-said-only-at-a-frame) -- fixed
+- [An `out` slot was read inside as a type its caller's need not hold](#an-out-slot-was-read-inside-as-a-type-its-callers-need-not-hold) -- fixed
+- [An `in` slot bound by its name loaded, and was written](#an-in-slot-bound-by-its-name-loaded-and-was-written) -- fixed
 - [The window fell behind a resize until each frame was waited for](#the-window-fell-behind-a-resize-until-each-frame-was-waited-for) -- worked around; the cause is not found, and the CPU and GPU no longer overlap
 
 ## A component's root positioned its instances
