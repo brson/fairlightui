@@ -2946,6 +2946,23 @@ impl Renderer {
         self.render_composed(frame, target, format, width, height, Compose::Over, dither_step(format));
     }
 
+    /// A frame is about to be presented: wait for the GPU to draw it.
+    ///
+    /// Presented without, a window resized slowly showed each step later than
+    /// the last, seconds behind the pointer by the end of a drag, and caught
+    /// up only when it stopped; waiting here, as [`measure`](Self::measure)
+    /// does, it keeps up. A swapchain asks for at most two frames in flight,
+    /// and one just configured, which a window resized is at every step, has
+    /// every image free; what then queued up, in the driver or the
+    /// compositor, was not found.
+    ///
+    /// The next frame is not recorded while this one is drawn, which costs
+    /// the GPU's time on each frame. Not on the web, where nothing can wait
+    /// for the GPU.
+    pub fn finish(&self) {
+        wait_for_gpu(&self.device, None);
+    }
+
     /// Time every frame from now on, or stop.
     ///
     /// For finding where a frame goes, not for running: the GPU's share is

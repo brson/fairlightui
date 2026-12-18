@@ -49,6 +49,9 @@ pub struct State {
     /// Whether the window has been made visible, which it is once the first
     /// frame has been tried.
     pub shown: bool,
+    /// The size the window was last resized to, in physical pixels, until
+    /// the next frame configures the swapchain for it.
+    resized: Option<(u32, u32)>,
 }
 
 /// Everything about presentation that depends on which display we are on.
@@ -100,7 +103,27 @@ impl State {
             wgpu::TextureUsages::empty(),
         );
         startup.mark("swapchain");
-        State { swapchain, renderer, window, adapter, present, shown: false }
+        State { swapchain, renderer, window, adapter, present, shown: false, resized: None }
+    }
+
+    /// The window was resized to `width` by `height` physical pixels: the
+    /// next frame is drawn at that size.
+    ///
+    /// Noted rather than done, since configuring a swapchain waits for the
+    /// GPU, and a drag delivers resizes faster than frames: one each, and
+    /// the events wait behind them.
+    pub fn resize(&mut self, width: u32, height: u32) {
+        self.resized = Some((width, height));
+    }
+
+    /// Configure the swapchain for the last resize, if there was one since
+    /// the last frame, and ask the display again, since a window resized
+    /// may now be on another.
+    pub fn resized(&mut self, force_sdr: bool) {
+        if let Some((width, height)) = self.resized.take() {
+            self.swapchain.resize(width, height);
+            self.refresh_display(force_sdr);
+        }
     }
 
     /// Re-ask the display and adopt the answer.
@@ -161,6 +184,7 @@ impl State {
             let frame = self.frame(&display, materials, lighting.scaled(fit.scale), atlas, gamma, View::Lit);
             self.renderer.render_over(&frame, &target.view, target.format, width, height);
         }
+        self.renderer.finish();
         target.present(&self.renderer.queue);
         true
     }

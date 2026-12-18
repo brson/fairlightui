@@ -525,7 +525,9 @@ impl Host {
     /// A transition on its way draws again without building anything.
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         self.take_chrome();
-        let Some(state) = self.state.as_ref() else { return };
+        let Some(state) = self.state.as_mut() else { return };
+        state.resized(self.args.sdr);
+        let state = &*state;
         let first = !state.shown;
         let t = self.start.elapsed().as_secs_f64();
         let target = DeviceSize::from_whole(state.swapchain.size());
@@ -752,11 +754,7 @@ impl ApplicationHandler<Built> for Host {
             }
             WindowEvent::ModifiersChanged(m) => self.mods = keys::modifiers(m.state()),
             WindowEvent::KeyboardInput { event, .. } => self.keyboard(event_loop, &event),
-            WindowEvent::Resized(size) => {
-                let state = self.state.as_mut().expect("checked");
-                state.swapchain.resize(size.width, size.height);
-                state.refresh_display(self.args.sdr);
-            }
+            WindowEvent::Resized(size) => self.state.as_mut().expect("checked").resize(size.width, size.height),
             // Moving is how the window reaches a different display, and on
             // Windows it is also the only notice a Win32 program gets that
             // the HDR configuration may have changed. Neither event fires for
