@@ -55,6 +55,7 @@ let inner = style.inner
 let tight = style.tight
 let row = style.row
 let line = style.line
+let tree_h = style.tree_h
 let label = style.label
 
 scene {
@@ -100,27 +101,32 @@ scene {
           }
         }
         if model.picked {
-          // What it was made of, each literal a switch that chooses
-          // it for the sliders below.
-          for (i, m) in model.made {
-            row {
-              h = line; gap = tight; align = stretch
+          // What it was made of, every part, each literal a switch that
+          // chooses it for the sliders below: in a box of its own, which
+          // scrolls when the tree is longer than it.
+          column {
+            w = 100pct; max_h = tree_h; shrink = 0; gap = tight; scroll = vertical
 
-              stack { w = m.depth * 6px }
-              if m.leaf >= 0 {
-                lib_switch {
-                  id = (fleaf, i); w = 60px; h = line
-                  slot = model.leaf; value = m.leaf; label = m.written
+            for (i, m) in model.made {
+              row {
+                h = line; gap = tight; align = stretch
+
+                stack { w = m.depth * 6px }
+                if m.leaf >= 0 {
+                  lib_switch {
+                    id = (fleaf, i); w = 60px; h = line
+                    slot = model.leaf; value = m.leaf; label = m.written
+                  }
+                } else {
+                  text {
+                    content = m.written; grow = 1; size = label * 0.85; valign = center; overflow = elide
+                    finish = { albedo = theme.text_label.albedo }
+                  }
                 }
-              } else {
                 text {
-                  content = m.written; grow = 1; size = label * 0.85; valign = center; overflow = elide
+                  content = m.note; grow = 1; size = label * 0.85; valign = center; align = right; overflow = elide
                   finish = { albedo = theme.text_label.albedo }
                 }
-              }
-              text {
-                content = m.note; grow = 1; size = label * 0.85; valign = center; align = right; overflow = elide
-                finish = { albedo = theme.text_label.albedo }
               }
             }
           }

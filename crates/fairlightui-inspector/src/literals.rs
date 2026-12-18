@@ -29,9 +29,6 @@ use fairlightui_lang::replay;
 use fairlightui_lang::value::{Value, format_num};
 use fairlightui_lang::unit::Unit;
 
-/// The most lines a tree takes, past which the rest is counted.
-pub const MADE: usize = 10;
-
 /// A colour literal's three sliders: CIE L*, C* and h, D65.
 pub const LCH: [(&str, &str, f32); 3] = [("L*", "", 100.0), ("C*", "", 150.0), ("HUE", "deg", 360.0)];
 
@@ -198,7 +195,8 @@ fn leaves(d: &Derived) -> Vec<Site> {
 }
 
 /// The tree of `d`, or of its parts, a line a part, the literals among them by
-/// their index in `leaves`, at most [`MADE`] lines.
+/// their index in `leaves`, every one: the page scrolls the tree, so none
+/// is cut that a slider might need to reach.
 ///
 /// A part reached twice is shown once. A literal says where it is written, and
 /// how many other elements, `others`, it is a leaf of too, since rewriting it
@@ -209,14 +207,9 @@ fn made_of(d: &Arc<Derived>, whole: bool, leaves: &[Site], others: &[usize]) -> 
         leaves: &'a [Site],
         others: &'a [usize],
         seen: Vec<*const Derived>,
-        cut: usize,
     }
     fn walk(w: &mut Walk<'_>, d: &Arc<Derived>, depth: u32) {
-        let Walk { out, leaves, others, seen, cut } = w;
-        if out.len() == MADE {
-            *cut += 1;
-            return;
-        }
+        let Walk { out, leaves, others, seen } = w;
         let ptr = Arc::as_ptr(d);
         if seen.contains(&ptr) {
             out.push(Made { depth, written: d.written.to_string(), note: "as above".into(), leaf: None });
@@ -245,7 +238,7 @@ fn made_of(d: &Arc<Derived>, whole: bool, leaves: &[Site], others: &[usize]) -> 
             walk(w, p, depth + 1);
         }
     }
-    let mut w = Walk { out: Vec::new(), leaves, others, seen: Vec::new(), cut: 0 };
+    let mut w = Walk { out: Vec::new(), leaves, others, seen: Vec::new() };
     match whole {
         true => walk(&mut w, d, 0),
         false => {
@@ -253,9 +246,6 @@ fn made_of(d: &Arc<Derived>, whole: bool, leaves: &[Site], others: &[usize]) -> 
                 walk(&mut w, p, 0);
             }
         }
-    }
-    if w.cut > 0 {
-        w.out.push(Made { depth: 0, written: "...".into(), note: format!("{} more parts", w.cut), leaf: None });
     }
     w.out
 }

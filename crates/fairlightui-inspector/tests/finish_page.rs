@@ -937,3 +937,32 @@ fn a_size_is_slid_across_its_parents_box() {
     let v = host.view();
     assert_eq!((v.sliders[0].lo, v.sliders[0].hi, v.sliders[0].unit.as_str()), (0.0, 100.0, "pct"));
 }
+
+/// A finish made of more parts than the tree has room for lists every one,
+/// and the tree scrolls in its own box: a wheel over it moves its last
+/// literal up and leaves the sliders below where they were.
+#[test]
+fn a_long_tree_lists_every_part_and_scrolls_on_its_own() {
+    let gains = vec!["1"; 20].join(" * ");
+    let doc = MADE.replace("albedo = base * gain", &format!("albedo = base * {gains}"));
+    let path = file_of("long", &doc);
+    let mut host = Host::open(&path);
+    host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
+    let v = host.view();
+    assert_eq!(v.made.iter().filter(|m| m.leaf.is_some()).count(), 22, "the colour, twenty gains and the material");
+    assert!(v.made.iter().all(|m| m.written != "..."), "none is cut: {:?}", v.made);
+    let at = |host: &mut Host| {
+        let (chrome, _) = host.chrome();
+        let shown = host.ui.scrolled(&chrome.display).into_owned();
+        let y = |label: &str| shown.semantics.iter().find(|e| e.semantics.label.as_deref() == Some(label)).unwrap().rect.y;
+        (y("paint"), y("ROUGHNESS"))
+    };
+    let (last, rough) = at(&mut host);
+    // Over the tree's first lines, which are drawn below the tabs.
+    let over = host.centre_of("FINISH").offset(0.0, 200.0);
+    host.gesture([Event::scroll(over, 0.0, -3.0, 0.0)]);
+    let (last_after, rough_after) = at(&mut host);
+    assert!(last_after < last, "the tree did not scroll: {last} to {last_after}");
+    assert_eq!(rough_after, rough, "the page scrolled, not the tree");
+}
+
