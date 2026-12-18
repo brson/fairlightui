@@ -70,6 +70,17 @@ the compatibility backend, and on that machine an unstable one.
 
 `WGPU_BACKEND=gl` is not needed.
 
+**The instance needs the display handle for a window.** wgpu's GL backend
+picks its EGL platform from `InstanceDescriptor::display`. With none it opens
+EGL's surfaceless platform, which renders (so `--caps`, which has no window,
+chooses D3D12) but cannot present to a window, Wayland or X11. The D3D12
+adapter is then refused for the window's surface, and lavapipe is the only
+adapter left. So the desktop host builds its instance with the event loop's
+`owned_display_handle()` (`window_instance_descriptor`), and `connect_surface`
+shares it between the instances it makes. The symptom, when it is missing,
+is `--caps` choosing D3D12 while a window prints
+`no hardware adapter: rendering in software on llvmpipe`.
+
 ## Where it does not apply
 
 | context | GPU on WSL |

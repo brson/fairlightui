@@ -1790,6 +1790,11 @@ pub async fn connect(desc: wgpu::InstanceDescriptor) -> Option<Connection> {
 /// So the instance is made without GL first, and again with it, ranked as
 /// ever, only if that found nothing but software. `make` is called once per
 /// instance, since a surface belongs to the instance that made it.
+///
+/// **`desc` must carry the window's display handle** for GL to present.
+/// Without one, wgpu's GL backend opens EGL's surfaceless platform, which
+/// renders but cannot present to any window, so on WSL the D3D12 adapter
+/// is refused for the surface and lavapipe is all that is left.
 pub async fn connect_surface(
     desc: wgpu::InstanceDescriptor,
     make: impl Fn(&wgpu::Instance) -> Result<wgpu::Surface<'static>, wgpu::CreateSurfaceError>,
@@ -1800,16 +1805,16 @@ pub async fn connect_surface(
 type MakeSurface<'a> = &'a dyn Fn(&wgpu::Instance) -> Result<wgpu::Surface<'static>, wgpu::CreateSurfaceError>;
 
 async fn connect_with(desc: wgpu::InstanceDescriptor, make: Option<MakeSurface<'_>>) -> Option<Connection> {
-    // Made afresh for each instance, since a descriptor is not `Clone`: it
-    // may own a display handle, which no host here passes.
-    assert!(desc.display.is_none(), "connect cannot share a display handle between instances");
+    // Made afresh for each instance, since a descriptor is not `Clone`: the
+    // display handle it may own is shared between them instead.
+    let display: Option<std::sync::Arc<dyn wgpu::wgt::WgpuHasDisplayHandle>> = desc.display.map(std::sync::Arc::from);
     let attempt = async |backends: wgpu::Backends| {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends,
             flags: desc.flags,
             memory_budget_thresholds: desc.memory_budget_thresholds,
             backend_options: desc.backend_options.clone(),
-            display: None,
+            display: display.clone().map(|d| Box::new(d) as Box<dyn wgpu::wgt::WgpuHasDisplayHandle>),
         });
         let surface = match make {
             Some(make) => Some(make(&instance).ok()?),

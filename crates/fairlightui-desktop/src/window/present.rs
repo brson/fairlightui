@@ -10,6 +10,7 @@ use fairlightui_core::material::MaterialTable;
 use fairlightui_core::output::{DisplayInfo, OutputTransform};
 use fairlightui_gpu::{Frame, Renderer, Swapchain, View, connect_surface, surface_choice};
 use web_time::Instant;
+use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
 use fairlightui_host::layers::Drawing;
@@ -66,10 +67,10 @@ struct Present {
 impl State {
     /// Bring up the GPU for `window`, marking each step in `startup`, and
     /// say what was found.
-    pub fn open(window: Arc<Window>, sdr: bool, timing: bool, startup: &mut Startup) -> State {
-        let connection =
-            pollster::block_on(connect_surface(crate::gpu::instance_descriptor(), |i| i.create_surface(window.clone())))
-                .expect("no adapter for this window");
+    pub fn open(event_loop: &ActiveEventLoop, window: Arc<Window>, sdr: bool, timing: bool, startup: &mut Startup) -> State {
+        let desc = crate::gpu::window_instance_descriptor(event_loop);
+        let connection = pollster::block_on(connect_surface(desc, |i| i.create_surface(window.clone())))
+            .expect("no adapter for this window");
         let (adapter, surface) = (connection.adapter, connection.surface.expect("made for the window"));
         startup.mark("adapter");
 

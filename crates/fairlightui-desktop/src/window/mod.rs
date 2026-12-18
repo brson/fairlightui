@@ -693,7 +693,7 @@ impl ApplicationHandler<Built> for Host {
         let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
         self.follow(window.theme());
         startup.mark("window");
-        self.state = Some(State::open(window, self.args.sdr, self.args.timing, &mut startup));
+        self.state = Some(State::open(event_loop, window, self.args.sdr, self.args.timing, &mut startup));
         self.startup = Some(startup);
         // Drawn now rather than asked for: Windows sends no paint to a window
         // that is not visible, so a redraw requested would wait for a window

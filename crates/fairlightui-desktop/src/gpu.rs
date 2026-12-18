@@ -47,6 +47,16 @@ pub fn instance_descriptor() -> wgpu::InstanceDescriptor {
     wgpu::InstanceDescriptor::new_without_display_handle_from_env()
 }
 
+/// [`instance_descriptor`] for presenting to windows on `event_loop`'s
+/// display.
+///
+/// GL needs the display to present at all; see
+/// [`connect_surface`](fairlightui_gpu::connect_surface). The handle is the
+/// event loop's rather than a window's, so the instance keeps no window alive.
+pub fn window_instance_descriptor(event_loop: &winit::event_loop::ActiveEventLoop) -> wgpu::InstanceDescriptor {
+    wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(event_loop.owned_display_handle()))
+}
+
 /// What the adapters and, where we can ask, the display report.
 fn report_capabilities() {
     let instance = wgpu::Instance::new(instance_descriptor());
