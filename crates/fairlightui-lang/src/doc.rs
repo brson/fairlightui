@@ -504,6 +504,9 @@ pub struct Document {
     focus: RefCell<Option<(Id, TextEdit)>>,
     /// Whether the last frame read `t`.
     clock_read: Cell<bool>,
+    /// Whether the last frame read the host's window or its insets, or
+    /// failed, which says nothing of what it would have read.
+    host_read: Cell<bool>,
     /// The rig at `t = 0` against the model's initial values.
     ///
     /// The rig a frame is drawn with is evaluated per frame like everything
@@ -648,6 +651,7 @@ impl Document {
             pointer: RefCell::new((None, Vec::new())),
             focus: RefCell::new(None),
             clock_read: Cell::new(false),
+            host_read: Cell::new(true),
             source: files,
             scheme: Scheme::default(),
             lighting: Lighting::default(),
@@ -1250,6 +1254,16 @@ impl Document {
         self.clock_read.get()
     }
 
+    /// Whether the last frame read the host's window or its insets, and so
+    /// whether one in a window of another size could look different with
+    /// nothing else changed: a scene that says `fill` does, and one of a
+    /// size of its own, which the host scales into its window, does not. A
+    /// frame that failed is said to, since it says nothing of what it would
+    /// have read.
+    pub fn reads_host(&self) -> bool {
+        self.host_read.get()
+    }
+
     /// Build one frame.
     pub fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> Result<fairlightui_core::scene::Scene, String> {
         let pointer = self.pointer.borrow();
@@ -1296,6 +1310,9 @@ impl Document {
         *self.bindings.borrow_mut() = said.bindings.into_inner();
         *self.instances.borrow_mut() = said.instances.into_inner();
         self.unwritten.borrow_mut().extend(said.unwritten.into_inner());
+        if scene.is_err() {
+            self.host_read.set(true);
+        }
         let mut scene = scene.map_err(|d| self.render(0, &d))?;
         scene.sources = sources;
         // A frame that repaired something did not draw what was written, so
@@ -1413,6 +1430,7 @@ impl Document {
         let mut list = display::flatten(tree, &solved);
         self.fields(tree, &solved, &mut list, metrics, &env);
         self.clock_read.set(env.reads_clock());
+        self.host_read.set(env.reads_host());
 
         let tree = builder.tree_mut();
         for (n, actions) in unbound {
@@ -2182,9 +2200,11 @@ impl<'p> Pass<'p> {
                     .note("`scene { size = (840px, 340px) }`"));
             }
         };
-        let window = match (props.flag(Prop::Fill), env.host()) {
-            (true, Some(host)) => host,
-            _ => (size, Edges::ZERO),
+        // The host's window is asked only of a scene that fills it: any other
+        // is the same in a window of any size.
+        let window = match props.flag(Prop::Fill).then(|| env.host()).flatten() {
+            Some(host) => host,
+            None => (size, Edges::ZERO),
         };
         Ok((env, props, window))
     }
@@ -4824,6 +4844,12 @@ impl Hosted {
     /// again unasked.
     pub fn reads_clock(&self) -> bool {
         self.doc.reads_clock() || self.controllers.iter().any(|c| c.drawn && !c.stopped && c.controller.ticking())
+    }
+
+    /// Whether a frame in a window of another size could look different
+    /// with nothing else changed; see [`Document::reads_host`].
+    pub fn reads_host(&self) -> bool {
+        self.doc.reads_host()
     }
 
     /// Show the controllers of the instances drawn where `scene` laid them

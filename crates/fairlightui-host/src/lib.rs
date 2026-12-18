@@ -165,6 +165,18 @@ pub trait App {
         let _ = inset;
     }
 
+    /// Whether the scenes last built could look different in a window of
+    /// another size, or with other insets, with nothing else changed: so
+    /// whether a resize is built for, or the scenes last built are drawn
+    /// again, scaled.
+    ///
+    /// Told of the window all the same, which the next scene built for
+    /// anything else is built in. The default says they could; a document
+    /// of a size of its own says they could not.
+    fn reads_window(&self) -> bool {
+        true
+    }
+
     /// The window title, where the host owns the window. A plugin's belongs
     /// to its host, which does not ask.
     fn title(&self) -> &str {
@@ -367,6 +379,10 @@ impl<A: App + ?Sized> App for Box<A> {
 
     fn inset(&mut self, inset: Edges) {
         (**self).inset(inset)
+    }
+
+    fn reads_window(&self) -> bool {
+        (**self).reads_window()
     }
 
     fn title(&self) -> &str {
@@ -586,7 +602,9 @@ impl<A: App> Editor<A> {
     }
 
     /// Tell the app the area the scene is drawn in, in the scene's pixels,
-    /// if that is not what it was last told, and say whether it was.
+    /// if that is not what it was last told, and say whether the scene is
+    /// built again for it: it is not where it could not look different in
+    /// it ([`App::reads_window`]).
     ///
     /// A host calls it before each build with its drawable area divided by
     /// the display's scale: a scene that fills the window is then laid out
@@ -596,7 +614,8 @@ impl<A: App> Editor<A> {
     }
 
     /// Tell the app the window's insets, in the scene's pixels, if they are
-    /// not what it was last told, and say whether they were.
+    /// not what it was last told, and say whether the scene is built again
+    /// for them, as [`window`](Self::window) does.
     pub fn inset(&mut self, inset: Edges) -> bool {
         self.built.inset(&mut self.app, inset)
     }
@@ -787,24 +806,34 @@ impl Built {
         true
     }
 
+    /// Tell `app` the window, and say whether its scenes are to be built
+    /// again for it: not where they could not look different in it.
     fn window(&mut self, app: &mut (impl App + ?Sized), window: Size) -> bool {
         if self.window == Some(window) {
             return false;
         }
         self.window = Some(window);
-        self.stale();
+        let reads = app.reads_window();
+        if reads {
+            self.stale();
+        }
         app.window(Some(window));
-        true
+        reads
     }
 
+    /// Tell `app` the insets, and say whether its scenes are to be built
+    /// again for them, as [`window`](Self::window) does.
     fn inset(&mut self, app: &mut (impl App + ?Sized), inset: Edges) -> bool {
         if self.inset == inset {
             return false;
         }
         self.inset = inset;
-        self.stale();
+        let reads = app.reads_window();
+        if reads {
+            self.stale();
+        }
         app.inset(inset);
-        true
+        reads
     }
 
     /// Ask `app` to go back, and build again if it went somewhere.
@@ -940,6 +969,8 @@ mod tests {
         applied: Vec<Action>,
         next: Option<NextFrame>,
         fresh: Cell<bool>,
+        /// Of a size of its own, so the same in a window of any size.
+        fixed: bool,
     }
 
     impl App for Springy {
@@ -972,6 +1003,10 @@ mod tests {
 
         fn window(&mut self, window: Option<Size>) {
             self.windows.push(window);
+        }
+
+        fn reads_window(&self) -> bool {
+            !self.fixed
         }
 
         fn inset(&mut self, inset: Edges) {
@@ -1028,6 +1063,21 @@ mod tests {
         assert!(ed.window(Size::new(200.0, 400.0)));
         assert!(ed.build(0.0, now), "not built for a turned window");
         assert_eq!(ed.app.windows, [Some(Size::new(400.0, 200.0)), Some(Size::new(200.0, 400.0))]);
+    }
+
+    /// An app the same in a window of any size is told a new window and
+    /// new insets, and drawn again as it was, not built again.
+    #[test]
+    fn a_new_window_builds_nothing_for_an_app_that_does_not_read_it() {
+        let mut ed = Editor::new(Springy { fixed: true, ..Springy::default() });
+        let now = Instant::now();
+        ed.window(Size::new(400.0, 200.0));
+        assert!(ed.build(0.0, now), "the first scene");
+        assert!(!ed.window(Size::new(200.0, 400.0)));
+        assert!(!ed.inset(Edges { left: 0.0, top: 24.0, right: 0.0, bottom: 0.0 }));
+        assert!(!ed.build(0.0, now), "built for a window it does not read");
+        assert_eq!(ed.app.windows, [Some(Size::new(400.0, 200.0)), Some(Size::new(200.0, 400.0))]);
+        assert_eq!(ed.app.insets.len(), 1, "told the insets all the same");
     }
 
     #[test]

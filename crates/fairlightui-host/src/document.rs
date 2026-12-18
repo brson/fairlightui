@@ -311,6 +311,11 @@ impl App for DocumentApp {
         self.view.get_mut().hosted_mut().set_window(window);
     }
 
+    /// Whether the last frame read the window: it said `fill`.
+    fn reads_window(&self) -> bool {
+        self.view.borrow().hosted().reads_host()
+    }
+
     fn focus(&mut self, focused: Option<(Id, &TextEdit)>) {
         self.view.get_mut().focus(focused);
     }

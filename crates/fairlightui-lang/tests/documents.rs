@@ -3111,6 +3111,27 @@ fn mobile_at(w: f32, h: f32) -> Document {
     doc
 }
 
+/// A scene that fills the window reads it, and one of a size of its own
+/// does not, though it reads `window`, which is its own size: a host need
+/// not build it again for a window of another size.
+#[test]
+fn a_scene_reads_the_hosts_window_only_where_it_fills_it() {
+    let filled = mobile_at(412.0, 916.0);
+    scene(&filled, 0.0);
+    assert!(filled.reads_host());
+
+    let dir = std::env::temp_dir().join(format!("fairlightui-reads-host-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("doc.fui");
+    std::fs::write(&path, "scene {\n  size = (200px, 100px)\n  stack { w = window.w / 2; h = 10px }\n}\n").unwrap();
+    let mut sized = Document::open(&path).unwrap_or_else(|e| panic!("{e}"));
+    assert!(sized.reads_host(), "nothing is known of a document that has drawn nothing");
+    sized.set_window(Some(fairlightui_core::geom::Size::new(640.0, 480.0)));
+    let s = scene(&sized, 0.0);
+    assert!(!sized.reads_host());
+    assert_eq!(s.display.viewport.w, 200.0, "laid out at its own size");
+}
+
 #[test]
 fn the_phone_sheet_fills_a_phone_either_way_up() {
     for (w, h) in [(412.0, 916.0), (923.0, 411.0), (360.0, 780.0), (780.0, 360.0)] {

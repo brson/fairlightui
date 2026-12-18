@@ -295,6 +295,10 @@ pub struct Env<'a> {
     /// scope made from this one, so a host can tell a frame that moves with
     /// the clock from one that will look the same until something changes.
     clock_read: Rc<Cell<bool>>,
+    /// Set when anything evaluated here read the host's window or its
+    /// insets, shared as `clock_read` is, so a host can tell a frame laid out
+    /// to its window from one that is the same at any size.
+    host_read: Rc<Cell<bool>>,
     /// The size `window` reads as: the viewport the scene is laid out in.
     /// Not a number until the frame knows it; see `Document::scene`.
     window: Size,
@@ -820,6 +824,7 @@ impl<'a> Env<'a> {
             explained: Explained::default(),
             materials: None,
             clock_read: Rc::default(),
+            host_read: Rc::default(),
             window: Size::new(f32::NAN, f32::NAN),
             inset: Edges::ZERO,
             window_read: Rc::default(),
@@ -1092,6 +1097,7 @@ impl<'a> Env<'a> {
             },
             materials: self.materials.clone(),
             clock_read: self.clock_read.clone(),
+            host_read: self.host_read.clone(),
             window: self.window,
             inset: self.inset,
             window_read: self.window_read.clone(),
@@ -1161,13 +1167,21 @@ impl<'a> Env<'a> {
         self.clock_read.get()
     }
 
+    /// Whether anything evaluated in this scope, or one made from it, read
+    /// the host's window or its insets.
+    pub fn reads_host(&self) -> bool {
+        self.host_read.get()
+    }
+
     pub fn scheme(&self) -> Scheme {
         self.read_everywhere(Question::Scheme, || Read::Scheme(self.inputs.scheme));
         self.inputs.scheme
     }
 
-    /// The host's window and its insets, if it has one.
+    /// The host's window and its insets, if it has one, which marks the
+    /// frame as laid out to them.
     pub fn host(&self) -> Option<(Size, Edges)> {
+        self.host_read.set(true);
         self.read_everywhere(Question::Host, || Read::Host(self.inputs.host));
         self.inputs.host
     }
