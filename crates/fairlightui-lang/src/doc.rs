@@ -4713,9 +4713,19 @@ impl Hosted {
         match scene {
             Ok(mut s) => {
                 if let Some(sources) = &mut s.sources {
-                    let sources = Arc::get_mut(sources).expect("made by this frame");
-                    sources.edits = self.edits;
-                    sources.drafted = self.history.state();
+                    let made = Arc::get_mut(sources).expect("made by this frame");
+                    made.edits = self.edits;
+                    made.drafted = self.history.state();
+                    // The same as the last frame said, it is the last frame's,
+                    // so a reader can tell there is nothing new to read without
+                    // reading it: a frame for a window resized, or for a hover,
+                    // says the same of where everything was written.
+                    let last = self.last.borrow();
+                    if let Some(was) = last.as_ref().and_then(|l| l.sources.as_ref())
+                        && **was == **sources
+                    {
+                        *sources = was.clone();
+                    }
                 }
                 *self.error.borrow_mut() = None;
                 *self.last.borrow_mut() = Some(s.clone());

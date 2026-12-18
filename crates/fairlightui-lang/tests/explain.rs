@@ -872,6 +872,33 @@ fn spans_of(name: &str, doc: &str, part: Option<&str>, text: &str) -> Vec<(f32, 
         .collect()
 }
 
+/// A frame that says what the last said of where everything was written
+/// shares the last one's sources, so a reader can tell there is nothing new
+/// without reading them: a window resized around a scene of a fixed size.
+/// An edit is something new.
+#[test]
+fn a_frame_that_says_what_the_last_did_shares_its_sources() {
+    use fairlightui_core::geom::Size;
+    use fairlightui_core::source::Revision;
+
+    let doc = "scene { size = (40px, 10px); finish = { albedo = #808080 } }\n";
+    let dir = dir("shared-sources");
+    std::fs::write(dir.join("doc.fui"), doc).unwrap();
+    let mut hosted = Hosted::new(Document::open(dir.join("doc.fui")).unwrap());
+    hosted.set_sources(true);
+    let first = frame(&mut hosted).sources.expect("asked for");
+    hosted.set_window(Some(Size::new(300.0, 200.0)));
+    let resized = frame(&mut hosted).sources.expect("asked for");
+    assert!(Arc::ptr_eq(&first, &resized), "a resize said something new");
+
+    let finish = first.outline.written[0].props.iter().find(|f| &*f.name == "finish").and_then(|f| f.derived.clone());
+    let site = finish.expect("a finish").literals().into_iter().find(|s| &*s.text == "#808080").expect("its albedo").clone();
+    hosted.revise(Revision::Edit(site.edit("#909090"))).unwrap();
+    let edited = frame(&mut hosted).sources.expect("asked for");
+    assert!(hosted.error().is_none(), "{:?}", hosted.error());
+    assert!(!Arc::ptr_eq(&first, &edited), "an edit said nothing new");
+}
+
 /// The spans of a few literals are what the whole document's spans say of
 /// them, across every place each is written for, and the rest are left out.
 #[test]

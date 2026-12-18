@@ -36,7 +36,7 @@ use fairlightui_core::geom::Point;
 use fairlightui_core::hit::element_at;
 use fairlightui_core::material::Material;
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{Derived, Drafted, MaterialSource, Revision, Site, SourceEdit};
+use fairlightui_core::source::{Derived, Drafted, MaterialSource, Revision, Site, SourceEdit, Sources};
 use fairlightui_lang::literal::{self, Literal, placed};
 use fairlightui_lang::schema::{self, Prop, Want};
 use fairlightui_lang::unit::Unit;
@@ -275,6 +275,9 @@ pub struct Picker {
     /// Where the app's drafts stood, as of the last scene built after
     /// everything sent.
     drafted: Drafted,
+    /// What the scene last read said, which a scene saying the same
+    /// shares.
+    read: Option<Arc<Sources>>,
 }
 
 impl Picker {
@@ -301,7 +304,7 @@ impl Picker {
         self.pick = None;
         self.prop = None;
         self.chooser.forget();
-        self.observe(scene);
+        self.read(scene);
     }
 
     /// Choose the literal the first sliders rewrite, by its index in the
@@ -332,13 +335,24 @@ impl Picker {
         self.sent += 1;
     }
 
-    /// Read what the newest scene says of the pick, unless it was built
-    /// before the last revision sent.
+    /// Read what the newest scene says of the pick, unless it says what the
+    /// scene read last did.
     pub fn observe(&mut self, scene: &Scene) {
-        let Some(sources) = scene.sources.as_deref() else { return };
+        let Some(sources) = scene.sources.as_ref() else { return };
+        if self.read.as_ref().is_some_and(|r| Arc::ptr_eq(r, sources)) {
+            return;
+        }
+        self.read(scene);
+    }
+
+    /// Read what `scene` says of the pick, unless it was built before the
+    /// last revision sent.
+    fn read(&mut self, scene: &Scene) {
+        let Some(sources) = scene.sources.as_ref() else { return };
         if sources.edits != self.sent {
             return;
         }
+        self.read = Some(sources.clone());
         self.drafted = sources.drafted;
         let Some((key, name)) = &self.picked else { return };
         let o = &sources.outline;

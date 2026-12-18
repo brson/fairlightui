@@ -82,12 +82,15 @@ pub struct LightingPage {
     /// What the newest scene built after everything sent says, until it is
     /// [`read`](LightingPage::read).
     unread: Option<Arc<Sources>>,
+    /// What the newest scene taken said, which a scene saying the same
+    /// shares.
+    taken: Option<Arc<Sources>>,
 }
 
 impl LightingPage {
     /// Take the newest scene, unless it was built before the last revision
-    /// sent, to [`read`](Self::read) what it says of the rig when the page
-    /// is shown.
+    /// sent or says what the last taken did, to [`read`](Self::read) what it
+    /// says of the rig when the page is shown.
     ///
     /// Only the drafts are taken at once, which the sidebar's frame shows
     /// whatever the page. Reading the rig means finding where each literal
@@ -96,11 +99,12 @@ impl LightingPage {
     /// viewed app builds, as while the window is resized.
     pub fn observe(&mut self, scene: &Scene) {
         let Some(sources) = scene.sources.as_ref() else { return };
-        if sources.edits != self.sent {
+        if sources.edits != self.sent || self.taken.as_ref().is_some_and(|t| Arc::ptr_eq(t, sources)) {
             return;
         }
         self.drafted = sources.drafted;
         self.unread = Some(sources.clone());
+        self.taken = Some(sources.clone());
     }
 
     /// Read what the newest scene observed says of the rig, if that has not
