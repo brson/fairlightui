@@ -19,6 +19,3 @@
 
 
 ## Punted
-
-- other color spaces
-- color transformation functions
