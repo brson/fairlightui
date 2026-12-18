@@ -22,19 +22,13 @@ formal = []
 # string or a comment panicked the lexer. A document under edit is a normal
 # state here, and a panic is the one failure mode that rules out.
 [dependencies]
+rmx.workspace = true
 bcts = "0.9.1"
 salsa = "0.28.5"
 fairlightui-core.workspace = true
 fairlightui-icons.workspace = true
 fairlightui-uilib.workspace = true
 fairlightui-vio.workspace = true
-# FxHash, for the model's and a file's names, looked up for every one an
-# element reads: the names are the document's, so SipHash's resistance to a
-# chosen key buys nothing. Direct rather than through `rmx`, which re-exports
-# it, so an application embedding the language does not take rustmax's whole
-# tree for one small crate; the version is rustmax's.
-rustc-hash = "2.1.3"
 
 [dev-dependencies]
 fairlightui-test.workspace = true
-rmx.workspace = true

@@ -7,6 +7,7 @@ repository.workspace = true
 description = "Viewer for fairlightui scenes: the desktop host dressed with the inspector"
 
 [dependencies]
+rmx.workspace = true
 fairlightui-core.workspace = true
 fairlightui-desktop.workspace = true
 fairlightui-host = { workspace = true, features = ["document"] }
@@ -19,7 +20,6 @@ fairlightui-gpu.workspace = true
 # For `examples/glyphs/main.rs`; the viewer itself draws no icons.
 fairlightui-icons.workspace = true
 pollster = "1.0"
-rmx.workspace = true
 web-time = "1.1"
 wgpu = "30"
 

@@ -9,7 +9,7 @@
 
 use taffy::prelude as tf;
 use taffy::prelude::TaffyAuto as _;
-use rustc_hash::FxHashMap;
+use rmx::rustc_hash::FxHashMap;
 
 use taffy::{AvailableSpace, TaffyTree};
 

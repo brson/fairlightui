@@ -7,6 +7,7 @@ repository.workspace = true
 description = "fairlightui on the desktop: an app in a window, or a PNG"
 
 [dependencies]
+rmx.workspace = true
 fairlightui-core = { workspace = true, features = ["serde"] }
 fairlightui-gpu.workspace = true
 fairlightui-host = { workspace = true, features = ["document"] }
@@ -21,4 +22,3 @@ winit = "0.30"
 [dev-dependencies]
 # The tests and the bench drive the compressor, a document.
 fairlightui-lang.workspace = true
-rmx.workspace = true

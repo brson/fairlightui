@@ -32,7 +32,7 @@
 //! display, and whether surfaces are lit is a property of the design.
 
 use std::borrow::Cow;
-use rustc_hash::FxHashMap;
+use rmx::rustc_hash::FxHashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 

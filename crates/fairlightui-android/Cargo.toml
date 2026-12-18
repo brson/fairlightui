@@ -8,6 +8,7 @@ publish = false
 description = "fairlightui on Android: a NativeActivity drawn with wgpu"
 
 [dependencies]
+rmx.workspace = true
 fairlightui-core.workspace = true
 fairlightui-host = { workspace = true, features = ["document"] }
 fairlightui-lang.workspace = true
@@ -20,9 +21,6 @@ android_logger = "0.15.1"
 fairlightui-gpu.workspace = true
 # For what the NDK does not say, or does not say right: the scheme.
 jni = "0.22.4"
-# For the system property that turns timing on.
-libc = "0.2"
-log = "0.4"
 pollster = "1.0"
 wgpu = "30"
 winit = { version = "0.30", features = ["android-native-activity"] }

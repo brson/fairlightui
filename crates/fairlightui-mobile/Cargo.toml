@@ -17,6 +17,7 @@ crate-type = ["cdylib"]
 fairlightui-android.workspace = true
 fairlightui-host = { workspace = true, features = ["document"] }
 fairlightui-lang.workspace = true
+rmx.workspace = true
 
 # For `cargo apk`. A package of its own, so it installs beside the library
 # demo rather than over it. One APK holds both: arm64 for phones, x86_64 for

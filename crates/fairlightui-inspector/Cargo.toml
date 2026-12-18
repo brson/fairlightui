@@ -9,6 +9,7 @@ description = "The fairlightui viewer's inspector: its sidebar, browser and sele
 # No window library and no renderer: the inspector is apps on fronts, and
 # what a host draws around the app it shows (`fairlightui_host::chrome`).
 [dependencies]
+rmx.workspace = true
 fairlightui-core.workspace = true
 fairlightui-host = { workspace = true, features = ["document"] }
 fairlightui-lang.workspace = true
@@ -23,5 +24,4 @@ fairlightui-vio.workspace = true
 # The tests draw the sidebar over a scene to look at its pixels.
 fairlightui-gpu.workspace = true
 pollster = "1.0"
-rmx.workspace = true
 wgpu = "30"

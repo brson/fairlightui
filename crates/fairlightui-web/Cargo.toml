@@ -12,6 +12,7 @@ description = "fairlightui in a web page: a WebGPU canvas"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+rmx.workspace = true
 fairlightui-core.workspace = true
 fairlightui-host = { workspace = true, features = ["document"] }
 fairlightui-lang.workspace = true

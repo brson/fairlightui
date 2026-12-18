@@ -7,4 +7,5 @@ repository.workspace = true
 description = "The Lucide icon set as fairlightui paths"
 
 [dependencies]
+rmx.workspace = true
 fairlightui-core.workspace = true

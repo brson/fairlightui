@@ -44,10 +44,10 @@ pub fn asked() -> Option<Mode> {
 
 /// A system property's value, where it has one.
 fn property(name: &CStr) -> Option<String> {
-    let mut value = [0 as c_char; libc::PROP_VALUE_MAX as usize];
+    let mut value = [0 as c_char; rmx::libc::PROP_VALUE_MAX as usize];
     // SAFETY: `value` is `PROP_VALUE_MAX` long, which is the most the call
     // writes, its terminating NUL included.
-    let len = unsafe { libc::__system_property_get(name.as_ptr(), value.as_mut_ptr()) };
+    let len = unsafe { rmx::libc::__system_property_get(name.as_ptr(), value.as_mut_ptr()) };
     // SAFETY: the call wrote a NUL-terminated string into `value`.
     (len > 0).then(|| unsafe { CStr::from_ptr(value.as_ptr()) }.to_string_lossy().into_owned())
 }

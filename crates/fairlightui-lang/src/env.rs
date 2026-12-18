@@ -1,7 +1,7 @@
 //! Scopes, the model, and expression evaluation.
 
 use std::cell::{Cell, RefCell};
-use rustc_hash::FxHashMap;
+use rmx::rustc_hash::FxHashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -375,7 +375,7 @@ struct Frame {
     /// Within one pass a question has one answer, so it is written down
     /// once however often it is asked, which keeps what a container read --
     /// everything inside it read -- about as long as what it read once.
-    asked: rustc_hash::FxHashMap<u64, u32>,
+    asked: rmx::rustc_hash::FxHashMap<u64, u32>,
     /// The scopes of the callers whose bodies are this element's
     /// `children`, nearest first, and how much of each was bound when it
     /// began: an instance holds its caller's scope, so an element can ask
@@ -530,7 +530,7 @@ impl<'q> Question<'q> {
     /// A hash of the question but for which scope a name was read in.
     fn base(self) -> u64 {
         use std::hash::{Hash, Hasher};
-        let mut h = rustc_hash::FxHasher::default();
+        let mut h = rmx::rustc_hash::FxHasher::default();
         std::mem::discriminant(&self).hash(&mut h);
         match self {
             Question::Scoped(n, _)

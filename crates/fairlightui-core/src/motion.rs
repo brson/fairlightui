@@ -50,7 +50,7 @@
 //! in it every frame, and nothing should trail the edge.
 
 use std::borrow::Cow;
-use rustc_hash::FxHashMap;
+use rmx::rustc_hash::FxHashMap;
 
 use crate::color::{Brush, Color};
 use crate::display::{Cmd, DisplayList};

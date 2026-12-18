@@ -1165,9 +1165,8 @@ dependencies = [
  "fairlightui-host",
  "fairlightui-lang",
  "jni",
- "libc",
- "log",
  "pollster",
+ "rustmax",
  "wgpu",
  "winit",
 ]
@@ -1186,6 +1185,7 @@ dependencies = [
  "png",
  "pollster",
  "raw-window-handle",
+ "rustmax",
  "wgpu",
 ]
 
@@ -1205,10 +1205,8 @@ dependencies = [
 name = "fairlightui-core"
 version = "0.1.0"
 dependencies = [
- "rustc-hash 2.1.3",
  "rustmax",
  "taffy",
- "unicode-segmentation",
 ]
 
 [[package]]
@@ -1268,6 +1266,7 @@ dependencies = [
  "fairlightui-text",
  "libc",
  "pollster",
+ "rustmax",
  "web-time",
  "wgpu",
 ]
@@ -1289,6 +1288,7 @@ name = "fairlightui-icons"
 version = "0.1.0"
 dependencies = [
  "fairlightui-core",
+ "rustmax",
 ]
 
 [[package]]
@@ -1317,7 +1317,6 @@ dependencies = [
  "fairlightui-test",
  "fairlightui-uilib",
  "fairlightui-vio",
- "rustc-hash 2.1.3",
  "rustmax",
  "salsa",
 ]
@@ -1329,6 +1328,7 @@ dependencies = [
  "fairlightui-android",
  "fairlightui-host",
  "fairlightui-lang",
+ "rustmax",
 ]
 
 [[package]]
@@ -1336,6 +1336,7 @@ name = "fairlightui-test"
 version = "0.1.0"
 dependencies = [
  "fairlightui-core",
+ "rustmax",
 ]
 
 [[package]]
@@ -1344,6 +1345,7 @@ version = "0.1.0"
 dependencies = [
  "fairlightui-core",
  "harfrust",
+ "rustmax",
  "skrifa",
  "unicode-linebreak",
 ]
@@ -1353,6 +1355,7 @@ name = "fairlightui-uilib"
 version = "0.1.0"
 dependencies = [
  "fairlightui-vio",
+ "rustmax",
 ]
 
 [[package]]
@@ -1389,6 +1392,7 @@ dependencies = [
  "fairlightui-host",
  "fairlightui-lang",
  "js-sys",
+ "rustmax",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

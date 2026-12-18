@@ -154,11 +154,10 @@ of them is ever added to bcts.
 
 ## Something found on the way
 
-`fairlightui-lang`'s manifest takes `rustc-hash` directly so that "an
+`fairlightui-lang`'s manifest took `rustc-hash` directly so that "an
 application embedding the language does not take rustmax's whole tree".
-It takes that tree anyway: bcts depends on rustmax. A
-`rustmax-profile`-free bcts, or a bcts that names the few crates it uses
-directly, would make the comment true. bcts 0.9.1 is on rustmax 0.0.16,
+It took that tree anyway: bcts depends on rustmax. Every crate now takes
+`rmx` and reaches `rustc-hash` through it. bcts 0.9.1 is on rustmax 0.0.16,
 as the workspace is, so there is one copy.
 
 ## Phases

@@ -335,7 +335,7 @@ pub struct ReuseStats {
 struct Memo {
     built: Vec<Built>,
     /// Where each element is in `built`, by its key.
-    at: rustc_hash::FxHashMap<fairlightui_core::node::Key, usize>,
+    at: rmx::rustc_hash::FxHashMap<fairlightui_core::node::Key, usize>,
     /// What the frame's pass said, which each element's `said` is a slice
     /// of.
     bindings: Vec<(Id, Binding)>,
@@ -2307,7 +2307,7 @@ impl<'p> Pass<'p> {
     /// Says what each node it changed had, for undoing.
     fn strip_unbound(&self, tree: &mut Tree) -> Vec<(NodeId, fairlightui_core::semantics::Actions)> {
         // A set, since a scene of thousands of controls asks it of each.
-        let bound: rustc_hash::FxHashSet<Id> = self.said.bindings.borrow().iter().map(|(k, _)| *k).collect();
+        let bound: rmx::rustc_hash::FxHashSet<Id> = self.said.bindings.borrow().iter().map(|(k, _)| *k).collect();
         let mut undo = Vec::new();
         for i in 0..tree.len() {
             let n = NodeId(i as u32);
@@ -2333,7 +2333,7 @@ impl<'p> Pass<'p> {
     /// Says what each node it changed had, for undoing.
     fn unname_duplicates(&self, tree: &mut Tree) -> Vec<(NodeId, Id, fairlightui_core::semantics::Actions)> {
         let named = self.said.named.borrow();
-        let mut seen: rustc_hash::FxHashSet<Id> = rustc_hash::FxHashSet::default();
+        let mut seen: rmx::rustc_hash::FxHashSet<Id> = rmx::rustc_hash::FxHashSet::default();
         let mut undo = Vec::new();
         let running = self.said.current.get();
         for &(n, span, module) in named.iter() {
@@ -2370,7 +2370,7 @@ impl<'p> Pass<'p> {
         if carving.is_empty() {
             return undo;
         }
-        let ids: rustc_hash::FxHashSet<Id> =
+        let ids: rmx::rustc_hash::FxHashSet<Id> =
             (0..tree.len()).filter_map(|i| tree.node(fairlightui_core::node::NodeId(i as u32)).id).collect();
         let running = self.said.current.get();
         for &(n, span, module) in carving.iter() {

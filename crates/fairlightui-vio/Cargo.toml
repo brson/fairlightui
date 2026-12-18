@@ -6,10 +6,5 @@ authors.workspace = true
 edition.workspace = true
 repository.workspace = true
 
-# Deliberately std alone, as datalove-vio is: it sits below the language and
-# is a build dependency of every crate that embeds files, so nothing may come
-# in behind it.
 [dependencies]
-
-[dev-dependencies]
 rmx.workspace = true

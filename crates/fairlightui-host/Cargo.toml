@@ -9,6 +9,7 @@ description = "What every fairlightui host shares: the App trait, and the editor
 # No window library: `fairlightui-desktop` brings winit and `fairlightui-baseview`
 # brings baseview, and each needs only this from the other.
 [dependencies]
+rmx.workspace = true
 fairlightui-core.workspace = true
 fairlightui-gpu.workspace = true
 fairlightui-text.workspace = true
@@ -21,4 +22,3 @@ fairlightui-lang = { workspace = true, optional = true }
 document = ["dep:fairlightui-lang"]
 
 [dev-dependencies]
-rmx.workspace = true

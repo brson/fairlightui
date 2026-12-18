@@ -19,7 +19,7 @@ use fairlightui_gpu::{Renderer, Swapchain, best_adapter, surface_choice};
 use fairlightui_host::{App, Front, Link, Notice, Scheme};
 use jni::objects::JObject;
 use jni::{JavaVM, jni_sig, jni_str};
-use log::LevelFilter;
+use rmx::log::LevelFilter;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, KeyEvent, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -49,7 +49,7 @@ pub fn logcat() {
     android_logger::init_once(Config::default().with_max_level(LevelFilter::Info).with_tag("fairlightui"));
     HOOK.call_once(|| {
         std::panic::set_hook(Box::new(|info| {
-            log::error!("{info}");
+            rmx::log::error!("{info}");
             std::process::abort();
         }))
     });
@@ -93,8 +93,8 @@ pub fn run<A: App + 'static>(android: AndroidApp, make: impl FnOnce(Link) -> A +
     );
     let timing = timing::asked().map(Stages::new);
     match timing.as_ref().map(|s| s.mode) {
-        Some(Mode::Gpu) => log::info!("timing: on; drawing back to back, and waiting for the GPU after every frame"),
-        Some(Mode::Rate) => log::info!("timing: the rate; drawing back to back, the GPU not measured"),
+        Some(Mode::Gpu) => rmx::log::info!("timing: on; drawing back to back, and waiting for the GPU after every frame"),
+        Some(Mode::Rate) => rmx::log::info!("timing: the rate; drawing back to back, the GPU not measured"),
         None => {}
     }
     let mut host = Host {
@@ -107,7 +107,7 @@ pub fn run<A: App + 'static>(android: AndroidApp, make: impl FnOnce(Link) -> A +
         timing,
     };
     event_loop.run_app(&mut host).expect("run");
-    log::info!("the activity is going; so is the process");
+    rmx::log::info!("the activity is going; so is the process");
     drop(host);
     std::process::exit(0)
 }
@@ -284,7 +284,7 @@ impl Host {
                 let adapter =
                     pollster::block_on(best_adapter(&instance, Some(&surface))).expect("no adapter for this window");
                 let info = adapter.get_info();
-                log::info!("adapter: {} on {:?}", info.name, info.backend);
+                rmx::log::info!("adapter: {} on {:?}", info.name, info.backend);
                 let mut renderer = pollster::block_on(Renderer::with_adapter(&adapter)).expect("device");
                 renderer.measure(self.timing.as_ref().is_some_and(|s| s.mode == Mode::Gpu));
                 (Gpu { renderer, adapter, instance }, surface)
@@ -294,7 +294,7 @@ impl Host {
         let (format, color_space) = surface_choice(&caps.format_capabilities, false)
             .unwrap_or_else(|| panic!("the window offers no format this can draw: {:?}", caps.format_capabilities));
         let size = window.inner_size();
-        log::info!("surface: {}x{} at {:.2}x, {format:?}", size.width, size.height, window.scale_factor());
+        rmx::log::info!("surface: {}x{} at {:.2}x, {format:?}", size.width, size.height, window.scale_factor());
         self.swapchain = Some(Swapchain::new(
             surface,
             &gpu.adapter,
@@ -368,7 +368,7 @@ impl Host {
             stages.draw += drawing.elapsed();
             stages.frames += 1;
             if stages.due() {
-                log::info!("{}", stages.report(gpu.renderer.take_timing()));
+                rmx::log::info!("{}", stages.report(gpu.renderer.take_timing()));
             }
         }
 
@@ -440,7 +440,7 @@ impl ApplicationHandler<Built> for Host {
             // how a change of dark mode arrives.
             WindowEvent::ScaleFactorChanged { .. } => {
                 let scheme = scheme_of(&self.android);
-                log::info!("configuration changed: {scheme:?}");
+                rmx::log::info!("configuration changed: {scheme:?}");
                 self.front.scheme(scheme);
                 self.redraw();
             }
@@ -468,7 +468,7 @@ struct Built;
 fn say(notice: &Notice) {
     let text = notice.text().trim_end();
     match notice.is_fault() {
-        true => log::warn!("{text}"),
-        false => log::info!("{text}"),
+        true => rmx::log::warn!("{text}"),
+        false => rmx::log::info!("{text}"),
     }
 }

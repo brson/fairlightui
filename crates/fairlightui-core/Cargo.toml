@@ -11,20 +11,9 @@ description = "Scene model, layout and display list for the fairlightui toolkit"
 # toolkit move out of the synth4 tree into this repository.
 [features]
 # Off by default: the wire format is opt-in, so an application that only
-# builds and renders scenes keeps a one-crate dependency tree. Enabling it
-# pulls in `rmx`, which is a large tree.
-serde = ["dep:rmx"]
+# builds and renders scenes does not compile the derived impls.
+serde = []
 
 [dependencies]
-rmx = { workspace = true, optional = true }
+rmx.workspace = true
 taffy = { version = "0.15", default-features = false, features = ["std", "taffy_tree", "flexbox", "content_size"] }
-# Grapheme and word boundaries, for moving a caret through text a character
-# at a time. Direct rather than through `rmx`, which re-exports it, since
-# `rmx` is behind the `serde` feature here and is a large tree; the version
-# is rustmax's.
-unicode-segmentation = "1.13"
-# FxHash, for the maps a frame looks things up in, whose keys are the
-# toolkit's own and no adversary's, so SipHash's resistance buys nothing and
-# costs a share of the frame. Direct for the same reason as the above; the
-# version is rustmax's.
-rustc-hash = "2.1.3"

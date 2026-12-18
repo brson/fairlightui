@@ -1416,10 +1416,11 @@ Rules, cheap to keep and expensive to recover:
 
 - **No synth4 dependency, in any direction.**
 - **Third-party crates come in through `rmx`** where rustmax re-exports them
-  (serde, clap, ...). Crates it does not — taffy, skrifa, harfrust, wgpu,
-  winit, baseview, bcts, salsa — are direct. Keep the set small anyway: a
-  reusable toolkit wants a modest footprint, and `rmx` is one crate but not a
-  light one.
+  (serde, clap, rustc-hash, ...). Every crate of the workspace depends on it,
+  with the `rmx-profile-portable` profile, which builds for the web and
+  Android as well as the desktop. Crates it does not re-export — taffy,
+  skrifa, harfrust, wgpu, winit, baseview, bcts, salsa — are direct. Keep
+  that set small: a reusable toolkit wants a modest footprint.
 - **Windowing stays outside the toolkit.** The toolkit consumes events and
   produces a display list; it does not own a window or an event loop. The
   hosts, `fairlightui-view`, `fairlightui-baseview`, `fairlightui-web` and

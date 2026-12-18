@@ -96,8 +96,8 @@ controllers, wrapping text with real shaping, icons and emoji.
 
 Lines are everything under `src`, the shader included, and not tests or
 examples. Tests are `#[test]` functions anywhere in the crate, about 1330 in
-all, none ignored. `fairlightui-core`'s default dependency tree is taffy and
-taffy's slotmap, unicode-segmentation and rustc-hash; `serde` is a feature, used by the viewer's scene file.
+all, none ignored. `fairlightui-core`'s dependencies are taffy and rmx, which
+brings unicode-segmentation and rustc-hash; `serde` is a feature, used by the viewer's scene file.
 
 Outside the crates: `uilib/` holds the prelude (materials, theme roles per
 scheme, the rig), `style.fui`'s shared sizes and finishes, and eighteen

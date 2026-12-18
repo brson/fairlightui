@@ -61,7 +61,7 @@
 //! events and the assertion is on the `Vec<Action>` that comes back.
 
 use std::borrow::Cow;
-use rustc_hash::FxHashMap;
+use rmx::rustc_hash::FxHashMap;
 
 use crate::display::{DisplayList, ScrollRegion, SemanticEntry};
 use crate::edit::TextEdit;

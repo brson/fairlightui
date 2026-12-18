@@ -11,7 +11,7 @@
 
 use std::ops::Range;
 
-use unicode_segmentation::UnicodeSegmentation;
+use rmx::unicode_segmentation::UnicodeSegmentation;
 
 /// Every place a caret can go in `text`, in order: each grapheme cluster's
 /// start, and the end.

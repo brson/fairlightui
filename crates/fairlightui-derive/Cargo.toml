@@ -11,8 +11,8 @@ publish = false
 # to it from outside, by tests that depend on both. See
 # botdocs/plan-derivations.md.
 [dependencies]
+rmx.workspace = true
 fairlightui-core.workspace = true
 
 [dev-dependencies]
-rmx.workspace = true
 fairlightui-lang.workspace = true

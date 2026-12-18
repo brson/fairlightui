@@ -11,6 +11,7 @@ repository.workspace = true
 # above its own root, which cargo does not package. Datalove's system library
 # is a crate for the same reason.
 [dependencies]
+rmx.workspace = true
 fairlightui-vio.workspace = true
 
 [build-dependencies]
