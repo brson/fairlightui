@@ -11,6 +11,9 @@
 // scheme and `darken` in the light, each its own number to try on the
 // finish page.
 
+let luminance_static = 0.7402
+let chroma_static = 0.1673
+
 let gray1_static = oklch(0.231, 0, 0deg)  // #1d1d1d
 let gray2_static = oklch(0.321, 0, 0deg)  // #333333
 let gray3_static = oklch(0.413, 0, 0deg)  // #4b4b4b
@@ -20,15 +23,15 @@ let gray6_static = oklch(0.689, 0, 0deg)  // #9b9b9b
 let gray7_static = oklch(0.783, 0, 0deg)  // #b8b8b8
 let gray8_static = oklch(0.873, 0, 0deg)  // #d5d5d5
 
-let red_static = oklch(0.660, 0.197, 23.0deg)  // #f35256
-let orange_static = oklch(0.748, 0.152, 58.0deg)  // #f3923d
-let yellow_static = oklch(0.8869, 0.1743, 101.1deg)  // #f3dc30
-let green_static = oklch(0.852, 0.231, 144.2deg)  // #56f360
-let cyan_static = oklch(0.833, 0.119, 210.2deg)  // #57ddf3
-let blue_static = oklch(0.656, 0.162, 265.6deg)  // #618bf3
-let purple_static = oklch(0.717, 0.175, 310.8deg)  // #c680f3
-let pink_static = oklch(0.672, 0.205, 359.8deg)  // #f35091
-let brown_static = oklch(0.637, 0.090, 54.3deg)  // #b67c55
+let red_static = oklch(luminance_static - 0.0802, chroma_static + 0.0297, 23.0deg)  // #f35256
+let orange_static = oklch(luminance_static + 0.0078, chroma_static - 0.0153, 58.0deg)  // #f3923d
+let yellow_static = oklch(luminance_static + 0.1467, chroma_static + 0.0070, 101.1deg)  // #f3dc30
+let green_static = oklch(luminance_static + 0.1118, chroma_static + 0.0637, 144.2deg)  // #56f360
+let cyan_static = oklch(luminance_static + 0.0928, chroma_static - 0.0483, 210.2deg)  // #57ddf3
+let blue_static = oklch(luminance_static - 0.0842, chroma_static - 0.0053, 265.6deg)  // #618bf3
+let purple_static = oklch(luminance_static - 0.0232, chroma_static + 0.0077, 310.8deg)  // #c680f3
+let pink_static = oklch(luminance_static - 0.0682, chroma_static + 0.0377, 359.8deg)  // #f35091
+let brown_static = oklch(luminance_static - 0.1032, chroma_static - 0.0773, 54.3deg)  // #b67c55
 
 let gray1_dark = gray1_static
 let gray2_dark = gray2_static
