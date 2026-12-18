@@ -7,6 +7,7 @@
 
 ## On deck
 
+- rt-safe Link/app messages
 - mac support
 - use rustmax consistently
 - look for open-coded rngs and hashes
