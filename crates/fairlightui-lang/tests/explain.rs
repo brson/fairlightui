@@ -872,6 +872,27 @@ fn spans_of(name: &str, doc: &str, part: Option<&str>, text: &str) -> Vec<(f32, 
         .collect()
 }
 
+/// The spans of a few literals are what the whole document's spans say of
+/// them, across every place each is written for, and the rest are left out.
+#[test]
+fn the_spans_of_some_literals_are_the_documents_spans_of_them() {
+    let doc = "let base = 0.5\nlighting { exposure = base * 2; ambient = base + 0.1 }\n\
+               scene { size = (10px, 10px); finish = { albedo = mix(#000000, #ffffff, 0.25) } }\n";
+    let dir = dir("spans-of");
+    std::fs::write(dir.join("doc.fui"), doc).unwrap();
+    let mut hosted = Hosted::new(Document::open(dir.join("doc.fui")).unwrap());
+    hosted.set_sources(true);
+    let sources = frame(&mut hosted).sources.expect("asked for");
+    let o = &sources.outline;
+    let all = fairlightui_lang::literal::spans(o);
+    let ours = |text: &str| all.iter().find(|(s, _)| &*s.text == text && s.file.ends_with("doc.fui")).expect("spanned").clone();
+    let (base, fraction) = (ours("0.5"), ours("0.25"));
+    let some = fairlightui_lang::literal::spans_of(o, &[&base.0]);
+    assert_eq!(some.len(), 1, "{some:?}");
+    assert_eq!(some[0].1, base.1, "held to both fields it feeds");
+    assert!(!some.iter().any(|(s, _)| s.start == fraction.0.start));
+}
+
 #[test]
 fn a_literal_is_moved_across_the_span_its_place_says() {
     // A rig field's, through a name.

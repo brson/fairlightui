@@ -349,7 +349,9 @@ impl Picker {
         let written = &o.written[element];
         // What each literal is written for, of every use the document shows:
         // a literal named elsewhere too is held to those places as well.
-        let (placed, spans) = (placed(o), literal::spans(o));
+        // Spanned are only the element's own, which are all it shows.
+        let literals: Vec<&Site> = written.props.iter().filter_map(|f| f.derived.as_deref()).flat_map(|d| d.literals()).collect();
+        let (placed, spans) = (placed(o), literal::spans_of(o, &literals));
         // The finish the element drew, where it drew one: how it was made,
         // from the element as written, and the material it names, read off
         // that.

@@ -18,8 +18,8 @@
 use std::sync::Arc;
 
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{Derived, Drafted, Insertion, Revision, SourceEdit, Sources, UseOf};
-use fairlightui_lang::literal::{placed, spans};
+use fairlightui_core::source::{Derived, Drafted, Insertion, Revision, Site, SourceEdit, Sources, UseOf};
+use fairlightui_lang::literal::{placed, spans_of};
 use fairlightui_lang::schema;
 
 pub use crate::literals::Line;
@@ -108,12 +108,11 @@ impl LightingPage {
     pub fn read(&mut self) {
         let Some(sources) = self.unread.take() else { return };
         let o = &sources.outline;
-        let (placed, spans) = (placed(o), spans(o));
         // In the order the schema has the fields, each as the last use of
         // its name made it, as a field a scheme's block writes over the
         // shared block's. `normalize`, which the prelude does not give, is
         // listed only where the document writes it.
-        self.rows = schema::LIGHTING
+        let fields: Vec<(&str, Arc<Derived>)> = schema::LIGHTING
             .iter()
             .filter_map(|p| {
                 let name = p.name.name();
@@ -121,9 +120,17 @@ impl LightingPage {
                     UseOf::Rig(n) if **n == *name => Some(u.derived.clone()),
                     _ => None,
                 })?;
-                let tree = Tree::of(&derived, true, o, &placed, &spans, None);
-                let written = sources.rig.written.iter().any(|w| **w == *name);
-                Some(Row { name: Arc::from(name), derived, tree, written })
+                Some((name, derived))
+            })
+            .collect();
+        let literals: Vec<&Site> = fields.iter().flat_map(|(_, d)| d.literals()).collect();
+        let (placed, spans) = (placed(o), spans_of(o, &literals));
+        self.rows = fields
+            .iter()
+            .map(|(name, derived)| {
+                let tree = Tree::of(derived, true, o, &placed, &spans, None);
+                let written = sources.rig.written.iter().any(|w| **w == **name);
+                Row { name: Arc::from(*name), derived: derived.clone(), tree, written }
             })
             .collect();
         self.insert = Some(sources.rig.insert.clone());

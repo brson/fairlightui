@@ -240,11 +240,27 @@ pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
 /// their lows to the higher of their highs, since a span is where moving it
 /// is useful and not a limit.
 pub fn spans(o: &Outline) -> Vec<(Site, (f32, f32))> {
-    let mut out: Vec<(Site, (f32, f32))> = Vec::new();
+    spans_where(o, &|_| true)
+}
+
+/// [`spans`], of the literals `of` alone: what a page that shows a few of
+/// a document's literals asks.
+///
+/// Each is moved across every place it is written for, as `spans` moves
+/// it, and no time is spent on the rest. Solving where a literal that feeds
+/// its place through an operator is usefully moved makes its derivation
+/// again some fifty times, so a document of many such literals takes far
+/// longer to span whole than to build.
+pub fn spans_of(o: &Outline, of: &[&Site]) -> Vec<(Site, (f32, f32))> {
+    spans_where(o, &|site| of.iter().any(|s| same(s, site)))
+}
+
+fn spans_where(o: &Outline, wanted: &dyn Fn(&Site) -> bool) -> Vec<(Site, (f32, f32))> {
+    let mut s = Spanning { wanted, walked: HashSet::new(), out: Vec::new() };
     for (i, w) in o.written.iter().enumerate() {
         for f in &w.props {
             if let Some(d) = &f.derived {
-                spanned(d, into_field(o, i, f), &mut out);
+                spanned(d, into_field(o, i, f), &mut s);
             }
         }
     }
@@ -255,9 +271,32 @@ pub fn spans(o: &Outline) -> Vec<(Site, (f32, f32))> {
             UseOf::Default(t) => into_declared(t),
             _ => Into::Nothing,
         };
-        spanned(&u.derived, into, &mut out);
+        spanned(&u.derived, into, &mut s);
     }
-    out
+    s.out
+}
+
+/// What [`spans`] has found so far, and what it is looking for.
+struct Spanning<'a> {
+    wanted: &'a dyn Fn(&Site) -> bool,
+    /// Each part walked, and what it was walked as made for.
+    ///
+    /// A part is shared by every use of the name it was bound to, and
+    /// walking it again for the same adds nothing, since a literal's spans
+    /// are joined; so it is walked once. A palette's colour, read by every
+    /// patch drawn in it, is solved for once rather than once a patch.
+    walked: HashSet<(*const Derived, (u8, u32, u32, usize))>,
+    out: Vec<(Site, (f32, f32))>,
+}
+
+impl Spanning<'_> {
+    /// `site` is usefully moved across `lo` to `hi` too.
+    fn add(&mut self, site: &Site, (lo, hi): (f32, f32)) {
+        match self.out.iter_mut().find(|(s, _)| same(s, site)) {
+            Some((_, (a, b))) => (*a, *b) = (a.min(lo), b.max(hi)),
+            None => self.out.push((site.clone(), (lo, hi))),
+        }
+    }
 }
 
 /// The values the property `f` of the element `o.written[i]` has a slider
@@ -330,6 +369,19 @@ enum Into {
     Nothing,
 }
 
+impl Into {
+    /// Itself, as something to tell two apart by.
+    fn key(self) -> (u8, u32, u32, usize) {
+        match self {
+            Into::Span(lo, hi) => (0, lo.to_bits(), hi.to_bits(), 0),
+            Into::Dim(extent) => (1, extent.to_bits(), 0, 0),
+            Into::Pair(x, y) => (2, x.to_bits(), y.to_bits(), 0),
+            Into::Fields(fields) => (3, 0, 0, fields.as_ptr() as usize),
+            Into::Nothing => (4, 0, 0, 0),
+        }
+    }
+}
+
 /// What a place the schema has is made for, laid out in `room`, if it is an
 /// element's.
 fn into_spec(p: &schema::PropSpec, room: Option<(f32, f32)>) -> Into {
@@ -381,20 +433,19 @@ fn into_declared(text: &str) -> Into {
     }
 }
 
-fn spanned(d: &Arc<Derived>, into: Into, out: &mut Vec<(Site, (f32, f32))>) {
-    let add = |out: &mut Vec<(Site, (f32, f32))>, site: &Site, (lo, hi): (f32, f32)| match out.iter_mut().find(|(s, _)| same(s, site)) {
-        Some((_, (a, b))) => (*a, *b) = (a.min(lo), b.max(hi)),
-        None => out.push((site.clone(), (lo, hi))),
-    };
+fn spanned(d: &Arc<Derived>, into: Into, s: &mut Spanning<'_>) {
+    if !s.walked.insert((Arc::as_ptr(d), into.key())) {
+        return;
+    }
     match into {
-        Into::Dim(extent) => return spanned(d, sized(d, extent), out),
+        Into::Dim(extent) => return spanned(d, sized(d, extent), s),
         Into::Pair(x, y) => {
             return match pair(d) {
                 Some([a, b]) => {
-                    spanned(a, Into::Dim(x), out);
-                    spanned(b, Into::Dim(y), out);
+                    spanned(a, Into::Dim(x), s);
+                    spanned(b, Into::Dim(y), s);
                 }
-                None => spanned(d, Into::Dim(x.max(y)), out),
+                None => spanned(d, Into::Dim(x.max(y)), s),
             };
         }
         _ => {}
@@ -402,37 +453,37 @@ fn spanned(d: &Arc<Derived>, into: Into, out: &mut Vec<(Site, (f32, f32))>) {
     if let Into::Span(lo, hi) = into {
         let mut direct = Vec::new();
         read_as_is(d, &mut direct);
-        for site in &direct {
-            add(out, site, (lo, hi));
+        for site in direct.iter().filter(|site| (s.wanted)(site)) {
+            s.add(site, (lo, hi));
         }
-        for site in d.literals().into_iter().filter(|s| !direct.iter().any(|t| same(s, t))) {
+        for site in d.literals().into_iter().filter(|site| (s.wanted)(site) && !direct.iter().any(|t| same(site, t))) {
             if let Some(span) = replay::span(d, site, (lo, hi)) {
-                add(out, site, span);
+                s.add(site, span);
             }
         }
         // What is below it says where else its parts go: a colour
         // function's fraction, a material's fields.
-        return spanned(d, Into::Nothing, out);
+        return spanned(d, Into::Nothing, s);
     }
-    let parts = |out: &mut Vec<(Site, (f32, f32))>, each: &dyn Fn(usize) -> Into| {
+    let parts = |s: &mut Spanning<'_>, each: &dyn Fn(usize) -> Into| {
         for (i, p) in d.parts.iter().enumerate() {
-            spanned(p, each(i), out);
+            spanned(p, each(i), s);
         }
     };
     match &d.how {
-        How::Record(keys) => parts(out, &|i| match into {
+        How::Record(keys) => parts(s, &|i| match into {
             Into::Fields(fields) => fields.iter().find(|p| p.name.name() == &*keys[i]).map_or(Into::Nothing, |p| into_spec(p, None)),
             _ => Into::Nothing,
         }),
-        How::Material { .. } => parts(out, &|_| Into::Fields(schema::MATERIAL)),
+        How::Material { .. } => parts(s, &|_| Into::Fields(schema::MATERIAL)),
         How::Call(name) => match colour_function(name) {
-            Some(args) => parts(out, &|i| match args.get(i) {
+            Some(args) => parts(s, &|i| match args.get(i) {
                 Some(a) if a.fraction => Into::Span(0.0, 1.0),
                 _ => Into::Nothing,
             }),
-            None => parts(out, &|_| Into::Nothing),
+            None => parts(s, &|_| Into::Nothing),
         },
-        _ => parts(out, &|_| Into::Nothing),
+        _ => parts(s, &|_| Into::Nothing),
     }
 }
 
