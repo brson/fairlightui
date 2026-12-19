@@ -100,7 +100,7 @@ use fairlightui_core::interact::{Button, Event, EventKind, Modifiers, PIXELS_PER
 use fairlightui_gpu::{best_adapter, surface_choice, Renderer, Swapchain};
 use fairlightui_host::{Front, Held};
 
-pub use fairlightui_host::{App, Link, Message, NextFrame, Notice, Scheme};
+pub use fairlightui_host::{App, FEED_POLL, Link, Message, NextFrame, Notice, Scheme};
 
 /// How to open the editor.
 pub struct Options {

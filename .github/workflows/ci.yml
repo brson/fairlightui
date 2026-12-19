@@ -54,6 +54,22 @@ jobs:
         if: runner.os == 'Linux'
         run: xvfb-run -a cargo test --no-fail-fast -p fairlightui-baseview -- --test-threads=1
 
+  # The real-time channels under loom, Miri and ThreadSanitizer, as
+  # `just test-rt` runs them. See botdocs/rt.md.
+  rt:
+    name: rt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri, rust-src
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@just
+      - name: Loom, Miri and ThreadSanitizer
+        run: just test-rt
+
   formal:
     name: formal
     runs-on: ubuntu-latest

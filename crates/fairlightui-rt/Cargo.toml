@@ -1,0 +1,20 @@
+[package]
+name = "fairlightui-rt"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "Wait-free channels between a real-time audio thread and a fairlightui app"
+
+# Nothing of the GUI, nor rustmax: a plugin's audio wrapper holds the real-time ends of
+# these, and should not have to build a renderer to do so.
+[dependencies]
+rtrb = "0.4"
+
+# The model checker, whose atomics the crate is built on under `--cfg loom`
+# for `tests/loom.rs`; see botdocs/rt.md.
+[target.'cfg(loom)'.dependencies]
+loom = "0.7"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }

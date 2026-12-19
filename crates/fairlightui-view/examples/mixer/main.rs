@@ -7,33 +7,36 @@
 //! `mixer.fui` is everything you see and everything you can change: the
 //! faders, pans and mutes are its own model's slots, and its controls write
 //! them with no Rust involved. What a document cannot be is an audio engine,
-//! so that is what this file is, in two parts, as a plugin's would be.
+//! so that is what this file is, in two parts, as a plugin's would be, and
+//! talking as a plugin's must, through `fairlightui-rt`.
 //!
-//! The signal runs on a thread of its own and sends what each channel is
-//! sending, its envelope, on the `Link` the host made the app with, which
-//! wakes the host to build a frame. The document's own controller,
-//! [`Engine`], which `DocumentApp` hosts as it does any, hears the
-//! envelopes, puts them through the slots the controls wrote, and writes
-//! back what each channel and the bus are sending, and the meters and the
-//! clip lamp draw those.
+//! The [`Signal`] runs on a thread of its own, standing in for an audio
+//! thread, so it may not wait, allocate or wake anyone. At the top of each
+//! block it takes the [`Mix`] it was last sent on a ring, puts what each
+//! channel is sending through it, and publishes the [`Levels`] to a
+//! snapshot. The document's own controller, [`Engine`], sends the mix
+//! whenever the controls move, and hears the levels, which `DocumentApp`
+//! finds in the snapshot when it polls, and writes them for the meters and
+//! the clip lamp to draw.
 //!
-//! A real audio thread would not send this way, since a send can allocate
-//! and wake another thread, neither of which an audio thread may do in its
-//! block; this is the shape of any other thread with something for the
-//! model. A channel's meter
-//! is its envelope times its fader, the master meter is the sum of what the
-//! channels send, and the lamp lights when that sum runs out of room.
+//! A channel's meter is its envelope times its fader, the master meter is
+//! the sum of what the channels send, and the lamp lights when that sum
+//! runs out of room. The signal says nothing until it is told the mix,
+//! which the first frame does, so a picture of that frame is the
+//! document's own.
 //!
 //! The document is reloaded when it is saved, and the mixer keeps its
 //! settings across the reload: the new document's model starts from the old
 //! one's wherever the two have a slot in common.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fairlightui_lang::{Controller, Document, Hosted, Scope, Value};
-use fairlightui_view::Link;
+use fairlightui_rt::{Inbox, Sender, Tap, View, events, snapshot};
 use fairlightui_view::document::DocumentApp;
 
 const CHANNELS: usize = 4;
@@ -56,66 +59,118 @@ fn envelopes(t: f64) -> Envelopes {
     })
 }
 
-/// How often the signal thread sends.
-const BLOCK: Duration = Duration::from_millis(5);
-
-/// Run the signal on a thread of its own, sending on `link` until the
-/// mixer is gone.
-fn signal(link: Link) {
-    std::thread::spawn(move || {
-        let start = Instant::now();
-        while link.send(Box::new(envelopes(start.elapsed().as_secs_f64()))) {
-            std::thread::sleep(BLOCK);
-        }
-    });
+/// The controls, as the signal is told them.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Mix {
+    gain: [f32; CHANNELS],
+    pan: [f32; CHANNELS],
+    muted: [bool; CHANNELS],
+    master: f32,
 }
 
-/// What the meters show: the envelopes the signal sends, through the
-/// controls.
+/// What the signal sends, as the meters are told it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Levels {
+    left: [f32; CHANNELS],
+    right: [f32; CHANNELS],
+    bus_left: f32,
+    bus_right: f32,
+    clipping: bool,
+}
+
+/// What `heard` comes to through `mix`.
+fn levels(heard: &Envelopes, mix: &Mix) -> Levels {
+    let (mut left, mut right) = ([0.0; CHANNELS], [0.0; CHANNELS]);
+    for i in 0..CHANNELS {
+        let g = if mix.muted[i] { 0.0 } else { mix.gain[i] };
+        let v = heard[i] * g;
+        left[i] = (v * (1.0 - mix.pan[i]) * 2.0).min(1.0);
+        right[i] = (v * mix.pan[i] * 2.0).min(1.0);
+    }
+    let k = mix.master / CHANNELS as f32 * 2.0;
+    let bus_left = left.iter().sum::<f32>() * k;
+    let bus_right = right.iter().sum::<f32>() * k;
+    Levels { left, right, bus_left, bus_right, clipping: bus_left.max(bus_right) >= CLIP }
+}
+
+/// How long a block of the signal is.
+const BLOCK: Duration = Duration::from_millis(5);
+
+/// The audio thread's half of the mixer: told the mix, publishing the
+/// levels, and doing nothing an audio thread may not.
+struct Signal {
+    mixes: Inbox<Mix>,
+    levels: Tap<Levels>,
+    /// The mix last told, and none until the first.
+    mix: Option<Mix>,
+}
+
+impl Signal {
+    /// One block, at `t`: the newest mix sent, then the levels through it.
+    fn block(&mut self, t: f64) {
+        self.mixes.drain(|mix| self.mix = Some(mix));
+        if let Some(mix) = &self.mix {
+            self.levels.publish_changed(levels(&envelopes(t), mix));
+        }
+    }
+
+    /// Run on a thread of its own until the mixer is gone.
+    fn spawn(mut self) {
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            while !self.levels.abandoned() {
+                self.block(start.elapsed().as_secs_f64());
+                std::thread::sleep(BLOCK);
+            }
+        });
+    }
+}
+
+/// The app's half of the mixer: tells the signal the controls, and writes
+/// what it hears back for the meters.
 struct Engine {
-    /// The envelopes heard last.
-    heard: Envelopes,
+    /// Shared by the engine the document makes at each reload, since a ring
+    /// has one sender.
+    mixes: Rc<RefCell<Sender<Mix>>>,
+    /// The mix the signal was last told, by this engine.
+    told: Option<Mix>,
 }
 
 impl Engine {
-    /// Read the controls from `scope` and write the levels into it.
-    fn run(&self, scope: &mut Scope<'_>) {
+    /// The controls, as `scope` holds them.
+    fn mix(scope: &Scope<'_>) -> Mix {
         let gain = nums(scope.get("gain"), "gain");
         let pan = nums(scope.get("pan"), "pan");
         let muted = bools(scope.get("muted"), "muted");
-        let master = scope.get("master").as_num().expect("`master` is a number");
-
-        let (mut left, mut right) = (Vec::new(), Vec::new());
-        for i in 0..CHANNELS {
-            let g = if muted[i] { 0.0 } else { gain[i] };
-            let v = self.heard[i] * g;
-            left.push((v * (1.0 - pan[i]) * 2.0).min(1.0));
-            right.push((v * pan[i] * 2.0).min(1.0));
+        Mix {
+            gain: std::array::from_fn(|i| gain[i]),
+            pan: std::array::from_fn(|i| pan[i]),
+            muted: std::array::from_fn(|i| muted[i]),
+            master: scope.get("master").as_num().expect("`master` is a number"),
         }
-        let k = master / CHANNELS as f32 * 2.0;
-        let bus_left = left.iter().sum::<f32>() * k;
-        let bus_right = right.iter().sum::<f32>() * k;
-
-        scope.set("left", list(left.into_iter().map(Value::num)));
-        scope.set("right", list(right.into_iter().map(Value::num)));
-        scope.set("bus_left", Value::num(bus_left));
-        scope.set("bus_right", Value::num(bus_right));
-        scope.set("clipping", Value::Bool(bus_left.max(bus_right) >= CLIP));
     }
 }
 
 impl Controller for Engine {
     fn start(&mut self, _: &mut Scope<'_>) {}
 
-    /// Written at every frame rather than only when the signal sends, so
-    /// a fader moved shows at once.
+    /// Tell the signal the controls if they moved. A ring too full to take
+    /// the mix is tried again at the next frame, which the signal's levels
+    /// will ask for.
     fn frame(&mut self, scope: &mut Scope<'_>, _: f64) {
-        self.run(scope);
+        let mix = Engine::mix(scope);
+        if self.told != Some(mix) && self.mixes.borrow_mut().try_send(mix).is_ok() {
+            self.told = Some(mix);
+        }
     }
 
-    fn message(&mut self, _: &mut Scope<'_>, message: &dyn std::any::Any) -> bool {
-        let Some(heard) = message.downcast_ref::<Envelopes>() else { return false };
-        self.heard = *heard;
+    fn message(&mut self, scope: &mut Scope<'_>, message: &dyn std::any::Any) -> bool {
+        let Some(levels) = message.downcast_ref::<Levels>() else { return false };
+        scope.set("left", list(levels.left.into_iter().map(Value::num)));
+        scope.set("right", list(levels.right.into_iter().map(Value::num)));
+        scope.set("bus_left", Value::num(levels.bus_left));
+        scope.set("bus_right", Value::num(levels.bus_right));
+        scope.set("clipping", Value::Bool(levels.clipping));
         true
     }
 }
@@ -140,21 +195,32 @@ fn list(xs: impl Iterator<Item = Value>) -> Value {
 }
 
 /// The mixer document, with the engine under it, keeping its settings when
-/// the document is saved.
-fn engine(path: PathBuf) -> DocumentApp {
+/// the document is saved, and the signal it talks to, not yet running.
+fn engine(path: PathBuf) -> (DocumentApp, Signal) {
     let doc = Document::open(&path).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1);
     });
+    let (mixes, mixes_in) = events(8);
+    let mixes = Rc::new(RefCell::new(mixes));
+    let (levels_out, levels): (Tap<Levels>, View<Levels>) = snapshot(Levels {
+        left: [0.0; CHANNELS],
+        right: [0.0; CHANNELS],
+        bus_left: 0.0,
+        bus_right: 0.0,
+        clipping: false,
+    });
     let mut hosted = Hosted::new(doc);
-    hosted.control_root(|_| Box::new(Engine { heard: [0.0; CHANNELS] }));
-    DocumentApp::hosting(hosted).titled("fairlightui - mixer").carrying()
+    hosted.control_root(move |_| Box::new(Engine { mixes: mixes.clone(), told: None }));
+    let app = DocumentApp::hosting(hosted).titled("fairlightui - mixer").carrying().listening(levels);
+    (app, Signal { mixes: mixes_in, levels: levels_out, mix: None })
 }
 
-/// The mixer, with its signal sending on `link`.
-fn mixer(path: PathBuf, link: Link) -> DocumentApp {
-    signal(link);
-    engine(path)
+/// The mixer, with its signal running.
+fn mixer(path: PathBuf) -> DocumentApp {
+    let (app, signal) = engine(path);
+    signal.spawn();
+    app
 }
 
 fn path() -> PathBuf {
@@ -162,7 +228,7 @@ fn path() -> PathBuf {
 }
 
 fn main() {
-    fairlightui_view::run(|link| mixer(path(), link));
+    fairlightui_view::run(|_| mixer(path()));
 }
 
 #[cfg(test)]
@@ -221,19 +287,21 @@ mod tests {
     /// A time at which every channel is sending something.
     const T: f64 = 1.0;
 
-    /// Send what the signal sends at `t`, and build the frame that hears
-    /// it.
-    fn at(m: &mut DocumentApp, t: f64) {
-        assert!(m.message(Box::new(envelopes(t))));
+    /// The round trip at `t`, with the signal run by hand: a frame, which
+    /// tells the signal the controls; a block of the signal; and the frame
+    /// that hears what it published.
+    fn at(m: &mut DocumentApp, signal: &mut Signal, t: f64) {
+        m.scene(t, &mut FixedMetrics::default());
+        signal.block(t);
         m.scene(t, &mut FixedMetrics::default());
     }
 
     #[test]
     fn muting_a_channel_silences_its_meters_and_unmute_restores_them() {
-        let mut m = engine(path());
+        let (mut m, mut signal) = engine(path());
         let mut ui = Ui::new();
-        let level = |m: &mut DocumentApp| {
-            at(m, T);
+        let mut level = |m: &mut DocumentApp| {
+            at(m, &mut signal, T);
             nums_of(m, "left")[1] + nums_of(m, "right")[1]
         };
         assert!(level(&mut m) > 0.0);
@@ -251,14 +319,14 @@ mod tests {
         assert_eq!(bools_of(&m, "muted"), [false; CHANNELS]);
     }
 
-    /// The signal's thread wakes the host itself, with no input and a
-    /// document that reads no clock, and a frame is built for each send it
-    /// makes, as the meters move.
+    /// The signal's thread wakes no one, and the host, polling its feed,
+    /// builds frames as the meters move, with no input and a document that
+    /// reads no clock.
     #[test]
     fn the_signal_thread_has_the_host_build_its_frames() {
         let (woke, wakes) = std::sync::mpsc::channel();
         let mut front = fairlightui_host::Front::spawn(
-            |link| mixer(path(), link),
+            |_| mixer(path()),
             Instant::now(),
             fairlightui_lang::Scheme::Dark,
             move || {
@@ -274,22 +342,33 @@ mod tests {
         }
     }
 
+    /// The first frame is the document's own: the signal says nothing
+    /// until that frame tells it the mix, so a picture of it is the same
+    /// every time.
+    #[test]
+    fn the_first_frame_is_drawn_before_the_signal_says_anything() {
+        let m = mixer(path());
+        m.scene(0.0, &mut FixedMetrics::default());
+        assert_eq!(nums_of(&m, "left"), [0.0; CHANNELS]);
+        assert_eq!(num(&m, "bus_left"), 0.0);
+    }
+
     #[test]
     fn the_bus_is_the_channels_through_the_master() {
-        let mut m = engine(path());
-        at(&mut m, T);
+        let (mut m, mut signal) = engine(path());
+        at(&mut m, &mut signal, T);
         let bus = num(&m, "bus_left");
         assert!(bus > 0.0);
 
         model_mut(&mut m).set("master", Value::num(0.375));
-        at(&mut m, T);
+        at(&mut m, &mut signal, T);
         assert!((num(&m, "bus_left") - bus / 2.0).abs() < 1e-6);
     }
 
     #[test]
     fn the_lamp_lights_when_the_bus_clips() {
-        let mut m = engine(path());
-        at(&mut m, T);
+        let (mut m, mut signal) = engine(path());
+        at(&mut m, &mut signal, T);
         assert_eq!(model(&m).get("clipping").and_then(Value::as_bool), Some(false));
 
         model_mut(&mut m).set("gain", list([1.0; CHANNELS].into_iter().map(Value::num)));
@@ -297,7 +376,7 @@ mod tests {
         // Every envelope near its peak at once is rare, so look for a time
         // when the sum runs out of room rather than naming one.
         let clips = (0..2000).any(|i| {
-            at(&mut m, i as f64 * 0.05);
+            at(&mut m, &mut signal, i as f64 * 0.05);
             model(&m).get("clipping").and_then(Value::as_bool).unwrap()
         });
         assert!(clips);
@@ -305,7 +384,7 @@ mod tests {
 
     #[test]
     fn dragging_a_fader_writes_its_slot() {
-        let mut m = engine(path());
+        let (mut m, _signal) = engine(path());
         let mut ui = Ui::new();
         let before = nums_of(&m, "gain")[2];
         let p = centre(&m, Id::new("gain[2]/hit"));

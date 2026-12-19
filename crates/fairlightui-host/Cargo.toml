@@ -16,9 +16,11 @@ fairlightui-text.workspace = true
 web-time = "1.1"
 # Optional so that an editor drawn in Rust does not carry a parser.
 fairlightui-lang = { workspace = true, optional = true }
+fairlightui-rt = { workspace = true, optional = true }
 
 [features]
-# `DocumentApp`: a `.fui` file as an `App`, reloaded when it is saved.
-document = ["dep:fairlightui-lang"]
+# `DocumentApp`: a `.fui` file as an `App`, reloaded when it is saved, and
+# fed from an audio thread.
+document = ["dep:fairlightui-lang", "dep:fairlightui-rt"]
 
 [dev-dependencies]
