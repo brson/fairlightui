@@ -63,6 +63,17 @@ test-window:
 test-plugin-window:
     xvfb-run -a cargo test -p fairlightui-baseview -- --test-threads=1 --nocapture
 
+# The real-time channels of `fairlightui-rt`, checked as tricky atomics
+# want: every interleaving of the snapshot and the bell by loom, undefined
+# behaviour and weak memory by Miri over several seeds, and data races by
+# ThreadSanitizer, which fails at its first report. Nightly, with Miri and
+# rust-src; see botdocs/rt.md. The plain tests, the no-allocation test among
+# them, run with `just test`.
+test-rt:
+    RUSTFLAGS="--cfg loom" cargo test -p fairlightui-rt --test loom --release
+    MIRIFLAGS="-Zmiri-many-seeds=0..8" cargo +nightly miri test -p fairlightui-rt
+    TSAN_OPTIONS="halt_on_error=1" RUSTFLAGS="-Zsanitizer=thread" RUSTC_WRAPPER= cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu -p fairlightui-rt --lib --test stress
+
 # The meter scene in a plugin window. `--parented` nests it in another window,
 # which is what a DAW does to an editor.
 meter *args:

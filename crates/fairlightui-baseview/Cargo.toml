@@ -24,4 +24,6 @@ wgpu = "30"
 fairlightui-host = { workspace = true, features = ["document"] }
 fairlightui-text.workspace = true
 fairlightui-lang.workspace = true
+# For `examples/meter.rs`, fed from a stand-in audio thread.
+fairlightui-rt.workspace = true
 png = "0.18"

@@ -352,18 +352,39 @@ fairlightui_view::run(|link| {
 ```
 
 `Link::send` says `false` once the app is gone, which is when a thread that
-only sends should stop. A message no controller hears is dropped. `mixer`
-is this at full size: its signal runs on a thread of its own and sends what
-each channel is sending, and its `Engine` hears it and puts it through the
-faders, pans and mutes, which are the document's own slots, to write the
-levels. `--png` and the other pictures of one frame make the app with a
-link nothing listens on, so a thread sending on it stops at once, and the
-picture is the app before anything was sent.
+only sends should stop. A message no controller hears is dropped. `--png`
+and the other pictures of one frame make the app with a link nothing
+listens on, so a thread sending on it stops at once, and the picture is the
+app before anything was sent.
 
 An audio thread is the exception: a send can allocate, and wakes the build
-thread, neither of which an audio thread may do in its block. What it has
-for the model it leaves in atomics, and a controller that ticks reads them
-in `frame`.
+thread, neither of which an audio thread may do in its block. It publishes
+to the wait-free channels of `fairlightui-rt` instead -- a `snapshot` for
+what it measures, `events` for what happens -- and `DocumentApp::listening`
+looks in them about once a refresh, offering what it finds to the
+controllers by `Controller::message`, as from a link. Finding nothing, it
+builds nothing:
+
+```rust
+use fairlightui_rt::snapshot;
+
+// What the audio thread measures, with the value that means nothing yet.
+let (mut tap, levels) = snapshot([0.0f32; 2]);
+
+// On the audio thread, once a block: waits for nothing, allocates nothing.
+tap.publish_changed([left, right]);
+
+// The controller hears a `[f32; 2]` in `message`.
+DocumentApp::hosting(hosted).listening(levels)
+```
+
+`mixer` is this at full size, both ways: its signal runs on a thread
+standing in for an audio thread, and is sent the faders, pans and mutes,
+which are the document's own slots, on an `events` ring whenever they move;
+it puts what each channel is sending through them and publishes the levels
+to a snapshot, which its `Engine` hears and writes for the meters. See [the
+real-time channels](rt.md) for commands, heap resources, and a courier
+that a plugin host's callback wakes.
 
 Host the `Hosted` yourself only for what needs more of the frame than a
 model to write into: to change the scene built, as `finish` sets the
@@ -677,9 +698,10 @@ built only when input produced an intent or moved the hover or press, or
 draws at every refresh until it arrives, draws the scene already built. State changed on the host's side
 is sent on the `Link` `open_with`'s maker is given, which builds a frame for
 it, as above; `Window::request_poll` asks the app's `next_frame` again, for
-state it reads for itself. A meter fed by the audio thread is a controller
-that ticks while it moves, reading what the audio thread left, since a send
-from the audio thread is not safe.
+state it reads for itself. A meter fed by the audio thread reads a
+`fairlightui-rt` snapshot, since a send from the audio thread is not safe:
+`next_frame` answers `After(FEED_POLL)` and `wake` whether the snapshot is
+fresh, so a meter standing still builds nothing.
 
 `crates/fairlightui-baseview/examples/meter.rs` hosts `meter.fui` this way;
 `just meter` opens it, `just meter --parented` nests it in another window as
@@ -716,7 +738,7 @@ and keep their state.
 | `finish` | replaces the `edited` material each frame from the sliders | one finish on every kind of surface, and every field of it on a slider; PRINT FINISH writes the `.fui` | `FINISH_PAGE=0..5`, `FINISH_PRESET=brushed` |
 | `typography` | measures the paragraph the document drew and writes its line count and widths back | faces, weight, shaping, wrapping, text as a surface | `TYPO_PAGE`, `TYPO_WEIGHT`, `TYPO_WIDTH`, `TYPO_ALIGN`, `TYPO_LINES` |
 | `glyphs` | lists the icon and emoji libraries a page at a time | every Lucide icon and Twemoji emoji, at sizes and in finishes | `GLYPHS_TAB=emoji`, `GLYPHS_PAGE`, `GLYPHS_PICK=rocket` or `1f680`, `GLYPHS_FINISH` |
-| `mixer` | a stand-in signal on its own thread, sending on the app's link; the engine reads faders, writes levels | four strips and a master bus, meters driven by the model | none |
+| `mixer` | a stand-in audio thread, told the faders on a ring and publishing levels to a snapshot the document listens to | four strips and a master bus, meters driven by the model | none |
 | `nonogram` | a controller behind `board.fui`: puzzle generation and solving | controllers talking through slots | `NONOGRAM_SEED=7`, `NONOGRAM_SIZE=5`, `NONOGRAM_LEVEL=hard`, `NONOGRAM_PICTURE=pipes` |
 
 Documents with no Rust behind them open in the viewer as they are:
@@ -782,6 +804,8 @@ for `--release`:
 | `fairlightui_lang::{Document, Hosted, Notice, Controller, Scope, Value}` | a document, and Rust behind it (§4, §5) |
 | `fairlightui_test::{Audit, assert_snapshot!}` | checks on a display list (§6) |
 | `fairlightui_baseview::{Options, open, open_with}` | a plugin window (§8) |
+| `fairlightui_rt::{snapshot, events, resources, Bell, Courier, Feed}` | wait-free channels to and from an audio thread (§5, [the real-time channels](rt.md)) |
+| `fairlightui_host::document::DocumentApp::listening(feed)` | offer the controllers what an audio thread publishes, looked for every `FEED_POLL` |
 
 Every host built on `run` takes these flags:
 

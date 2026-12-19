@@ -2111,10 +2111,12 @@ The viewer's full set of flags is `crates/fairlightui-view/src/flags.txt`.
 
 - **How a document reaches a real signal.** The compressor's meters run off
   `t`. Another thread sends on the `Link` its host made the app with, and a
-  controller hears it in `Controller::message`; the mixer example's signal
-  runs so. What is open is the audio thread, which may not send, since a
-  send can allocate and wakes the build thread: it wants atomics, or a
-  fixed ring, that a ticking controller reads.
+  controller hears it in `Controller::message`. An audio thread, which may
+  not send, publishes to `fairlightui-rt`'s channels, which the host polls
+  and offers to the controllers the same way; the mixer example's signal
+  runs so (see [the real-time channels](rt.md)). What is open is a
+  document saying what it reads from the audio thread, rather than a
+  controller in Rust.
 - **`f64` numbers.** `t` narrows to `f32` where it is read, so its step grows
   with uptime: about 1 ms at two hours, 7.8 ms at a day, 250 ms at a month. A
   `sin(t)` spinner in an editor left open for days would step. The fix is every

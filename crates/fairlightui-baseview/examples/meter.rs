@@ -8,25 +8,64 @@
 //! The scene synth4's loudness plugin wants, the document `examples/meter.fui`,
 //! in a baseview window. `--parented` nests it inside another window, which is the
 //! configuration a CLAP editor is in.
+//!
+//! The level comes as a plugin's would, from a thread standing in for the
+//! audio thread, which publishes to a `fairlightui_rt` snapshot and wakes
+//! no one. The app looks in it every `FEED_POLL`, and builds a scene only
+//! when there is a new level: what an app of its own does that a
+//! `DocumentApp` does with `listening`.
 
 // The scene is shared with the tests rather than written twice.
 #[path = "../tests/common/mod.rs"]
 mod common;
 
+use std::cell::RefCell;
+use std::time::{Duration, Instant};
+
+use fairlightui_baseview::{FEED_POLL, NextFrame};
 use fairlightui_core::geom::Size;
 use fairlightui_core::text::TextMeasure;
+use fairlightui_rt::{Tap, View, snapshot};
 
-/// What the meter is showing. In the plugin this comes from `MeterState`.
-struct Meter;
+/// What the meter is showing: the level the audio thread last published.
+struct Meter {
+    level: RefCell<View<f32>>,
+}
 
 impl fairlightui_baseview::App for Meter {
     fn scheme(&mut self, _scheme: fairlightui_baseview::Scheme) {}
 
-    fn scene(&self, t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
-        // Standing in for a reading: something that moves, so a live window
-        // and a still frame are distinguishable.
-        common::meter_scene(((t * 0.6).sin() * 0.5 + 0.5) as f32, metrics)
+    fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
+        let mut level = self.level.borrow_mut();
+        let shown = level.latest().unwrap_or_else(|| level.get());
+        common::meter_scene(shown, metrics)
     }
+
+    fn next_frame(&self, _t: f64) -> NextFrame {
+        NextFrame::After(FEED_POLL)
+    }
+
+    /// A scene only for a new level, so a meter standing still costs a
+    /// load a poll and not a frame.
+    fn wake(&self) -> bool {
+        self.level.borrow().fresh()
+    }
+}
+
+/// How long a block of the stand-in audio thread is.
+const BLOCK: Duration = Duration::from_millis(5);
+
+/// Publish a level that moves, so a live window and a still frame are
+/// distinguishable, from a thread of its own until the meter is gone.
+fn audio(mut level: Tap<f32>) {
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        while !level.abandoned() {
+            let t = start.elapsed().as_secs_f64();
+            level.publish(((t * 0.6).sin() * 0.5 + 0.5) as f32);
+            std::thread::sleep(BLOCK);
+        }
+    });
 }
 
 fn main() {
@@ -46,10 +85,13 @@ fn main() {
         options = options.with_frames(frames);
     }
 
+    let (tap, level) = snapshot(0.5);
+    audio(tap);
+    let meter = Meter { level: RefCell::new(level) };
     let window = if parented {
-        fairlightui_baseview::open_nested_for_test(options, Meter)
+        fairlightui_baseview::open_nested_for_test(options, meter)
     } else {
-        fairlightui_baseview::open(None::<&Never>, options, Meter)
+        fairlightui_baseview::open(None::<&Never>, options, meter)
     };
 
     match window {

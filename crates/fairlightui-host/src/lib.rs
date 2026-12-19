@@ -477,6 +477,12 @@ pub fn check(app: &mut (impl App + ?Sized), metrics: &mut dyn TextMeasure) -> Ve
 /// from, so an edit is drawn without anything else waking the window.
 pub const RELOAD_POLL: Duration = Duration::from_millis(250);
 
+/// How often a document fed from an audio thread looks for something new
+/// in its feeds: about a refresh, since a meter moves at the display's
+/// rate. Looking costs an atomic load a feed, and finding nothing builds
+/// nothing.
+pub const FEED_POLL: Duration = Duration::from_micros(16_667);
+
 /// The router, the animator and the glyphs for one scene drawn frame after
 /// frame.
 ///

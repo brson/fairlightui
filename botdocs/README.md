@@ -29,6 +29,7 @@ Read in this order:
 - [Declared types at the boundary](declared-types.md) -- a design note: every prop and slot typed, `int`, and generic selectors by declaration
 - [Finishes and materials](finishes-and-materials.md) -- a design note: finishes as a named type, materials as scoped references
 - [What a control is, and what a gesture does](control-model.md) -- a design note: `bind`'s inferred kinds, `says`, how SwiftUI, Slint, QML and the web do it, and a shape for interactions not yet supported
+- [Real-time channels](rt.md) -- the audio thread and the app: wait-free snapshots, rings and a bell, how a host polls them, and how loom, Miri and ThreadSanitizer check them
 
 ## Running and building
 

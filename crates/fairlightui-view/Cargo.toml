@@ -19,6 +19,8 @@ fairlightui-text.workspace = true
 fairlightui-gpu.workspace = true
 # For `examples/glyphs/main.rs`; the viewer itself draws no icons.
 fairlightui-icons.workspace = true
+# For `examples/mixer`, whose signal stands in for an audio thread.
+fairlightui-rt.workspace = true
 pollster = "1.0"
 web-time = "1.1"
 wgpu = "30"

@@ -189,8 +189,9 @@ only when something may have changed, so a controller whose writes move
 with the clock says so, `Controller::ticking`, and `Hosted::reads_clock` --
 the document reading `t`, or a drawn controller ticking -- is what
 `DocumentView` asks to build at every refresh. The mixer's document reads
-no clock; its engine ticking is what runs its meters. The showcase's reads
-it anyway, for its animations.
+no clock; its meters move when its signal publishes new levels, which
+`DocumentView` polls for. The showcase's reads it anyway, for its
+animations.
 
 ## Other threads
 
@@ -199,8 +200,7 @@ controller. Every host makes the app with a `Link` to the build thread, the
 maker's argument: `run(|link| ...)`, `open_with(parent, options, |link|
 ...)`. A thread sends on it, which wakes the build thread in every host,
 `DocumentApp::message` offers the message to every controller running, by
-`Controller::message`, and a frame is built after one heard it. The mixer's
-signal runs on a thread of its own and sends its envelopes so.
+`Controller::message`, and a frame is built after one heard it.
 
 `--check`, `--dump` and `--png` have no build thread, and make the app with
 `Link::unheard`, on which every send says the app is gone.
@@ -212,8 +212,11 @@ hosts gave the app nothing to wake them with. `Link` already reached the
 build thread and woke it, from the overlay to the app it inspects.
 
 The audio thread is outside this: it may not allocate or wake another
-thread in its block, which a send can do. It wants atomics, or a fixed
-ring, that a ticking controller reads; not yet built.
+thread in its block, which a send can do. It writes to the wait-free
+channels of `fairlightui-rt` instead, which `DocumentApp::listening` polls
+and offers to the controllers by the same `Controller::message`, or which a
+courier its bell wakes sends on the `Link`; see [the real-time
+channels](rt.md). The mixer's signal stands in for an audio thread so.
 
 ## What is still an `App` of one's own
 

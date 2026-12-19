@@ -6,6 +6,13 @@
 //! keeping the scene built while nothing it is built from changes:
 //! [`DocumentView`], which [`DocumentApp`] is the `App` around, and which an
 //! app of several views holds one of for each.
+//!
+//! A document can be fed from an audio thread, through the channels of
+//! `fairlightui-rt`: [`DocumentView::listen`] takes a [`Feed`], which is
+//! looked at every [`FEED_POLL`](crate::FEED_POLL), and what it holds is
+//! offered to the controllers as a message from a `Link` is, before the
+//! frame it is drawn in. The audio thread wakes no one; the poll finding
+//! nothing builds nothing.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -18,6 +25,7 @@ use fairlightui_core::source::Revision;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_lang::{Document, Hosted, Notice, Scheme};
+use fairlightui_rt::Feed;
 
 use crate::{App, NextFrame, Scene};
 
@@ -41,6 +49,11 @@ pub struct DocumentView {
     focus: Option<(Id, TextEdit)>,
     /// The scene last built, and what it was built from.
     built: Option<(Built, Arc<Scene>)>,
+    /// What the controllers are fed from, as from an audio thread.
+    feeds: Vec<Box<dyn Feed>>,
+    /// How many messages the feeds have dropped, until the notices are
+    /// taken.
+    dropped: u64,
 }
 
 /// Everything a document's scene is built from but the clock and the text
@@ -61,7 +74,34 @@ struct Built {
 impl DocumentView {
     /// Draw `hosted`, its model started over by a reload.
     pub fn new(hosted: Hosted) -> DocumentView {
-        DocumentView { hosted, carry: false, pointer: (None, Vec::new()), focus: None, built: None }
+        DocumentView { hosted, carry: false, pointer: (None, Vec::new()), focus: None, built: None, feeds: Vec::new(), dropped: 0 }
+    }
+
+    /// Offer the controllers what `feed` holds before each frame, as
+    /// messages, and look for it every [`FEED_POLL`](crate::FEED_POLL)
+    /// while nothing else asks for a frame; see
+    /// [`Controller::message`](fairlightui_lang::Controller::message).
+    pub fn listen(&mut self, feed: impl Feed + 'static) {
+        self.feeds.push(Box::new(feed));
+    }
+
+    /// Offer the controllers everything the feeds hold.
+    fn hear_feeds(&mut self) {
+        let hosted = &mut self.hosted;
+        for feed in &mut self.feeds {
+            feed.take(&mut |message| {
+                hosted.message(&*message);
+            });
+            self.dropped += feed.dropped();
+        }
+    }
+
+    /// What the feeds dropped since this was last asked, said once.
+    pub fn take_notices(&mut self) -> Option<Notice> {
+        match std::mem::take(&mut self.dropped) {
+            0 => None,
+            n => Some(Notice::Note(format!("{n} messages from the audio thread were dropped, since its ring was full\n"))),
+        }
     }
 
     /// Keep, across a reload, every slot the old and new models share,
@@ -95,6 +135,7 @@ impl DocumentView {
     /// A frame at `t`, built now; see [`Hosted::frame`].
     pub fn frame(&mut self, t: f64, metrics: &mut dyn TextMeasure) -> Scene {
         self.refresh();
+        self.hear_feeds();
         self.build(t, metrics);
         (*self.built.as_ref().expect("just built").1).clone()
     }
@@ -104,6 +145,7 @@ impl DocumentView {
     /// [`Hosted::reads_clock`].
     pub fn scene(&mut self, t: f64, metrics: &mut dyn TextMeasure) -> Arc<Scene> {
         self.refresh();
+        self.hear_feeds();
         if self.stale() {
             self.build(t, metrics);
         }
@@ -111,7 +153,8 @@ impl DocumentView {
     }
 
     /// Whether [`scene`](Self::scene) would build a scene other than the
-    /// last, for a saved file aside, which [`wake`](Self::wake) says.
+    /// last, for a saved file and a fed message aside, which
+    /// [`wake`](Self::wake) says.
     pub fn stale(&self) -> bool {
         self.hosted.reads_clock() || self.built.as_ref().is_none_or(|(was, _)| *was != self.inputs())
     }
@@ -158,20 +201,22 @@ impl DocumentView {
 
     /// When to build again unasked: at every refresh while the document
     /// reads the clock or a controller writes what moves with it, to look
-    /// for a save while it can change, and otherwise not.
+    /// in the feeds while there are any, to look for a save while it can
+    /// change, and otherwise not.
     pub fn next_frame(&self) -> NextFrame {
         let doc = &self.hosted.doc;
-        match (self.hosted.reads_clock(), doc.can_change()) {
-            (true, _) => NextFrame::Now,
-            (false, true) => NextFrame::After(crate::RELOAD_POLL),
-            (false, false) => NextFrame::Idle,
+        match (self.hosted.reads_clock(), !self.feeds.is_empty(), doc.can_change()) {
+            (true, _, _) => NextFrame::Now,
+            (false, true, _) => NextFrame::After(crate::FEED_POLL),
+            (false, false, true) => NextFrame::After(crate::RELOAD_POLL),
+            (false, false, false) => NextFrame::Idle,
         }
     }
 
-    /// Whether a file the document was read from has been saved since it
-    /// was last read.
+    /// Whether a feed holds something, or a file the document was read
+    /// from has been saved since it was last read.
     pub fn wake(&self) -> bool {
-        self.hosted.changed()
+        self.feeds.iter().any(|feed| feed.fresh()) || self.hosted.changed()
     }
 }
 
@@ -222,6 +267,13 @@ impl DocumentApp {
     /// [`DocumentView::carrying`].
     pub fn carrying(mut self) -> DocumentApp {
         self.view.get_mut().carry = true;
+        self
+    }
+
+    /// Feed the controllers from `feed`, as from an audio thread; see
+    /// [`DocumentView::listen`].
+    pub fn listening(mut self, feed: impl Feed + 'static) -> DocumentApp {
+        self.view.get_mut().listen(feed);
         self
     }
 
@@ -278,6 +330,7 @@ pub fn check_in(files: fairlightui_lang::DynFs, path: &std::path::Path, mode: fa
 
 impl App for DocumentApp {
     /// Every refresh while the document reads `t` or a controller ticks;
+    /// otherwise often enough to find what its feeds hold, if it has any;
     /// otherwise only often enough to notice the file being saved, since
     /// nothing else about it changes without input; and never, for files
     /// that cannot be saved.
@@ -344,7 +397,9 @@ impl App for DocumentApp {
 
     fn notices(&self) -> Vec<Notice> {
         let mut said = std::mem::take(&mut *self.said.borrow_mut());
-        said.extend(self.view.borrow_mut().hosted_mut().take_notices());
+        let mut view = self.view.borrow_mut();
+        said.extend(view.hosted_mut().take_notices());
+        said.extend(view.take_notices());
         said
     }
 
@@ -462,6 +517,7 @@ mod tests {
     }
 
     /// A number another thread sends, which the controller writes to `n`.
+    #[derive(Clone, Copy)]
     struct Level(f32);
 
     struct Fed;
@@ -479,11 +535,15 @@ mod tests {
     /// A document from a bundle, whose `n` the controller behind it is sent
     /// from another thread.
     fn fed() -> DocumentApp {
+        DocumentApp::hosting(fed_hosted())
+    }
+
+    fn fed_hosted() -> Hosted {
         let src = "model { n: number = 0 }\nscene { size = (20px, 20px); text { content = \"{model.n}\" } }";
         let doc = Document::parse_in(fairlightui_lang::Bundle::new().fs(), "fed.fui", src).unwrap();
         let mut hosted = Hosted::new(doc);
         hosted.control_root(|_| Box::new(Fed));
-        DocumentApp::hosting(hosted)
+        hosted
     }
 
     /// A message is offered to the controllers, and builds again where one
@@ -529,6 +589,124 @@ mod tests {
 
         drop(front);
         assert!(!link.send(Box::new(Level(6.0))), "the app is gone");
+    }
+
+    fn n(app: &DocumentApp) -> Option<f32> {
+        app.hosted().doc.model.get("n").and_then(Value::as_num)
+    }
+
+    /// What a feed holds is offered to the controllers before the frame
+    /// that draws it, and a feed holding nothing builds nothing.
+    #[test]
+    fn a_feed_is_heard_before_the_frame_it_is_drawn_in() {
+        let (mut tap, levels) = fairlightui_rt::snapshot(Level(0.0));
+        let app = fed().listening(levels);
+        let m = &mut FixedMetrics::default();
+        app.scene(0.0, m);
+        assert_eq!(app.next_frame(0.0), NextFrame::After(crate::FEED_POLL));
+        assert!(!app.wake(), "nothing published");
+
+        tap.publish(Level(5.0));
+        assert!(app.wake());
+        app.scene(0.0, m);
+        assert_eq!(n(&app), Some(5.0));
+        assert!(!app.wake(), "taken");
+    }
+
+    /// A view built from a feed builds again only when what it was fed
+    /// changed the model.
+    #[test]
+    fn a_view_fed_the_same_reading_keeps_its_scene() {
+        let (mut tap, levels) = fairlightui_rt::snapshot(Level(0.0));
+        let mut view = DocumentView::new(fed_hosted());
+        view.listen(levels);
+        let m = &mut FixedMetrics::default();
+        tap.publish(Level(3.0));
+        let first = view.scene(0.0, m);
+        tap.publish(Level(3.0));
+        assert!(Arc::ptr_eq(&first, &view.scene(0.0, m)), "built again for the same reading");
+        tap.publish(Level(4.0));
+        assert!(!Arc::ptr_eq(&first, &view.scene(0.0, m)), "the new reading was not drawn");
+    }
+
+    /// Events dropped by a full ring are said, once.
+    #[test]
+    fn what_a_feed_drops_is_said() {
+        let (mut tx, levels) = fairlightui_rt::events(1);
+        let app = fed().listening(levels);
+        tx.send(Level(1.0));
+        tx.send(Level(2.0));
+        tx.send(Level(3.0));
+        app.scene(0.0, &mut FixedMetrics::default());
+        assert_eq!(n(&app), Some(1.0));
+        let said = heard(&app);
+        assert!(said.iter().any(|s| s.starts_with("2 messages from the audio thread were dropped")), "{said:?}");
+        assert!(heard(&app).is_empty(), "said twice");
+    }
+
+    /// Spawn `make` on a build thread of its own, as every host does, and
+    /// give back its front, its link, and its wakes, the first taken.
+    fn spawned(make: impl FnOnce() -> DocumentApp + Send + 'static) -> (crate::Front, crate::Link, std::sync::mpsc::Receiver<()>) {
+        use std::time::Instant;
+        let (linked, link) = std::sync::mpsc::channel();
+        let (woke, wakes) = std::sync::mpsc::channel();
+        let mut front = crate::Front::spawn(
+            move |link| {
+                linked.send(link).unwrap();
+                make()
+            },
+            Instant::now(),
+            Scheme::Dark,
+            move || {
+                let _ = woke.send(());
+            },
+            |_| {},
+        );
+        let link = link.recv().unwrap();
+        front.wait();
+        wakes.recv_timeout(Duration::from_secs(5)).expect("woken for the first scene");
+        front.take();
+        (front, link, wakes)
+    }
+
+    /// A thread that only publishes, waking no one, has the host build the
+    /// scene that shows it: the build thread finds it at its next poll.
+    #[test]
+    fn a_publish_has_the_host_build_with_no_send() {
+        let (tap, levels) = fairlightui_rt::snapshot(Level(0.0));
+        let (front, _link, wakes) = spawned(move || fed().listening(levels));
+        let audio = std::thread::spawn(move || {
+            let mut tap = tap;
+            tap.publish(Level(7.0));
+            tap
+        });
+        let _tap = audio.join().unwrap();
+        wakes.recv_timeout(Duration::from_secs(5)).expect("not built for the publish");
+        drop(front);
+    }
+
+    /// A courier woken by its bell, as a plugin's main thread is by the
+    /// host it asked to call back, sends what the audio thread published
+    /// on the app's link, which wakes the host whether or not it polls.
+    #[test]
+    fn a_courier_sends_what_its_bell_was_rung_for() {
+        let (front, link, wakes) = spawned(fed);
+        let (call_back, called) = std::sync::mpsc::channel::<()>();
+        let call_back = std::sync::Mutex::new(call_back);
+        // A channel's send stands in for `request_callback`; it is not
+        // something an audio thread may do.
+        let bell = fairlightui_rt::Bell::new(move || call_back.lock().unwrap().send(()).unwrap());
+        let (tap, levels) = fairlightui_rt::snapshot(Level(0.0));
+        let mut tap = tap.with_bell(bell.clone());
+        let mut courier = fairlightui_rt::Courier::new(bell).carry(levels);
+        let main = std::thread::spawn(move || {
+            called.recv().unwrap();
+            courier.deliver(|message| assert!(link.send(message)));
+        });
+        std::thread::spawn(move || tap.publish(Level(9.0))).join().unwrap();
+        main.join().unwrap();
+        wakes.recv_timeout(Duration::from_secs(5)).expect("not built for the message the courier sent");
+        drop(front);
     }
 
     /// Write `src`, and stamp the file so its mtime is certainly different.
