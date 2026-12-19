@@ -181,8 +181,13 @@ pub struct Picked {
 /// What every node's finish in a scene was made from, by the node's key.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Sources {
-    /// How many edits the producer had made when it built the scene, so an
-    /// editor can tell a scene built before its last edit from one after.
+    /// How many edits the producer had made when it read the document the
+    /// scene was built from, so an editor can tell a scene built before its
+    /// last edit from one after.
+    ///
+    /// A draft the document cannot be read from leaves the last one it
+    /// could drawing, and its scenes say how many edits that one had seen:
+    /// what they say of where everything is written is of older drafts.
     pub edits: u64,
     /// Where the producer's drafted edits stood when it built the scene.
     pub drafted: Drafted,

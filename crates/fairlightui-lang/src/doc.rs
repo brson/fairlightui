@@ -4277,6 +4277,10 @@ pub struct Hosted {
     sources: bool,
     /// How many revisions [`Hosted::revise`] has been asked for.
     edits: u64,
+    /// How many had been when the document was last read from the drafts,
+    /// which is fewer when a draft since will not be read; see
+    /// [`Sources::edits`].
+    read: u64,
     /// What the document is read through: the files it was opened from,
     /// with the edits made since the last commit drafted over them.
     drafts: Arc<DraftFs>,
@@ -4301,6 +4305,7 @@ impl Hosted {
             notices: Vec::new(),
             sources: false,
             edits: 0,
+            read: 0,
             drafts: Arc::new(DraftFs::new(doc.source.clone())),
             history: History::default(),
             comparing: false,
@@ -4331,7 +4336,11 @@ impl Hosted {
     /// holds what it replaces. Every revision is counted in the
     /// [`Sources::edits`] of every later scene whether it was made or
     /// refused, so an editor waiting for the scene after its last is not
-    /// left waiting for one that failed.
+    /// left waiting for one that failed. But a draft the document cannot be
+    /// read from leaves the last document that could be drawing, whose
+    /// scenes count only the revisions it had seen: an editor keeps what it
+    /// holds of the drafts, moved by its own edits, rather than reading
+    /// older drafts' places from them.
     pub fn revise(&mut self, revision: Revision) -> Result<(), String> {
         let mut said = self.revise_all([revision]);
         match said.pop() {
@@ -4350,6 +4359,7 @@ impl Hosted {
     pub fn revise_all(&mut self, revisions: impl IntoIterator<Item = Revision>) -> Vec<String> {
         let mut said = Vec::new();
         let mut reopen = false;
+        let current = self.read == self.edits;
         for revision in revisions {
             // Any revision but a comparison is of the drafts, which are
             // shown again before it is made.
@@ -4362,8 +4372,16 @@ impl Hosted {
                 Err(e) => said.push(e),
             }
         }
-        if reopen && let Err(e) = self.reopen() {
-            said.push(e);
+        match reopen {
+            true => {
+                if let Err(e) = self.reopen() {
+                    said.push(e);
+                }
+            }
+            // Nothing drafted changed, so a document read from the drafts
+            // still is.
+            false if current => self.read = self.edits,
+            false => {}
         }
         said
     }
@@ -4584,6 +4602,7 @@ impl Hosted {
         doc.set_inset(self.doc.inset());
         self.stamp = stamp;
         self.doc = doc;
+        self.read = self.edits;
         *self.error.borrow_mut() = None;
         // A new document's frame errors start from nothing.
         self.reported = None;
@@ -4759,7 +4778,7 @@ impl Hosted {
             Ok(mut s) => {
                 if let Some(sources) = &mut s.sources {
                     let made = Arc::get_mut(sources).expect("made by this frame");
-                    made.edits = self.edits;
+                    made.edits = self.read;
                     made.drafted = Drafted { disk: self.comparing, ..self.history.state() };
                     // The same as the last frame said, it is the last frame's,
                     // so a reader can tell there is nothing new to read without
