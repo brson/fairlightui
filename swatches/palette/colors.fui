@@ -23,15 +23,15 @@ let gray6_static = oklch(0.689, 0, 0deg)  // #9b9b9b
 let gray7_static = oklch(0.783, 0, 0deg)  // #b8b8b8
 let gray8_static = oklch(0.873, 0, 0deg)  // #d5d5d5
 
-let red_static = oklch(luminance_static - 0.0802, chroma_static + 0.0297, 23.0deg)  // #f35256
-let orange_static = oklch(luminance_static + 0.0078, chroma_static - 0.0153, 58.0deg)  // #f3923d
+let red_static = oklch(luminance_static + -0.0802, chroma_static + 0.0297, 23.0deg)  // #f35256
+let orange_static = oklch(luminance_static + 0.0078, chroma_static + -0.0153, 58.0deg)  // #f3923d
 let yellow_static = oklch(luminance_static + 0.1467, chroma_static + 0.0070, 101.1deg)  // #f3dc30
 let green_static = oklch(luminance_static + 0.1118, chroma_static + 0.0637, 144.2deg)  // #56f360
-let cyan_static = oklch(luminance_static + 0.0928, chroma_static - 0.0483, 210.2deg)  // #57ddf3
-let blue_static = oklch(luminance_static - 0.0842, chroma_static - 0.0053, 265.6deg)  // #618bf3
-let purple_static = oklch(luminance_static - 0.0232, chroma_static + 0.0077, 310.8deg)  // #c680f3
-let pink_static = oklch(luminance_static - 0.0682, chroma_static + 0.0377, 359.8deg)  // #f35091
-let brown_static = oklch(luminance_static - 0.1032, chroma_static - 0.0773, 54.3deg)  // #b67c55
+let cyan_static = oklch(luminance_static + 0.0928, chroma_static + -0.0483, 210.2deg)  // #57ddf3
+let blue_static = oklch(luminance_static + -0.0842, chroma_static + -0.0053, 265.6deg)  // #618bf3
+let purple_static = oklch(luminance_static + -0.0232, chroma_static + 0.0077, 310.8deg)  // #c680f3
+let pink_static = oklch(luminance_static + -0.0682, chroma_static + 0.0377, 359.8deg)  // #f35091
+let brown_static = oklch(luminance_static + -0.1032, chroma_static + -0.0773, 54.3deg)  // #b67c55
 
 let gray1_dark = gray1_static
 let gray2_dark = gray2_static
