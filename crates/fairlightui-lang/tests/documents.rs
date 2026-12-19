@@ -375,9 +375,13 @@ fn warnings(src: &str) -> String {
 fn a_colour_scaled_by_a_length_is_reported_at_load() {
     let ok = warnings("let c = #4fc3f7 * 6\nscene { size = (10px, 10px) }");
     assert_eq!(ok, "", "a factor is fine");
-    let refused = Document::parse("t.fui", "let c = #4fc3f7 * 6px\nscene { size = (10px, 10px) }").err();
-    let said = refused.expect("a colour times a length loaded");
+    let src = "let c = #4fc3f7 * 6px\nscene { size = (10px, 10px) }";
+    let doc = Document::parse("t.fui", src).unwrap_or_else(|e| panic!("{e}"));
+    let said = doc.take_warnings().concat();
     assert!(said.contains("cannot apply `*` to a colour"), "{said}");
+    // And the frame, which the `let` costs, refuses it.
+    assert!(doc.scene(0.0, &mut FixedMetrics::default()).is_err());
+    assert!(Document::parse_strict("t.fui", src).is_err());
 }
 
 #[test]

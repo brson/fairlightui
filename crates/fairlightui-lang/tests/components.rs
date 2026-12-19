@@ -1175,10 +1175,12 @@ fn definitions_hold_only_definitions_and_draw_nothing() {
 
 #[test]
 fn a_name_read_before_the_file_binds_it_is_said_where_it_is_read() {
+    // Said at load, or by the frame, which a scope that will not evaluate
+    // costs.
     let said = |src: &str| match Document::parse("main.fui", src) {
         Ok(doc) => {
-            drawn(&doc);
-            doc.take_warnings().concat()
+            let frame = doc.scene(0.0, &mut FixedMetrics::default()).err().unwrap_or_default();
+            doc.take_warnings().concat() + &frame
         }
         Err(e) => e,
     };

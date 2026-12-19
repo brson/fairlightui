@@ -386,7 +386,10 @@ by a `let` and interpolated, or joined with `+`.
 
 The colour functions give the nearest eight-bit sRGB colour, one the display
 cannot show giving up chroma, and take colours no brighter than white;
-`linear_rgb` alone is exact. It is how every colour is written, a light or a
+`linear_rgb` alone is exact. A number past where its argument goes -- a
+lightness or a fraction outside 0 to 1, a chroma or a channel below 0 --
+is a colour out of range, and is repaired to the nearest end and said, so
+a lightness a slider drags below 0 draws black; an endless one is refused. It is how every colour is written, a light or a
 colour scaled between eight-bit steps among them, where a tool writes one
 out to be read again, as the browser does what a value came to; a document
 is written in hex and `oklch`.
@@ -1992,7 +1995,7 @@ A diagnostic has a **scope**: what it damaged, and so what is still drawn.
 | a property whose value will not read, or a name the element does not have | property | the element without it, at the schema's default |
 | a missing required property, an unknown element, a property whose expression will not evaluate, a bound box with no `id`, an instance with state and no `id` | element | a placeholder in the element's own box |
 | a `let`, `if` or `for` that will not evaluate, a duplicate `key` | item | its siblings: no binding, neither arm, no repetitions; a duplicate is keyed by place |
-| no `scene`, a scene `size` that will not evaluate, a palette entry or document `let` that will not evaluate | frame | the last good picture |
+| no `scene`, a scene `size` that will not evaluate, a palette entry or document `let` that will not evaluate | frame | the last good picture; one in the scheme not in force is said at load |
 | a file or component that will not parse, a `use` that cannot be read or is a cycle, a model initial value that will not evaluate | load | the document does not open, or a reload keeps the old one |
 
 A frame missing a property is a better answer than a frame from thirty seconds

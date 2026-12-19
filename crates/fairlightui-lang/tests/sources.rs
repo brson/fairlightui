@@ -7,7 +7,7 @@ use fairlightui_core::display::Cmd;
 use fairlightui_core::material::MaterialId;
 use fairlightui_core::node::Key;
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{Drafted, MaterialSource, Revision, Sources};
+use fairlightui_core::source::{Drafted, MaterialSource, Revision, SourceEdit, Sources};
 use fairlightui_core::text::FixedMetrics;
 use fairlightui_lang::{Document, Hosted, literal};
 
@@ -425,4 +425,34 @@ fn every_rig_field_is_made_where_it_is_written() {
     let mut all: Vec<&str> = schema::LIGHTING.iter().filter(|p| p.name != Prop::Normalize).map(|p| p.name.name()).collect();
     all.sort();
     assert_eq!(fields, all, "each once");
+}
+
+/// A draft the document cannot be read from, as a model initial value that
+/// will not evaluate, leaves the last document read drawing, whose scenes
+/// count only the edits it had seen: what they say is of older drafts. One
+/// that reads again counts them all.
+#[test]
+fn a_scene_counts_the_edits_its_document_was_read_after() {
+    let path = dir("unread").join("doc.fui");
+    let src = "model { k: int = [1, 2][1] }\nscene { size = (10px, 10px) }\n";
+    std::fs::write(&path, src).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    hosted.set_sources(true);
+    let at = src.find("][1]").unwrap() as u32 + 2;
+    let edit = |was: &str, now: &str| SourceEdit {
+        file: path.display().to_string().into(),
+        start: at,
+        end: at + was.len() as u32,
+        was: was.into(),
+        now: now.into(),
+    };
+
+    let said = hosted.revise_all([Revision::Edit(edit("1", "5"))]);
+    assert!(said.iter().any(|e| e.contains("5")), "the draft read: {said:?}");
+    assert_eq!(sources(&frame(&mut hosted)).edits, 0, "a scene of the document before the edit");
+    hosted.revise(Revision::Close).unwrap();
+    assert_eq!(sources(&frame(&mut hosted)).edits, 0, "nor after a close, the drafts still unread");
+
+    hosted.revise(Revision::Edit(edit("5", "0"))).unwrap();
+    assert_eq!(sources(&frame(&mut hosted)).edits, 3);
 }

@@ -34,7 +34,7 @@ use crate::history::{History, Revert};
 
 mod explain;
 pub use explain::described;
-use crate::env::{Closed, Env, Inputs, Instance, MOST, Model, Read, Slot, Trace, element_number, eval};
+use crate::env::{Closed, Env, Inputs, Instance, MOST, Model, Read, Repairs, Slot, Trace, element_number, eval};
 use crate::unit::Unit;
 use crate::schema::{self, Prop};
 use crate::props::{Entry, Props, This};
@@ -410,6 +410,11 @@ impl Marks {
 }
 
 impl Said {
+    /// Where a scope evaluated in this pass says what it repaired.
+    fn repairs(&self) -> Repairs<'_> {
+        Repairs { current: &self.current, warnings: &self.warnings }
+    }
+
     fn new(modules: usize) -> Said {
         Said {
             current: Cell::new(0),
@@ -791,13 +796,19 @@ impl Document {
     /// Draw in `scheme` from the next frame on.
     ///
     /// The host's to say, as the time is: what the window system was asked
-    /// for, or what its user picked. The seed rig is the new scheme's.
+    /// for, or what its user picked. The seed rig is the new scheme's, or,
+    /// where the document's scope will not evaluate in it, the prelude's,
+    /// the frames saying why; strictly, that is refused.
     pub fn set_scheme(&mut self, scheme: Scheme) -> Result<(), String> {
         if scheme == self.scheme {
             return Ok(());
         }
         self.scheme = scheme;
-        self.lighting = self.seed()?;
+        self.lighting = match self.seed() {
+            Ok(rig) => rig,
+            Err((m, d)) if self.mode != Mode::Lax => return Err(self.render(m, &d)),
+            Err(_) => self.prog.prelude_rig[scheme.index()],
+        };
         Ok(())
     }
 
@@ -892,7 +903,10 @@ impl Document {
     /// rather than a frame that fails much later.
     fn prepare(&mut self) -> Result<(), String> {
         let empty = Model::new();
-        let env = Env::new(Inputs::at(&empty, 0.0));
+        // What is repaired here is said once this is done with, in the
+        // module it was evaluated for.
+        let (current, repaired) = (Cell::new(0), RefCell::new(Vec::new()));
+        let env = Env::new(Inputs::at(&empty, 0.0)).repairing(Repairs { current: &current, warnings: &repaired });
 
         // One table for the scene, an entry for each definition in any
         // module, the prelude's first. A name is resolved in the scope it is
@@ -908,6 +922,7 @@ impl Document {
         let mut own: Vec<Vec<(String, MaterialId)>> = vec![Vec::new(); self.prog.modules.len()];
         for (mi, entry, (name, props, _)) in &all {
             let mi = *mi;
+            current.set(mi);
             let mut m = Material {
                 name: Str::from(name.clone()),
                 roughness: 0.5,
@@ -1000,6 +1015,7 @@ impl Document {
         // document is its state and for a component is what an instance's own
         // slot holds until it is written.
         for mi in 0..self.prog.modules.len() {
+            current.set(mi);
             let mut defaults = Vec::new();
             for (name, init, _, flow, _) in &self.prog.modules[mi].ast.model {
                 let v = eval(init, &env).map_err(|d| self.render(mi, &d))?;
@@ -1007,6 +1023,9 @@ impl Document {
                 defaults.push((name.clone(), v, *flow, None));
             }
             self.prog.modules[mi].defaults = defaults;
+        }
+        for (mi, d) in repaired.take() {
+            self.warn_in(mi, d);
         }
         for (name, v, ..) in self.prog.modules[0].defaults.clone() {
             self.model.store(&name, v);
@@ -1109,28 +1128,43 @@ impl Document {
         }
 
         // Every scheme's, so that a mistake in a block for the one not in
-        // force is a load error and not a surprise when the host switches.
+        // force is said now and not a surprise when the host switches.
+        //
+        // The document's scope -- its theme, palette and `let`s -- not
+        // evaluating costs the frame, not the load, as it would had the
+        // mistake been made after the document opened. The scheme in force
+        // has its frames say it, and is lit as the prelude lights it until
+        // one draws. Strictly, it is refused.
         let current = self.scheme;
+        let mut lighting = None;
         for scheme in Scheme::ALL {
             self.scheme = scheme;
-            self.lighting = self.seed()?;
+            match self.seed() {
+                Ok(rig) => lighting = lighting.or((scheme == current).then_some(rig)),
+                Err((m, d)) if self.mode != Mode::Lax => return Err(self.render(m, &d)),
+                Err((m, d)) if scheme != current => {
+                    self.damaged_in(m, d, &format!("drawing the last good picture under {scheme} until it is fixed"))
+                }
+                Err(_) => {}
+            }
         }
         self.scheme = current;
-        self.lighting = self.seed()?;
+        self.lighting = lighting.unwrap_or(self.prog.prelude_rig[current.index()]);
         Ok(())
     }
 
-    /// The rig at `t = 0` against the model as it stands.
+    /// The rig at `t = 0` against the model as it stands, or why the
+    /// document's scope will not evaluate, and in which module.
     ///
     /// The same three steps a frame takes, in the same order, so that what is
     /// checked at load is what will run later.
-    fn seed(&self) -> Result<Lighting, String> {
+    fn seed(&self) -> Result<Lighting, (usize, Diag)> {
         let (rig, _) = self.pass(|pass| {
-            let mut env = Env::new(self.inputs_at(0.0));
-            pass.bind_document(&mut env, 0, &[])?;
+            let mut env = Env::new(self.inputs_at(0.0)).repairing(pass.said.repairs());
+            pass.bind_document(&mut env, 0, &[]).map_err(|d| (pass.said.current.get(), d))?;
             Ok(pass.rig(&env))
         });
-        rig.map_err(|d| self.render(0, &d))
+        rig
     }
 
     /// The prelude's theme, palette and rig, evaluated once for each scheme.
@@ -1189,7 +1223,7 @@ impl Document {
         let pm = self.prog.prelude;
         pass.said.current.set(pm);
         let empty = Model::new();
-        let mut env = Env::new(Inputs { scheme, ..Inputs::at(&empty, 0.0) });
+        let mut env = Env::new(Inputs { scheme, ..Inputs::at(&empty, 0.0) }).repairing(pass.said.repairs());
         // The prelude's code, so a literal in it is said to be written there.
         env.instance = Rc::new(Instance { module: pm, ..Instance::default() });
         env.set_materials(self.prog.materials.clone());
@@ -2183,7 +2217,7 @@ impl<'p> Pass<'p> {
         guess: (Size, Edges),
     ) -> Result<(Env<'a>, Props, (Size, Edges)), Diag> {
         let said: &'p Said = self.said;
-        let mut env = Env::new(inputs);
+        let mut env = Env::new(inputs).repairing(said.repairs());
         if self.reuse != Reuse::Off {
             env = env.traced(&said.trace);
         }
@@ -4584,8 +4618,9 @@ impl Hosted {
     /// which write their instances' state into its fresh model before its
     /// first frame is drawn, and the scheme the host asked for.
     ///
-    /// Refused, with the old document kept, when the new one will not draw
-    /// in that scheme.
+    /// Refused, with the old document kept, when the new one was loaded
+    /// strictly and will not draw in that scheme; leniently, it is taken,
+    /// and its frames say what is wrong with it.
     ///
     /// A reload is a new [`generation`](Hosted::generation).
     pub fn reload(&mut self, doc: Document) -> Result<(), String> {
