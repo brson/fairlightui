@@ -7,10 +7,6 @@
 
 ## On deck
 
-- editing multiple literal derivations
-  causes them to no longer lite up with their original spans,
-  need some kind of cascade
-- need an a/b mode for comparing uncommitted edits
 - mac support
 - vio, modules and uilib packaging
 - prelude
