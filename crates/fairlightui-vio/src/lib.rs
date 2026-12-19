@@ -624,6 +624,11 @@ impl DraftFs {
         self.drafts.lock().unwrap().clear();
     }
 
+    /// What the drafts are over, which reads every file as last saved.
+    pub fn under(&self) -> DynFs {
+        self.under.clone()
+    }
+
     /// Ask beneath again what each path canonicalizes to, as a file moved
     /// or linked elsewhere would have it.
     pub fn forget_paths(&self) {

@@ -148,6 +148,16 @@ impl Host {
         self.sidebar.lighting().view()
     }
 
+    /// Press the key that compares the drafts with the files, as the
+    /// viewer does: the sidebar asks the app.
+    fn flick(&mut self) {
+        for said in self.sidebar.compare() {
+            let Said::Revise(revision) = said else { panic!("a comparison asks only of the source") };
+            self.app.revise(revision);
+        }
+        self.rebuild();
+    }
+
     /// Click the button labelled `label`.
     fn press(&mut self, label: &str) {
         let at = self.centre_of(label);
@@ -966,3 +976,41 @@ fn a_long_tree_lists_every_part_and_scrolls_on_its_own() {
     assert_eq!(rough_after, rough, "the page scrolled, not the tree");
 }
 
+
+/// DISK draws the files as saved and DRAFT the drafts again, the page
+/// holding its pick and its sliders meanwhile; the key does the same, and a
+/// slider touched while the files are drawn edits the drafts.
+#[test]
+fn the_drafts_are_compared_with_the_files() {
+    let path = file("compare");
+    let mut host = Host::open(&path);
+    host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
+    let saved = host.roughness();
+    host.drag("ROUGHNESS", -40.0);
+    let drafted = host.roughness();
+    assert_ne!(drafted, saved);
+    let sliders = host.view().sliders;
+
+    host.press("DISK");
+    assert_eq!(host.roughness(), saved);
+    assert_eq!(host.view().drafted, "as saved, without 1 uncommitted step");
+    assert_eq!(host.view().sliders, sliders, "the page let go of the drafts");
+    host.press("DRAFT");
+    assert_eq!(host.roughness(), drafted);
+    assert_eq!(host.view().drafted, "1 uncommitted step");
+
+    host.flick();
+    assert_eq!(host.roughness(), saved);
+    host.drag("ROUGHNESS", -40.0);
+    assert_ne!(host.roughness(), saved);
+    assert_ne!(host.roughness(), drafted);
+    assert_eq!(host.view().drafted, "2 uncommitted steps");
+    host.flick();
+    assert_eq!(host.roughness(), saved);
+    host.flick();
+    assert_ne!(host.roughness(), saved);
+
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), DOC, "drafted, not yet written");
+    host.press("COMMIT");
+    assert_ne!(std::fs::read_to_string(&path).unwrap(), DOC);
+}

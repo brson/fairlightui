@@ -103,6 +103,11 @@ impl LightingPage {
             return;
         }
         self.drafted = sources.drafted;
+        // The files beneath the drafts are where no edit goes, so what the
+        // page holds of the drafts is kept for when they are shown again.
+        if sources.drafted.disk {
+            return;
+        }
         self.unread = Some(sources.clone());
         self.taken = Some(sources.clone());
     }

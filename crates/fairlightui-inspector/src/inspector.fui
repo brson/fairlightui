@@ -44,6 +44,8 @@ model {
   mode: int = 0
   // How many edits the page shown has drafted and not yet written.
   drafted: str = "nothing uncommitted"
+  // 0 shows the drafts, 1 the files beneath them, as last saved.
+  disk: int = 0
   zoom: str = "100%"
   pixels: bool = false
   // 0 follows the window system, 1 is light and 2 dark.
@@ -133,6 +135,14 @@ scene {
 
             lib_switch { id = f_revert; grow = 1; h = row; says = revert(); label = "REVERT" }
             lib_switch { id = f_commit; grow = 1; h = row; says = commit(); label = "COMMIT" }
+          }
+          // The drafts or the files beneath them, to compare the two; any
+          // other revision shows the drafts again.
+          row {
+            h = row; gap = tight; align = stretch
+
+            lib_switch { id = f_draft; grow = 1; h = row; slot = model.disk; value = 0; label = "DRAFT" }
+            lib_switch { id = f_disk; grow = 1; h = row; slot = model.disk; value = 1; label = "DISK" }
           }
         } else {
           rig_page { id = rig; grow = 1 }
