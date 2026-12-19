@@ -1015,18 +1015,18 @@ fn the_drafts_are_compared_with_the_files() {
     assert_ne!(std::fs::read_to_string(&path).unwrap(), DOC);
 }
 
-/// A palette whose colours are made from a lightness written apart, and a
-/// sheet that lists them: a lightness under 0.2 leaves the red out, and the
-/// sheet, which names it, cannot be read. The yellow lets the lightness's
-/// slider go that low.
-const PALETTE: &str = "let l = 0.5\nlet red = oklch(l - 0.2, 0.1, 23.0deg)\nlet yellow = oklch(l + 0.3, 0.1, 100.0deg)\n";
+/// A palette whose colour is scaled by a lightness written apart, and a
+/// sheet that lists it: a lightness under 0.2 scales it by less than
+/// nothing, which leaves it out, and the sheet, which names it, will not
+/// draw.
+const PALETTE: &str = "let l = 0.5\nlet red = #f33535 * ((l - 0.2) / l)\n";
 const SHEET: &str = r#"use "pal.fui" as pal
 
 materials {
   paint = { roughness = 1, metallic = 0, specular = 0 }
 }
 
-let patches = [pal.red, pal.yellow]
+let patches = [pal.red]
 
 scene {
   size = (200px, 100px)
@@ -1040,12 +1040,12 @@ scene {
 }
 "#;
 
-/// A draft the document cannot be read from leaves the last one that could
-/// drawing, and the page keeps what it holds of the drafts rather than
-/// reading older drafts' places from that one's scenes: the edits after it
-/// are made, and one the document can be read from again is drawn.
+/// A draft the document will not draw from leaves the last picture that
+/// drew, and the page keeps what it holds of the drafts rather than reading
+/// older drafts' places from that picture's scene: the edits after it are
+/// made, and one the document draws from again is drawn.
 #[test]
-fn a_draft_that_will_not_read_does_not_lose_the_page_its_place() {
+fn a_draft_that_will_not_draw_does_not_lose_the_page_its_place() {
     let path = file_of("unread", SHEET);
     std::fs::write(path.with_file_name("pal.fui"), PALETTE).unwrap();
     let mut host = Host::open(&path);
@@ -1059,18 +1059,17 @@ fn a_draft_that_will_not_read_does_not_lose_the_page_its_place() {
     let slide = |host: &mut Host, to: f32| {
         let edit = host.sidebar.picker_mut().set(0, to).expect("an edit");
         host.app.revise(Revision::Edit(edit));
-        let said: Vec<String> = host.app.notices().iter().map(ToString::to_string).collect();
         host.scene = host.app.scene(0.0, &mut host.metrics);
         host.sidebar.observe(&host.scene);
-        said.concat()
+        host.app.notices().iter().map(ToString::to_string).collect::<String>()
     };
     let said = slide(&mut host, 0.0);
-    assert!(said.contains("red"), "the draft read: {said}");
-    assert_eq!(drawn(&host), before, "the last document read is drawn");
+    assert!(said.contains("no field `red`"), "the draft drew: {said}");
+    assert_eq!(drawn(&host), before, "the last picture is drawn");
     let said = slide(&mut host, 0.05);
     assert!(!said.contains("not rewritten"), "{said}");
-    let said = slide(&mut host, 0.55);
-    assert!(said.is_empty(), "{said}");
-    assert_ne!(drawn(&host), before, "the draft read again is drawn");
+    let said = slide(&mut host, 0.9);
+    assert!(!said.contains("not rewritten") && !said.contains("Error"), "{said}");
+    assert_ne!(drawn(&host), before, "the draft that draws again is drawn");
     assert_eq!(std::fs::read_to_string(path.with_file_name("pal.fui")).unwrap(), PALETTE);
 }

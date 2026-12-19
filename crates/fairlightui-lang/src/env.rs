@@ -264,6 +264,14 @@ impl File {
     }
 }
 
+/// Where a value repaired while evaluating is said: in a pass's warnings,
+/// against the module whose code is running.
+#[derive(Clone, Copy)]
+pub struct Repairs<'a> {
+    pub current: &'a Cell<usize>,
+    pub warnings: &'a RefCell<Vec<(usize, Diag)>>,
+}
+
 /// Lexical scope: a file's bindings, and whatever a `for` or `let` has
 /// pushed in a block since.
 #[derive(Clone)]
@@ -316,6 +324,9 @@ pub struct Env<'a> {
     /// Which scope this is, while tracing: each instance's is its own, and
     /// a copy of a scope is the same scope.
     scope: u64,
+    /// Where a value repaired is said; `None` where what is evaluated was
+    /// said already, as by a frame, and is evaluated again to be explained.
+    repairs: Option<Repairs<'a>>,
 }
 
 /// What the elements a pass is building have read from outside themselves.
@@ -831,6 +842,20 @@ impl<'a> Env<'a> {
             path: Path::default(),
             trace: None,
             scope: 0,
+            repairs: None,
+        }
+    }
+
+    /// This scope, saying each value it repairs in `repairs`.
+    pub fn repairing(self, repairs: Repairs<'a>) -> Self {
+        Env { repairs: Some(repairs), ..self }
+    }
+
+    /// Say that a value was repaired rather than refused, and what it was
+    /// drawn as instead.
+    fn repaired(&self, d: Diag, instead: &str) {
+        if let Some(r) = self.repairs {
+            r.warnings.borrow_mut().push((r.current.get(), d.lowered().note(instead)));
         }
     }
 
@@ -1104,6 +1129,7 @@ impl<'a> Env<'a> {
             path: self.path,
             trace: self.trace,
             scope: self.trace.map_or(0, |t| t.fresh()),
+            repairs: self.repairs,
         }
     }
 
@@ -1806,7 +1832,11 @@ pub fn not_whole(what: &str, this: &str) -> String {
 ///
 /// A colour given is one the display shows, no brighter than white: a light
 /// is made by scaling a colour after, `lighten(c, 0.1) * 6`.
-fn colour_call(name: &str, vs: &[Value], args: &[Expr], span: Span) -> Result<Color, Diag> {
+///
+/// A number past where its argument goes is a colour out of range, and is
+/// repaired to the nearest it can be, said in `env`: a lightness dragged
+/// below 0 is black, not a colour that is not there.
+fn colour_call(name: &str, vs: &[Value], args: &[Expr], span: Span, env: &Env<'_>) -> Result<Color, Diag> {
     let arity = colour_function(name).expect("a colour function").len();
     if vs.len() != arity {
         return Err(Diag::new(span, format!("`{name}` takes {arity} arguments, given {}", vs.len())));
@@ -1819,10 +1849,21 @@ fn colour_call(name: &str, vs: &[Value], args: &[Expr], span: Span) -> Result<Co
         }
     };
     let within = |i: usize, what: &str, v: f32| -> Result<f32, Diag> {
-        match (0.0..=1.0).contains(&v) {
-            true => Ok(v),
-            false => Err(Diag::new(args[i].span, format!("`{name}`'s {what} is from 0 to 1, found {v}"))),
+        if !v.is_finite() {
+            return Err(Diag::new(args[i].span, format!("`{name}`'s {what} is a finite number, found {v}")));
         }
+        let to = v.clamp(0.0, 1.0);
+        if to != v {
+            env.repaired(Diag::new(args[i].span, format!("`{name}`'s {what} is from 0 to 1, found {v}")), &format!("drawing it as {to}"));
+        }
+        Ok(to)
+    };
+    let not_below_none = |i: usize, what: &str, v: f32| -> f32 {
+        if v < 0.0 {
+            env.repaired(Diag::new(args[i].span, format!("`{name}`'s {what} is not less than 0, found {v}")), "drawing it as 0");
+            return 0.0;
+        }
+        v
     };
     // A division by nothing makes an endless one, which no chroma has.
     let finite = |i: usize, what: &str, v: f32| -> Result<f32, Diag> {
@@ -1842,11 +1883,8 @@ fn colour_call(name: &str, vs: &[Value], args: &[Expr], span: Span) -> Result<Co
     Ok(match name {
         "oklch" => {
             let l = within(0, "lightness", number(0, "lightness")?)?;
-            let c = number(1, "chroma")?;
-            if c < 0.0 {
-                return Err(Diag::new(args[1].span, format!("`oklch`'s chroma is not less than 0, found {c}")));
-            }
-            let c = finite(1, "chroma", c)?;
+            let c = finite(1, "chroma", number(1, "chroma")?)?;
+            let c = not_below_none(1, "chroma", c);
             let h = match vs[2] {
                 Value::Num(h, Unit::Deg) => h,
                 _ => {
@@ -1858,11 +1896,8 @@ fn colour_call(name: &str, vs: &[Value], args: &[Expr], span: Span) -> Result<Co
         }
         "linear_rgb" => {
             let channel = |i: usize, what: &str| -> Result<f32, Diag> {
-                let v = number(i, what)?;
-                if v < 0.0 {
-                    return Err(Diag::new(args[i].span, format!("`linear_rgb`'s {what} is not less than 0, found {v}")));
-                }
-                finite(i, what, v)
+                let v = finite(i, what, number(i, what)?)?;
+                Ok(not_below_none(i, what, v))
             };
             Color::linear(channel(0, "red")?, channel(1, "green")?, channel(2, "blue")?, 1.0)
         }
@@ -2141,7 +2176,7 @@ fn call(name: &str, args: &[Expr], span: Span, env: &Env<'_>) -> Result<Value, D
         return Ok(Value::num(if name == "sin" { r.sin() } else { r.cos() }));
     }
     if colour_function(name).is_some() {
-        return colour_call(name, &vs, args, span).map(Value::colour);
+        return colour_call(name, &vs, args, span, env).map(Value::colour);
     }
     // A function that picks or blends between numbers gives back what they
     // were measured in: `lerp(-180deg, 180deg, t)` is an angle, and the rig
@@ -2271,6 +2306,35 @@ mod tests {
         eval(&e, &env).unwrap_err()
     }
 
+    /// `src` evaluated, and what was repaired doing it.
+    fn repaired(src: &str) -> (Value, Vec<String>) {
+        let e = parse_expr(src).unwrap();
+        let m = Model::default();
+        let (current, said) = (Cell::new(0), RefCell::new(Vec::new()));
+        let env = Env::new(Inputs::at(&m, 0.0)).repairing(Repairs { current: &current, warnings: &said });
+        let v = eval(&e, &env).unwrap_or_else(|d| panic!("{}", d.render("t", src)));
+        (v, said.take().into_iter().map(|(_, d)| d.message).collect())
+    }
+
+    /// A colour function given a number past where its argument goes draws
+    /// the nearest colour it can, and says so, rather than none: a lightness
+    /// dragged below 0 is black.
+    #[test]
+    fn a_colour_out_of_range_is_repaired() {
+        for (src, is, said) in [
+            ("oklch(-0.2, 0.1, 23deg)", "oklch(0, 0.1, 23deg)", "`oklch`'s lightness is from 0 to 1, found -0.2"),
+            ("oklch(1.5, 0, 0deg)", "oklch(1, 0, 0deg)", "`oklch`'s lightness is from 0 to 1, found 1.5"),
+            ("oklch(0.5, -0.1, 23deg)", "oklch(0.5, 0, 23deg)", "`oklch`'s chroma is not less than 0, found -0.1"),
+            ("mix(#ff0000, #0000ff, 2)", "#0000ff", "`mix`'s fraction is from 0 to 1, found 2"),
+            ("linear_rgb(0.5, -0.1, 0.5)", "linear_rgb(0.5, 0, 0.5)", "`linear_rgb`'s green is not less than 0, found -0.1"),
+        ] {
+            let (v, says) = repaired(src);
+            assert!(v.equals(&ev(is)), "{src} is {v:?}, not {is}");
+            assert_eq!(says, [said], "{src}");
+        }
+        assert!(repaired("oklch(0.5, 0.1, 23deg)").1.is_empty());
+    }
+
     /// A colour scales by a factor, a number with no unit, and by nothing
     /// else: a colour times a length is nothing.
     #[test]
@@ -2306,13 +2370,13 @@ mod tests {
     #[test]
     fn an_endless_chroma_is_refused() {
         assert!(err("oklch(0.5, 1 / 0, 250deg)").message.contains("chroma is a finite number, found inf"));
-        assert!(err("oklch(0.5, -1 / 0, 250deg)").message.contains("chroma is not less than 0"));
+        assert!(err("oklch(0.5, -1 / 0, 250deg)").message.contains("chroma is a finite number, found -inf"));
         assert!(matches!(ev("oklch(0.5, 1000000, 250deg)"), Value::Colour(..)));
     }
 
     /// `linear_rgb` is the colour of its channels exactly, a hex colour's
     /// among them, and any brighter than white, which is a light; a channel
-    /// is a bare number, none below 0 or endless.
+    /// is a bare number, not endless, and one below 0 is repaired.
     #[test]
     fn linear_rgb_is_its_channels_exactly() {
         let c = Color::hex(0x336699);
@@ -2323,7 +2387,6 @@ mod tests {
             v => panic!("{}", v.kind()),
         }
         assert!(matches!(ev("linear_rgb(0.5, 0.5, 0.5) * 2 == linear_rgb(1, 1, 1)"), Value::Bool(true)));
-        assert!(err("linear_rgb(0.5, -0.1, 0.5)").message.contains("`linear_rgb`'s green is not less than 0"));
         assert!(err("linear_rgb(0.5, 0.5, 1 / 0)").message.contains("`linear_rgb`'s blue is a finite number"));
         assert!(err("linear_rgb(0 / 0, 0.5, 0.5)").message.contains("`linear_rgb`'s red is a finite number"));
         assert!(err("linear_rgb(0.5px, 0.5, 0.5)").message.contains("red is a bare number"));

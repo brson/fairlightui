@@ -130,3 +130,33 @@ fn a_reload_keeps_the_scheme_the_host_asked_for() {
     h.reload(doc(PANEL)).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(h.doc.scheme(), Scheme::Light, "the reloaded document went back to dark");
 }
+
+/// A document whose own scope will not evaluate costs its frames, not its
+/// load, as it would had the mistake been made after it opened: the scheme
+/// not in force says so at load, the one in force says so in each frame and
+/// is lit by the prelude until one draws, and a reload of it is taken.
+/// Strictly, it is refused.
+#[test]
+fn a_scope_that_will_not_evaluate_costs_the_frame_not_the_load() {
+    // Endless, which only evaluating it finds.
+    let broken = format!("palette light {{ face = {{ albedo = #808080 * (1 / 0) }} }}\npalette dark {{ face = {{ albedo = #202020 }} }}\n{PANEL}");
+    let e = Document::parse_strict("t.fui", broken.clone()).err().expect("refused strictly");
+    assert!(e.contains("finite"), "{e}");
+
+    let mut d = Document::parse("t.fui", broken.clone()).unwrap_or_else(|e| panic!("{e}"));
+    let said = d.take_warnings().concat();
+    assert!(said.contains("finite") && said.contains("under light"), "{said}");
+    assert!(d.scene(0.0, &mut FixedMetrics::default()).is_ok(), "the dark scheme draws");
+    d.set_scheme(Scheme::Light).unwrap_or_else(|e| panic!("{e}"));
+    let e = d.scene(0.0, &mut FixedMetrics::default()).err().expect("the light scheme does not");
+    assert!(e.contains("finite"), "{e}");
+
+    // A reload into the scheme that will not draw is taken: it is the fix
+    // being tried, and its frames say what is wrong with it.
+    let mut h = fairlightui_lang::Hosted::new(doc_in(Scheme::Light, PANEL));
+    let generation = h.generation();
+    h.reload(Document::parse("t.fui", broken).unwrap()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(h.generation(), generation + 1);
+    h.frame(0.0, &mut FixedMetrics::default());
+    assert!(h.error().is_some_and(|e| e.contains("finite")), "{:?}", h.error());
+}
