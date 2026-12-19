@@ -4281,6 +4281,9 @@ pub struct Hosted {
     /// with the edits made since the last commit drafted over them.
     drafts: Arc<DraftFs>,
     history: History,
+    /// Whether the document is read from the files beneath the drafts, to
+    /// compare them; see [`Revision::Compare`].
+    comparing: bool,
 }
 
 impl Hosted {
@@ -4300,6 +4303,7 @@ impl Hosted {
             edits: 0,
             drafts: Arc::new(DraftFs::new(doc.source.clone())),
             history: History::default(),
+            comparing: false,
             doc,
         }
     }
@@ -4347,6 +4351,12 @@ impl Hosted {
         let mut said = Vec::new();
         let mut reopen = false;
         for revision in revisions {
+            // Any revision but a comparison is of the drafts, which are
+            // shown again before it is made.
+            if self.comparing && !matches!(revision, Revision::Compare(_)) {
+                self.comparing = false;
+                reopen = true;
+            }
             match self.draft(revision) {
                 Ok(changed) => reopen |= changed,
                 Err(e) => said.push(e),
@@ -4361,6 +4371,11 @@ impl Hosted {
     /// Make `revision` in the drafts and the history, and say whether the
     /// document has to be read again for it.
     fn draft(&mut self, revision: Revision) -> Result<bool, String> {
+        if let Revision::Compare(on) = revision {
+            let changed = self.comparing != on;
+            self.comparing = on;
+            return Ok(changed);
+        }
         self.edits += 1;
         match revision {
             Revision::Edit(edit) => {
@@ -4400,6 +4415,16 @@ impl Hosted {
                 self.stamp = self.doc.stamp();
                 Ok(false)
             }
+            Revision::Compare(_) => unreachable!("made above"),
+        }
+    }
+
+    /// What the document is read through: the drafts, or while comparing,
+    /// the files beneath them.
+    fn files(&self) -> DynFs {
+        match self.comparing {
+            true => self.drafts.under(),
+            false => self.drafts.clone(),
         }
     }
 
@@ -4435,7 +4460,7 @@ impl Hosted {
     /// one: a save elsewhere since is still found by the next look, and
     /// nothing asks the files beneath.
     fn reopen(&mut self) -> Result<(), String> {
-        let mut doc = Document::open_with(self.drafts.clone(), Path::new(&self.path()), self.doc.mode)?;
+        let mut doc = Document::open_with(self.files(), Path::new(&self.path()), self.doc.mode)?;
         doc.model.carry(&self.doc.model);
         let stamp = match doc.files().eq(self.doc.files()) {
             true => self.stamp.clone(),
@@ -4624,7 +4649,7 @@ impl Hosted {
         // last thing said, and a file that was fine, was saved and is still
         // fine compares equal to itself. Nor is a parse failure a frame
         // failure; the old document keeps drawing perfectly well.
-        let opened = Document::open_with(self.drafts.clone(), Path::new(&path), self.doc.mode);
+        let opened = Document::open_with(self.files(), Path::new(&path), self.doc.mode);
         match opened {
             Ok(mut doc) => {
                 prepare(&self.doc, &mut doc);
@@ -4735,7 +4760,7 @@ impl Hosted {
                 if let Some(sources) = &mut s.sources {
                     let made = Arc::get_mut(sources).expect("made by this frame");
                     made.edits = self.edits;
-                    made.drafted = self.history.state();
+                    made.drafted = Drafted { disk: self.comparing, ..self.history.state() };
                     // The same as the last frame said, it is the last frame's,
                     // so a reader can tell there is nothing new to read without
                     // reading it: a frame for a window resized, or for a hover,

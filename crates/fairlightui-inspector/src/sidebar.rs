@@ -17,7 +17,7 @@
 //! [`Sidebar::apply`] as [`Said`], an edit one page made having been told to
 //! the other.
 
-use std::cell::{Ref, RefCell, RefMut};
+use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
@@ -68,8 +68,8 @@ pub enum Said {
     /// Of the inspector, which the window keeps.
     Command(Command),
     /// Of the viewed source: an edit one of the pages made, a slider's gesture
-    /// beginning, ending or abandoned, or an undo, a redo, a revert or a
-    /// commit.
+    /// beginning, ending or abandoned, an undo, a redo, a revert or a
+    /// commit, or the files beneath the drafts shown or not.
     ///
     /// Each page has been told of it already.
     Revise(Revision),
@@ -97,6 +97,9 @@ struct Shared {
     picker: RefCell<Picker>,
     lighting: RefCell<LightingPage>,
     out: RefCell<Vec<Out>>,
+    /// Whether the viewed app was last asked to show the files beneath its
+    /// drafts, which any other revision shows again.
+    disk: Cell<bool>,
 }
 
 impl Shared {
@@ -154,6 +157,7 @@ impl Controller for Frame {
             (Action::SetValue { normalized, .. }, "edge") => Command::Edge(normalized),
             (Action::Activate { .. }, "collapsed") => Command::Collapse,
             (Action::Activate { .. }, "pixels") => Command::Pixels,
+            (Action::Activate { .. }, "disk") => return self.shared.ask(Out::Revise(Revision::Compare(num(&b) == 1))),
             (Action::Activate { .. }, "mode") => Command::Mode(match num(&b) {
                 0 => Mode::Rig,
                 1 => Mode::Finish,
@@ -192,6 +196,7 @@ impl Writes for Frame {
             Mode::Rig | Mode::Finish => self.shared.picker.borrow().view().drafted,
         };
         scope.set("drafted", text(&drafted));
+        scope.set("disk", Value::int(i64::from(self.shared.disk.get())));
         scope.set("zoom", text(&format!("{:.0}%", insp.zoom * 100.0)));
         let scheme = match insp.scheme {
             None => 0,
@@ -456,6 +461,7 @@ impl Sidebar {
             picker: RefCell::new(Picker::default()),
             lighting: RefCell::new(LightingPage::default()),
             out: RefCell::new(Vec::new()),
+            disk: Cell::new(false),
         });
         let mut hosted = Hosted::new(Document::open_in(panel::files()?, path())?);
         let s = shared.clone();
@@ -561,12 +567,31 @@ impl Sidebar {
     /// and of the viewed source.
     pub fn apply(&mut self, action: Action) -> Vec<Said> {
         self.view.hosted_mut().apply(action);
+        self.said()
+    }
+
+    /// Show the files beneath the viewed app's drafts, or the drafts again
+    /// if they are shown, and say what that asks of the viewed source.
+    pub fn compare(&mut self) -> Vec<Said> {
+        self.shared.ask(Out::Revise(Revision::Compare(!self.shared.disk.get())));
+        self.said()
+    }
+
+    /// What the controllers asked for, each page told of the other's edits.
+    fn said(&mut self) -> Vec<Said> {
         let outs = std::mem::take(&mut *self.shared.out.borrow_mut());
         let mut said = Vec::new();
         for out in outs {
             match out {
                 Out::Command(command) => said.push(Said::Command(command)),
+                // Neither page waits on it, since it is not counted among
+                // the edits.
+                Out::Revise(Revision::Compare(on)) => {
+                    self.shared.disk.set(on);
+                    said.push(Said::Revise(Revision::Compare(on)));
+                }
                 Out::Edit(page, edit) => {
+                    self.shared.disk.set(false);
                     let revision = Revision::Edit(edit);
                     match page {
                         Page::Finish => self.shared.lighting.borrow_mut().revised(&revision),
@@ -575,6 +600,7 @@ impl Sidebar {
                     said.push(Said::Revise(revision));
                 }
                 Out::Revise(revision) => {
+                    self.shared.disk.set(false);
                     self.shared.picker.borrow_mut().revised(&revision);
                     self.shared.lighting.borrow_mut().revised(&revision);
                     said.push(Said::Revise(revision));

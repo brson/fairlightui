@@ -122,6 +122,7 @@ impl History {
                 Some(c) => c.abs_diff(self.applied),
                 None => self.applied.max(1),
             },
+            disk: false,
         }
     }
 }
@@ -170,11 +171,11 @@ mod tests {
         h.close();
         assert_eq!(h.steps.len(), 1);
         assert_eq!(h.steps[0].len(), 2, "the two edits of 0.5 are one");
-        assert_eq!(h.state(), Drafted { undo: true, redo: false, uncommitted: 1 });
+        assert_eq!(h.state(), Drafted { undo: true, redo: false, uncommitted: 1, disk: false });
 
         t.make(h.undo());
         assert_eq!(t.0, "a = 0.5 b = 1");
-        assert_eq!(h.state(), Drafted { undo: false, redo: true, uncommitted: 0 });
+        assert_eq!(h.state(), Drafted { undo: false, redo: true, uncommitted: 0, disk: false });
         t.make(h.redo());
         assert_eq!(t.0, "a = 0.6 b = 12");
     }
@@ -194,7 +195,7 @@ mod tests {
         let Revert::Make(edits) = h.revert() else { panic!("the commit is in the history") };
         t.make(edits);
         assert_eq!(t.0, "x = 2");
-        assert_eq!(h.state(), Drafted { undo: true, redo: true, uncommitted: 0 });
+        assert_eq!(h.state(), Drafted { undo: true, redo: true, uncommitted: 0, disk: false });
         t.make(h.redo());
         assert_eq!(t.0, "x = 3");
 
@@ -216,7 +217,7 @@ mod tests {
         t.make(h.undo());
         edit(&mut h, &mut t, "1", "5");
         h.close();
-        assert_eq!(h.state(), Drafted { undo: true, redo: false, uncommitted: 1 });
+        assert_eq!(h.state(), Drafted { undo: true, redo: false, uncommitted: 1, disk: false });
         assert_eq!(h.revert(), Revert::Discard);
     }
 
@@ -228,7 +229,7 @@ mod tests {
         edit(&mut h, &mut t, "2", "3");
         t.make(h.abandon());
         assert_eq!(t.0, "x = 2");
-        assert_eq!(h.state(), Drafted { undo: true, redo: false, uncommitted: 1 });
+        assert_eq!(h.state(), Drafted { undo: true, redo: false, uncommitted: 1, disk: false });
         assert!(h.abandon().is_empty(), "nothing open");
     }
 }

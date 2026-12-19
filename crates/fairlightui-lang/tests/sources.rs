@@ -115,7 +115,7 @@ fn an_edit_is_drawn_at_once_and_written_when_committed() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), DOC, "drafted, not written");
     let scene = frame(&mut hosted);
     assert_eq!(sources(&scene).edits, 1);
-    assert_eq!(sources(&scene).drafted, Drafted { undo: true, redo: false, uncommitted: 1 });
+    assert_eq!(sources(&scene).drafted, Drafted { undo: true, redo: false, uncommitted: 1, disk: false });
     let (k, c) = fills(&scene)[0];
     assert_eq!(k, key, "the same node");
     assert_eq!(c, Color::hex(0x808080));
@@ -148,7 +148,7 @@ fn an_edit_is_drawn_at_once_and_written_when_committed() {
     hosted.revise(Revision::Commit).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("let base = #808080"), "{text}");
-    assert_eq!(sources(&frame(&mut hosted)).drafted, Drafted { undo: true, redo: true, uncommitted: 0 });
+    assert_eq!(sources(&frame(&mut hosted)).drafted, Drafted { undo: true, redo: true, uncommitted: 0, disk: false });
 
     // Redone and reverted: back to what was committed, and no file written.
     hosted.revise(Revision::Redo).unwrap();
@@ -156,6 +156,49 @@ fn an_edit_is_drawn_at_once_and_written_when_committed() {
     let scene = frame(&mut hosted);
     assert_eq!(scene.materials.get(material(&scene, key)).roughness, 1.0);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+}
+
+/// Compared, the files as saved are drawn and the drafts are kept; any
+/// other revision draws the drafts again first, and is not counted itself.
+#[test]
+fn comparing_draws_the_files_beneath_the_drafts() {
+    let path = dir("compare").join("doc.fui");
+    std::fs::write(&path, DOC).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    hosted.set_sources(true);
+    let scene = frame(&mut hosted);
+    let (key, saved) = fills(&scene)[0];
+    let site = sources(&scene).get(key).unwrap().albedo.clone().unwrap();
+    hosted.revise(Revision::Edit(site.edit("#808080"))).unwrap();
+    hosted.revise(Revision::Close).unwrap();
+
+    hosted.revise(Revision::Compare(true)).unwrap();
+    let scene = frame(&mut hosted);
+    assert_eq!(fills(&scene)[0].1, saved);
+    assert_eq!(sources(&scene).edits, 2, "a comparison is not counted");
+    assert_eq!(sources(&scene).drafted, Drafted { undo: true, redo: false, uncommitted: 1, disk: true });
+
+    hosted.revise(Revision::Compare(false)).unwrap();
+    let scene = frame(&mut hosted);
+    assert_eq!(fills(&scene)[0].1, Color::hex(0x808080));
+    assert!(!sources(&scene).drafted.disk);
+
+    // An edit while compared is of the drafts, where its site is, and draws
+    // them again.
+    hosted.revise(Revision::Compare(true)).unwrap();
+    let next = site.after(&site.edit("#808080")).edit("#404040");
+    hosted.revise(Revision::Edit(next)).unwrap();
+    let scene = frame(&mut hosted);
+    assert_eq!(fills(&scene)[0].1, Color::hex(0x404040));
+    assert!(!sources(&scene).drafted.disk);
+
+    // So is a commit, which writes the drafts.
+    hosted.revise(Revision::Compare(true)).unwrap();
+    hosted.revise(Revision::Commit).unwrap();
+    assert!(std::fs::read_to_string(&path).unwrap().contains("#404040"));
+    let scene = frame(&mut hosted);
+    assert_eq!(fills(&scene)[0].1, Color::hex(0x404040));
+    assert!(!sources(&scene).drafted.disk);
 }
 
 /// Edits made together read the document once, after the last, which is
@@ -179,7 +222,7 @@ fn edits_made_together_read_the_document_once() {
     let scene = frame(&mut hosted);
     assert_eq!(fills(&scene)[0].1, Color::hex(0x404040));
     assert_eq!(sources(&scene).edits, 3);
-    assert_eq!(sources(&scene).drafted, Drafted { undo: true, redo: false, uncommitted: 1 });
+    assert_eq!(sources(&scene).drafted, Drafted { undo: true, redo: false, uncommitted: 1, disk: false });
 
     hosted.revise(Revision::Undo).unwrap();
     assert_eq!(fills(&frame(&mut hosted))[0].1, Color::hex(0x1d1d1d));

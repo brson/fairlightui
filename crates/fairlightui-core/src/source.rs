@@ -130,6 +130,14 @@ pub enum Revision {
     Revert,
     /// Write every drafted edit to its file.
     Commit,
+    /// Show the files as they are beneath the drafts, or the drafts again.
+    ///
+    /// For comparing the drafts with what was last saved. The drafts and
+    /// their history are kept, and any other revision shows them again
+    /// before it is made. Not counted in [`Sources::edits`], so an editor
+    /// does not wait on it; a scene showing the files says so in
+    /// [`Drafted::disk`].
+    Compare(bool),
 }
 
 /// Where an app's drafted edits stand, as its last scene says.
@@ -139,6 +147,9 @@ pub struct Drafted {
     pub redo: bool,
     /// How many steps the source is from what was last committed.
     pub uncommitted: usize,
+    /// Whether the scene shows the files beneath the drafts rather than
+    /// the drafts; see [`Revision::Compare`].
+    pub disk: bool,
 }
 
 /// A material a finish was made with, as its tree says: its name where the

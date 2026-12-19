@@ -354,6 +354,11 @@ impl Picker {
         }
         self.read = Some(sources.clone());
         self.drafted = sources.drafted;
+        // The files beneath the drafts are where no edit goes, so what the
+        // page holds of the drafts is kept for when they are shown again.
+        if sources.drafted.disk {
+            return;
+        }
         let Some((key, name)) = &self.picked else { return };
         let o = &sources.outline;
         let Some(element) = o.find(*key, name) else {
@@ -630,10 +635,13 @@ fn shown<'a>(pick: &'a Pick, prop: Option<&Arc<str>>) -> Option<(&'a Tree, Optio
 
 /// What a page says of the app's drafts.
 pub fn drafted(d: Drafted) -> String {
-    match d.uncommitted {
-        0 => "nothing uncommitted".into(),
-        1 => "1 uncommitted step".into(),
-        n => format!("{n} uncommitted steps"),
+    match (d.disk, d.uncommitted) {
+        (false, 0) => "nothing uncommitted".into(),
+        (false, 1) => "1 uncommitted step".into(),
+        (false, n) => format!("{n} uncommitted steps"),
+        (true, 0) => "as saved; nothing uncommitted".into(),
+        (true, 1) => "as saved, without 1 uncommitted step".into(),
+        (true, n) => format!("as saved, without {n} uncommitted steps"),
     }
 }
 

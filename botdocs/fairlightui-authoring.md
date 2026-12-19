@@ -1099,8 +1099,11 @@ UNDO and REDO step through them, REVERT goes back to what was last
 committed (and can itself be redone), and the line above the buttons says
 how many steps the drafts are from it. A drafted file saved in another
 editor drops the drafts and says so; COMMIT refuses to write over such a
-save. Closing the viewer with drafts left loses them, with a line on
-stderr. The drafts are a `DraftFs` over the document's filesystem, held by
+save. DISK, or `D`, shows the files as last saved, without the drafts,
+for comparing the two; DRAFT, or `D` again, shows the drafts. The pages
+keep what they hold of the drafts meanwhile, and anything that revises
+them, a slider touched or UNDO, shows the drafts again first. Closing the
+viewer with drafts left loses them, with a line on stderr. The drafts are a `DraftFs` over the document's filesystem, held by
 `Hosted`, with the steps in `fairlightui_lang::history`, so any host of a
 `Hosted` gets them by sending `Revision`s.
 
@@ -1122,6 +1125,7 @@ reloading, refused if the file no longer holds the text it replaces. See
 | `N` | pixels on and off |
 | `S` | hide the sidebar, switch and all; its top-right switch folds it to that switch alone |
 | `B` | open or fold the browser |
+| `D` | the drafts or the files as saved, as DRAFT and DISK do |
 | `P` | print the rig |
 | `T` | scheme: system, light, dark |
 | `H` | the height view on and off |

@@ -75,6 +75,8 @@ enum ToOverlay {
     /// canvas draws it, whenever it changes.
     Zoomed(f32),
     ToggleBrowser,
+    /// Show the files beneath the viewed app's drafts, or the drafts again.
+    ToggleCompare,
     /// The right to take the clicks on the viewed scene, which the finish
     /// page and the browser pick with.
     Capture(Capture),
@@ -326,6 +328,10 @@ impl App for Overlay {
                 let browser = self.browser.get_mut();
                 browser.set_open(!browser.is_open());
             }
+            ToOverlay::ToggleCompare => {
+                let said = self.sidebar.get_mut().compare();
+                self.said(said);
+            }
             ToOverlay::Capture(capture) => self.capture = Some(capture),
         }
         self.changed();
@@ -366,6 +372,8 @@ pub enum Keyed {
     Command(Command),
     /// Open the browser, or fold it away.
     Browser,
+    /// Show the files beneath the viewed app's drafts, or the drafts again.
+    Compare,
 }
 
 /// What `key` means to the inspector, if it means anything.
@@ -379,6 +387,7 @@ pub fn keyed(key: KeyPress) -> Option<Keyed> {
     };
     let command = match c {
         'b' => return Some(Keyed::Browser),
+        'd' => return Some(Keyed::Compare),
         '-' | '_' => Command::Zoom(false),
         '=' | '+' => Command::Zoom(true),
         '0' => Command::ZoomFit,
@@ -546,6 +555,7 @@ impl Chrome for Panels {
         match keyed(key) {
             Some(Keyed::Command(command)) => self.command(command, natural, window),
             Some(Keyed::Browser) => self.overlay().message(Box::new(ToOverlay::ToggleBrowser)),
+            Some(Keyed::Compare) => self.overlay().message(Box::new(ToOverlay::ToggleCompare)),
             None => return false,
         }
         true
@@ -724,6 +734,7 @@ mod tests {
         assert_eq!(press(KeyName::Char('S')), Some(Keyed::Command(Command::Hide)));
         assert_eq!(press(KeyName::Char('+')), Some(Keyed::Command(Command::Zoom(true))));
         assert_eq!(press(KeyName::Char('b')), Some(Keyed::Browser));
+        assert_eq!(press(KeyName::Char('D')), Some(Keyed::Compare));
         // The host's own keys are not the inspector's.
         assert_eq!(press(KeyName::Escape), None);
         assert_eq!(press(KeyName::Char('h')), None);
