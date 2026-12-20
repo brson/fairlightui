@@ -4976,3 +4976,46 @@ fn a_retained_frame_redrawn_in_part_is_the_frame_drawn_whole() {
         }
     });
 }
+
+#[test]
+fn an_emitter_under_an_opaque_rect_makes_no_light() {
+    // The rect over it must write the emission target, though it makes none
+    // itself: otherwise the light under it shows through and blooms. Drawn
+    // beside the same scene without the emitter, which must be the same.
+    gpu_test!(r, {
+        let mats = materials();
+        let empty = Default::default();
+        let scene = |lamp: bool| {
+            let mut b = Builder::new();
+            let tree = b.build(Node::new(Style::stack().fill()), |b| {
+                if lamp {
+                    b.leaf(Node::rounded(
+                        Style::stack().at(20.0, 20.0).size(24.0, 24.0),
+                        Finish::new(Color::hex(0x401010)).with_emission(Color::hex(0xff3030).scale(20.0)),
+                        12.0,
+                    ));
+                }
+                b.leaf(Node::rounded(Style::stack().at(12.0, 12.0).size(40.0, 40.0), Color::hex(0x606670), 4.0));
+            });
+            let mut m = FixedMetrics::default();
+            let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+            display::flatten(tree, &l)
+        };
+        let shot = |r: &mut Renderer, list: &DisplayList| {
+            let frame = Frame {
+                display: list,
+                materials: &mats,
+                lighting: RIG,
+                transform: OutputTransform::Sdr,
+                white_scale: 1.0,
+                gamma: OOTF_UNITY,
+                glyphs: &empty,
+                view: View::Lit,
+            };
+            r.render_to_image(&frame, W, H)
+        };
+        let hidden = shot(&mut r, &scene(true));
+        let alone = shot(&mut r, &scene(false));
+        assert!(hidden.pixels == alone.pixels, "the hidden lamp changed the frame");
+    });
+}

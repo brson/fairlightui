@@ -656,6 +656,41 @@ fn height_levels(width: u32, height: u32) -> u32 {
     (32 - width.min(height).max(1).leading_zeros()).min(9)
 }
 
+/// The rects in runs of draw order, each saying whether it writes emission.
+///
+/// Almost nothing in a frame makes light, yet every rect wrote the emission
+/// target, eight bytes a pixel of zeros, and the bloom cut then read them
+/// back. A rect that makes none and that no earlier emitter lies under
+/// would blend a zero over the cleared zero, which changes nothing, so it
+/// is drawn with a pipeline that leaves the target alone. Only the colour is
+/// ever read from the target, and it is the alpha such a rect would still
+/// have written.
+///
+/// Rects are drawn before anything else, so only earlier rects can lie
+/// under one. Each is asked of the emitters' quads before it; past a few
+/// hundred emitters every rect after writes rather than asking.
+fn emission_runs(rects: &[Instance]) -> Vec<(std::ops::Range<u32>, bool)> {
+    use damage::Drawn;
+    const ASKED: usize = 256;
+    let mut emitters: Vec<[f32; 4]> = Vec::new();
+    let mut runs: Vec<(std::ops::Range<u32>, bool)> = Vec::new();
+    for (i, r) in rects.iter().enumerate() {
+        let q = r.quad();
+        let makes = r.emission[..3].iter().chain(&r.border_emission[..3]).any(|&c| c != 0.0);
+        let over = |e: &[f32; 4]| q[0] < e[2] && e[0] < q[2] && q[1] < e[3] && e[1] < q[3];
+        let lit = makes || emitters.len() > ASKED || emitters.iter().any(over);
+        if makes {
+            emitters.push(q);
+        }
+        let i = i as u32;
+        match runs.last_mut() {
+            Some((run, was)) if *was == lit => run.end = i + 1,
+            _ => runs.push((i..i + 1, lit)),
+        }
+    }
+    runs
+}
+
 /// What `upload_geometry` built and uploaded.
 struct Geometry {
     glyphs: Vec<GlyphInst>,
@@ -1581,6 +1616,9 @@ pub struct Renderer {
     /// points. The coverage each one needs is factored in the shader rather
     /// than copied -- see `rect_alpha` and friends.
     rect_grain_pipeline: wgpu::RenderPipeline,
+    /// The rect pipeline writing no emission, for rects that make no light
+    /// and lie over none; see [`emission_runs`].
+    dark_rect_pipeline: wgpu::RenderPipeline,
     clear_rects_pipeline: wgpu::RenderPipeline,
     clear_grain_pipeline: wgpu::RenderPipeline,
     glyph_grain_pipeline: wgpu::RenderPipeline,
@@ -2166,8 +2204,9 @@ impl Renderer {
             .collect();
 
         let blend = Some(wgpu::BlendState::ALPHA_BLENDING);
-        let rect_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("rects"),
+        // Two of them, the second writing no emission: see `emission_runs`.
+        let rect_pipeline_writing = |label: &'static str, emission: wgpu::ColorWrites| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
             layout: Some(rect_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -2202,7 +2241,7 @@ impl Renderer {
                     Some(wgpu::ColorTargetState {
                         format: HDR_FORMAT,
                         blend,
-                        write_mask: wgpu::ColorWrites::ALL,
+                        write_mask: emission,
                     }),
                 ],
             }),
@@ -2212,6 +2251,8 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
+        let rect_pipeline = rect_pipeline_writing("rects", wgpu::ColorWrites::ALL);
+        let dark_rect_pipeline = rect_pipeline_writing("dark rects", wgpu::ColorWrites::empty());
 
         let deferred_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("deferred"),
@@ -2653,6 +2694,7 @@ impl Renderer {
         let clear_grain_pipeline = clear_pipeline("clear grain", "clear_grain_fs", &[HDR_FORMAT, HDR_FORMAT]);
 
         Renderer {
+            dark_rect_pipeline,
             clear_rects_pipeline,
             clear_grain_pipeline,
             timing: None,
@@ -3259,12 +3301,14 @@ impl Renderer {
                 pass.draw(0..3, 0..1);
             }
             if count > 0 {
-                pass.set_pipeline(&self.rect_pipeline);
                 pass.set_bind_group(0, &self.globals_bind, &[]);
                 pass.set_bind_group(1, &self.empty_bind, &[]);
                 pass.set_bind_group(2, rect_curves, &[]);
                 pass.set_vertex_buffer(0, self.instances.slice(..));
-                pass.draw(0..6, 0..count);
+                for (run, lit) in emission_runs(&drawing.rects) {
+                    pass.set_pipeline(if lit { &self.rect_pipeline } else { &self.dark_rect_pipeline });
+                    pass.draw(0..6, run);
+                }
             }
             // Fills after rects and before text: a filled shape sits on the
             // surface it decorates and under any label sharing the box.

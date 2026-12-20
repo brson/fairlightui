@@ -475,6 +475,10 @@ Kept because they still decide things; reasons beyond this are in
   frame (10 to 17 ms) to nothing, and one control nudged to about 3 ms
   (`retained_cost`); a transition over the whole scene costs what it did.
   Exact, and tested so.
+- **A rect writes emission only where light can be**: one that makes none
+  and lies over no earlier emitter leaves the target cleared, which the
+  bloom cut then reads cheaply. About 0.2 to 0.5 ms of a 4K frame, most of
+  it in the cut; exact.
 - **Pooling render targets** took a one-rect frame at 1800x1120 from 18.4 to
   7.6 ms; allocation had been most of the frame.
 - **Rejected:** the shadow at half resolution (texture cache locality made it
