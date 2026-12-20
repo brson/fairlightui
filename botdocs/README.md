@@ -39,6 +39,7 @@ Read in this order:
 - [The website](website.md) -- how it is built, and this directory's `nav.md`, the sidebar, and `template.html`
 - [The web host](web.md) -- fairlightui in a page, and testing it in a headless browser
 - [Android](android.md) -- the Android host, its APK, and the emulator
+- [macOS and iOS](apple.md) -- what is checked without a Mac, `just check-apple`, and what CI's Mac runs
 - [Continuous integration](ci.md) -- what GitHub Actions runs, and on which platforms
 - [A virtual I/O layer](plan-vio.md) -- a plan: every file through one interface, uilib embedded
 - [Modules, bcts and datalove](plan-modules.md) -- what of bcts's module system and datalove's to share

@@ -11,4 +11,5 @@
 - [Website](website.md)
 - [Web host](web.md)
 - [Android](android.md)
+- [macOS and iOS](apple.md)
 - [Live demos](live.md)

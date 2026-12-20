@@ -24,6 +24,10 @@
 //! `just test-window` is for — it sets `FAIRLIGHTUI_TEST_SESSION_DISPLAY` and
 //! these then use the display you are sitting in front of, window and all.
 //!
+//! On macOS there is no Xvfb, and no variable that says a display is there:
+//! a logged-in Mac always has its window server, CI's runners included, so
+//! these open their windows on it.
+//!
 //! Where there is no virtual server and no session, they skip rather than
 //! fail: a machine without a display server has nothing to say about this.
 
@@ -68,7 +72,7 @@ fn display() -> Display {
 }
 
 fn has_session() -> bool {
-    std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some()
+    cfg!(target_os = "macos") || std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some()
 }
 
 fn which(program: &str) -> bool {

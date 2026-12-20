@@ -11,6 +11,8 @@ master, on pull requests, and by hand from the Actions tab.
 | `formal (long)` | Linux | nightly, its own workflow: ten thousand more oracle seeds |
 | `web` | Linux | the web host built for `wasm32-unknown-unknown` |
 | `cross-windows` | Linux | `just cross`: everything built for `x86_64-pc-windows-gnu` |
+| `check-apple` | Linux | `just check-apple`: the Rust type-checked for macOS and iOS; see [macOS and iOS](apple.md) |
+| `ios` | macOS | everything but the plugin-window host built and linked for `aarch64-apple-ios` |
 | `emacs mode` | Linux | `just test-mode` |
 
 ## Windows and graphics
@@ -27,6 +29,11 @@ main test step as they do in `just test`. A step after it runs them under
 `xvfb-run`, one thread at a time, as `just test-plugin-window` does. They
 compare a window's frame with an image drawn on the same adapter, which on
 the runner is lavapipe for both.
+
+On macOS the viewer's shutdown tests open their windows on the runner's
+window server, which a Mac always has. The plugin-window tests still skip
+there: AppKit opens windows only on the main thread, and libtest runs no
+test on it. See [macOS and iOS](apple.md).
 
 What the macOS and Windows runners give wgpu is up to GitHub's images: the
 macOS runner has Metal, and Windows has WARP through DX12. Either may run

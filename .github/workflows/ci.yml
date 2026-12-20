@@ -1,5 +1,6 @@
 # The suite on each desktop platform, the Lean model and its oracle, the web
-# and Windows-cross builds, and the emacs mode. See botdocs/ci.md.
+# and Windows-cross builds, the Apple checks and iOS build, and the emacs
+# mode. See botdocs/ci.md.
 name: CI
 
 on:
@@ -123,6 +124,36 @@ jobs:
           sudo apt-get install -y --no-install-recommends mingw-w64
       - name: Build
         run: just cross
+
+  # The Rust for macOS and iOS, type-checked on Linux with stubs for the C
+  # compiler, as `just check-apple` does anywhere. See botdocs/apple.md.
+  check-apple:
+    name: check (apple)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin, aarch64-apple-ios, aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@just
+      - name: Check
+        run: just check-apple
+
+  # Everything for an iPhone, built and linked with Xcode: the C that
+  # `check-apple` stubs out compiled, and the frameworks linked. No iOS host
+  # yet, so nothing runs. The plugin-window host is desktop-only.
+  ios:
+    name: build (aarch64-apple-ios)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --workspace --exclude fairlightui-baseview --target aarch64-apple-ios
 
   emacs-mode:
     name: emacs mode
