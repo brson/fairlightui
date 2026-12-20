@@ -1808,6 +1808,9 @@ impl Document {
                     self.write(&b, Value::Str(text));
                 }
             }
+            Action::Key { .. } | Action::Type { .. } | Action::Caret { .. } => {
+                unreachable!("no element of the language takes the keys itself")
+            }
         }
     }
 }
@@ -5108,7 +5111,10 @@ fn action_id(action: &Action) -> Id {
         | Action::Activate { id }
         | Action::AltActivate { id }
         | Action::StrokeOver { id }
-        | Action::SetText { id, .. } => id,
+        | Action::SetText { id, .. }
+        | Action::Key { id, .. }
+        | Action::Type { id, .. }
+        | Action::Caret { id, .. } => id,
     }
 }
 

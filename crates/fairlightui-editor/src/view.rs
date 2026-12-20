@@ -5,11 +5,17 @@ use std::sync::Arc;
 use fairlightui_buffer::{Buffer, Rope};
 use fairlightui_core::node::Paint;
 use fairlightui_core::prelude::*;
+use fairlightui_core::ui::Clipboard;
 
+use crate::editor::{Command, Editor};
+use crate::keymap;
 use crate::viewport::Viewport;
 
 /// How many lines a wheel notch scrolls.
 const NOTCH_LINES: f32 = 3.0;
+
+/// A caret's width.
+const CARET: f32 = 2.0;
 
 /// The scrollbar's width, and its thumb's shortest.
 const BAR: f32 = 8.0;
@@ -29,6 +35,8 @@ pub struct Look {
     pub text: Finish,
     pub numbers: Finish,
     pub thumb: Finish,
+    pub selection: Finish,
+    pub caret: Finish,
 }
 
 impl Look {
@@ -46,18 +54,20 @@ impl Look {
             text: Color::hex(0xc8c8d0).into(),
             numbers: Color::hex(0x6c6c78).into(),
             thumb: Color::hex(0x4a4a56).into(),
+            selection: Color::hex(0x3a4a6a).into(),
+            caret: Color::hex(0xe8e8f0).into(),
         }
     }
 }
 
-/// A buffer shown from where it is scrolled to, of which only the lines in
-/// view are drawn.
+/// A buffer edited, shown from where it is scrolled to, of which only the
+/// lines in view are drawn.
 ///
 /// The host tells it how big it is drawn, [`resize`](Self::resize), and
 /// gives it the intents on its controls, [`apply`](Self::apply): the text,
-/// which takes the wheel, and the scrollbar beside it.
+/// which takes the keys and the wheel, and the scrollbar beside it.
 pub struct View {
-    buffer: Buffer,
+    editor: Editor,
     viewport: Viewport,
     look: Look,
     size: Size,
@@ -68,11 +78,15 @@ impl View {
     /// A view of `buffer` at its top, its controls' ids made from `id`.
     pub fn new(buffer: Buffer, look: Look, id: Id) -> View {
         let viewport = Viewport::new(look.line, 0.0);
-        View { buffer, viewport, look, size: Size::ZERO, id }
+        View { editor: Editor::new(buffer, look.tab), viewport, look, size: Size::ZERO, id }
     }
 
     pub fn buffer(&self) -> &Buffer {
-        &self.buffer
+        self.editor.buffer()
+    }
+
+    pub fn editor(&self) -> &Editor {
+        &self.editor
     }
 
     pub fn viewport(&self) -> &Viewport {
@@ -86,14 +100,14 @@ impl View {
     /// Draw it `size`, gutter and scrollbar included.
     pub fn resize(&mut self, size: Size) {
         self.size = size;
-        self.viewport.set_height(&self.buffer, size.h);
+        self.viewport.set_height(self.editor.buffer(), size.h);
     }
 
     pub fn scroll_by(&mut self, dy: f64) {
-        self.viewport.scroll_by(&self.buffer, dy);
+        self.viewport.scroll_by(self.editor.buffer(), dy);
     }
 
-    /// The text's id, which takes the wheel.
+    /// The text's id, which takes the keys and the wheel.
     pub fn text_id(&self) -> Id {
         self.id.indexed(0)
     }
@@ -103,36 +117,71 @@ impl View {
     }
 
     /// Hear `action` if it is on one of this view's controls, and say
-    /// whether it was.
-    pub fn apply(&mut self, action: &Action) -> bool {
-        match *action {
-            Action::SetValue { id, normalized } if id == self.text_id() || id == self.bar_id() => {
-                self.viewport.set_fraction(&self.buffer, 1.0 - normalized);
-                true
+    /// whether it was: cut, copy and paste reach `clipboard`.
+    pub fn apply(&mut self, action: &Action, clipboard: &mut dyn Clipboard) -> bool {
+        let text = self.text_id();
+        match action {
+            &Action::SetValue { id, normalized } if id == text || id == self.bar_id() => {
+                self.viewport.set_fraction(self.editor.buffer(), 1.0 - normalized);
             }
-            _ => false,
+            Action::Key { id, press } if *id == text => {
+                let Some(command) = keymap::command(*press) else { return true };
+                self.editor.run(command, clipboard);
+                self.reveal();
+            }
+            // Control characters typed are keys' business: Enter's, Tab's.
+            Action::Type { id, text: typed } if *id == text => {
+                let typed: String = typed.as_str().chars().filter(|c| !c.is_control()).collect();
+                if !typed.is_empty() {
+                    self.editor.run(Command::Insert(typed), clipboard);
+                    self.reveal();
+                }
+            }
+            &Action::Caret { id, at, extend, clicks } if id == text => {
+                let s = self.editor.buffer();
+                let y = self.viewport.y(s) + f64::from(at.y);
+                let row = (y / f64::from(self.look.line)).floor().max(0.0) as usize;
+                let column = (at.x / self.look.advance).round().max(0.0) as usize;
+                let offset = self.editor.offset_at(row, column);
+                match clicks {
+                    2 => self.editor.select_word(offset),
+                    n if n >= 3 => self.editor.select_line(row.min(s.text().line_count() - 1)),
+                    _ => self.editor.click(offset, extend),
+                }
+                self.reveal();
+            }
+            _ => return false,
         }
+        true
+    }
+
+    /// Scroll the last caret into view.
+    fn reveal(&mut self) {
+        let s = self.editor.buffer();
+        let head = self.editor.spans().last().expect("a selection").head;
+        self.viewport.reveal(s, s.text().offset_to_point(head).row);
     }
 
     /// How wide the gutter's numbers are: the last line's, and an advance
     /// before it. Two more advances part it from the text.
     fn gutter(&self) -> f32 {
-        let digits = self.buffer.text().line_count().ilog10() as f32 + 1.0;
+        let digits = self.editor.buffer().text().line_count().ilog10() as f32 + 1.0;
         (digits + 1.0) * self.look.advance
     }
 
     /// The view, filling its parent: the gutter, the text and the
     /// scrollbar, in a row.
     pub fn build(&self, b: &mut Builder) {
-        let (s, v, look) = (&*self.buffer, &self.viewport, &self.look);
+        let (s, v, look) = (&**self.editor.buffer(), &self.viewport, &self.look);
         let rows = v.rows(s);
+        let (selections, carets) = self.marks(rows.clone(), v.first_top(s));
         let top = v.first_top(s);
         let gutter = self.gutter();
         let gap = 2.0 * look.advance;
         let columns = ((self.size.w - gutter - gap - BAR) / look.advance).ceil().max(0.0) as usize;
 
         let numbers: Arc<[Str]> = rows.clone().map(|r| Str::from((r + 1).to_string())).collect();
-        let lines: Arc<[Str]> = rows.map(|r| Str::from(shown(s.text(), r, look.tab, columns))).collect();
+        let lines: Arc<[Str]> = rows.clone().map(|r| Str::from(shown(s.text(), r, look.tab, columns))).collect();
 
         // The scrollbar's value is 1 at the top, as a drag up and the
         // wheel turned up move it, so both push the text the way they go.
@@ -149,16 +198,26 @@ impl View {
                 paint: lines_paint(numbers, look, TextAlign::Right, top, look.numbers),
                 ..Default::default()
             });
-            b.leaf(Node {
-                style: Style::stack().grow(1.0),
-                paint: lines_paint(lines, look, TextAlign::Left, top, look.text),
-                semantics: Semantics::new(Role::ScrollArea)
+            // The selections behind the text, and the carets in front.
+            let text = Node::new(Style::stack().grow(1.0).clip()).id(self.text_id()).semantics(
+                Semantics::new(Role::ScrollArea)
                     .label("TEXT")
                     .value(value, display.clone())
-                    .actions(Actions::SET_VALUE)
+                    .actions(Actions::SET_VALUE | Actions::KEYS)
                     .control(Control { travel: Travel::None, wheel, stroke: false }),
-                id: Some(self.text_id()),
-                ..Default::default()
+            );
+            b.child(text, |b| {
+                for r in selections {
+                    b.leaf(Node::fill(Style::stack().at(r.x, r.y).size(r.w, r.h), look.selection));
+                }
+                b.leaf(Node {
+                    style: Style::inset_fill(0.0),
+                    paint: lines_paint(lines, look, TextAlign::Left, top, look.text),
+                    ..Default::default()
+                });
+                for r in carets {
+                    b.leaf(Node::fill(Style::stack().at(r.x, r.y).size(r.w, r.h), look.caret));
+                }
             });
             b.child(
                 Node::new(Style::stack().w(BAR)).id(self.bar_id()).semantics(
@@ -180,6 +239,41 @@ impl View {
                 },
             );
         });
+    }
+}
+
+impl View {
+    /// The selections' rectangles on `rows`, the first of which is at
+    /// `top`, and the carets', within the text's box.
+    fn marks(&self, rows: std::ops::Range<usize>, top: f32) -> (Vec<Rect>, Vec<Rect>) {
+        let text = self.editor.buffer().text();
+        let (line, advance) = (self.look.line, self.look.advance);
+        let (mut selections, mut carets) = (Vec::new(), Vec::new());
+        if rows.is_empty() {
+            return (selections, carets);
+        }
+        let shown = text.line_range(rows.start).start..text.line_range(rows.end - 1).end;
+        // Only those that reach the lines in view.
+        let spans: Vec<_> =
+            self.editor.spans().into_iter().filter(|s| s.range().end >= shown.start && s.range().start <= shown.end).collect();
+        for (i, row) in rows.enumerate() {
+            let y = top + i as f32 * line;
+            let l = text.line_range(row);
+            for span in &spans {
+                let r = span.range();
+                if !span.is_empty() && r.start <= l.end && r.end > l.start {
+                    let from = if r.start > l.start { self.editor.column_of(r.start) } else { 0 };
+                    // A selection that goes on past the line takes its break.
+                    let to = if r.end <= l.end { self.editor.column_of(r.end) } else { self.editor.column_of(l.end) + 1 };
+                    selections.push(Rect::new(from as f32 * advance, y, (to - from) as f32 * advance, line));
+                }
+                if (l.start..=l.end).contains(&span.head) {
+                    let x = self.editor.column_of(span.head) as f32 * advance - CARET / 2.0;
+                    carets.push(Rect::new(x.max(0.0), y, CARET, line));
+                }
+            }
+        }
+        (selections, carets)
     }
 }
 

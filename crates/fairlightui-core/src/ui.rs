@@ -122,6 +122,18 @@ pub enum Action {
     /// A text field's text, as typed: on every change for a field that
     /// writes as it goes, and when it is let go of for one that does not.
     SetText { id: Id, text: Str },
+    /// A key pressed while a control that takes the keys itself has them;
+    /// see [`Actions::KEYS`]. What the key types comes as [`Action::Type`].
+    Key { id: Id, press: KeyPress },
+    /// Text typed while a control that takes the keys itself has them, as
+    /// the system says it was typed, control characters and all.
+    Type { id: Id, text: Str },
+    /// A press on a control that takes the keys itself, or the pointer
+    /// dragged on from one: where, from the control's top left. A press is
+    /// `clicks` 1 and extends with Shift held; a drag extends; and a
+    /// second or third click in the same place is said again at its
+    /// release, with its count.
+    Caret { id: Id, at: Point, extend: bool, clicks: u32 },
 }
 
 /// How long a wheel that scrolled a node keeps scrolling it, in seconds,
@@ -299,6 +311,11 @@ impl Coast {
     }
 }
 
+/// Where `p` is from `rect`'s top left.
+fn from(rect: Rect, p: Point) -> Point {
+    Point::new(p.x - rect.x, p.y - rect.y)
+}
+
 fn along(axis: ScrollAxis, p: Point) -> f32 {
     match axis {
         ScrollAxis::Vertical => p.y,
@@ -312,6 +329,8 @@ struct Gesture {
     grab: Option<Grab>,
     /// A text field being selected across by a drag.
     select: Option<Id>,
+    /// A control that takes the keys itself being dragged across.
+    drag: Option<Id>,
     /// Counts clicks on a text field, for selecting a word or the field.
     click: Click,
     press: Option<Id>,
@@ -321,11 +340,11 @@ struct Gesture {
 
 impl Gesture {
     fn new() -> Self {
-        Gesture { grab: None, select: None, click: Click::new(), press: None, stroke: None, pan: None }
+        Gesture { grab: None, select: None, drag: None, click: Click::new(), press: None, stroke: None, pan: None }
     }
 
     fn idle(&self) -> bool {
-        self.grab.is_none() && self.select.is_none() && self.press.is_none() && self.stroke.is_none() && self.pan.is_none()
+        self.grab.is_none() && self.select.is_none() && self.drag.is_none() && self.press.is_none() && self.stroke.is_none() && self.pan.is_none()
     }
 
     /// Whether it holds `id`: dragging it, pressing it, or stroking from it.
@@ -366,6 +385,9 @@ pub struct Ui {
     moves: u64,
     /// The text field that has the keyboard.
     focus: Option<Focus>,
+    /// The control that takes the keys itself and has them, if no field
+    /// has.
+    keys: Option<Id>,
     /// Counts every change to the focused field, its focus included.
     edits: u64,
 }
@@ -418,6 +440,7 @@ impl Default for Ui {
             wheel: None,
             moves: 0,
             focus: None,
+            keys: None,
             edits: 0,
         }
     }
@@ -486,6 +509,19 @@ impl Ui {
         self.focus.as_ref().map(|f| (f.id, &f.edit))
     }
 
+    /// The control that takes the keys itself and has them.
+    pub fn keyed(&self) -> Option<Id> {
+        self.keys
+    }
+
+    /// Give the keys to `id`, or to nothing.
+    fn key_to(&mut self, id: Option<Id>) {
+        if self.keys != id {
+            self.keys = id;
+            self.edits += 1;
+        }
+    }
+
     /// A count that changes whenever the focused field does, or the focus:
     /// a caret moved is drawn, though it writes nothing.
     pub fn edits(&self) -> u64 {
@@ -500,6 +536,15 @@ impl Ui {
     /// focused and lets it go, and Tab moves to the next field in `list`,
     /// Shift+Tab to the one before, with all of its text selected.
     pub fn key(&mut self, press: KeyPress, list: &DisplayList, clipboard: &mut dyn Clipboard) -> Vec<Action> {
+        if let Some(id) = self.keys {
+            // One no longer drawn, or no longer taking keys, has let them go.
+            let drawn = list.semantics.iter().find(|e| e.id == Some(id));
+            if drawn.is_none_or(|e| !e.semantics.actions.contains(Actions::KEYS) || e.semantics.disabled) {
+                self.key_to(None);
+                return Vec::new();
+            }
+            return vec![Action::Key { id, press }];
+        }
         let Some(f) = self.focus.as_mut() else { return Vec::new() };
         // A field that is no longer drawn has nothing to type into, and one
         // turned off takes nothing written.
@@ -557,6 +602,9 @@ impl Ui {
     /// A field is one line, so line breaks and other control characters
     /// are dropped.
     pub fn text(&mut self, s: &str) -> Vec<Action> {
+        if let Some(id) = self.keys {
+            return vec![Action::Type { id, text: Str::from(s.to_string()) }];
+        }
         let Some(f) = self.focus.as_mut() else { return Vec::new() };
         let s = one_line(s);
         if s.is_empty() {
@@ -777,6 +825,19 @@ impl Ui {
         if self.focus.as_ref().is_some_and(|f| field.is_none_or(|(id, ..)| id != f.id)) {
             out.extend(self.blur());
         }
+        // So does one on anything but the control that has the keys, and
+        // one on a control that takes them gives them to it.
+        let keyed = hit
+            .as_ref()
+            .filter(|h| h.entry.semantics.actions.contains(Actions::KEYS) && !self.held_elsewhere(h.id))
+            .map(|h| (h.id, h.entry.rect));
+        self.key_to(keyed.map(|(id, _)| id));
+        if let Some((id, rect)) = keyed {
+            self.g.drag = Some(id);
+            self.g.press = None;
+            out.push(Action::Caret { id, at: from(rect, ev.pos), extend: ev.mods.shift, clicks: 1 });
+            return out;
+        }
         if let Some((id, rect, field)) = field
             && !self.held_elsewhere(id)
         {
@@ -910,6 +971,10 @@ impl Ui {
         if let Some(id) = self.g.select {
             return self.select_to(id, ev.pos, list);
         }
+        if let Some(id) = self.g.drag {
+            let Some(e) = list.semantics.iter().find(|e| e.id == Some(id)) else { return Vec::new() };
+            return vec![Action::Caret { id, at: from(e.rect, ev.pos), extend: true, clicks: 1 }];
+        }
         if self.pan_to(&ev) {
             return Vec::new();
         }
@@ -937,6 +1002,14 @@ impl Ui {
         if let Some(g) = self.g.grab.take() {
             self.g.press = None;
             return vec![Action::End { id: g.id }];
+        }
+        if let Some(id) = self.g.drag.take() {
+            let Phase::End(click) = clicked else { return Vec::new() };
+            let Some(e) = list.semantics.iter().find(|e| e.id == Some(id)) else { return Vec::new() };
+            if click.count < 2 {
+                return Vec::new();
+            }
+            return vec![Action::Caret { id, at: from(e.rect, click.pos), extend: false, clicks: click.count }];
         }
         if self.g.select.take().is_some() {
             // A second click selects the word there, a third the field.
@@ -2408,6 +2481,73 @@ mod tests {
         click(&mut ui, &l, p(150.0, 60.0), 1.0);
         ui.text("8");
         assert_eq!(ui.key(key(KeyName::Escape), &l, &mut LocalClipboard::default()), vec![], "one that did not, is not");
+    }
+
+    const CODE: Id = Id::new("code");
+
+    /// A control that takes the keys itself, at (0, 200), beside the
+    /// fields and the button.
+    fn coded() -> DisplayList {
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(
+                Node::new(Style::stack().at(0.0, 0.0).size(200.0, 30.0))
+                    .id(NAME)
+                    .semantics(Semantics::new(Role::TextField).field(field("", true))),
+            );
+            b.leaf(
+                Node::new(Style::stack().at(0.0, 100.0).size(60.0, 24.0))
+                    .id(BUTTON)
+                    .semantics(Semantics::new(Role::Button).actions(Actions::ACTIVATE)),
+            );
+            b.leaf(
+                Node::new(Style::stack().at(0.0, 200.0).size(300.0, 100.0))
+                    .id(CODE)
+                    .semantics(Semantics::new(Role::TextField).actions(Actions::KEYS)),
+            );
+        });
+        let mut m = FixedMetrics::default();
+        let layout = crate::layout::solve(tree, Size::new(400.0, 400.0), &mut m);
+        display::flatten(tree, &layout)
+    }
+
+    fn caret(x: f32, y: f32, extend: bool, clicks: u32) -> Action {
+        Action::Caret { id: CODE, at: Point::new(x, y), extend, clicks }
+    }
+
+    #[test]
+    fn a_control_that_takes_the_keys_has_every_key_and_every_press() {
+        let l = coded();
+        let mut ui = Ui::new();
+        let clip = &mut LocalClipboard::default();
+        assert_eq!(ui.event(Event::down(p(10.0, 220.0), 0.0), &l), vec![caret(10.0, 20.0, false, 1)]);
+        assert_eq!(ui.keyed(), Some(CODE));
+        assert_eq!(ui.event(Event::moved(p(40.0, 250.0), 0.1), &l), vec![caret(40.0, 50.0, true, 1)]);
+        assert_eq!(ui.event(Event::up(p(40.0, 250.0), 0.2), &l), vec![]);
+
+        // Every key, Tab and Escape and shortcuts included, and what is typed
+        // as it was typed.
+        for k in [key(KeyName::Tab), key(KeyName::Escape), ctrl('v'), key(KeyName::Enter)] {
+            assert_eq!(ui.key(k, &l, clip), vec![Action::Key { id: CODE, press: k }]);
+        }
+        assert_eq!(ui.text("a\nb"), vec![Action::Type { id: CODE, text: Str::from("a\nb") }]);
+
+        // A double click says so at its release.
+        click(&mut ui, &l, p(5.0, 205.0), 1.0);
+        let out = click(&mut ui, &l, p(5.0, 205.0), 1.1);
+        assert_eq!(out, vec![caret(5.0, 5.0, false, 1), caret(5.0, 5.0, false, 2)]);
+
+        // A click on a field gives it the keys instead.
+        click(&mut ui, &l, p(10.0, 10.0), 2.0);
+        assert_eq!((ui.keyed(), ui.focused().map(|f| f.0)), (None, Some(NAME)));
+        click(&mut ui, &l, p(10.0, 220.0), 3.0);
+        assert_eq!((ui.keyed(), ui.focused().map(|f| f.0)), (Some(CODE), None));
+
+        // A press on a button lets them go, and clicks it.
+        assert_eq!(click(&mut ui, &l, p(10.0, 110.0), 4.0), vec![Action::Activate { id: BUTTON }]);
+        assert_eq!(ui.keyed(), None);
+        assert_eq!(ui.key(key(KeyName::Tab), &l, clip), vec![]);
+        assert_eq!(ui.text("x"), vec![]);
     }
 
     #[test]

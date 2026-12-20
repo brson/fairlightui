@@ -1,5 +1,5 @@
-//! A read-only view of a long file: the lines in view, a gutter and a
-//! scrollbar.
+//! An editor of a long file: the lines in view, a gutter and a
+//! scrollbar, carets, selections and the system's clipboard.
 //!
 //!     cargo run --release -p fairlightui-editor --example view
 //!     EDITOR_FILE=src/lib.rs cargo run --release -p fairlightui-editor --example view
@@ -13,6 +13,7 @@ use std::cell::RefCell;
 
 use fairlightui_buffer::Buffer;
 use fairlightui_core::prelude::*;
+use fairlightui_core::ui::{Clipboard, LocalClipboard};
 use fairlightui_editor::{Look, View};
 use fairlightui_host::{App, NextFrame, Scheme};
 
@@ -30,7 +31,23 @@ fn million() -> String {
     out
 }
 
+/// The system's clipboard, where there is one to reach.
+struct System(arboard::Clipboard);
+
+impl Clipboard for System {
+    fn get(&mut self) -> Option<String> {
+        self.0.get_text().ok()
+    }
+
+    fn set(&mut self, text: &str) {
+        if let Err(e) = self.0.set_text(text) {
+            eprintln!("the clipboard: {e}");
+        }
+    }
+}
+
 struct Viewer {
+    clipboard: Box<dyn Clipboard>,
     /// The text, until the view is made.
     text: RefCell<Option<Buffer>>,
     /// Made with the first scene, which is when there are metrics to
@@ -60,7 +77,7 @@ impl App for Viewer {
 
     fn apply(&mut self, action: Action) {
         if let Some(view) = self.view.get_mut() {
-            view.apply(&action);
+            view.apply(&action, &mut *self.clipboard);
         }
     }
 
@@ -78,7 +95,7 @@ impl App for Viewer {
     }
 
     fn title(&self) -> &str {
-        "code view"
+        "code editor"
     }
 }
 
@@ -93,6 +110,11 @@ fn main() {
     let line = std::env::var("EDITOR_LINE").ok().and_then(|v| v.parse().ok());
     let text = Buffer::new(&text);
     fairlightui_desktop::run(move |_link| Viewer {
+        // A picture has no clipboard to reach, nor needs one.
+        clipboard: match arboard::Clipboard::new() {
+            Ok(c) => Box::new(System(c)),
+            Err(_) => Box::new(LocalClipboard::default()),
+        },
         text: RefCell::new(Some(text)),
         view: RefCell::new(None),
         size: Size::new(900.0, 600.0),

@@ -198,6 +198,13 @@ impl Rope {
         Chunks { cursor, range }
     }
 
+    /// The text in `range` in pieces, from the end.
+    pub fn reversed_chunks_in(&self, range: Range<usize>) -> ReversedChunks<'_> {
+        let mut cursor = self.tree.cursor::<Bytes>();
+        cursor.seek(&Bytes(range.end), Bias::Left);
+        ReversedChunks { cursor, range }
+    }
+
     pub fn chars(&self) -> impl Iterator<Item = char> + '_ {
         self.chunks().flat_map(str::chars)
     }
@@ -444,6 +451,29 @@ impl<'a> Iterator for Chunks<'a> {
         let piece = &chunk[self.range.start - start..self.range.end.min(start + chunk.len()) - start];
         self.range.start = start + chunk.len();
         self.cursor.next();
+        Some(piece)
+    }
+}
+
+/// Pieces of a rope's text, from the end; see
+/// [`Rope::reversed_chunks_in`].
+pub struct ReversedChunks<'a> {
+    cursor: Cursor<'a, Chunk, Bytes>,
+    range: Range<usize>,
+}
+
+impl<'a> Iterator for ReversedChunks<'a> {
+    type Item = &'a str;
+
+    fn next(&mut self) -> Option<&'a str> {
+        if self.range.start >= self.range.end {
+            return None;
+        }
+        let chunk = &self.cursor.item().expect("a chunk holds every byte before the range's end").0;
+        let Bytes(start) = *self.cursor.start();
+        let piece = &chunk[self.range.start.max(start) - start..self.range.end - start];
+        self.range.end = start;
+        self.cursor.prev();
         Some(piece)
     }
 }

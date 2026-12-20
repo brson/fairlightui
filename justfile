@@ -86,10 +86,12 @@ test-rt:
 # 0.4.3 has; and a minute of fuzzing each of the rope against a `String`
 # and the buffer's undo and anchors against a stack of texts. Nightly, with
 # Miri, rust-src and cargo-fuzz; see botdocs/plan-code-editor.md. The plain
-# tests run with `just test`. Miri wants isolation off for proptest, which
-# reads and writes the cases it has seen fail.
+# tests run with `just test`, and the editor's again here at small sizes.
+# Miri wants isolation off for proptest, which reads and writes the cases
+# it has seen fail.
 test-buffer:
     CARGO_TARGET_DIR=target/small RUSTFLAGS="--cfg rope_small --cfg sumtree_small" PROPTEST_CASES=256 cargo test --release -p fairlightui-buffer --lib --test crop --test snapshots
+    CARGO_TARGET_DIR=target/small RUSTFLAGS="--cfg rope_small --cfg sumtree_small" PROPTEST_CASES=256 cargo test --release -p fairlightui-editor --lib
     MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test -p fairlightui-sumtree -p fairlightui-buffer --lib --test snapshots
     TSAN_OPTIONS="halt_on_error=1" RUSTFLAGS="-Zsanitizer=thread" RUSTC_WRAPPER= cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu -p fairlightui-buffer --test snapshots
     just fuzz-buffer edits 60

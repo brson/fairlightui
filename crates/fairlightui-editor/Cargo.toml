@@ -16,3 +16,6 @@ rmx = { workspace = true, features = ["proptest"] }
 fairlightui-desktop.workspace = true
 fairlightui-host.workspace = true
 fairlightui-text.workspace = true
+# The example's clipboard is the system's; the crate takes whichever its
+# host lends it.
+arboard = "3"

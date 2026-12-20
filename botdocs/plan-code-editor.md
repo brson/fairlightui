@@ -4,8 +4,8 @@ A plan for a text editing widget at the scale a code editor needs: files of
 tens of thousands of lines, syntax colouring, many selections, and typing
 that never waits on the size of the file. Written December 2026, before any
 of it was built. The first step, measuring what a screen of code costs to
-draw, is [below](#the-glyph-bench); the second to fourth, the sum tree,
-the rope and buffer on it, and a read-only view, are
+draw, is [below](#the-glyph-bench); the second to fifth, the sum tree,
+the rope and buffer on it, a view, and editing in it, are
 [built](#what-is-built).
 
 ## Who it is for
@@ -45,8 +45,8 @@ In order:
 
 ## What is built
 
-The sum tree, the rope, a buffer that keeps its history, and a read-only
-view of it, scrolled and drawn a screenful at a time.
+The sum tree, the rope, a buffer that keeps its history, and a view of it
+that edits, scrolled and drawn a screenful at a time.
 
 - **`crates/fairlightui-sumtree`**: `SumTree<T: Item>`, persistent, nodes
   of six to twelve shared by `Arc` and copied by `Arc::make_mut` when
@@ -92,7 +92,25 @@ view of it, scrolled and drawn a screenful at a time.
   `Paint::Lines` in `fairlightui-core`: lines one under another, clipped
   to the box, flattened to a `Cmd::Text` a line, so a million lines cost
   the screenful in view; see [the view](#the-view). The `view` example
-  shows a file, or a million lines of this workspace's code.
+  edits a file, or a million lines of this workspace's code.
+- **`Editor`**, in the same crate: a buffer with any number of
+  selections, kept as anchors, in order and never overlapping, each a
+  tail and a head and the column it goes back to moving up and down.
+  `Command`s move them (by grapheme, word, line, a line's start and end,
+  the text's), type over them, break lines keeping the indent, delete by
+  grapheme or word, add a caret above or below, cut, copy and paste (as
+  many lines as selections pasted one to each), and undo and redo, a run
+  of typing or of deleting being one step and undo putting back the
+  selections from before it. `keymap::command` is which key is which
+  command. `View` holds an editor: its text takes the keys, draws the
+  selections behind it and the carets in front, places a caret where it
+  is clicked, selects a word at a double click and a line at a triple, and
+  scrolls the last caret into view.
+- **`Actions::KEYS`**, in the router: a control that takes the keyboard
+  itself. A press on it gives it the keys and says where the press landed,
+  `Action::Caret`, as does a drag; it is sent every key as `Action::Key`
+  and what each types as `Action::Type`; a press on anything else lets
+  the keys go. The hosts' `typing` counts it, so every key is its.
 
 How it is checked, which is most of the work:
 
@@ -112,6 +130,9 @@ How it is checked, which is most of the work:
 | Edits from a fuzzer against a `String` | `buffer/fuzz/fuzz_targets/edits.rs`, small chunks and nodes under `--cfg fuzzing` | `just fuzz-buffer edits`, a minute of it in `just test-buffer` |
 | The viewport against what a view is, through edits, scrolls, resizes and the scrollbar: the rows drawn are those that overlap the view, and some unless it has no height; the first row's place; the scrollbar's fraction back to the same place; an edit that does not reach the top line's start leaving that line at the top, as far into it | `editor/src/viewport/tests.rs` | `just test` |
 | The view drawn: only the lines in view, a number and a line each, half a line out at the top when scrolled so; tabs and the columns that fit; a wheel notch and a thumb dragged, through the router, scrolling it | `editor/src/view/tests.rs` | `just test` |
+| The editor against a model on a `String`: every command's text and selections, many carets, moves with their goal columns, word moves, the indent a new line keeps, runs of typing and of deleting undone as one with the selections from before them, the clipboard | `editor/src/editor/tests.rs` | `just test` |
+| A control that takes the keys, through the router: the press and the drag at their places, every key and what it types, a double click, a field or a button taking the keys away | `core/src/ui.rs` | `just test` |
+| Through the router to the view: a click placing the caret, typing, Shift+End selecting, Ctrl+C copying, the selection drawn where it is, Ctrl+Z | `editor/src/view/tests.rs` | `just test` |
 | `Paint::Lines` flattened: a text a line, at its place, empty lines skipped, clipped to its box | `core/src/display.rs` | `just test` |
 | The buffer from a fuzzer, by its public API only: text against a stack of texts, anchors back where they were after undo and redo, anchors never passing each other, snapshots unchanged | `buffer/fuzz/fuzz_targets/buffer.rs` | `just fuzz-buffer buffer`, a minute of it in `just test-buffer` |
 
@@ -300,7 +321,7 @@ expose a window of text around the caret, as AccessKit's text ranges allow.
    gutter, scrolling a file of a million lines within a frame. Done,
    in Rust; as an element of the language with the inspector.
 5. **Editing**: selections, undo as transactions, the keymap, the system
-   clipboard.
+   clipboard. Done, in Rust; see [editing](#editing).
 6. **Colouring `.fui`**, and placed glyphs with a colour each in the display
    list.
 7. **In the inspector**, editing the document beside its scene.
@@ -491,6 +512,39 @@ rough:
   horizontal scrolling.
 - **`Look`'s finishes are fixed**, a dark scheme's, rather than a
   theme's.
+
+## Editing
+
+The editor keeps its text and its selections itself, as the view keeps
+its scroll, and the router passes it what the keyboard and the pointer
+do (`Actions::KEYS`) rather than editing a copy of the text in a slot,
+as it does a field's. A selection is two anchors, so an undo or an
+edit not made through it leaves it beside its text; undo puts back the
+selections from before a step, which the model test found it did not at
+first for a delete, putting back the selection the delete had grown to.
+
+The clipboard is the app's to lend: the router has the hosts' only for
+fields, and the desktop builds the app on a thread of its own, so a
+copy would have to cross back to the window's. The example lends the
+system's, by `arboard`, a dependency of the example only.
+
+Five planted bugs were each caught by the model test: the goal column
+forgotten, no indent on a new line, carets that meet not merged, undo
+putting back the selections from after a step, and runs never broken.
+
+Not yet, or rough:
+
+- **No Page Up or Page Down**: `KeyName` has neither.
+- **Tab types four spaces**, wherever the caret is.
+- **The caret does not blink**, and is drawn whether or not the editor
+  has the keys: the router does not say when they are let go.
+- **A drag does not scroll** when it passes the edge, and a caret past
+  the columns that fit is not scrolled to, there being no horizontal
+  scrolling.
+- **No composition**: what a key types is what winit says, so dead keys
+  work where the system composes them and an input method does not.
+- **A caret more is Ctrl+Alt+Up or Down**, which some Linux desktops
+  take for themselves.
 
 ## Ropey and crop
 

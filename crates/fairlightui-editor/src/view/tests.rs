@@ -1,6 +1,7 @@
 use super::*;
 use fairlightui_core::display::Cmd;
-use fairlightui_core::interact::Event;
+use fairlightui_core::interact::{Event, KeyName, KeyPress, Modifiers};
+use fairlightui_core::ui::LocalClipboard;
 use fairlightui_core::window::DevicePoint;
 
 fn look() -> Look {
@@ -68,17 +69,17 @@ fn only_the_lines_in_view_are_drawn() {
 fn the_wheel_and_the_scrollbar_scroll_the_view() {
     let mut view = View::new(Buffer::new(&numbered(100)), look(), Id::new("code"));
     view.resize(Size::new(400.0, 200.0));
-    assert!(view.apply(&Action::SetValue { id: view.bar_id(), normalized: 0.0 }));
+    assert!(view.apply(&Action::SetValue { id: view.bar_id(), normalized: 0.0 }, &mut LocalClipboard::default()));
     assert_eq!(view.viewport().fraction(view.buffer()), 1.0);
-    assert!(view.apply(&Action::SetValue { id: view.text_id(), normalized: 1.0 }));
+    assert!(view.apply(&Action::SetValue { id: view.text_id(), normalized: 1.0 }, &mut LocalClipboard::default()));
     assert_eq!(view.viewport().y(view.buffer()), 0.0);
-    assert!(!view.apply(&Action::SetValue { id: Id::new("other"), normalized: 0.0 }));
+    assert!(!view.apply(&Action::SetValue { id: Id::new("other"), normalized: 0.0 }, &mut LocalClipboard::default()));
 }
 
 /// Every intent `event` makes, on the view as drawn, applied to it.
 fn hear(ui: &mut Ui, view: &mut View, size: Size, event: Event) {
     for action in ui.event(event, &list(view, size)) {
-        view.apply(&action);
+        view.apply(&action, &mut LocalClipboard::default());
     }
 }
 
@@ -103,4 +104,56 @@ fn the_wheel_and_a_drag_reach_the_view_through_the_router() {
     assert_eq!(view.viewport().fraction(view.buffer()), 1.0);
     let texts = drawn(&view, size);
     assert_eq!(texts.last().map(|t| t.1.as_str()), Some("line 10000"));
+}
+
+#[test]
+fn a_click_types_and_selects_where_it_landed() {
+    let size = Size::new(400.0, 200.0);
+    let mut view = View::new(Buffer::new("fn main() {\n    body\n}\n"), look(), Id::new("code"));
+    view.resize(size);
+    let (line, advance) = (view.look().line, view.look().advance);
+    let mut ui = Ui::new();
+    let mut clipboard = LocalClipboard::default();
+    let l = list(&view, size);
+    let text = l.semantics.iter().find(|e| e.id == Some(view.text_id())).expect("the text").rect;
+
+    // On line 1, nearest column 4, before `body`.
+    let at = DevicePoint::new(text.x + 4.2 * advance, text.y + 1.5 * line);
+    for event in [Event::down(at, 0.0), Event::up(at, 0.05)] {
+        for action in ui.event(event, &l) {
+            view.apply(&action, &mut clipboard);
+        }
+    }
+    fn send(view: &mut View, clipboard: &mut LocalClipboard, actions: Vec<Action>) {
+        for action in actions {
+            view.apply(&action, clipboard);
+        }
+    }
+    send(&mut view, &mut clipboard, ui.text("my_"));
+    assert_eq!(view.buffer().text().to_string(), "fn main() {\n    my_body\n}\n");
+
+    let shift = Modifiers { shift: true, ..Modifiers::default() };
+    let ctrl = Modifiers { ctrl: true, ..Modifiers::default() };
+    let l = list(&view, size);
+    let keys = ui.key(KeyPress::new(KeyName::End).with_mods(shift), &l, &mut LocalClipboard::default());
+    send(&mut view, &mut clipboard, keys);
+    let keys = ui.key(KeyPress::new(KeyName::Char('c')).with_mods(ctrl), &l, &mut LocalClipboard::default());
+    send(&mut view, &mut clipboard, keys);
+    assert_eq!(clipboard.get().as_deref(), Some("body"));
+
+    // The selection is drawn behind `body`, and the caret after it.
+    let drawn = list(&view, size);
+    let rects: Vec<Rect> = drawn
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Rect { rect, finish, .. } if *finish == view.look().selection => Some(*rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rects, vec![Rect::new(text.x + 7.0 * advance, text.y + line, 4.0 * advance, line)]);
+
+    let keys = ui.key(KeyPress::new(KeyName::Char('z')).with_mods(ctrl), &l, &mut LocalClipboard::default());
+    send(&mut view, &mut clipboard, keys);
+    assert_eq!(view.buffer().text().to_string(), "fn main() {\n    body\n}\n");
 }

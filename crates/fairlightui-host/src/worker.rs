@@ -710,10 +710,10 @@ impl Front {
         self.acted(actions) || self.pane.ui.edits() != before
     }
 
-    /// Whether a text field has the keyboard, so a host knows whether keys
-    /// are the field's or its own.
+    /// Whether a text field, or a control that takes the keys itself, has
+    /// the keyboard, so a host knows whether keys are the app's or its own.
     pub fn typing(&self) -> bool {
-        self.pane.ui.focused().is_some()
+        self.pane.ui.focused().is_some() || self.pane.ui.keyed().is_some()
     }
 
     /// Send `actions`, and the pointer and focus if they changed, and say

@@ -54,6 +54,16 @@ impl Actions {
     pub const FOCUS: Actions = Actions(1 << 5);
     /// Takes the keyboard and is typed into; see [`TextField`].
     pub const EDIT_TEXT: Actions = Actions(1 << 6);
+    /// Takes the keyboard and does with it what it likes: a press gives it
+    /// the keyboard, and it is sent every key, what each types, and where
+    /// a press or a drag on it lands, as [`Action::Key`], [`Action::Type`]
+    /// and [`Action::Caret`]. A code editor, which keeps its text and its
+    /// selections itself.
+    ///
+    /// [`Action::Key`]: crate::ui::Action::Key
+    /// [`Action::Type`]: crate::ui::Action::Type
+    /// [`Action::Caret`]: crate::ui::Action::Caret
+    pub const KEYS: Actions = Actions(1 << 7);
 
     /// The common case for a draggable continuous control.
     pub const ADJUSTABLE: Actions =

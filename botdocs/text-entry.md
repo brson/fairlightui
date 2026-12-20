@@ -40,7 +40,11 @@ Not yet:
 
 - **The system clipboard.** The editor's is its own, `LocalClipboard`, so
   cut and paste work within a window. `arboard` would be the desktop's, and
-  is a new dependency with native parts: a decision.
+  is a new dependency with native parts: a decision. The code editor's
+  example reaches the system's through `arboard`, as a dev-dependency of
+  `fairlightui-editor` only, since a control that takes the keys itself
+  is given a clipboard by its app rather than the router; see
+  [the code editor's plan](plan-code-editor.md#editing).
 - **Composition.** The viewer types what key events carry; winit's `Ime`
   events, and drawing a preedit, are next.
 - **Blink.** The caret is solid.

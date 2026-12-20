@@ -77,6 +77,18 @@ impl Viewport {
         self.scroll_to(s, self.y(s) + dy);
     }
 
+    /// Scroll as little as brings line `row` wholly into view, or as much
+    /// of it as fits, its top first.
+    pub fn reveal(&mut self, s: &Snapshot, row: usize) {
+        let (top, y) = (row as f64 * self.line, self.y(s));
+        if top + self.line > y + self.height {
+            self.scroll_to(s, top + self.line - self.height);
+        }
+        if top < self.y(s) {
+            self.scroll_to(s, top);
+        }
+    }
+
     /// The lines any of which is in view.
     pub fn rows(&self, s: &Snapshot) -> Range<usize> {
         let y = self.y(s);

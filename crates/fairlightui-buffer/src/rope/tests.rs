@@ -68,6 +68,10 @@ fn agree_everywhere(rope: &Rope, s: &str) {
         assert_eq!(rope.utf16_to_offset(before.utf16), i);
         assert_eq!(rope.chunks_in(i..s.len()).collect::<String>(), &s[i..]);
         assert_eq!(rope.chunks_in(0..i).collect::<String>(), &s[..i]);
+        let back: Vec<&str> = rope.reversed_chunks_in(0..i).collect();
+        assert_eq!(back.into_iter().rev().collect::<String>(), &s[..i]);
+        let back: Vec<&str> = rope.reversed_chunks_in(i..s.len()).collect();
+        assert_eq!(back.into_iter().rev().collect::<String>(), &s[i..]);
     }
 
     let mut start = 0;

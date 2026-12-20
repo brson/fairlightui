@@ -8,8 +8,11 @@
 //! See `botdocs/plan-code-editor.md` for where this is going: editing,
 //! colouring, and the display map.
 
+mod editor;
+pub mod keymap;
 mod view;
 mod viewport;
 
+pub use editor::{Command, Editor, Motion, Span};
 pub use view::{Look, View};
 pub use viewport::Viewport;

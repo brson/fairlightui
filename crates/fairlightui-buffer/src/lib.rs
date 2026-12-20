@@ -20,5 +20,5 @@ mod summary;
 
 pub use buffer::{Anchor, Buffer, Snapshot, TransactionId};
 pub use fairlightui_sumtree::Bias;
-pub use rope::{Chunks, Rope};
+pub use rope::{Chunks, ReversedChunks, Rope};
 pub use summary::{Bytes, Chars, Point, TextSummary, Utf16};

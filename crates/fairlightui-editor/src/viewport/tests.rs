@@ -80,6 +80,7 @@ enum Op {
     Scroll(f64),
     Fraction(f32),
     Height(f32),
+    Reveal(usize),
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -90,6 +91,7 @@ fn op() -> impl Strategy<Value = Op> {
         (-2000.0..2000.0f64).prop_map(Op::Scroll),
         (0.0..=1.0f32).prop_map(Op::Fraction),
         (0.0..400.0f32).prop_map(Op::Height),
+        any::<usize>().prop_map(Op::Reveal),
     ]
 }
 
@@ -164,6 +166,24 @@ proptest! {
                 }
                 Op::Height(h) => {
                     v.set_height(&b, h);
+                    None
+                }
+                Op::Reveal(r) => {
+                    // The line is in view, whole if it fits, and the view
+                    // moved no further than it had to.
+                    let r = r % count;
+                    let y = v.y(&b);
+                    v.reveal(&b, r);
+                    let (top, line, h, now) = (r as f64 * v.line, v.line, v.height, v.y(&b));
+                    prop_assert!(v.rows(&b).contains(&r) || h == 0.0);
+                    if line <= h {
+                        prop_assert!(top >= now - 1e-6 && top + line <= now + h + 1e-6, "{top} in {now} of {h}");
+                    } else {
+                        prop_assert!((now - top.min(v.max_y(&b))).abs() < 1e-6);
+                    }
+                    if top >= y && top + line <= y + h {
+                        prop_assert_eq!(now, y);
+                    }
                     None
                 }
             };
