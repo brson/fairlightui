@@ -1,0 +1,148 @@
+// The viewer's top bar: what the viewer does whichever page the sidebar
+// shows -- the drafts of the viewed document, the zoom and the scheme.
+//
+// It spans what the browser and the sidebar leave between them at the top
+// of the window, and grows down from there: the two sidebars keep the
+// window's whole height, and the bar takes the top of the canvas. Folded
+// away, it is the one switch that opens it, in the middle of the top.
+//
+// The Rust behind it is `Bar` in `sidebar.rs`, which writes what it shows
+// and turns what its controls write into what they ask for, as the
+// sidebar's does; and `Sidebar::bar_scene`, which writes its width and
+// where the folded sidebars' switches are.
+//
+// Drawn at ten sevenths of its size, times `--ui-scale`, in the sidebar's
+// units, and lit by the prelude's rig and in its theme.
+
+use uilib/switch as lib_switch
+use uilib/toggle as lib_toggle
+use uilib/float_switch as lib_float_switch
+use "sidebar_style.fui" as style
+
+// What is here is only what it is before the first frame, which is also
+// what opening this file on its own shows.
+model {
+  // The width between the sidebars, in this file's units, which the viewer
+  // writes. Never narrower than `min_w`.
+  w: number = 0
+  // Whether the browser and the sidebar are folded to switches over the
+  // corners the bar's ends are in, which it leaves room for.
+  left_switch: bool = false
+  right_switch: bool = false
+  // Collapsed to the one switch that opens it, drawn over the scene.
+  collapsed: bool = false
+  // Not drawn at all, so the whole window is the scene's.
+  hidden: bool = false
+  // How many edits the page shown has drafted and not yet written.
+  drafted: str = "nothing uncommitted"
+  // 0 shows the drafts, 1 the files beneath them, as last saved.
+  disk: int = 0
+  zoom: str = "100%"
+  pixels: bool = false
+  // 0 follows the window system, 1 is light and 2 dark.
+  scheme: int = 0
+}
+
+// What its momentary switches say, which the Rust behind it answers.
+events { undo(); redo(); revert(); commit(); zoom_out(); zoom_in(); fit(); one() }
+
+let pad = style.pad
+let gap = style.gap
+let tight = style.tight
+let row = style.row
+let label = style.label
+
+// The narrowest the bar's controls are legible at, which keeps the window
+// at least this much wider than the sidebars.
+let min_w = 440px
+let width = max(model.w * 1px, min_w)
+let open_h = 2 * pad + 2 * row + tight
+// Room at either end for a folded sidebar's switch, at both ends alike so
+// the switch that folds the bar is in the middle, where the one that opens
+// it is.
+let room = if model.left_switch or model.right_switch { row + gap } else { 0px }
+
+scene {
+  size = (width, if model.collapsed { 2 * pad + row } else { open_h })
+
+  if model.hidden {
+  } else if model.collapsed {
+    lib_float_switch {
+      id = expand; slot = model.collapsed; value = false; icon = "panel-top-open"; label = "SHOW TOOLBAR"
+      at = (width / 2 - row / 2, pad); size = (row, row)
+    }
+  } else {
+    stack {
+      pin = 0px; finish = theme.bg_backdrop
+
+      row {
+        pin = pad; gap = gap; align = start
+
+        stack { w = room; shrink = 0 }
+
+        // The drafts of the viewed document, which the finish and lighting
+        // pages make. Both columns grow from nothing, so they are as wide as
+        // each other whatever they hold, and the switch between them is in
+        // the middle.
+        column {
+          w = 0px; grow = 1; gap = tight
+
+          row {
+            h = row; gap = tight; align = stretch
+
+            lib_switch { id = undo; w = 0px; grow = 1; h = row; says = undo(); label = "UNDO" }
+            lib_switch { id = redo; w = 0px; grow = 1; h = row; says = redo(); label = "REDO" }
+            lib_switch { id = revert; w = 0px; grow = 1; h = row; says = revert(); label = "REVERT" }
+            lib_switch { id = commit; w = 0px; grow = 1; h = row; says = commit(); label = "COMMIT" }
+          }
+          // The drafts or the files beneath them, to compare the two; any
+          // other revision shows the drafts again.
+          row {
+            h = row; gap = tight; align = stretch
+
+            lib_switch { id = draft; w = 0px; grow = 1; h = row; slot = model.disk; value = 0; label = "DRAFT" }
+            lib_switch { id = on_disk; w = 0px; grow = 1; h = row; slot = model.disk; value = 1; label = "DISK" }
+            text {
+              content = model.drafted; w = 0px; grow = 2; size = label * 0.95; lines = 1; valign = center
+              finish = { albedo = theme.text_label.albedo }
+            }
+          }
+        }
+
+        lib_switch {
+          id = collapse; w = row; h = row; shrink = 0; slot = model.collapsed; value = true; active = false
+          label = "HIDE TOOLBAR"; icon = "panel-top-close"
+        }
+
+        // The zoom, and the scheme.
+        column {
+          w = 0px; grow = 1; gap = tight
+
+          row {
+            h = row; gap = tight; align = stretch
+
+            lib_switch { id = zoom_out; w = row; h = row; says = zoom_out(); label = "-" }
+            text {
+              content = model.zoom; w = 2 * row; shrink = 0; size = label * 1.1; weight = 700
+              align = center; valign = center
+              finish = { albedo = theme.text_label.albedo }
+            }
+            lib_switch { id = zoom_in; w = row; h = row; says = zoom_in(); label = "+" }
+            lib_switch { id = fit; w = 0px; grow = 1; h = row; says = fit(); label = "FIT" }
+            lib_switch { id = one; w = 0px; grow = 1; h = row; says = one(); label = "1:1" }
+            lib_toggle { id = pixels; w = 0px; grow = 1; h = row; slot = model.pixels; label = "PIXELS" }
+          }
+          row {
+            h = row; gap = tight; align = stretch
+
+            lib_switch { id = system; w = 0px; grow = 1; h = row; slot = model.scheme; value = 0; label = "SYSTEM" }
+            lib_switch { id = light; w = 0px; grow = 1; h = row; slot = model.scheme; value = 1; label = "LIGHT" }
+            lib_switch { id = dark; w = 0px; grow = 1; h = row; slot = model.scheme; value = 2; label = "DARK" }
+          }
+        }
+
+        stack { w = room; shrink = 0 }
+      }
+    }
+  }
+}

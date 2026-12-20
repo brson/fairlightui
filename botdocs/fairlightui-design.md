@@ -590,9 +590,9 @@ another view has a scene untaken, so they are drawn in one frame. Every
 view is asked whenever anything of the app's might have changed it, and a
 view that returns the `Arc` it returned last is not published again.
 
-The viewer's overlay -- the sidebar with the finish page's picker, the
-browser, and the browser's selection mark -- is one app like any other, on
-fronts of its own, drawn as three views since its parts go to three places
+The viewer's overlay -- the sidebar with the finish page's picker, the top
+bar, the browser, and the browser's selection mark -- is one app like any
+other, on fronts of its own, drawn as four views since its parts go to four places
 (`fairlightui-inspector/src/overlay.rs`). Asynchrony is worth its cost
 between the overlay and the viewed app, which is arbitrary and may be slow,
 and not between parts of the overlay, which share one purpose: what one
@@ -1202,6 +1202,17 @@ force rather than adopting it, since the common question is "what is relief
 doing here", not "what would another rig look like". A per-field tri-state was
 the alternative, and a third visual state on a dozen sliders is not legible.
 
+**Three panels, and the sides have the height.** The browser docks against
+the window's left, the sidebar against its right, and the top bar against
+its top, between the two: the sides keep the window's whole height, and the
+bar spans what they leave and grows down, taking the top of the canvas, as
+`Edge::Top` in `fairlightui_host::layout` places it. The bar holds what the
+viewer does whichever page the sidebar shows -- the drafts' undo, redo,
+revert, commit and comparison, the zoom and the scheme -- so the sidebar's
+room is its pages'. All three start folded to their switches, the bar's in
+the middle of the top, and a panel opened in a window too small for it
+grows the window.
+
 ---
 
 ## 3A. HDR
@@ -1387,9 +1398,9 @@ crates/
                          document hosting and reload.
   fairlightui-view/      the window host and the viewer binary on it:
                          window, PNG output, the .flui scene file, and the
-                         viewer's overlay as an app of its own, in three
-                         views: the sidebar (§3.7), the browser and its
-                         mark; the examples.
+                         viewer's overlay as an app of its own, in four
+                         views: the sidebar (§3.7), the top bar, the
+                         browser and its mark; the examples.
   fairlightui-baseview/  the plugin host: a wgpu surface on a baseview window
                          the plugin's host owns.
   fairlightui-web/       the web host: WebGPU, or WebGL2, in a page's canvas;

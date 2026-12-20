@@ -1,8 +1,8 @@
-//! The fairlightui viewer's inspector: the sidebar, the browser and the
-//! selection mark a viewer draws around the scene it shows.
+//! The fairlightui viewer's inspector: the sidebar, the top bar, the browser
+//! and the selection mark a viewer draws around the scene it shows.
 //!
 //! Each is a fairlightui document with Rust behind it, hosted as any app's
-//! is, and the three are one app, the overlay, drawn as three views. What it
+//! is, and the four are one app, the overlay, drawn as four views. What it
 //! needs of the host it is drawn in is in `fairlightui_host`: fronts to run
 //! on, layers to be drawn as, and [`Chrome`](fairlightui_host::chrome::Chrome),
 //! by which it places the viewed scene, lights it, takes its keys and holds
@@ -11,7 +11,7 @@
 //!
 //! # Layout
 //!
-//! - [`overlay`]: the app that draws the sidebar, the browser and the mark
+//! - [`overlay`]: the app that draws the sidebar, the top bar, the browser and the mark
 //!   beside the viewed one, passes what one shows of another, and says what
 //!   they ask of the window; and [`Panels`], the host's hold on it, which is
 //!   its chrome.
@@ -20,9 +20,10 @@
 //!   [`Command`](inspector::Command)s that change it.
 //! - [`rig`]: the tables of the rig's fields and layers, `--rig`, `--layers`
 //!   and PRINT RIG.
-//! - [`sidebar`]: `inspector.fui` and its pages, and the controllers behind
-//!   them, which show the inspector, the finish page and the lighting page
-//!   and say what a gesture on them asks for.
+//! - [`sidebar`]: `inspector.fui` and its pages, and `topbar.fui`, and the
+//!   controllers behind them, which show the inspector, the finish page,
+//!   the lighting page and the drafts, and say what a gesture on them asks
+//!   for.
 //! - [`picker`]: the finish page's state: a surface picked in the scene, and
 //!   edits to where its finish was written.
 //! - [`lighting_page`]: the lighting page's state: the document's own rig,

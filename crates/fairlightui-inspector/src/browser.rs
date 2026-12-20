@@ -36,7 +36,7 @@ use fairlightui_lang::literal;
 use fairlightui_host::document::DocumentView;
 use fairlightui_lang::{Controller, Document, Hosted, Scope, Value};
 
-use fairlightui_host::layout::{Dock, Edge};
+use fairlightui_host::layout::{Dock, Edge, Taken};
 use crate::panel::{self, record, text};
 use crate::scroll_list::{self, ScrollList};
 
@@ -608,7 +608,7 @@ impl Browser {
         let dock = Dock { edge: Edge::Left, scale: panel::scale(ui), across: w, takes: w };
         self.dock = Some(dock);
         self.view.hosted_mut().doc.model.set("h", Value::num(window.h / panel::scale(ui)));
-        (self.view.scene(0.0, metrics), dock.fit(window, unit))
+        (self.view.scene(0.0, metrics), dock.fit(window, unit, Taken::default()))
     }
 
     /// The scene last built, for routing a gesture to the controls that were

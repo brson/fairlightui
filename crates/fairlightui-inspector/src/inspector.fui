@@ -1,22 +1,22 @@
-// The viewer's sidebar: the rig, the shading switches, the scheme and the
-// zoom; or, on the finish page, the finish of a surface picked in the scene;
-// or, on the lighting page, the rig the document writes.
+// The viewer's sidebar: the rig and the shading switches; or, on the
+// finish page, the finish of a surface picked in the scene; or, on the
+// lighting page, the rig the document writes.
 //
 // This file is the sidebar's frame: folding it away, which page it shows,
-// the drafts the two pages that rewrite the document make, the scheme and
-// the zoom, and its width. The pages are components of their own,
-// `rig_page.fui`, `finish_page.fui` and `lighting_page.fui`, each with Rust
-// behind it, as this file has: `sidebar.rs`. The state they show is the
-// viewer's -- the rig is `Inspector` in `inspector.rs`, which the window
-// keeps -- and the Rust writes it here whenever it changes, and turns what
-// a control writes into what it asks for. So nothing in these files decides
-// anything: what a switch does is Rust, and what it looks like is here.
+// and its width. The pages are components of their own, `rig_page.fui`,
+// `finish_page.fui` and `lighting_page.fui`, each with Rust behind it, as
+// this file has: `sidebar.rs`. What the viewer does whichever page is
+// shown -- the drafts, the zoom and the scheme -- is the top bar's,
+// `topbar.fui`. The state they show is the viewer's -- the rig is
+// `Inspector` in `inspector.rs`, which the window keeps -- and the Rust
+// writes it here whenever it changes, and turns what a control writes into
+// what it asks for. So nothing in these files decides anything: what a
+// switch does is Rust, and what it looks like is here.
 //
 // Lit by the prelude's rig and in the prelude's theme, never the viewed
 // scene's, so it stays legible whatever is done to the scene's light.
 
 use uilib/switch as lib_switch
-use uilib/toggle as lib_toggle
 use uilib/sash as lib_sash
 use uilib/float_switch as lib_float_switch
 use "sidebar_style.fui" as style
@@ -42,18 +42,10 @@ model {
   hidden: bool = false
   // 0 for the rig, 1 for the finish page, 2 for the lighting page.
   mode: int = 0
-  // How many edits the page shown has drafted and not yet written.
-  drafted: str = "nothing uncommitted"
-  // 0 shows the drafts, 1 the files beneath them, as last saved.
-  disk: int = 0
-  zoom: str = "100%"
-  pixels: bool = false
-  // 0 follows the window system, 1 is light and 2 dark.
-  scheme: int = 0
 }
 
 // What its momentary switches say, which the Rust behind it answers.
-events { undo(); redo(); revert(); commit(); zoom_out(); zoom_in(); fit(); one(); reset(); print() }
+events { reset(); print() }
 
 let pad = style.pad
 let gap = style.gap
@@ -65,7 +57,7 @@ let label = style.label
 // five sliders. The finish page takes the same room, which holds the
 // albedo's three sliders and three of a material's, and clips the rest.
 let page_h = 5 * style.slider_h + 4 * gap + 2 * style.inner
-let footer_h = 4 * row + 3 * tight
+let footer_h = row
 let min_h = 2 * pad + 3 * row + style.tabs_h + footer_h + page_h + 5 * gap
 // The narrowest it is, which is what it opens at, and how much wider the
 // sash makes it: `WIDEST` in `inspector.rs`.
@@ -117,83 +109,15 @@ scene {
         if model.mode == 1 {
           finish_page { id = finish; grow = 1 }
         }
-        if model.mode >= 1 {
-          // The drafts, outside the panel so a long page cannot clip them,
-          // which both pages that rewrite the document make.
-          text {
-            content = model.drafted; size = label * 0.95
-            finish = { albedo = theme.text_label.albedo }
-          }
-          row {
-            h = row; gap = tight; align = stretch
-
-            lib_switch { id = f_undo; grow = 1; h = row; says = undo(); label = "UNDO" }
-            lib_switch { id = f_redo; grow = 1; h = row; says = redo(); label = "REDO" }
-          }
-          row {
-            h = row; gap = tight; align = stretch
-
-            lib_switch { id = f_revert; grow = 1; h = row; says = revert(); label = "REVERT" }
-            lib_switch { id = f_commit; grow = 1; h = row; says = commit(); label = "COMMIT" }
-          }
-          // The drafts or the files beneath them, to compare the two; any
-          // other revision shows the drafts again.
-          row {
-            h = row; gap = tight; align = stretch
-
-            lib_switch { id = f_draft; grow = 1; h = row; slot = model.disk; value = 0; label = "DRAFT" }
-            lib_switch { id = f_disk; grow = 1; h = row; slot = model.disk; value = 1; label = "DISK" }
-          }
-        } else {
+        if model.mode == 0 {
           rig_page { id = rig; grow = 1 }
         }
+        // What to do with the rig.
+        row {
+          h = row; gap = tight; align = stretch
 
-        // The scheme, the zoom, and what to do with the rig.
-        column {
-          gap = tight
-
-          row {
-            h = row; gap = tight; align = stretch
-
-            text {
-              content = "SCHEME"; size = label; weight = 700; tracking = 0.8px; valign = center
-              finish = { albedo = theme.text_label.albedo }
-            }
-            stack { grow = 1 }
-            lib_switch { id = system; w = 52px; h = row; slot = model.scheme; value = 0; label = "SYSTEM" }
-            lib_switch { id = light; w = 52px; h = row; slot = model.scheme; value = 1; label = "LIGHT" }
-            lib_switch { id = dark; w = 52px; h = row; slot = model.scheme; value = 2; label = "DARK" }
-          }
-
-          row {
-            h = row; gap = tight; align = stretch
-
-            text {
-              content = "ZOOM"; size = label; weight = 700; tracking = 0.8px; valign = center
-              finish = { albedo = theme.text_label.albedo }
-            }
-            stack { grow = 1 }
-            lib_switch { id = zoom_out; w = row; h = row; says = zoom_out(); label = "-" }
-            text {
-              content = model.zoom; w = min_w * 0.22; size = label * 1.1; weight = 700
-              align = center; valign = center
-              finish = { albedo = theme.text_label.albedo }
-            }
-            lib_switch { id = zoom_in; w = row; h = row; says = zoom_in(); label = "+" }
-          }
-          row {
-            h = row; gap = tight; align = stretch
-
-            lib_switch { id = fit; grow = 1; h = row; says = fit(); label = "FIT" }
-            lib_switch { id = one; grow = 1; h = row; says = one(); label = "1:1" }
-            lib_toggle { id = pixels; grow = 1; h = row; slot = model.pixels; label = "PIXELS" }
-          }
-          row {
-            h = row; gap = tight; align = stretch
-
-            lib_switch { id = reset; grow = 1; h = row; says = reset(); label = "RESET RIG" }
-            lib_switch { id = print; grow = 1; h = row; says = print(); label = "PRINT RIG" }
-          }
+          lib_switch { id = reset; grow = 1; h = row; says = reset(); label = "RESET RIG" }
+          lib_switch { id = print; grow = 1; h = row; says = print(); label = "PRINT RIG" }
         }
       }
 

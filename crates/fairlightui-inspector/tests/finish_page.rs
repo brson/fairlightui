@@ -62,14 +62,17 @@ fn file_of(name: &str, text: &str) -> PathBuf {
     path
 }
 
-/// The host's half: the app, the sidebar with its pages, and its router.
+/// The host's half: the app, the sidebar with its pages and the top bar,
+/// and a router for each.
 struct Host {
     app: DocumentApp,
     scene: Scene,
     insp: Inspector,
     sidebar: Sidebar,
     ui: Ui,
+    bar_ui: Ui,
     metrics: fairlightui_text::Shaper,
+    window: LogicalSize,
 }
 
 impl Host {
@@ -79,8 +82,8 @@ impl Host {
         app.sources(true);
         let mut metrics = bundled::shaper();
         let scene = app.scene(0.0, &mut metrics);
-        let insp = Inspector { mode: Mode::Finish, ..Inspector::default() };
-        let mut host = Host { app, scene, insp, sidebar: Sidebar::open().unwrap(), ui: Ui::new(), metrics };
+        let insp = Inspector { mode: Mode::Finish, collapsed: false, bar_collapsed: false, ..Inspector::default() };
+        let mut host = Host { app, scene, insp, sidebar: Sidebar::open().unwrap(), ui: Ui::new(), bar_ui: Ui::new(), metrics, window: WINDOW };
         host.sidebar.observe(&host.scene);
         host
     }
@@ -94,35 +97,51 @@ impl Host {
 
     fn chrome(&mut self) -> (Scene, fairlightui_core::fit::Fit) {
         self.sidebar.inspect(&self.insp);
-        let (s, fit) = self.sidebar.scene(WINDOW, UNIT, &mut self.metrics as &mut dyn TextMeasure);
+        let (s, fit) = self.sidebar.scene(self.window, UNIT, &mut self.metrics as &mut dyn TextMeasure);
         ((*s).clone(), fit)
     }
 
-    /// Where the control labelled `label` is drawn, in the window.
+    /// The top bar, as [`chrome`](Self::chrome) is the sidebar.
+    fn bar(&mut self) -> (Scene, fairlightui_core::fit::Fit) {
+        self.sidebar.inspect(&self.insp);
+        let (s, fit) = self.sidebar.bar_scene(self.window, UNIT, 0.0, &mut self.metrics as &mut dyn TextMeasure);
+        ((*s).clone(), fit)
+    }
+
+    /// Where the control labelled `label` is drawn in the sidebar or, with
+    /// `bar`, the top bar, in the window.
+    fn find(&mut self, label: &str, bar: bool) -> Option<DevicePoint> {
+        let (chrome, fit) = if bar { self.bar() } else { self.chrome() };
+        let e = chrome.display.semantics.iter().find(|e| e.semantics.label.as_deref() == Some(label))?;
+        Some(fit.point(e.rect.center()))
+    }
+
+    /// Where the control labelled `label` is drawn in the sidebar, in the
+    /// window.
     fn centre_of(&mut self, label: &str) -> DevicePoint {
-        let (chrome, fit) = self.chrome();
-        let e = chrome
-            .display
-            .semantics
-            .iter()
-            .find(|e| e.semantics.label.as_deref() == Some(label))
-            .unwrap_or_else(|| panic!("no control labelled {label} on the page"));
-        fit.point(e.rect.center())
+        self.find(label, false).unwrap_or_else(|| panic!("no control labelled {label} on the page"))
     }
 
     /// Send each event to the sidebar as the viewer does, its commands to
     /// the inspector and its revisions to the app, and count the edits.
     fn gesture(&mut self, events: impl IntoIterator<Item = Event>) -> usize {
+        self.gesture_on(false, events)
+    }
+
+    /// The same, to the top bar with `bar`.
+    fn gesture_on(&mut self, bar: bool, events: impl IntoIterator<Item = Event>) -> usize {
         let mut edits = 0;
         for ev in events {
-            let (chrome, fit) = self.chrome();
-            self.ui.set_fit(fit);
-            for action in self.ui.event(ev, &chrome.display) {
-                for said in self.sidebar.apply(action) {
+            let (chrome, fit) = if bar { self.bar() } else { self.chrome() };
+            let ui = if bar { &mut self.bar_ui } else { &mut self.ui };
+            ui.set_fit(fit);
+            for action in ui.event(ev, &chrome.display) {
+                let said = if bar { self.sidebar.apply_bar(action) } else { self.sidebar.apply(action) };
+                for said in said {
                     match said {
                         Said::Command(command) => {
                             let natural = self.scene.viewport();
-                            let _ = self.insp.apply(command, natural, self.insp.canvas(WINDOW));
+                            let _ = self.insp.apply(command, natural, self.insp.canvas(self.window));
                         }
                         Said::Revise(revision) => {
                             edits += usize::from(matches!(revision, Revision::Edit(_)));
@@ -158,10 +177,13 @@ impl Host {
         self.rebuild();
     }
 
-    /// Click the button labelled `label`.
+    /// Click the button labelled `label`, in the top bar if it is there.
     fn press(&mut self, label: &str) {
-        let at = self.centre_of(label);
-        self.gesture([Event::down(at, 0.0), Event::up(at, 0.1)]);
+        let (bar, at) = match self.find(label, true) {
+            Some(at) => (true, at),
+            None => (false, self.centre_of(label)),
+        };
+        self.gesture_on(bar, [Event::down(at, 0.0), Event::up(at, 0.1)]);
     }
 
     /// Drag the slider labelled `label` by `dx`.
@@ -443,6 +465,8 @@ fn every_literal_a_finish_was_made_of_can_be_chosen_and_rewritten() {
 fn the_finish_page_scrolls() {
     let path = file_of("scrolls", MADE);
     let mut host = Host::open(&path);
+    // As short as the window may be, which the page does not fit.
+    host.window = LogicalSize::new(WINDOW.w, host.insp.min_window().h);
     host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
     let rough = |host: &mut Host| {
         let (chrome, _) = host.chrome();

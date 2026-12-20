@@ -77,7 +77,7 @@ It needed two things controllers did not have:
 
 The overlay still holds the browser as a `Browser`, which caches the
 scene it built until something it was told, the pointer, the window or a
-reload changes it: the overlay draws three views and asks for each at
+reload changes it: the overlay draws four views and asks for each at
 every poll, which `DocumentApp`, one document to one `App`, does not
 cover.
 

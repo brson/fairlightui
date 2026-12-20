@@ -4,7 +4,11 @@
 //! components of their own: `rig_page.fui`, `finish_page.fui` and
 //! `lighting_page.fui`. Behind the frame is a `Frame` and behind each page
 //! a controller of its own, which write what the page shows and turn what
-//! its controls write into what they ask for.
+//! its controls write into what they ask for. The top bar, `topbar.fui`,
+//! is another document with a `Bar` behind it, drawn as a view of its own
+//! against the window's top: what the viewer does whichever page is shown,
+//! the drafts, the zoom and the scheme. It is kept here, since its undo,
+//! redo, revert and commit are told to both pages as theirs are.
 //!
 //! What they show is not theirs. The rig is the [`Inspector`], which the
 //! window keeps and tells the sidebar of; the finish page is a [`Picker`]
@@ -35,7 +39,7 @@ use fairlightui_lang::{BoundTo, Controller, Document, Hosted, Scheme, Scope, Val
 
 use crate::browser::Ident;
 use crate::inspector::{Command, Inspector, Mode, Source, Tab};
-use fairlightui_host::layout::{Dock, Edge};
+use fairlightui_host::layout::{Dock, Edge, Taken};
 use crate::lighting_page::LightingPage;
 use crate::literals::{Made, Slider};
 use crate::panel::{self, record, text};
@@ -62,7 +66,24 @@ pub fn design() -> Size {
     })
 }
 
-/// What a gesture on the sidebar asks for.
+/// Where the top bar's document is.
+pub fn bar_path() -> PathBuf {
+    panel::path("topbar.fui")
+}
+
+/// The top bar's narrowest width and its height open, in its own units.
+///
+/// Asked of the document, as [`design`] is.
+pub fn bar_design() -> Size {
+    static DESIGN: OnceLock<Size> = OnceLock::new();
+    *DESIGN.get_or_init(|| {
+        let doc = Document::open_in(panel::files().unwrap_or_else(|e| panic!("{e}")), bar_path()).unwrap_or_else(|e| panic!("{e}"));
+        let mut m = fairlightui_text::bundled::shaper();
+        doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}")).display.viewport
+    })
+}
+
+/// What a gesture on the sidebar or the top bar asks for.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Said {
     /// Of the inspector, which the window keeps.
@@ -134,8 +155,8 @@ fn said(scope: &Scope<'_>, action: &Action) -> Option<String> {
     scope.says(action).map(|event| event.name.to_string())
 }
 
-/// The Rust behind `inspector.fui` itself: folding it away, the mode, the
-/// drafts, the scheme, the zoom and the width.
+/// The Rust behind `inspector.fui` itself: folding it away, the mode and
+/// the width.
 struct Frame {
     shared: Rc<Shared>,
 }
@@ -147,28 +168,17 @@ impl Controller for Frame {
 
     fn apply(&mut self, scope: &mut Scope<'_>, action: Action) {
         if let Some(name) = said(scope, &action) {
-            return match revision(&name) {
-                Some(revision) => self.shared.ask(Out::Revise(revision)),
-                None => self.shared.ask(Out::Command(momentary(&name))),
-            };
+            return self.shared.ask(Out::Command(momentary(&name)));
         }
         let Some(b) = scope.bound(&action) else { return };
         let command = match (action, b.slot.as_str()) {
             (Action::SetValue { normalized, .. }, "edge") => Command::Edge(normalized),
             (Action::Activate { .. }, "collapsed") => Command::Collapse,
-            (Action::Activate { .. }, "pixels") => Command::Pixels,
-            (Action::Activate { .. }, "disk") => return self.shared.ask(Out::Revise(Revision::Compare(num(&b) == 1))),
             (Action::Activate { .. }, "mode") => Command::Mode(match num(&b) {
                 0 => Mode::Rig,
                 1 => Mode::Finish,
                 2 => Mode::Lighting,
                 other => panic!("`inspector.fui` has a mode switch writing {other}, which nothing answers"),
-            }),
-            (Action::Activate { .. }, "scheme") => Command::Scheme(match num(&b) {
-                0 => None,
-                1 => Some(Scheme::Light),
-                2 => Some(Scheme::Dark),
-                other => panic!("`inspector.fui` has a scheme switch writing {other}, which nothing answers"),
             }),
             _ => return,
         };
@@ -183,13 +193,56 @@ impl Writes for Frame {
         scope.set("w", Value::num(insp.width));
         scope.set("edge", Value::num(Inspector::edge(insp.width)));
         scope.set("collapsed", Value::Bool(insp.collapsed));
-        scope.set("pixels", Value::Bool(insp.pixels));
         let mode = match insp.mode {
             Mode::Rig => 0,
             Mode::Finish => 1,
             Mode::Lighting => 2,
         };
         scope.set("mode", Value::int(mode));
+    }
+}
+
+/// The Rust behind `topbar.fui`: folding it away, the drafts, the zoom and
+/// the scheme.
+struct Bar {
+    shared: Rc<Shared>,
+}
+
+impl Controller for Bar {
+    fn start(&mut self, scope: &mut Scope<'_>) {
+        self.write(scope);
+    }
+
+    fn apply(&mut self, scope: &mut Scope<'_>, action: Action) {
+        if let Some(name) = said(scope, &action) {
+            return match revision(&name) {
+                Some(revision) => self.shared.ask(Out::Revise(revision)),
+                None => self.shared.ask(Out::Command(momentary(&name))),
+            };
+        }
+        let Some(b) = scope.bound(&action) else { return };
+        let command = match (action, b.slot.as_str()) {
+            (Action::Activate { .. }, "collapsed") => Command::CollapseBar,
+            (Action::Activate { .. }, "pixels") => Command::Pixels,
+            (Action::Activate { .. }, "disk") => return self.shared.ask(Out::Revise(Revision::Compare(num(&b) == 1))),
+            (Action::Activate { .. }, "scheme") => Command::Scheme(match num(&b) {
+                0 => None,
+                1 => Some(Scheme::Light),
+                2 => Some(Scheme::Dark),
+                other => panic!("`topbar.fui` has a scheme switch writing {other}, which nothing answers"),
+            }),
+            _ => return,
+        };
+        self.shared.ask(Out::Command(command));
+    }
+}
+
+impl Writes for Bar {
+    fn write(&mut self, scope: &mut Scope<'_>) {
+        let insp = self.shared.insp.borrow();
+        scope.set("hidden", Value::Bool(!insp.shown));
+        scope.set("collapsed", Value::Bool(insp.bar_collapsed));
+        scope.set("pixels", Value::Bool(insp.pixels));
         // The drafts are the app's, which both pages say alike.
         let drafted = match insp.mode {
             Mode::Lighting => self.shared.lighting.borrow().view().drafted,
@@ -442,14 +495,16 @@ impl Writes for LightingControl {
     }
 }
 
-/// The sidebar: its documents and the Rust behind them, what they show, and
-/// the scene last built, for a host that docks it against the window's
-/// right edge.
+/// The sidebar and the top bar: their documents and the Rust behind them,
+/// what they show, and the scenes last built, for a host that docks the
+/// sidebar against the window's right edge and the bar against its top.
 pub struct Sidebar {
     view: DocumentView,
+    bar: DocumentView,
     shared: Rc<Shared>,
-    /// How the scene last built docks, for the router.
+    /// How the scenes last built dock, for the router.
     dock: Option<Dock>,
+    bar_dock: Option<Dock>,
 }
 
 impl Sidebar {
@@ -476,13 +531,21 @@ impl Sidebar {
         });
         let s = shared.clone();
         hosted.control_root(move |_| Box::new(Frame { shared: s.clone() }));
-        Ok(Sidebar { view: DocumentView::new(hosted), shared, dock: None })
+        let mut bar = Hosted::new(Document::open_in(panel::files()?, bar_path())?);
+        let s = shared.clone();
+        bar.control_root(move |_| Box::new(Bar { shared: s.clone() }));
+        Ok(Sidebar { view: DocumentView::new(hosted), bar: DocumentView::new(bar), shared, dock: None, bar_dock: None })
     }
 
-    /// The documents drawn, which reload themselves when saved, say what
-    /// they have to, and keep their last scene.
+    /// The sidebar's documents drawn, which reload themselves when saved, say
+    /// what they have to, and keep their last scene.
     pub fn view(&mut self) -> &mut DocumentView {
         &mut self.view
+    }
+
+    /// The top bar's document drawn, as [`view`](Self::view) is.
+    pub fn bar_view(&mut self) -> &mut DocumentView {
+        &mut self.bar
     }
 
     /// Have each controller made so far write what it shows again, after
@@ -510,6 +573,7 @@ impl Sidebar {
         write::<RigPage>(hosted, "rig");
         write::<FinishPage>(hosted, "finish");
         write::<LightingControl>(hosted, "lighting");
+        write::<Bar>(self.bar.hosted_mut(), "");
     }
 
     /// Show `insp`: the rig, and everything else of the viewer's the sidebar
@@ -563,10 +627,16 @@ impl Sidebar {
         self.sync();
     }
 
-    /// Apply a gesture on the documents, and say what it asks of the window
-    /// and of the viewed source.
+    /// Apply a gesture on the sidebar's documents, and say what it asks of
+    /// the window and of the viewed source.
     pub fn apply(&mut self, action: Action) -> Vec<Said> {
         self.view.hosted_mut().apply(action);
+        self.said()
+    }
+
+    /// Apply a gesture on the top bar, as [`apply`](Self::apply) does.
+    pub fn apply_bar(&mut self, action: Action) -> Vec<Said> {
+        self.bar.hosted_mut().apply(action);
         self.said()
     }
 
@@ -639,13 +709,39 @@ impl Sidebar {
         let dock = Dock { edge: Edge::Right, scale: panel::scale(ui), across, takes };
         self.dock = Some(dock);
         self.view.hosted_mut().doc.model.set("h", Value::num(window.h / panel::scale(ui)));
-        (self.view.scene(0.0, metrics), dock.fit(window, unit))
+        (self.view.scene(0.0, metrics), dock.fit(window, unit, Taken::default()))
     }
 
-    /// Whether [`scene`](Self::scene) would build a scene other than the
-    /// last, for a window the size it was last built for.
+    /// The top bar for a `window` this big, at `unit` device pixels per
+    /// logical one, between the browser, which takes `left` logical pixels
+    /// of the window's left and is folded to its switch when it takes none,
+    /// and the sidebar; and where it goes: against the window's top, across
+    /// the height it was laid out to, taking from the canvas only what it
+    /// covers.
+    ///
+    /// As [`scene`](Self::scene) is for the sidebar.
+    pub fn bar_scene(&mut self, window: LogicalSize, unit: ScaleFactor, left: f32, metrics: &mut dyn TextMeasure) -> (Arc<Scene>, Fit) {
+        let (scale, right, right_switch, open) = {
+            let insp = self.shared.insp.borrow();
+            (panel::scale(insp.ui), insp.sidebar_w(), insp.shown && insp.collapsed, insp.bar_open())
+        };
+        let model = &mut self.bar.hosted_mut().doc.model;
+        model.set("w", Value::num((window.w - left - right).max(0.0) / scale));
+        model.set("left_switch", Value::Bool(left == 0.0));
+        model.set("right_switch", Value::Bool(right_switch));
+        let scene = self.bar.scene(0.0, metrics);
+        let across = scene.display.viewport.h * scale;
+        let dock = Dock { edge: Edge::Top, scale, across, takes: if open { across } else { 0.0 } };
+        self.bar_dock = Some(dock);
+        let taken = Taken { left, right, top: dock.takes };
+        (scene, dock.fit(window, unit, taken))
+    }
+
+    /// Whether [`scene`](Self::scene) or [`bar_scene`](Self::bar_scene)
+    /// would build a scene other than the last, for a window the size it was
+    /// last built for.
     pub fn stale(&self) -> bool {
-        self.view.stale()
+        self.view.stale() || self.bar.stale()
     }
 
     /// The scene last built, for routing a gesture to the controls that were
@@ -656,14 +752,25 @@ impl Sidebar {
         Some((self.view.last()?, self.dock?))
     }
 
+    /// The top bar's scene last built, as [`last`](Self::last) is the
+    /// sidebar's.
+    pub fn bar_last(&self) -> Option<(&Arc<Scene>, Dock)> {
+        Some((self.bar.last()?, self.bar_dock?))
+    }
+
     /// The control the router has under the pointer and the ones it holds
     /// down, so a held switch sinks.
     pub fn pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
         self.view.pointer(hover, pressed);
     }
+
+    /// The same, for the top bar.
+    pub fn bar_pointer(&mut self, hover: Option<Id>, pressed: &[Id]) {
+        self.bar.pointer(hover, pressed);
+    }
 }
 
-/// The revision the finish page's momentary switch that says `name` asks
+/// The revision the top bar's momentary switch that says `name` asks
 /// for, if it is one of those.
 fn revision(name: &str) -> Option<Revision> {
     Some(match name {
@@ -746,7 +853,7 @@ mod tests {
         // added there without a command here fails now rather than when it
         // is clicked. The language holds every switch to a declared event.
         let mut names = 0;
-        for file in ["inspector.fui", "rig_page.fui", "lighting_page.fui", "finish_page.fui"] {
+        for file in ["inspector.fui", "topbar.fui", "rig_page.fui", "lighting_page.fui", "finish_page.fui"] {
             let src = panel::files().unwrap().read_to_string(&panel::path(file)).unwrap();
             for line in src.lines().filter(|l| l.starts_with("events {")) {
                 let inside = line.trim_start_matches("events {").trim_end_matches('}');

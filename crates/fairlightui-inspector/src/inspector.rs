@@ -160,7 +160,9 @@ pub enum Command {
     NextScheme,
     /// Fold the sidebar away to the switch that opens it, or open it.
     Collapse,
-    /// Hide the sidebar entirely, or show it.
+    /// Fold the top bar away to the switch that opens it, or open it.
+    CollapseBar,
+    /// Hide the sidebar and the top bar entirely, or show them.
     Hide,
 }
 
@@ -201,7 +203,7 @@ pub struct Inspector {
     /// it: there the zoom is in device pixels, and FIT and the pan limits
     /// work in logical ones.
     pub unit: ScaleFactor,
-    /// Whether the sidebar is drawn at all.
+    /// Whether the sidebar and the top bar are drawn at all.
     ///
     /// Hidden, the canvas is the window.
     pub shown: bool,
@@ -210,6 +212,9 @@ pub struct Inspector {
     /// The canvas is the window, as when hidden, and the switch is drawn over
     /// it.
     pub collapsed: bool,
+    /// Whether the top bar is folded away to the switch that opens it, in
+    /// the middle of the top of the window.
+    pub bar_collapsed: bool,
     /// Logical pixels the browser takes from the window's left, which the
     /// host keeps up to date: the canvas starts after it.
     pub left: f32,
@@ -238,7 +243,8 @@ impl Default for Inspector {
             pixels: false,
             unit: ScaleFactor::ONE,
             shown: true,
-            collapsed: false,
+            collapsed: true,
+            bar_collapsed: true,
             left: 0.0,
             width: crate::sidebar::design().w,
             ui: DEFAULT_UI_SCALE,
@@ -287,6 +293,17 @@ impl Inspector {
         self.shown && !self.collapsed
     }
 
+    /// Whether the whole top bar is drawn: shown, and not collapsed.
+    pub fn bar_open(&self) -> bool {
+        self.shown && !self.bar_collapsed
+    }
+
+    /// Logical pixels the top bar takes from the canvas's top, which is
+    /// none when it is hidden or collapsed.
+    pub fn top(&self) -> f32 {
+        if self.bar_open() { crate::sidebar::bar_design().h * panel::scale(self.ui) } else { 0.0 }
+    }
+
     /// Whether a click on the scene picks an element for the finish page.
     pub fn is_picking(&self) -> bool {
         self.open() && self.mode == Mode::Finish
@@ -327,7 +344,8 @@ impl Inspector {
 
     /// What is left of a `window` for the scene.
     pub fn canvas(&self, window: LogicalSize) -> LogicalRect {
-        LogicalRect::new(self.left, 0.0, (window.w - self.left - self.sidebar_w()).max(0.0), window.h)
+        let top = self.top();
+        LogicalRect::new(self.left, top, (window.w - self.left - self.sidebar_w()).max(0.0), (window.h - top).max(0.0))
     }
 
     /// Where a scene of size `natural` lands in a window whose canvas is
@@ -356,12 +374,15 @@ impl Inspector {
     pub fn window(&self, scene: LogicalSize) -> LogicalSize {
         // Up, not down: a window a fraction short of the sidebar cuts its
         // last row.
-        LogicalSize::new((scene.w + self.left + self.sidebar_w()).ceil(), scene.h.max(self.min_h()).ceil())
+        let w = scene.w + self.left + self.sidebar_w();
+        LogicalSize::new(w.ceil(), (scene.h + self.top()).max(self.min_h()).ceil())
     }
 
-    /// The smallest window the sidebar can be drawn in.
+    /// The smallest window the sidebar and the top bar can be drawn in.
     pub fn min_window(&self) -> LogicalSize {
-        LogicalSize::new((self.left + self.sidebar_w() + MIN_CANVAS_W).ceil(), self.min_h().max(1.0).ceil())
+        let bar = if self.bar_open() { crate::sidebar::bar_design().w * panel::scale(self.ui) } else { 0.0 };
+        let w = self.left + self.sidebar_w() + MIN_CANVAS_W.max(bar);
+        LogicalSize::new(w.ceil(), self.min_h().max(self.top() + 1.0).ceil())
     }
 
     /// Apply one command.
@@ -431,6 +452,7 @@ impl Inspector {
                 }
             }
             Command::Collapse => self.collapsed = !self.collapsed,
+            Command::CollapseBar => self.bar_collapsed = !self.bar_collapsed,
             Command::Hide => self.shown = !self.shown,
         }
         None
@@ -489,12 +511,45 @@ mod tests {
     use fairlightui_core::geom::Rect;
     use fairlightui_core::text::FixedMetrics;
 
+    /// The inspector with its sidebar open, which most of these look at.
+    fn opened() -> Inspector {
+        Inspector { collapsed: false, ..Inspector::default() }
+    }
+
+    #[test]
+    fn the_sidebar_and_the_top_bar_start_folded_to_their_switches() {
+        let i = Inspector::default();
+        assert!(i.shown && i.collapsed && i.bar_collapsed);
+        assert_eq!((i.sidebar_w(), i.top()), (0.0, 0.0));
+        let window = LogicalSize::new(1000.0, 600.0);
+        assert_eq!(i.canvas(window), LogicalRect::new(0.0, 0.0, 1000.0, 600.0));
+    }
+
+    #[test]
+    fn the_open_top_bar_takes_the_top_of_the_canvas_and_keeps_the_window_wide_enough() {
+        let mut i = opened();
+        let window = LogicalSize::new(1200.0, 700.0);
+        press(&mut i, Command::CollapseBar);
+        assert!(i.bar_open());
+        let top = i.top();
+        assert!(top > 0.0);
+        let c = i.canvas(window);
+        assert_eq!((c.y, c.h), (top, 700.0 - top));
+        assert_eq!(c.w, 1200.0 - i.sidebar_w(), "the sidebar keeps the window's whole height beside it");
+        let bar = crate::sidebar::bar_design().w * panel::scale(i.ui);
+        assert!(i.min_window().w >= (i.sidebar_w() + bar).floor());
+        assert_eq!(i.window(LogicalSize::new(400.0, 400.0)).h, (400.0 + top).max(i.min_h()).ceil());
+        // Hiding the panels hides the bar too.
+        press(&mut i, Command::Hide);
+        assert_eq!(i.top(), 0.0);
+    }
+
     #[test]
     fn a_layer_switch_zeroes_the_scenes_own_value_rather_than_the_studio_one() {
         // The property that lets a switch work without adopting the rig: it
         // multiplies what is in force rather than setting what STUDIO holds.
         let scene = Lighting { ao_strength: 0.3, ambient: 0.5, ..Lighting::STUDIO };
-        let mut i = Inspector::default();
+        let mut i = opened();
         i.observe(scene);
         assert_eq!(i.lighting().ao_strength, 0.3);
         i.layers[4] = false;
@@ -506,7 +561,7 @@ mod tests {
 
     #[test]
     fn the_stored_rig_follows_the_scene_until_the_source_is_the_viewer() {
-        let mut i = Inspector::default();
+        let mut i = opened();
         i.observe(Lighting { exposure: 2.0, ..Lighting::STUDIO });
         assert_eq!(i.rig.exposure, 2.0);
         // Adopting starts exactly where the scene was, so nothing jumps.
@@ -518,7 +573,7 @@ mod tests {
 
     /// Every font size the sidebar draws, at a given scale.
     fn font_sizes(ui: f32) -> Vec<f32> {
-        let i = Inspector { ui, tab: Tab::Occlusion, ..Inspector::default() };
+        let i = Inspector { ui, tab: Tab::Occlusion, ..opened() };
         let window = i.window(LogicalSize::new(400.0, 200.0));
         let mut sidebar = crate::sidebar::Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
         sidebar.inspect(&i);
@@ -543,8 +598,8 @@ mod tests {
         // sidebar that scaled its boxes and not its type grows buttons with
         // the same small labels in them. The document is fitted whole, which
         // cannot do that, and this says so.
-        let one = Inspector { ui: 1.0, ..Inspector::default() };
-        let two = Inspector { ui: 2.0, ..Inspector::default() };
+        let one = Inspector { ui: 1.0, ..opened() };
+        let two = Inspector { ui: 2.0, ..opened() };
         assert_eq!(two.sidebar_w(), 2.0 * one.sidebar_w());
         assert_eq!(two.min_h(), 2.0 * one.min_h());
 
@@ -568,7 +623,7 @@ mod tests {
 
     #[test]
     fn the_canvas_is_the_window_less_the_sidebar_and_all_of_it_when_hidden() {
-        let mut i = Inspector::default();
+        let mut i = opened();
         let w = LogicalSize::new(1088.0, 420.0);
         assert_eq!(i.canvas(w), LogicalRect::new(0.0, 0.0, 1088.0 - i.sidebar_w(), 420.0));
         i.shown = false;
@@ -577,7 +632,7 @@ mod tests {
 
     #[test]
     fn the_canvas_starts_after_the_browser() {
-        let i = Inspector { left: 300.0, ..Inspector::default() };
+        let i = Inspector { left: 300.0, ..opened() };
         let c = i.canvas(LogicalSize::new(1200.0, 400.0));
         assert_eq!(c.x, 300.0);
         assert_eq!(c.w, 1200.0 - 300.0 - i.sidebar_w());
@@ -586,7 +641,7 @@ mod tests {
 
     #[test]
     fn the_window_opens_wide_enough_for_the_sidebar_and_the_scene() {
-        let i = Inspector::default();
+        let i = opened();
         let w = (840.0 + i.sidebar_w()).ceil();
         let h = i.window(LogicalSize::new(840.0, 408.0)).h;
         assert_eq!(i.window(LogicalSize::new(840.0, 408.0)), LogicalSize::new(w, h));
@@ -598,7 +653,7 @@ mod tests {
 
     #[test]
     fn a_collapsed_sidebar_takes_no_room_but_keeps_its_width() {
-        let mut i = Inspector::default();
+        let mut i = opened();
         let open = i.panel_w();
         press(&mut i, Command::Collapse);
         assert_eq!(i.sidebar_w(), 0.0);
@@ -611,7 +666,7 @@ mod tests {
     fn a_scene_at_one_to_one_sits_at_the_canvass_origin_not_the_windows() {
         // The bug `Fit::within` exists to prevent: a fit that ignored the
         // canvas would place the scene under the controls.
-        let i = Inspector::default();
+        let i = opened();
         let natural = Size::new(400.0, 200.0);
         // A window sized so the canvas is exactly the scene, which is what
         // `window` computes and the viewer opens at.
@@ -626,7 +681,7 @@ mod tests {
 
     #[test]
     fn a_zoom_of_one_means_one_logical_pixel_whatever_the_display_scale() {
-        let i = Inspector::default();
+        let i = opened();
         let natural = Size::new(400.0, 200.0);
         let canvas = i.canvas(LogicalSize::new(natural.w + i.sidebar_w(), 420.0));
         assert_eq!(i.fit(natural, canvas, ScaleFactor::ONE).scale, 1.0);
@@ -635,7 +690,7 @@ mod tests {
 
     #[test]
     fn saturating_a_white_key_warms_it_and_the_hue_survives_going_grey() {
-        let mut i = Inspector::default();
+        let mut i = opened();
         press(&mut i, Command::Tint(1, 0.3));
         assert_eq!(i.source, Source::Viewer, "a tint slider adopts the rig as any slider does");
         let c = i.rig.key_color;
@@ -652,7 +707,7 @@ mod tests {
 
     /// The canvas the demo opens with, for the commands that need one.
     fn canvas() -> LogicalRect {
-        let i = Inspector::default();
+        let i = opened();
         i.canvas(i.window(LogicalSize::new(natural().w, natural().h)))
     }
 
@@ -674,7 +729,7 @@ mod tests {
         // The whole of the interaction: no button has to be pressed first, and
         // the drag starts from the value the widget was showing, which while
         // following was the scene's.
-        let mut i = Inspector::default();
+        let mut i = opened();
         i.observe(Lighting { exposure: 2.0, ..Lighting::STUDIO });
         assert_eq!(i.source, Source::Scene);
         press(&mut i, Command::Param(exposure(), 0.25));
@@ -690,7 +745,7 @@ mod tests {
         // The pair of buttons is an A/B between the authored look and yours,
         // so switching away must not throw the edits out. RESET is the only
         // thing that does.
-        let mut i = Inspector::default();
+        let mut i = opened();
         i.observe(Lighting { exposure: 2.0, ..Lighting::STUDIO });
         press(&mut i, Command::Param(exposure(), 0.0));
         assert_eq!(i.rig.exposure, 0.0);
@@ -705,7 +760,7 @@ mod tests {
 
     #[test]
     fn resetting_the_rig_is_the_one_thing_that_discards_an_edit() {
-        let mut i = Inspector::default();
+        let mut i = opened();
         press(&mut i, Command::Param(exposure(), 0.0));
         press(&mut i, Command::ResetRig);
         i.observe(Lighting { exposure: 2.0, ..Lighting::STUDIO });
@@ -714,7 +769,7 @@ mod tests {
 
     #[test]
     fn the_buttons_do_what_they_say() {
-        let mut i = Inspector::default();
+        let mut i = opened();
         press(&mut i, Command::Tab(Tab::FillTone));
         assert_eq!(i.tab, Tab::FillTone);
         press(&mut i, Command::Layer(0));
@@ -733,7 +788,7 @@ mod tests {
 
     #[test]
     fn the_tab_key_steps_through_every_tab_and_round() {
-        let mut i = Inspector::default();
+        let mut i = opened();
         let mut seen = vec![i.tab];
         for _ in 0..Tab::ALL.len() {
             press(&mut i, Command::NextTab);
@@ -745,7 +800,7 @@ mod tests {
 
     #[test]
     fn the_finish_page_picks_only_while_it_is_open() {
-        let mut i = Inspector::default();
+        let mut i = opened();
         assert!(!i.is_picking());
         press(&mut i, Command::NextMode);
         assert_eq!(i.mode, Mode::Finish);
@@ -762,7 +817,7 @@ mod tests {
 
     #[test]
     fn normalizing_rebalances_the_key_and_the_fill_and_adopts_the_rig() {
-        let mut i = Inspector::default();
+        let mut i = opened();
         i.observe(Lighting { key_intensity: 4.0, ambient: 1.0, ..Lighting::STUDIO });
         press(&mut i, Command::Normalize);
         assert_eq!(i.source, Source::Viewer);
@@ -775,7 +830,7 @@ mod tests {
 
     #[test]
     fn the_scheme_is_system_light_or_dark_and_the_key_steps_through_them() {
-        let mut i = Inspector::default();
+        let mut i = opened();
         assert_eq!(i.scheme, None, "a sidebar opens following the system");
         press(&mut i, Command::Scheme(Some(Scheme::Light)));
         assert_eq!(i.scheme, Some(Scheme::Light));
@@ -792,7 +847,7 @@ mod tests {
 
     #[test]
     fn dragging_the_edge_narrows_the_sidebar_between_its_limits() {
-        let mut i = Inspector::default();
+        let mut i = opened();
         let (lo, hi) = Inspector::widths();
         press(&mut i, Command::Edge(0.0));
         assert_eq!(i.width, hi);
@@ -809,7 +864,7 @@ mod tests {
         // On a 1.5x display. Without pixel mode a zoom of 1 is a logical
         // pixel, which is one and a half physical ones; with it, one.
         let unit = ScaleFactor(1.5);
-        let mut i = Inspector { zoom: 2.0, unit, ..Inspector::default() };
+        let mut i = Inspector { zoom: 2.0, unit, ..opened() };
         assert_eq!(i.fit(natural(), canvas(), unit).scale, 3.0);
         press(&mut i, Command::Pixels);
         assert_eq!(i.zoom, 2.0);
@@ -822,7 +877,7 @@ mod tests {
 
     #[test]
     fn the_zoom_buttons_step_the_ladder_and_fit_leaves_it() {
-        let mut i = Inspector::default();
+        let mut i = opened();
         press(&mut i, Command::Zoom(true));
         assert_eq!(i.zoom, 1.5);
         press(&mut i, Command::Zoom(false));
@@ -846,7 +901,7 @@ mod tests {
 
     #[test]
     fn fitting_or_going_to_one_to_one_recentres_the_scene() {
-        let mut i = Inspector { zoom: 4.0, ..Inspector::default() };
+        let mut i = Inspector { zoom: 4.0, ..opened() };
         i.pan_by(LogicalPoint::ZERO, LogicalPoint::new(-300.0, 40.0), natural(), canvas());
         assert_ne!(i.pan.x, 0.0);
         press(&mut i, Command::ZoomFit);
@@ -855,7 +910,7 @@ mod tests {
 
     #[test]
     fn panning_cannot_push_the_scene_out_of_the_canvas() {
-        let mut i = Inspector { zoom: 2.0, ..Inspector::default() };
+        let mut i = Inspector { zoom: 2.0, ..opened() };
         let (n, c) = (natural(), canvas());
         i.pan_by(LogicalPoint::ZERO, LogicalPoint::new(-100000.0, -100000.0), n, c);
         let content = Rect::new(0.0, 0.0, n.w * i.zoom, n.h * i.zoom);
@@ -870,7 +925,7 @@ mod tests {
 
     #[test]
     fn printing_is_the_hosts_business_and_nothing_else_asks_for_it() {
-        let mut i = Inspector::default();
+        let mut i = opened();
         assert!(press(&mut i, Command::PrintRig).is_some_and(|s| s.starts_with("lighting {")));
         for c in [
             Command::Zoom(true),
@@ -890,7 +945,7 @@ mod tests {
         // Otherwise the first frame overwrites it with the scene's and the
         // flag does nothing at all.
         let (flags, _) = RigFlags::parse(Some("011111"), Some("exposure=2"));
-        let mut i = Inspector::default();
+        let mut i = opened();
         i.seed(&flags);
         assert_eq!(i.source, Source::Viewer);
         i.observe(Lighting { exposure: 0.5, ..Lighting::STUDIO });
@@ -906,7 +961,7 @@ mod tests {
     #[test]
     fn a_key_colour_flag_alone_adopts_the_rig() {
         let (flags, _) = RigFlags::parse(None, Some("key_color=#ffc890"));
-        let mut i = Inspector::default();
+        let mut i = opened();
         i.seed(&flags);
         assert_eq!(i.source, Source::Viewer);
         assert_eq!(i.rig.key_color, Color::hex(0xffc890));
@@ -915,7 +970,7 @@ mod tests {
     #[test]
     fn no_flags_leave_the_sidebar_following_the_scene() {
         let (flags, _) = RigFlags::parse(None, None);
-        let mut i = Inspector::default();
+        let mut i = opened();
         i.seed(&flags);
         assert_eq!(i.source, Source::Scene);
     }

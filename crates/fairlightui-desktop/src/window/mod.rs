@@ -559,12 +559,18 @@ impl Host {
         let (fit, area, lighting, pixels) = match self.chrome.as_mut() {
             Some(c) => {
                 // Wider chrome needs a wider window to leave a canvas beside
-                // it.
+                // it: a panel opened in a window too small for it grows the
+                // window, since a minimum only hinted is not kept by every
+                // window system.
                 let min = c.min_window();
                 if self.min_window != Some(min) {
                     self.min_window = Some(min);
                     let (w, h) = min.whole();
                     state.window.set_min_inner_size(Some(winit::dpi::LogicalSize::new(w, h)));
+                    if logical.w < w as f32 || logical.h < h as f32 {
+                        let grown = winit::dpi::LogicalSize::new(logical.w.max(w as f32), logical.h.max(h as f32));
+                        let _ = state.window.request_inner_size(grown);
+                    }
                 }
                 let placed = c.place(natural, logical, unit, lighting);
                 (placed.fit, c.layers().canvas(logical).to_device(unit), placed.lighting, placed.pixels)

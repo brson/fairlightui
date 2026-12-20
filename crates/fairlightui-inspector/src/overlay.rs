@@ -1,12 +1,13 @@
-//! The viewer's overlay: the sidebar, the browser and the browser's mark,
-//! drawn by one app beside the one the viewer shows, on a [`Front`] of its
-//! own like any app.
+//! The viewer's overlay: the sidebar, the top bar, the browser and the
+//! browser's mark, drawn by one app beside the one the viewer shows, on a
+//! [`Front`] of its own like any app.
 //!
-//! `Overlay` is one state -- the [`Sidebar`] with its pages, the
-//! [`Browser`], and the [`Mark`] -- drawn as three
-//! [views](App::views), since its parts go to three places: the sidebar
+//! `Overlay` is one state -- the [`Sidebar`] with its pages and the top
+//! bar, the [`Browser`], and the [`Mark`] -- drawn as four
+//! [views](App::views), since its parts go to four places: the sidebar
 //! docked against the window's right edge, the browser against its left,
-//! and the mark over the canvas in the viewed scene's units, so it pans and
+//! the top bar against its top between the two, which keep the window's
+//! whole height, and the mark over the canvas in the viewed scene's units, so it pans and
 //! zooms with the scene in the frame the scene does. What one part shows of
 //! another is a field, not a message, and the views built together are
 //! published together.
@@ -62,10 +63,12 @@ use crate::mark::Mark;
 use crate::sidebar::{Said, Sidebar};
 
 /// The overlay's views, in the order they are drawn: the mark under the
-/// panels, so they cover it where they overlap the canvas.
+/// panels, so they cover it where they overlap the canvas, and the top bar
+/// under the sidebars.
 const MARK: usize = 0;
-const SIDEBAR: usize = 1;
-const BROWSER: usize = 2;
+const BAR: usize = 1;
+const SIDEBAR: usize = 2;
+const BROWSER: usize = 3;
 
 /// What the window tells the overlay.
 enum ToOverlay {
@@ -180,9 +183,13 @@ impl Overlay {
 impl Overlay {
     /// Do `f` to each part's document, reloading it first if it was saved.
     fn each(&self, mut f: impl FnMut(&mut DocumentView)) {
-        for view in [self.sidebar.borrow_mut().view(), self.browser.borrow_mut().view(), self.mark.borrow_mut().view()] {
-            f(view);
+        {
+            let mut sidebar = self.sidebar.borrow_mut();
+            f(sidebar.view());
+            f(sidebar.bar_view());
         }
+        f(self.browser.borrow_mut().view());
+        f(self.mark.borrow_mut().view());
     }
 }
 
@@ -192,16 +199,20 @@ impl App for Overlay {
     }
 
     fn views(&self) -> usize {
-        3
+        4
     }
 
     /// Each part's scene, which each keeps until what it shows changes.
     fn view_scene(&self, view: usize, _t: f64, metrics: &mut dyn TextMeasure) -> Arc<Scene> {
         match view {
             MARK => self.mark.borrow_mut().scene(metrics),
+            BAR => {
+                let left = self.browser.borrow().panel_w(self.inspector.ui);
+                self.sidebar.borrow_mut().bar_scene(self.window, ScaleFactor::ONE, left, metrics).0
+            }
             SIDEBAR => self.sidebar.borrow_mut().scene(self.window, ScaleFactor::ONE, metrics).0,
             BROWSER => self.browser.borrow_mut().scene(self.window, ScaleFactor::ONE, self.inspector.ui, metrics).0,
-            _ => unreachable!("three views"),
+            _ => unreachable!("four views"),
         }
     }
 
@@ -209,6 +220,10 @@ impl App for Overlay {
         match view {
             SIDEBAR => {
                 let said = self.sidebar.get_mut().apply(action);
+                self.said(said);
+            }
+            BAR => {
+                let said = self.sidebar.get_mut().apply_bar(action);
                 self.said(said);
             }
             BROWSER => {
@@ -231,18 +246,20 @@ impl App for Overlay {
     fn view_pointer(&mut self, view: usize, hover: Option<Id>, pressed: &[Id]) {
         match view {
             MARK => {}
+            BAR => self.sidebar.get_mut().bar_pointer(hover, pressed),
             SIDEBAR => self.sidebar.get_mut().pointer(hover, pressed),
             BROWSER => self.browser.get_mut().pointer(hover, pressed),
-            _ => unreachable!("three views"),
+            _ => unreachable!("four views"),
         }
     }
 
     fn view_anchor(&self, view: usize) -> Anchor {
         match view {
             MARK => Anchor::Canvas,
+            BAR => Anchor::Dock(self.sidebar.borrow().bar_last().expect("asked after it built").1),
             SIDEBAR => Anchor::Dock(self.sidebar.borrow().last().expect("asked after it built").1),
             BROWSER => Anchor::Dock(self.browser.borrow().last().expect("asked after it built").1),
-            _ => unreachable!("three views"),
+            _ => unreachable!("four views"),
         }
     }
 
@@ -623,10 +640,11 @@ mod tests {
     }
 
     /// The overlay as the window makes it, granted `viewed`'s clicks, told
-    /// its window and shown `scene`, with the finish page open when
-    /// `finish`.
+    /// its window and shown `scene`, with the sidebar and the top bar open,
+    /// and the finish page when `finish`.
     fn overlay(viewed: &mut Front, scene: &Arc<Scene>, finish: bool) -> Overlay {
-        let inspector = Inspector { mode: if finish { Mode::Finish } else { Mode::Rig }, ..Inspector::default() };
+        let mode = if finish { Mode::Finish } else { Mode::Rig };
+        let inspector = Inspector { mode, collapsed: false, bar_collapsed: false, ..Inspector::default() };
         let mut o = Overlay::open(inspector, viewed.rewriter()).unwrap_or_else(|e| panic!("{e}"));
         o.window(Some(Size::new(1200.0, 700.0)));
         o.message(Box::new(ToOverlay::Capture(viewed.capture(viewed.link()))));
@@ -715,13 +733,52 @@ mod tests {
     }
 
     #[test]
-    fn a_sidebar_switch_asks_the_window_for_its_command() {
+    fn a_panel_switch_asks_the_window_for_its_command() {
         let (mut viewed, scene) = viewed();
         let mut o = overlay(&mut viewed, &scene, false);
         heard(&mut o);
-        let fit = control(&o, SIDEBAR, "FIT");
-        o.view_apply(SIDEBAR, Action::Activate { id: fit });
+        let fit = control(&o, BAR, "FIT");
+        o.view_apply(BAR, Action::Activate { id: fit });
         assert_eq!(heard(&mut o), (None, vec![Command::ZoomFit]));
+        let reset = control(&o, SIDEBAR, "RESET RIG");
+        o.view_apply(SIDEBAR, Action::Activate { id: reset });
+        assert_eq!(heard(&mut o), (None, vec![Command::ResetRig]));
+        let hide = control(&o, BAR, "HIDE TOOLBAR");
+        o.view_apply(BAR, Action::Activate { id: hide });
+        assert_eq!(heard(&mut o), (None, vec![Command::CollapseBar]));
+    }
+
+    #[test]
+    fn the_top_bar_spans_what_the_sidebars_leave_and_makes_room_for_their_switches() {
+        let (mut viewed, scene) = viewed();
+        let mut o = overlay(&mut viewed, &scene, false);
+        // Wide enough for the bar between both sidebars open.
+        o.window(Some(Size::new(1600.0, 700.0)));
+        let ui = o.inspector.ui;
+        let bar = |o: &Overlay| {
+            let scene = o.view_scene(BAR, 0.0, &mut bundled::shaper());
+            let dock = o.sidebar.borrow().bar_last().expect("built").1;
+            (scene.display.viewport.w * dock.scale, dock)
+        };
+        let (w, dock) = bar(&o);
+        assert_eq!(dock.edge, layout::Edge::Top);
+        assert_eq!(dock.takes, dock.across, "open, it takes the top of the canvas");
+        assert!((w - (1600.0 - o.inspector.sidebar_w())).abs() < 0.01, "{w}");
+        // The browser opened narrows it from the left.
+        o.message(Box::new(ToOverlay::ToggleBrowser));
+        let browser = o.browser.borrow().panel_w(ui);
+        assert!(browser > 0.0);
+        let (w, _) = bar(&o);
+        assert!((w - (1600.0 - browser - o.inspector.sidebar_w())).abs() < 0.01, "{w}");
+        // Folded, it is the one switch in the middle, over the canvas.
+        let folded = Inspector { bar_collapsed: true, ..o.inspector.clone() };
+        o.message(Box::new(ToOverlay::Inspector(Box::new(folded))));
+        let scene = o.view_scene(BAR, 0.0, &mut bundled::shaper());
+        let dock = o.sidebar.borrow().bar_last().expect("built").1;
+        assert_eq!(dock.takes, 0.0);
+        let e = scene.display.semantics.iter().find(|e| e.semantics.label.as_deref() == Some("SHOW TOOLBAR")).expect("its switch");
+        let middle = scene.display.viewport.w / 2.0;
+        assert!((e.rect.center().x - middle).abs() < 0.5, "{} is not the middle, {middle}", e.rect.center().x);
     }
 
     fn press(key: KeyName) -> Option<Keyed> {

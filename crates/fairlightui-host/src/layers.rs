@@ -19,7 +19,7 @@ use fairlightui_core::material::MaterialTable;
 use fairlightui_core::window::{DevicePoint, LogicalPoint, LogicalRect, LogicalSize, ScaleFactor};
 
 use crate::Front;
-use crate::layout::{self, Anchor, Dock, Edge};
+use crate::layout::{self, Anchor, Dock, Edge, Taken};
 use crate::text::Glyphs;
 
 /// One scene as it is drawn this frame.
@@ -128,8 +128,9 @@ impl Layers {
     fn place(&mut self) {
         let (window, unit) = self.window;
         let canvas = self.canvas;
+        let taken = self.taken();
         for front in self.fronts() {
-            let fit = front.anchor().fit(window, unit, canvas);
+            let fit = front.anchor().fit(window, unit, taken, canvas);
             front.pane.ui.set_fit(fit);
         }
     }
@@ -147,9 +148,14 @@ impl Layers {
         layout::canvas(window, self.docks().map(|(_, dock)| dock))
     }
 
-    /// The width the layers docked against `edge` take from the canvas.
+    /// The width the layers docked against `edge` take from the canvas, or
+    /// against the top the height.
     pub fn takes(&self, edge: Edge) -> f32 {
         self.docks().filter(|(_, d)| d.edge == edge).map(|(_, d)| d.takes).sum()
+    }
+
+    fn taken(&self) -> Taken {
+        Taken::of(self.docks().map(|(_, dock)| dock))
     }
 
     /// The topmost layer taking the pointer with a control under `pos`, in
@@ -157,10 +163,11 @@ impl Layers {
     /// keeps the pointer from the layers below.
     pub fn hit(&self, pos: DevicePoint) -> Option<usize> {
         let (window, unit) = self.window;
+        let taken = self.taken();
         (0..self.list.len()).rev().filter(|&i| self.list[i].input).find(|&i| {
             let front = &self.list[i].front;
             let Some(scene) = front.scene() else { return false };
-            let fit = front.anchor().fit(window, unit, self.canvas);
+            let fit = front.anchor().fit(window, unit, taken, self.canvas);
             control_at(&scene.display, fit.unpoint(pos)).is_some()
         })
     }
@@ -169,15 +176,10 @@ impl Layers {
     /// it takes from the canvas against its edge, holds `at`.
     pub fn strip(&self, at: LogicalPoint) -> Option<usize> {
         let (window, _) = self.window;
+        let taken = self.taken();
         let mut strips: Vec<_> = self.docks().filter(|&(i, _)| self.list[i].input).collect();
         strips.reverse();
-        strips.into_iter().find_map(|(i, dock)| {
-            let x = match dock.edge {
-                Edge::Left => 0.0,
-                Edge::Right => window.w - dock.takes,
-            };
-            LogicalRect::new(x, 0.0, dock.takes, window.h).contains(at).then_some(i)
-        })
+        strips.into_iter().find_map(|(i, dock)| dock.strip(window, taken).contains(at).then_some(i))
     }
 
     /// The layer holding a control the pointer grabbed.
@@ -199,9 +201,10 @@ impl Layers {
     pub fn drawings(&mut self, t: f64) -> Vec<Drawing<'_>> {
         let (window, unit) = self.window;
         let canvas = self.canvas;
+        let taken = self.taken();
         self.fronts()
             .filter_map(|front| {
-                let fit = front.anchor().fit(window, unit, canvas);
+                let fit = front.anchor().fit(window, unit, taken, canvas);
                 let (scene, pane) = front.drawing();
                 let scene = scene?;
                 // On its way, and scrolled where its router scrolled it, as
