@@ -478,7 +478,13 @@ Kept because they still decide things; reasons beyond this are in
 - **A rect writes emission only where light can be**: one that makes none
   and lies over no earlier emitter leaves the target cleared, which the
   bloom cut then reads cheaply. About 0.2 to 0.5 ms of a 4K frame, most of
-  it in the cut; exact.
+  it in the cut; exact. Not on WebGL2, which cannot mask one target alone
+  (`INDEPENDENT_BLEND`); there every rect writes, as before.
+- **Kept frames checked on the web and Android**: every swatch, driven by
+  clicks in headless Chromium on WebGPU (1x, 2x) and WebGL2, matches the
+  same frame drawn whole after a resize; on the emulator the GPU tests pass
+  on lavapipe and the library app, tapped, matches itself after a rotation.
+  See [the web host](web.md#checking-a-kept-frame-in-the-browser).
 - **Pooling render targets** took a one-rect frame at 1800x1120 from 18.4 to
   7.6 ms; allocation had been most of the frame.
 - **Rejected:** keeping `lit` rather than the finished frame, and putting it

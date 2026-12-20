@@ -1617,8 +1617,9 @@ pub struct Renderer {
     /// than copied -- see `rect_alpha` and friends.
     rect_grain_pipeline: wgpu::RenderPipeline,
     /// The rect pipeline writing no emission, for rects that make no light
-    /// and lie over none; see [`emission_runs`].
-    dark_rect_pipeline: wgpu::RenderPipeline,
+    /// and lie over none; see [`emission_runs`]. `None` where the device
+    /// cannot mask one target alone, as WebGL2 cannot.
+    dark_rect_pipeline: Option<wgpu::RenderPipeline>,
     clear_rects_pipeline: wgpu::RenderPipeline,
     clear_grain_pipeline: wgpu::RenderPipeline,
     glyph_grain_pipeline: wgpu::RenderPipeline,
@@ -2009,10 +2010,19 @@ impl Renderer {
                 trace: wgpu::Trace::Off,
             })
             .await?;
-        Ok(Self::build(device, queue))
+        // Limits are not the only way a device falls short of WebGL2's:
+        // its downlevel flags are the adapter's, and asking for WebGL2's
+        // limits does not take any away, so a native test cannot see a
+        // pipeline that needs one. The one pipeline that does is asked
+        // about here.
+        let independent_blend = adapter
+            .get_downlevel_capabilities()
+            .flags
+            .contains(wgpu::DownlevelFlags::INDEPENDENT_BLEND);
+        Ok(Self::build(device, queue, independent_blend))
     }
 
-    fn build(device: wgpu::Device, queue: wgpu::Queue) -> Self {
+    fn build(device: wgpu::Device, queue: wgpu::Queue, independent_blend: bool) -> Self {
         let dfg = dfg_texture(&device, &queue);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("fairlightui"),
@@ -2252,7 +2262,10 @@ impl Renderer {
             cache: None,
         });
         let rect_pipeline = rect_pipeline_writing("rects", wgpu::ColorWrites::ALL);
-        let dark_rect_pipeline = rect_pipeline_writing("dark rects", wgpu::ColorWrites::empty());
+        // A write mask on one target and not the others needs independent
+        // blending, which WebGL2 does not have; there every rect writes.
+        let dark_rect_pipeline =
+            independent_blend.then(|| rect_pipeline_writing("dark rects", wgpu::ColorWrites::empty()));
 
         let deferred_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("deferred"),
@@ -3305,9 +3318,17 @@ impl Renderer {
                 pass.set_bind_group(1, &self.empty_bind, &[]);
                 pass.set_bind_group(2, rect_curves, &[]);
                 pass.set_vertex_buffer(0, self.instances.slice(..));
-                for (run, lit) in emission_runs(&drawing.rects) {
-                    pass.set_pipeline(if lit { &self.rect_pipeline } else { &self.dark_rect_pipeline });
-                    pass.draw(0..6, run);
+                match &self.dark_rect_pipeline {
+                    Some(dark) => {
+                        for (run, lit) in emission_runs(&drawing.rects) {
+                            pass.set_pipeline(if lit { &self.rect_pipeline } else { dark });
+                            pass.draw(0..6, run);
+                        }
+                    }
+                    None => {
+                        pass.set_pipeline(&self.rect_pipeline);
+                        pass.draw(0..6, 0..count);
+                    }
                 }
             }
             // Fills after rects and before text: a filled shape sits on the

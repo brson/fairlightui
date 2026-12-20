@@ -68,7 +68,7 @@ A sandbox has no browser of its own, but Playwright's Chromium is in
 ```js
 import { chromium } from "playwright-core";
 const browser = await chromium.launch({
-  executablePath: process.env.HOME + "/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome",
+  executablePath: process.env.HOME + "/.cache/ms-playwright/chromium-1260/chrome-linux64/chrome",
   headless: true,
   args: ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-angle=vulkan", "--ignore-gpu-blocklist"],
 });
@@ -109,6 +109,34 @@ adapter's real texture sizes): no storage buffers, no compute, four colour
 targets, 16 vertex attributes, 15 values between stages, 16 KiB of
 uniforms. A change that needs more fails the native tests, and then it is a
 decision to stop supporting WebGL2 rather than an accident.
+
+Limits are not all of it. A device's downlevel flags are its adapter's, and
+asking for WebGL2's limits takes none of them away, so a native test cannot
+see a pipeline that needs one WebGL2 lacks. One got through: the rect
+pipeline that writes no emission masks one target and not the others, which
+needs `INDEPENDENT_BLEND`, and every page panicked at startup on WebGL2.
+`Renderer::with_adapter` now asks the adapter and builds that pipeline only
+where it can. A pipeline whose targets differ in blend or write mask wants
+the same; run the swatches on WebGL2 after adding one.
+
+## Checking a kept frame in the browser
+
+Every host keeps its last frame and draws only what changed (see
+`fairlightui-design.md` §3.3c). To check that on a page: drive a swatch
+with clicks and hovers, let it settle, screenshot the canvas; then force a
+whole redraw and screenshot again, and require the same bytes. A change of
+size forces one (`page.setViewportSize` away and back), since it rebuilds
+the kept targets. A change of colour scheme does not: it changes instances'
+colours, not the globals, so it is drawn in part like any other edit, and a
+check that uses it compares a frame with itself. Swatches with an `auto`
+demo (`appear`, `carve`) never settle; serve them with it off by rewriting
+`files.json` through `page.route`.
+
+This is a smoke test, not the proof. Clicks press and release, which puts
+most of what they changed back, and errors in a partial frame's reach show
+as a level or two over a specific edit. The native test
+`a_retained_frame_redrawn_in_part_is_the_frame_drawn_whole` catches those;
+the browser catches the host path, Tint and WebGL2.
 
 To test it, launch Chromium as above but with
 `--disable-features=WebGPU --use-angle=vulkan --ignore-gpu-blocklist`. Run
