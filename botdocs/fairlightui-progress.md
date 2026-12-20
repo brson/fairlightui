@@ -480,6 +480,21 @@ Kept because they still decide things; reasons beyond this are in
   bloom cut then reads cheaply. About 0.2 to 0.5 ms of a 4K frame, most of
   it in the cut; exact. Not on WebGL2, which cannot mask one target alone
   (`INDEPENDENT_BLEND`); there every rect writes, as before.
+- **The worst case, `swatches/stress.fui`**: every pixel a surface, every
+  surface a layered and textured material, tall and sunk tiles under a low
+  key, 288 lamps, decoration over each tile, and with `auto` a wave over
+  all of it. At 3840x2160 on the 780M a whole frame is 30 to 40 ms (the
+  clocks drift that much between runs), against `library`'s 14: rects about
+  15 to 20, deferred 9 to 11, layers 3, bloom 1.6, height 1.5, output 1.1.
+  A nudge, kept, is about 5 to 6 ms; a frame where everything moves costs a
+  whole one. Taking one thing out at a time (`still, whole`, ms of rects):
+  procedural textures are most of the rects pass, 20 to 8 without them, the
+  backdrop's noise alone about 7.5 and the pebbles about 7; the layered
+  materials, heights, lamps, wells and labels each cost 1 to 4 of the frame.
+  The textures are paid for every fragment drawn, and about 84% of the
+  backdrop is covered by tiles drawn after it: a depth prepass of each
+  opaque rect's fully covered interior, tested early in the rect pass,
+  would skip those fragments exactly.
 - **Kept frames checked on the web and Android**: every swatch, driven by
   clicks in headless Chromium on WebGPU (1x, 2x) and WebGL2, matches the
   same frame drawn whole after a resize; on the emulator the GPU tests pass

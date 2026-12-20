@@ -1,0 +1,114 @@
+// The worst frame the renderer is asked for, to measure rather than to look at.
+//
+// Each thing that makes a frame cost more is turned all the way up:
+//
+// - Every pixel is a surface: the lighting pass skips only what nothing
+//   covers, and here nothing is left uncovered.
+// - Every surface is a layered material -- brushed metal with a grain,
+//   lacquer, cloth -- so the layers pass runs and the lighting reads it.
+// - Tiles stand tall and sink deep, alternately, under a low key and wide
+//   occlusion, so the shadow march finds something taller near every pixel
+//   and cannot stop early.
+// - 288 lamps, past the 256 emitters after which every rect writes
+//   emission, and a wide bloom.
+// - Every tile has a well, a lamp, a pointer stroke and a label over it, so
+//   the G-buffer is written several times a pixel.
+// - With `auto` on, a wave runs across every tile, so every frame changes
+//   all of it and a kept frame saves nothing. `flip` turns the whole field
+//   over, for `retained_cost`'s moving frames.
+//
+//     cargo run --release -p fairlightui-view --example retained_cost swatches/stress.fui
+
+lighting {
+  key_azimuth = -35deg
+  key_elevation = 22deg
+  key_softness = 20deg
+  shadow_strength = 0.6
+  ao_strength = 1.4
+  ao_radius = 10px
+  bloom_strength = 0.15
+  bloom_threshold = 1.0
+  bloom_radius = 24px
+}
+
+materials {
+  backdrop_cloth = {
+    roughness = 0.8, sheen = 0.7, sheen_roughness = 0.4
+    texture = noise, texture_scale = 6px, texture_relief = 0.5px, texture_tone = 0.1
+  }
+  brushed = {
+    roughness = 0.35, metallic = 1, anisotropy = 0.7, grain = linear(0deg)
+    texture = streaks, texture_scale = 3px, texture_tone = 0.08, texture_stretch = 40
+  }
+  turned = { roughness = 0.3, metallic = 1, anisotropy = 0.6, grain = radial }
+  lacquer = { roughness = 0.5, metallic = 0, clearcoat = 1, clearcoat_roughness = 0.05 }
+  velvet = { roughness = 0.9, sheen = 1, sheen_roughness = 0.3, texture = pebbles, texture_scale = 4px, texture_relief = 1px }
+}
+
+palette {
+  backdrop = { albedo = #3a3c40, material = backdrop_cloth }
+  steel = { albedo = #b8bcc0, material = brushed }
+  dial = { albedo = #c4c8ce, material = turned }
+  red_lacquer = { albedo = #8a2a24, material = lacquer }
+  blue_velvet = { albedo = #2a3a6a, material = velvet }
+  well = { albedo = #202226, material = velvet }
+  ink = { albedo = #e8e8e8, material = lacquer }
+}
+
+model {
+  auto: bool = true
+  flip: bool = false
+}
+
+let finishes = [steel, red_lacquer, blue_velvet, dial]
+let hues = [#ff5a4a, #ffb030, #50e070, #40c0ff, #b070ff, #ffffff]
+let cols = 24
+let rows = 12
+
+scene {
+  size = (1600px, 900px)
+  finish = backdrop
+
+  column {
+    pin = 10px; gap = 4px
+    for j in 0 .. rows {
+      row {
+        gap = 4px
+        for i in 0 .. cols {
+          let parity = (i + j) - floor((i + j) / 2) * 2
+          let sign = if model.flip { -1 } else { 1 }
+          let wave = if model.auto { sin(t * 120deg - (i + j) * 25deg) } else { 0 }
+          let height = sign * (if parity == 0 { 14px } else { -10px }) + wave * 6px
+          let k = (i + 3 * j) - floor((i + 3 * j) / 4) * 4
+          let h = (2 * i + j) - floor((2 * i + j) / 6) * 6
+          stack {
+            size = (62px, 68px); radius = 6px
+            elevation = height; profile = dome(70deg)
+            transition = spring(400ms)
+            finish = finishes[k]
+            border = (1px, dial)
+
+            stack {
+              pin = 8px; radius = 4px
+              elevation = -4px; profile = bevel(2px)
+              finish = well
+            }
+            stack {
+              at = (24px, 12px); size = (14px, 14px); radius = 7px
+              elevation = 3px; profile = dome
+              finish = { albedo = hues[h] * 0.15, emission = hues[h] * (4 + 4 * wave), material = lens }
+            }
+            path {
+              at = (16px, 30px); size = (30px, 20px)
+              d = "M 0 1 L 0.5 0 L 1 1"; stroke = (2px, ink); cap = round
+            }
+            text {
+              at = (6px, 52px); w = 50px
+              content = "{j}.{i}"; size = 8px; weight = 700; finish = ink
+            }
+          }
+        }
+      }
+    }
+  }
+}
