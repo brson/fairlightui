@@ -1,0 +1,11 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 17081e33ffec17b7bbc1bd999bc84b44441529dd0e21618a51261b591a3aa39b # shrinks to s = "a\r\n\r\n𝄞aaaaaaaaa𝄞\r\na\r\n\r\n\r\n\r\n\r\n\r\n\u{200d}a\r\n\r\n€\r\n𝄞a𝄞aa"
+cc 33eed091f2d2a9236c6e8af5ef1845ce7ab380d0a8a91e106af0ece8fc4128a4 # shrinks to start = "a€€\r\n𝄞\r\na\r\na\r\n𝄞🏽a𝄞a€𝄞a🏽aaaaaaaa\r\naaaa\r\n\r\n\r\naaaaaaaaaaaaa\r\n\r\naaaaa€a\r\na\r\naaa\r\naaaa𝄞a€𝄞\r\naa\r\n\r\n🏽🏽🏽a\u{301}aaaa\r\n\r\n€𝄞aaaaaa\r\n\r\n\r\na\r\naaaaa€aa👍\r\na\r\n€", ops = [Insert(0, "")]
+cc df3baa916ecd4920bb62b53f7665dce13ae1f9231b3811840651f5b6701aa44d # shrinks to chars = ["𝄞", "\r\n", "a", "🏽", "\r\n", "\r\n", "\u{200d}", "a", "\u{200d}", "a", "\r\n", "\r\n", "\u{200d}", "ab", "\r\n", "\r\n", "𝄞", "€", "𝄞", "\r\n", "€", "\r\n", "a", "a", "👍", "a"], at = 0
+cc 94083918dc9014c01e8cc287246729d52e72db10f05d8a593df4bc98f253c6aa # shrinks to a = "a", b = "\r", c = ""
+cc f4b29c90f1ca2ca54d9b31b028a8c647012a6de379b546535d880dc7945db285 # shrinks to start = "\r\naa\r\n𝄞🏽a𝄞a𝄞\u{301}a\t𝄞\u{200d}𝄞\u{200d}aa\u{200d}\t\taa€aa𝄞a\t€a\u{200d}\r\na\u{200d}a𝄞𝄞𝄞a𝄞𝄞aaa𝄞aa\u{200d}a🏽𝄞\r\n𝄞\r\na𝄞a𝄞a€🏽𝄞aa𝄞\u{200d}a€👍𝄞a\r\naabaa𝄞a\u{200d}\r\n𝄞€𝄞\r\n𝄞aaa\u{200d}aa𝄞🏽𝄞𝄞a𝄞a\u{200d}👍a𝄞\u{200d}a\ta\u{301}a𝄞€👍€a\u{200d}a𝄞aa👍a\u{200d}\u{200d}\u{200d}𝄞\r\n\u{301}aaa\r\n🏽\u{301}aa𝄞\r\n\u{301}\r\n\u{200d}\t\r\naaaba\r\n\u{301}€🏽a\r\na𝄞\u{301}\u{200d}a\u{301}aaaba🏽a𝄞\u{200d}", ops = [Insert(1091601303093742266, "a𝄞é\r\nb\t👍\r🇺\t\r\n"), Insert(8946948529205115451, "é\r🇸b"), Slice(9106365263767114050, 13249896642811561272), Delete(10850678299100581176, 10277552638761619732), Insert(17996358547428504312, "\n🇸🇺b🇺\n🏽"), Insert(2636443810841776077, "\r\n\u{301}"), Slice(4067557536920901315, 15313139587885026604), Delete(1915303968497665558, 12434496177936501182), Slice(5225519326547169412, 2313100364828504598), Replace(10786165081133699510, 9001910597084926766, "\n\n𝄞🏽\r\nab\t\n\t🏽\n")]

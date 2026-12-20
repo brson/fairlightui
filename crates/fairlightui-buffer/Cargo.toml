@@ -1,0 +1,23 @@
+[package]
+name = "fairlightui-buffer"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "Text for fairlightui's code editor: a rope on a sum tree"
+
+[dependencies]
+rmx.workspace = true
+fairlightui-sumtree.workspace = true
+
+# crop is the rope this one is tested against, edit for edit; see
+# botdocs/plan-code-editor.md.
+[dev-dependencies]
+rmx = { workspace = true, features = ["proptest"] }
+crop = { version = "0.4.3", features = ["utf16-metric"] }
+
+# `--cfg rope_small` makes chunks hold at most 24 bytes, as the crate's own
+# tests and fuzzing always do, so that the integration tests reach many
+# chunks with little text.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(rope_small)", "cfg(fuzzing)"] }

@@ -7,6 +7,7 @@ master, on pull requests, and by hand from the Actions tab.
 |-----|--------|------|
 | `test` | Linux, macOS, Windows | `cargo test --all`, which is `just test` |
 | `rt` | Linux | `just test-rt`: `fairlightui-rt` under loom, Miri and ThreadSanitizer; see [the real-time channels](rt.md) |
+| `buffer` | Linux | `just test-buffer`: `fairlightui-sumtree` and `fairlightui-buffer` against crop at small sizes, under Miri and ThreadSanitizer, and fuzzed for a minute; see [the code editor's plan](plan-code-editor.md) |
 | `formal` | Linux | `just test-formal 0 1000`: the Lean proofs and the oracle |
 | `formal (long)` | Linux | nightly, its own workflow: ten thousand more oracle seeds |
 | `web` | Linux | the web host built for `wasm32-unknown-unknown` |

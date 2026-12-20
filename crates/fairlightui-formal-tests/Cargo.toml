@@ -13,6 +13,8 @@ fairlightui-core.workspace = true
 fairlightui-lang = { workspace = true, features = ["formal"] }
 
 [dev-dependencies]
-# Only the derivation oracle's tests read the derive crate; the library does
-# not.
+# Only the derivation oracle's tests read the derive crate, and only the text
+# summary oracle's the rope's; the library reads neither.
 fairlightui-derive.workspace = true
+fairlightui-buffer.workspace = true
+fairlightui-sumtree.workspace = true

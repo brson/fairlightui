@@ -4,7 +4,8 @@ A plan for a text editing widget at the scale a code editor needs: files of
 tens of thousands of lines, syntax colouring, many selections, and typing
 that never waits on the size of the file. Written December 2026, before any
 of it was built. The first step, measuring what a screen of code costs to
-draw, is [below](#the-glyph-bench).
+draw, is [below](#the-glyph-bench); the second and third, the sum tree and
+the rope on it, are [built](#what-is-built).
 
 ## Who it is for
 
@@ -40,6 +41,77 @@ In order:
 - **Text goes through the material and lighting passes**, as every other
   label does, and we see what it costs. A flat path for text is the
   fallback if it does not hold up, and the bench below is what says.
+
+## What is built
+
+The sum tree and the rope, with no editor on them yet.
+
+- **`crates/fairlightui-sumtree`**: `SumTree<T: Item>`, persistent, nodes
+  of six to twelve shared by `Arc` and copied by `Arc::make_mut` when
+  written, with no `unsafe`. `split` and `append` in O(log n);
+  `splice`, which replaces a run of items in the one leaf that holds them
+  when it can, and splits and appends when it cannot; `summary_between`,
+  the sum of a range in O(log n), since summaries need not subtract; and a
+  `Cursor` that seeks, steps both ways, and keeps where it is in whatever
+  `Dimension` it is asked to, the whole summary, a pair, or nothing. A seek
+  adds up only the dimension it is by, so a seek by bytes adds bytes,
+  however much a summary holds: Zed's design, which the first cut, adding
+  whole summaries, showed the need of.
+- **`crates/fairlightui-buffer`**: `Rope`, chunks of at most 256 bytes and
+  at least 122 (unless the only one) as immutable `Arc<str>`, never cut
+  inside a char or a `\r\n`. `TextSummary` counts bytes, chars, UTF-16
+  units, lines, and the first, last and longest line's chars. Edits
+  (`replace`, `insert`, `delete`), `slice`, chunk iteration, every
+  conversion between bytes, chars, UTF-16 units and points, `line_range`,
+  `summary_to` and `summary_in`, and grapheme boundaries across chunks.
+  Not yet: anchors, undo, and the display map.
+
+How it is checked, which is most of the work:
+
+| What | Where | Run by |
+| --- | --- | --- |
+| The tree against a `Vec`: every op, every seek both ways, `summary_between` and `splice` by two dimensions, with zero-width items so `Bias` matters, and every earlier version kept and checked after later edits | `sumtree/src/tests.rs`, nodes of two to four | `just test` |
+| The rope against a `String`: edits, slices, every conversion at every place, line ranges, grapheme boundaries against `unicode-segmentation`, `summary_in` of every range, and snapshots | `buffer/src/rope/tests.rs`, chunks of 24 bytes | `just test` |
+| The invariants after every operation: node bounds, heights, every kept summary right, chunk bounds, no `\r\n` split | `SumTree::check`, `Rope::check` | every test |
+| The rope against crop, edit for edit, with lines and UTF-16 compared at every boundary | `buffer/tests/crop.rs` | `just test` at full sizes, `just test-buffer` at small |
+| `TextSummary` as a monoid: `of (a ++ b) = add (of a) (of b)` for all text, associativity and identity on the summaries text has, and what `of` counts against plain definitions | `formal/Fairlight/Proofs/Text.lean` | `just formal-build` |
+| `TextSummary::of` against the Lean model's | `formal-tests/tests/text_oracle.rs` | `just test-formal` |
+| `TextSummary::of`, which counts by bytes, against the char-at-a-time loop the model transcribes | `a_summary_counts_what_a_char_at_a_time_does` | `just test` |
+| Snapshots read and dropped on other threads while the original is edited | `buffer/tests/snapshots.rs` | `just test`; ThreadSanitizer and Miri in `just test-buffer` |
+| Undefined behaviour | Miri over the unit tests and the snapshot test | `just test-buffer` |
+| Edits from a fuzzer against a `String` | `buffer/fuzz`, small chunks and nodes under `--cfg fuzzing` | `just fuzz-buffer`, a minute of it in `just test-buffer` |
+
+CI runs `just test-buffer` as its `buffer` job ([CI](ci.md)).
+
+Three things say the checks can fail. Planted bugs in the tree (a node
+let overflow by one, a split's halves swapped, an in-place splice let
+past the next leaf, a leaf let overflow in place) and in the rope (no
+`\r\n` rule, a wrong join of line lengths, no merging of small chunks, the
+wrong bias at an edit's start) were each caught, with a shrunk
+counterexample. ThreadSanitizer, given the snapshot test written for
+crop's `Rope` instead, reports crop 0.4.3's data race in its `tiny_arc`,
+and nothing for ours. And the Lean model found one real gap, below.
+
+What the checks found:
+
+- **`TextSummary`'s laws hold only of summaries text has.** With no `\n`
+  the first and last lines are one line, so must be the same length, and
+  no line is longer than the longest; a summary made by hand need not be
+  so, and then `add` is not associative and the default is not its
+  identity (`add_assoc_not_all`, `add_zero_not_all`). Its fields were
+  public. They are private to the crate now, and `Summary` asks for the
+  laws only on the summaries items have and their sums.
+- **An edit that ended at a leaf's last item always took the slow way**,
+  and the slow way left the edited chunk last in its leaf, so typing in
+  one place took it every time after: 6.5 us a keystroke. A leaf could not
+  tell whether the end of the range was the next leaf's first item; its
+  parent can, and now says.
+- **Splitting a leaf summed its chunks' text again**, as making one does.
+  Summaries are carried now.
+
+Against crop it is within two times on lookups, and between three and
+eleven on edits, where 0.56 us a keystroke is still far inside a frame;
+see [the numbers](#the-rope-against-crop).
 
 ## Why a `text_field` will not grow into it
 
@@ -87,9 +159,12 @@ A rope: the sum tree over chunks of text. Positions are bytes, as in
 `TextEdit` and HarfRust's clusters; the chunk summary counts bytes, line
 breaks (`\n`, with `\r\n` kept within a chunk), UTF-16 units (which language
 servers count in), and the longest line, which the horizontal scrollbar
-wants and no rope crate keeps. Chunks are small gap buffers, as crop's are,
-so typing in one place moves few bytes. Undo is transactions of edits
-rather than copies of the text. Places in the text that must survive edits
+wants and no rope crate keeps. The plan was gap-buffer chunks, as crop's
+are; as built, chunks are at most 256 bytes and never changed, an edit
+making new ones for the few it touches, so a leaf a snapshot shares is
+copied as pointers, and moving 256 bytes is cheap enough that a gap would
+save little. Undo is transactions of edits rather than copies of the
+text. Places in the text that must survive edits
 around them (carets, diagnostics, folds, the top of the view) are anchors
 that edits move.
 
@@ -176,8 +251,9 @@ expose a window of text around the caret, as AccessKit's text ranges allow.
 
 1. **The glyph bench**: a screen of code through the renderer as it is.
    Done.
-2. **The sum tree**, generic, with its invariants checked.
-3. **The rope** on it, tested against a `String` and against crop.
+2. **The sum tree**, generic, with its invariants checked. Done.
+3. **The rope** on it, tested against a `String` and against crop. Done;
+   anchors and undo as transactions are next, on the same tree.
 4. **A read-only view**: one node, the lines in view only, monospace, a
    gutter, scrolling a file of a million lines within a frame.
 5. **Editing**: selections, undo as transactions, the keymap, the system
@@ -242,6 +318,44 @@ Not measured: building and laying out the scene, which is the document's
 cost and is measured by `bench.rs`; denser text than this source; a
 discrete GPU; and the 4K rows at a scale factor of 2, which is what the
 size column there amounts to (13 px at 2x is about the 24 px row).
+
+## The rope against crop
+
+`crates/fairlightui-buffer/examples/rope_cost.rs`, on a 1 MB file made of
+`fairlightui-core/src/ui.rs` repeated, the same edits to both ropes, the
+median of five runs, on an AMD Ryzen 7 7840U, December 2026.
+Nanoseconds per operation:
+
+| | ours | crop | ratio |
+| --- | --- | --- | --- |
+| build from 1 MB | 847,000 | 123,000 | 6.9x |
+| build from 10 MB | 9,790,000 | 1,600,000 | 6.1x |
+| type a char | 559 | 51 | 11x |
+| backspace a grapheme (crop: a char) | 608 | 64 | 9.5x |
+| replace a few bytes at random | 1,170 | 269 | 4.4x |
+| snapshot, edit, drop the snapshot | 1,621 | 555 | 2.9x |
+| start of line n | 197 | 134 | 1.5x |
+| line of byte b | 213 | 106 | 2.0x |
+| UTF-16 units before byte b | 214 | 104 | 2.1x |
+| a screen of 60 lines | 20,540 | 13,621 | 1.5x |
+
+Where it started: typing a char was 19 us, 320 times crop. Three changes
+took it to 0.56 us: carrying summaries through a split instead of
+summing chunks' text again, splicing in the leaf (and the parent telling
+a leaf when the range ends at the next leaf's first item), and seeking by
+one dimension instead of adding whole summaries. Counting by bytes, with a
+path for ASCII, halved building.
+
+What is left, none of it needed for a keystroke to fit in a frame a
+thousand times over:
+
+- **Typing is still a new chunk** of up to 256 bytes, allocated and
+  summed, where crop moves a gap in a 2 KB buffer. A chunk edited in
+  place when the tree holds the only reference to it, as a `String`, would
+  close most of it.
+- **Building sums with a scalar loop**; crop counts newlines with SIMD.
+- **A seek starts from the root** each time; a cursor that goes forward
+  from where it is would make an edit's second seek nearly free.
 
 ## Ropey and crop
 

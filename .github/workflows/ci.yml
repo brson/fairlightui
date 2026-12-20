@@ -71,6 +71,25 @@ jobs:
       - name: Loom, Miri and ThreadSanitizer
         run: just test-rt
 
+  # The sum tree and the rope: crop at small sizes, Miri, ThreadSanitizer
+  # and a minute of fuzzing, as `just test-buffer` runs them. See
+  # botdocs/plan-code-editor.md.
+  buffer:
+    name: buffer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri, rust-src
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just,cargo-fuzz
+      - name: crop at small sizes, Miri, ThreadSanitizer and fuzzing
+        run: just test-buffer
+
   formal:
     name: formal
     runs-on: ubuntu-latest

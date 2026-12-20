@@ -13,6 +13,7 @@ its type checker.
 - [What is modelled](#what-is-modelled)
 - [What is proved](#what-is-proved)
 - [Derivations](#derivations)
+- [Text summaries](#text-summaries)
 - [What it found](#what-it-found)
 - [Running it](#running-it)
 - [Keeping it true](#keeping-it-true)
@@ -683,6 +684,72 @@ record written in it, which nothing makes, still holds its parts, which an
 At 500 seeds, 825 whole numbers go bare, 54 of them in containers bound to
 names, where holding the `let` as it is made 771 and 46.
 
+## Text summaries
+
+The code editor's rope (`crates/fairlightui-buffer`, see
+[the plan](plan-code-editor.md)) keeps a `TextSummary` at each node of its
+sum tree and finds a place by bytes, chars, UTF-16 code units or lines by
+adding the summaries before it. It cuts text into chunks wherever it
+likes, so its sums are the text's only if the summary of two runs side by
+side is the sum of theirs. `formal/Fairlight/Text.lean` models the
+summary, and `formal/Fairlight/Proofs/Text.lean` proves that it is.
+
+| Lean | Rust (`summary.rs`) |
+|------|------|
+| `Point`, `Point.plus` | `Point`, `Point::plus` |
+| `Char.utf16Len` | `char::len_utf16` |
+| `TextSummary` | `TextSummary` |
+| `TextSummary.zero` | `TextSummary::default` |
+| `TextSummary.of` | `TextSummary::of` |
+| `TextSummary.add` | `<TextSummary as Summary>::add` |
+
+Text is a `List Char`. `of` is the definition a char at a time: a fold of
+`step` over the chars, carrying the summary and the chars of the line so
+far, and `finish` for what follows the loop. The Rust's `of` was that loop
+when the model was written; it now counts bytes, a line at a time, with a
+path of its own for ASCII, which is several times faster. The model is
+kept as the definition, and the oracle holds the faster Rust to it, as
+does `a_summary_counts_what_a_char_at_a_time_does` in the rope's own
+tests, against the same loop in Rust, where Lean is not installed.
+
+**The homomorphism** (`of_append`). The summary of text cut anywhere is
+the sum of the pieces':
+
+```
+of (a ++ b) = add (of a) (of b)
+```
+
+**The monoid.** `Point.plus` is associative with `Point.zero` its identity
+(`Point.plus_assoc`, `Point.zero_plus`, `Point.plus_zero`). `add` is
+associative with `zero` its identity on each side (`add_assoc`,
+`zero_add`, `add_zero`), but only of summaries text has: `Wf`, that with
+no `\n` the first and last lines are one, and neither is longer than the
+longest. `wf_of` says every `of` is `Wf`, and `wf_add` that sums keep it.
+Of every summary the laws fail: `add_zero_not_all` is one whose last line
+is longer than its longest, and `add_assoc_not_all` three where the middle
+one, with no `\n`, has a first line and a last line of different lengths.
+When the model was written, the sum tree's `Summary` asked for the laws
+outright, and `TextSummary`'s fields were public, so a summary built by
+hand rather than by `of` and `add` could have broken the tree's sums. The
+counterexamples changed both: `Summary` now asks for the laws on the
+summaries items have and their sums, and `TextSummary`'s fields are
+private to the crate, so that `of` and `add` are the only ways to make
+one, and every one is `Wf`.
+
+**What `of` counts**, against plain definitions rather than the loop:
+`of_bytes`, `of_chars` and `of_utf16` are the sums of each char's size;
+`of_row` is the count of `\n`; `of_column` is the UTF-8 length of
+`lastLine`, the chars after the last `\n`; `of_first` and `of_last` are
+the lengths of `firstLine` and `lastLine`; and `of_longest` is
+`maxLength (splitLines text)`, the longest of the fragments between
+`\n`s, of which `splitLines_length` says there is one more than there are
+`\n`s.
+
+The oracle's `summary` query takes text in pieces, each a list of code
+points, and answers the summary of all of it, of each piece, and of the
+pieces added from the left and from the right; `tests/text_oracle.rs`
+holds the Rust to it (see [Running it](#running-it)).
+
 ## What it found
 
 Modelling `check`'s rules for a form found the check pass and the readers
@@ -992,6 +1059,14 @@ built, and not reading such an instance's scene is caught in the first
 five hundred seeds. Seeds come
 from `FORMAL_PLACES_SEED` and `FORMAL_PLACES_COUNT`.
 
+**Text summaries** (`tests/text_oracle.rs`, in `just test-formal`):
+twenty texts a seed, each cut into up to eight pieces, a quarter of them
+empty, of chars picked mostly from `\n`, `\r` and `a`, and otherwise one of
+each UTF-8 length and either side of each boundary between them, up to
+`\u{10ffff}`. The Rust's `TextSummary::of` of the whole and of each piece,
+and its `add` of the pieces from the left and from the right, must be the
+oracle's. Seeds come from `FORMAL_TEXT_SEED` and `FORMAL_TEXT_COUNT`.
+
 **Whole documents** (`tests/binding_tests.rs`, in `just test`). Every
 theorem starts from `Holds tys vals`: each name holds a value of its
 type. The model has names and not the walk that binds them, so
@@ -1032,7 +1107,11 @@ the model too:
    broke; decide whether the law or the change is wrong.
 3. `just test-formal`. A disagreement says where the transcription and the
    Rust differ.
-4. A new constructor in `Ty` or `Value` goes in `Fairlight/Json.lean`,
+4. A change to what `crates/fairlightui-buffer/src/summary.rs` counts
+   changes `Fairlight/Text.lean` the same way, and `just test-formal`'s
+   `text_oracle` holds the two to each other. A change to how it counts
+   the same things changes nothing in Lean.
+5. A new constructor in `Ty` or `Value` goes in `Fairlight/Json.lean`,
    `crates/fairlightui-formal-tests/src/lib.rs`'s encoding, and its
    generators.
 

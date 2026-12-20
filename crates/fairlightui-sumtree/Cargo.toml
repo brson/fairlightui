@@ -1,0 +1,21 @@
+[package]
+name = "fairlightui-sumtree"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "A persistent B-tree whose nodes keep the sum of what is under them"
+
+# Nothing else: the tree is generic, and the buffer, the display map and
+# anything later build on it.
+[dependencies]
+
+[dev-dependencies]
+rmx = { workspace = true, features = ["proptest"] }
+
+# `--cfg sumtree_small` makes nodes hold two to four children, as the
+# crate's own tests and fuzzing always do, so that a test of something
+# built on the tree reaches deep trees with little data; see
+# botdocs/plan-code-editor.md.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(sumtree_small)", "cfg(fuzzing)"] }

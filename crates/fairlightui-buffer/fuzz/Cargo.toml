@@ -1,0 +1,25 @@
+[package]
+name = "fairlightui-buffer-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+arbitrary = { version = "1", features = ["derive"] }
+fairlightui-buffer = { path = ".." }
+
+# A workspace of its own: cargo-fuzz builds with a nightly and sanitizer
+# flags that the main workspace's build should not share.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "edits"
+path = "fuzz_targets/edits.rs"
+test = false
+doc = false
+bench = false

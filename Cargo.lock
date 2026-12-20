@@ -843,6 +843,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "790eea4361631c5e7d22598ecd5723ff611904e3344ce8720784c93e3d83d40b"
 
 [[package]]
+name = "crop"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2fa28d21af9044d49bcfb1eceddeeb9fadc6a17207c6a1bf0d841ef0bd9ad36e"
+dependencies = [
+ "str_indices",
+]
+
+[[package]]
 name = "crossbeam"
 version = "0.8.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1191,6 +1200,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fairlightui-buffer"
+version = "0.1.0"
+dependencies = [
+ "crop",
+ "fairlightui-sumtree",
+ "rustmax",
+]
+
+[[package]]
 name = "fairlightui-cli"
 version = "0.1.0"
 dependencies = [
@@ -1241,9 +1259,11 @@ dependencies = [
 name = "fairlightui-formal-tests"
 version = "0.1.0"
 dependencies = [
+ "fairlightui-buffer",
  "fairlightui-core",
  "fairlightui-derive",
  "fairlightui-lang",
+ "fairlightui-sumtree",
  "rustmax",
 ]
 
@@ -1339,6 +1359,13 @@ version = "0.1.0"
 dependencies = [
  "loom",
  "rtrb",
+]
+
+[[package]]
+name = "fairlightui-sumtree"
+version = "0.1.0"
+dependencies = [
+ "rustmax",
 ]
 
 [[package]]
@@ -4325,6 +4352,12 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
+
+[[package]]
+name = "str_indices"
+version = "0.4.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d08889ec5408683408db66ad89e0e1f93dff55c73a4ccc71c427d5b277ee47e6"
 
 [[package]]
 name = "strict-num"

@@ -51,6 +51,12 @@ line, and writes one answer per line to stdout, in order:
                            its kind, or a failure where it made nothing;
                            null outside what both have; see
                            `Fairlight/Bridge.lean`)
+{"summary": [[C, …], …]}  →  [S, [S, …], S, S]
+                          (pieces of text, each a list of code points: the
+                           TextSummary.of of all of it, of each piece, and
+                           the add of the pieces' from the left and from the
+                           right; S is [bytes, chars, utf16, row, column,
+                           first, last, longest]; see `Fairlight/Text.lean`)
 ```
 
 Terms are encoded as `Fairlight/Json.lean` says.
@@ -66,6 +72,15 @@ def bound (j : Json) : Except String (List (String × Value)) := do
   (← j.getArr?).toList.mapM fun x => do
     let (n, x) ← pair x
     return ((← n.getStr?), (← Value.fromJson x))
+
+def Fairlight.TextSummary.toJson (s : TextSummary) : Json :=
+  Json.arr (#[s.bytes, s.chars, s.utf16, s.lines.row, s.lines.column, s.firstLineChars,
+    s.lastLineChars, s.longestLineChars].map Lean.toJson)
+
+/-- Pieces of text, each as `[C, …]` of its chars' code points. -/
+def pieces (j : Json) : Except String (List (List Char)) := do
+  (← j.getArr?).toList.mapM fun p => do
+    (← p.getArr?).toList.mapM fun c => return Char.ofNat (← c.getNat?)
 
 def answer (q : Json) : Except String Json := do
   let (k, v) ← single q
@@ -152,6 +167,12 @@ def answer (q : Json) : Except String Json := do
       let (n, cv) ← pair x
       return ((← n.getStr?), (← Bridge.cvalFromJson cv))
     return Bridge.answer env (← Derive.cexpr e)
+  | "summary" =>
+    let ps ← pieces v
+    let sums := ps.map TextSummary.of
+    return Json.arr #[(TextSummary.of ps.flatten).toJson, Json.arr (sums.map (·.toJson)).toArray,
+      (sums.foldl TextSummary.add TextSummary.zero).toJson,
+      (sums.foldr TextSummary.add TextSummary.zero).toJson]
   | "fits" =>
     let (a, b) ← pair v
     return Json.bool (fits (← Ty.fromJson a) (← Ty.fromJson b))
