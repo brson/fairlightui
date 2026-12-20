@@ -1,0 +1,212 @@
+# A code editor widget
+
+A plan for a text editing widget at the scale a code editor needs: files of
+tens of thousands of lines, syntax colouring, many selections, and typing
+that never waits on the size of the file. Written December 2026, before any
+of it was built. The first step, measuring what a screen of code costs to
+draw, is [below](#the-glyph-bench).
+
+## Who it is for
+
+In order:
+
+1. **Editing `.fui` in the inspector.** The viewer already shows a scene's
+   document and writes revisions to it (`Sidebar::apply`'s revisions,
+   `Document::rewrite`); editing the source in place, beside the scene it
+   draws, is the first use. The language's own lexer and checker in
+   `fairlightui-lang` say what to colour and what is wrong.
+2. **synth4's language** (`synth4-lang-syntax`, edited today with
+   `s4l-mode.el`): the same widget with another language's colouring, which
+   is what keeps the colouring behind an interface from the start.
+3. **The agent-relay client** in brson/devscripts, whose chat screen is a
+   long, read-only transcript of markdown, plus diffs and a prompt typed
+   into. Read-only, styled runs, and the first that wants proportional
+   text.
+
+## Decisions taken
+
+- **The buffer is a rope from a crate**, not our own. Which one (`ropey`,
+  `crop`) is chosen when the buffer is built, by what each gives for
+  snapshots, line lookup and UTF-16 offsets.
+- **Monospace for the first version.** Code is the main use. Nothing is to
+  assume it beyond the first version's layout: lines are still shaped (so
+  ligatures, emoji, CJK at double width and tabs come out right), positions
+  in a line come from the shaped glyphs and not from `column * advance`,
+  and the line layout is behind a type that a proportional face, as the
+  relay's transcript wants, can fill differently.
+- **Text goes through the material and lighting passes**, as every other
+  label does, and we see what it costs. A flat path for text is the
+  fallback if it does not hold up, and the bench below is what says.
+
+## Why a `text_field` will not grow into it
+
+What [text entry](text-entry.md) built is right for a field and wrong at
+this scale, in three places:
+
+- **The text is a slot.** A focused field copies the slot's string into a
+  `TextEdit` and writes it back with `Action::SetText`. At 50,000 lines that
+  is a copy of the file per keystroke, through an intent.
+- **Every caret stop is in the semantics.** `TextField::stops` is a byte
+  and an x for every grapheme boundary, measured after layout, every frame:
+  one per character of the file.
+- **A text command is one run, in one finish, shaped when drawn.** Code
+  wants a colour per token, squiggles, selection behind the text and hints
+  between it, and wants a line shaped once and kept.
+
+The design's answer to scale applies unchanged ([design](fairlightui-design.md), §2.2):
+bound the tree, do not make the traversal incremental. The editor is **one
+leaf node** in its document. What it edits lives in Rust, behind a
+controller, not in slots, and what it draws each frame is the lines in view.
+The scene is still rebuilt every frame; the buffer and the shaped lines are
+kept between frames, as `layout::Retained` and `ScrollList` keep theirs.
+
+## The layers
+
+From the text up.
+
+### Buffer
+
+A rope: edits and line lookups in O(log n); byte, char, line and column,
+and UTF-16 offsets (which language servers count in); and immutable
+snapshots that are cheap to take, so colouring and search can run on another
+thread against the text as it was. Undo is transactions of edits rather
+than copies of the text. Places in the text that must survive edits around
+them (carets, diagnostics, folds, the top of the view) are anchors that
+edits move.
+
+### Selections
+
+Many from the start, even with one shown at first: adding them to a design
+built for one is the expensive way round. Each keeps a goal x for moving
+between lines of different lengths. `TextEdit`'s grapheme and word steps
+carry over.
+
+### Display map
+
+What turns buffer lines into rows on screen, as layers: tabs expanded,
+folds collapsed, lines soft-wrapped, and blocks (an inline diagnostic, a
+hint) put between rows. Soft wrap is the hard layer, since the scrollbar
+needs the wrapped height of the whole file: wrapped in the background, or
+estimated and corrected as it is learned. Not in the first version.
+
+### Line layout
+
+A line is shaped once by HarfRust and kept, by its text and its style.
+Only the lines in view are shaped. A very long line (5 MB of minified
+JavaScript on one line) is shaped a window at a time and never whole.
+Hitting a caret and placing one read these, not the semantics plane.
+
+### Viewport
+
+Where the view is scrolled to is an anchor line and an offset in pixels,
+not a total in pixels, so an edit above the view does not move it. A drag
+that selects past the edge scrolls. Horizontal scrolling for long lines.
+A gutter of line numbers.
+
+### Drawing
+
+The editor shapes, so the display list should take its glyphs already
+placed, with a colour each: a new command beside `Cmd::Text`, which carries
+an unshaped `TextSpec` and is shaped when drawn. Rectangles for the
+selection, the current line and the gutter. All of it through the material
+and lighting passes, by the decision above.
+
+### Input
+
+`KeyPress` goes to commands (`move_down`, `select_word`, `indent`) through a
+keymap, rather than keys matched in the router, which also leaves room for
+other bindings, Emacs's among them. Composition needs a preedit that can be
+anywhere in the text and `set_ime_cursor_area` at the caret. The **system
+clipboard**, which text entry left as a decision, is no longer optional.
+
+### Colouring
+
+Incremental, off the main thread, on a snapshot. Spans a few edits old are
+moved through those edits rather than making a frame wait. Behind a trait
+that `fairlightui-lang` implements for `.fui` first, and synth4's language
+second. Tree-sitter is not needed for either, and it is C, which the web
+build would have to carry.
+
+### Accessibility
+
+A screen reader cannot be handed 50,000 lines as one string; the semantics
+expose a window of text around the caret, as AccessKit's text ranges allow.
+
+## Risks
+
+- **Slug without bands, at this many glyphs.** Every fragment of a glyph
+  loops over all of that glyph's curves, and bands were never needed for
+  labels. A screen of code is thousands of glyphs, drawn in more than one
+  pass, which is why it was measured first.
+- **Shaping a page of new lines in a frame** while scrolling fast. The
+  cache is what makes it fit; it has to be measured with the cache cold.
+- **Android and the web** inherit text entry's open questions: GameActivity
+  for a real IME, and a hidden `<textarea>` on the web that mirrors the text
+  near the caret.
+
+## Order
+
+1. **The glyph bench**: a screen of code through the renderer as it is.
+2. **The buffer**: the rope chosen, wrapped, property-tested against a
+   `String`.
+3. **A read-only view**: one node, the lines in view only, monospace, a
+   gutter, scrolling a file of a million lines within a frame.
+4. **Editing**: selections, undo as transactions, the keymap, the system
+   clipboard.
+5. **Colouring `.fui`**, and placed glyphs with a colour each in the display
+   list.
+6. **In the inspector**, editing the document beside its scene.
+7. **Soft wrap, folding, search, composition.**
+8. **synth4's language**, then the relay client and proportional text.
+
+## The glyph bench
+
+`crates/fairlightui-gpu/examples/code_cost.rs` draws a window of real Rust
+(lines of `display.rs` and `ui.rs` from `fairlightui-core`), one text
+command a line as a view of the lines in sight would, in Roboto Mono at 10,
+13, 16 and 24 px, lit by the studio rig as every label is. It draws each
+four ways: the same lines every frame, one line further each frame, a page
+further each frame (every line new, so shaped), and the rows with no text,
+which is the floor. Medians of 120 frames, GPU times from timestamps.
+
+    cargo run --release -p fairlightui-gpu --example code_cost [W H]
+
+On an AMD Radeon 780M (integrated, RADV), December 2026:
+
+| window | size | glyphs | GPU, empty | GPU, with text | text adds | placing, still | placing, a new page |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1800x1120 | 10 px | 3219 | 3.16 | 5.33 | 2.2 | 0.46 | 0.80 |
+| 1800x1120 | 13 px | 2516 | 3.59 | 5.69 | 2.1 | 0.38 | 0.60 |
+| 1800x1120 | 24 px | 1435 | 3.55 | 5.75 | 2.2 | 0.22 | 0.35 |
+| 3840x2160 | 10 px | 5290 | 13.60 | 15.46 | 1.9 | 0.99 | 1.73 |
+| 3840x2160 | 13 px | 4470 | 12.73 | 17.11 | 4.4 | 0.95 | 1.56 |
+| 3840x2160 | 24 px | 2577 | 14.06 | 17.80 | 3.7 | 0.55 | 0.90 |
+
+Milliseconds. The empty floor at 4K moves by a millisecond from row to row, so differences there are rough; the G-buffer pass alone, where the text is drawn, goes from 3.5-3.8 ms empty to 6.0-7.9 with text. What it says:
+
+- **Text holds up at a laptop's window size.** A full screen of code adds
+  about 2 ms of GPU time to a 3.5 ms floor, well inside a 60 Hz frame on an
+  integrated GPU. Drawing it through the material and lighting passes, as
+  decided, stays.
+- **All of the cost is in the G-buffer pass** (`rects` in the timing). The
+  height, deferred, bloom and output passes cost the same with text as
+  without, since they are full-screen passes whatever is in the frame.
+  Plain text has no relief, so it adds nothing to the height pass.
+- **The cost follows glyph area, not glyph count.** 1435 glyphs at 24 px
+  cost what 3219 at 10 px do. Every fragment loops over all of its glyph's
+  curves, about 28 a glyph in Roboto Mono, which is what bands would cut.
+  Bands are the lever if text cost ever matters; at this size it does not.
+- **At 4K it is the floor, not the text, that is too much.** The empty
+  frame is already 13.6 ms on this GPU, almost all of it the full-screen
+  lighting passes. That is a cost of the renderer at that resolution
+  whatever is drawn, and belongs to the renderer's work, not the editor's.
+- **Shaping a page fits in a frame.** Placing an unchanged screen costs
+  0.2 to 1 ms, because every glyph is placed again each frame; a new page,
+  shaped from nothing, adds about as much again. Scrolling fast through a
+  file is fine. Placing only what changed would take the first half away,
+  and is what kept line layouts in the editor would do anyway.
+
+Not measured: building and laying out the scene, which is the document's
+cost and is measured by `bench.rs`; denser text than this source; a
+discrete GPU; and the 4K rows at a scale factor of 2, which is what the
+size column there amounts to (13 px at 2x is about the 24 px row).

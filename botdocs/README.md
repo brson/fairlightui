@@ -55,3 +55,4 @@ Read in this order:
 - [Physically-based metadata on Slint drawing primitives](report-slint-material-metadata.md)
 - [Soft edges](design-soft-edges.md) -- the `edge` profile, concave and S-curve per side, and carving one node out of another: built, and still tried out
 - [Text entry](text-entry.md) -- a plan for typing into fields, on the desktop, the web, plugins and Android, and the first slice, built on the desktop
+- [A code editor widget](plan-code-editor.md) -- a plan: editing code at scale, for `.fui` in the inspector first, and what a screen of code costs to draw
