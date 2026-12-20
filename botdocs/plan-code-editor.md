@@ -4,8 +4,9 @@ A plan for a text editing widget at the scale a code editor needs: files of
 tens of thousands of lines, syntax colouring, many selections, and typing
 that never waits on the size of the file. Written December 2026, before any
 of it was built. The first step, measuring what a screen of code costs to
-draw, is [below](#the-glyph-bench); the second and third, the sum tree and
-the rope on it, are [built](#what-is-built).
+draw, is [below](#the-glyph-bench); the second to fourth, the sum tree,
+the rope and buffer on it, and a read-only view, are
+[built](#what-is-built).
 
 ## Who it is for
 
@@ -44,8 +45,8 @@ In order:
 
 ## What is built
 
-The sum tree, the rope, and a buffer that keeps its history, with no
-editor on them yet.
+The sum tree, the rope, a buffer that keeps its history, and a read-only
+view of it, scrolled and drawn a screenful at a time.
 
 - **`crates/fairlightui-sumtree`**: `SumTree<T: Item>`, persistent, nodes
   of six to twelve shared by `Arc` and copied by `Arc::make_mut` when
@@ -80,6 +81,18 @@ editor on them yet.
   and is kept so by order maintenance; see [the buffer](#the-buffer).
   Not yet: grouping keystrokes into one transaction after the fact,
   telling consumers what changed since a version, and the display map.
+- **`crates/fairlightui-editor`**: `Viewport`, where a view is scrolled
+  to, as an anchor at the start of the top line and how many pixels into
+  it, so an edit above the view leaves its text where it was; the lines
+  any of which is in view, the first's place, and the scrollbar's
+  fraction and share. `View` is a buffer, a viewport and a `Look` (a mono
+  font, measured, and its finishes), drawn as three leaves in a row: the
+  gutter's numbers, the text, which takes the wheel, and a scrollbar
+  with a thumb. The gutter and the text are each one node of the new
+  `Paint::Lines` in `fairlightui-core`: lines one under another, clipped
+  to the box, flattened to a `Cmd::Text` a line, so a million lines cost
+  the screenful in view; see [the view](#the-view). The `view` example
+  shows a file, or a million lines of this workspace's code.
 
 How it is checked, which is most of the work:
 
@@ -97,6 +110,9 @@ How it is checked, which is most of the work:
 | The buffer against a model that keeps every char ever inserted with the edit that made it and the edit that last deleted it: text, hidden text, every anchor made (what it is and where it resolves) after every edit, undo, redo and nested transaction, and snapshots afterwards; undo checked again against the texts before and after each transaction | `buffer/src/buffer/tests.rs`, labels of 16 bits so that labelling again happens all the time | `just test`, and with nodes of two to four in `just test-buffer` |
 | The buffer's invariants after every operation: fragments nonempty, labels increasing and in range, each shown as its edits say, as long in all as the two ropes; a piece for every fragment, every edit's text covered once | `Buffer::check` | every buffer test |
 | Edits from a fuzzer against a `String` | `buffer/fuzz/fuzz_targets/edits.rs`, small chunks and nodes under `--cfg fuzzing` | `just fuzz-buffer edits`, a minute of it in `just test-buffer` |
+| The viewport against what a view is, through edits, scrolls, resizes and the scrollbar: the rows drawn are those that overlap the view, and some unless it has no height; the first row's place; the scrollbar's fraction back to the same place; an edit that does not reach the top line's start leaving that line at the top, as far into it | `editor/src/viewport/tests.rs` | `just test` |
+| The view drawn: only the lines in view, a number and a line each, half a line out at the top when scrolled so; tabs and the columns that fit; a wheel notch and a thumb dragged, through the router, scrolling it | `editor/src/view/tests.rs` | `just test` |
+| `Paint::Lines` flattened: a text a line, at its place, empty lines skipped, clipped to its box | `core/src/display.rs` | `just test` |
 | The buffer from a fuzzer, by its public API only: text against a stack of texts, anchors back where they were after undo and redo, anchors never passing each other, snapshots unchanged | `buffer/fuzz/fuzz_targets/buffer.rs` | `just fuzz-buffer buffer`, a minute of it in `just test-buffer` |
 
 CI runs `just test-buffer` as its `buffer` job ([CI](ci.md)).
@@ -281,7 +297,8 @@ expose a window of text around the caret, as AccessKit's text ranges allow.
    **the buffer**: anchors and undo as transactions, on the same tree.
    Done.
 4. **A read-only view**: one node, the lines in view only, monospace, a
-   gutter, scrolling a file of a million lines within a frame.
+   gutter, scrolling a file of a million lines within a frame. Done,
+   in Rust; as an element of the language with the inspector.
 5. **Editing**: selections, undo as transactions, the keymap, the system
    clipboard.
 6. **Colouring `.fui`**, and placed glyphs with a colour each in the display
@@ -433,6 +450,47 @@ again, each landing in a fresh fragment. All of it is far inside a
 frame, and what would cut most is merging: typing and backspacing in one
 transaction could extend the fragment and piece the last keystroke made
 rather than make new ones, so a run of keystrokes cost one fragment.
+
+## The view
+
+The view is drawn by Rust, as `typography` and `finish` are, rather than
+as an element of the language: the inspector, which is the first to edit
+in a document, is when the language gets one, with a controller behind
+it as the browser's lists have. What it draws each frame is a few
+nodes: the gutter and the text are a node each, of `Paint::Lines`, which
+the display list turns into a text command a line, as `Paint::Columns`
+turns into columns, so layout sees three boxes however many lines show.
+Each line is still one run in one finish and shaped when drawn; placed
+glyphs with a colour each are step 6's.
+
+`crates/fairlightui-editor/examples/view_cost.rs`, a million lines (39
+MB) of `ui.rs` over and over, at 1800x1120 in 13 px mono, with the
+bundled shaper's metrics; building, laying out and flattening, without
+the renderer, whose cost for a screen of code is [the glyph
+bench](#the-glyph-bench)'s:
+
+| | us, median | worst of 400 |
+| --- | --- | --- |
+| a frame, still | 61 | 100 |
+| a frame, a line further each | 64 | 105 |
+| a frame, a page further each | 62 | 149 |
+| a `scroll_by` anywhere in the text | 0.6 | |
+
+Making the buffer of 39 MB takes 61 ms. What is not done, and what is
+rough:
+
+- **The scrollbar's value is an `f32`** share of the text, as every
+  control's is, so near the end of a million lines of 16 px it places
+  the view to about a pixel, and a wheel notch there is three lines
+  give or take a pixel. Fine for now; a control with a value in lines
+  would be exact.
+- **The wheel scrolls whole notches.** It reaches the view as the text's
+  value, so a trackpad's smooth scrolling is notches too.
+- **Tabs count chars**, so a wide char before a tab puts the stop a
+  column late, and a line is cut at the columns that fit, without
+  horizontal scrolling.
+- **`Look`'s finishes are fixed**, a dark scheme's, rather than a
+  theme's.
 
 ## Ropey and crop
 

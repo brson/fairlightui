@@ -1047,6 +1047,29 @@ fn emit_paint(
                 });
             }
         }
+        Paint::Lines { lines, font, align, height, top, finish } => {
+            if lines.is_empty() || finish.is_invisible() {
+                return;
+            }
+            out.cmds.push(Cmd::PushClip(rect));
+            for (i, line) in lines.iter().enumerate() {
+                if line.is_empty() {
+                    continue;
+                }
+                let y = rect.y + top + i as f32 * height;
+                out.cmds.push(Cmd::Text {
+                    rect: Rect::new(rect.x, y, rect.w, *height),
+                    spec: TextSpec { text: line.clone(), font: font.clone(), align: *align, ..Default::default() },
+                    finish: *finish,
+                    physical,
+                    id: node.id,
+                    key,
+                    motion,
+                    entry,
+                });
+            }
+            out.cmds.push(Cmd::PopClip);
+        }
         Paint::Columns { values, finish } => {
             if !values.is_empty() && !finish.is_invisible() {
                 out.cmds.push(Cmd::Columns {
@@ -1071,7 +1094,7 @@ mod tests {
     use crate::layout::solve;
     use crate::node::{Layout as L, Style};
     use crate::semantics::{Actions, Role};
-    use crate::text::{FixedMetrics, Font};
+    use crate::text::{FixedMetrics, Font, Str, TextAlign};
 
     fn run(build: impl FnOnce(&mut Builder), root: Node, w: f32, h: f32) -> DisplayList {
         let mut b = Builder::new();
@@ -1627,6 +1650,49 @@ mod tests {
         assert_eq!(*id, Some(Id::new("wave")));
         // The rect is the box, so bounds and hit-testing see one control.
         assert_eq!(*rect, Rect::new(0.0, 0.0, 20.0, 20.0));
+    }
+
+    #[test]
+    fn lines_are_a_text_each_one_under_another_clipped_to_their_box() {
+        let lines: Arc<[Str]> = [Str::from("one"), Str::from(""), Str::from("three")].into();
+        let dl = run(
+            |b| {
+                b.leaf(Node {
+                    style: Style::stack().at(10.0, 20.0).size(100.0, 30.0),
+                    paint: Paint::Lines {
+                        lines,
+                        font: Font::new(10.0),
+                        align: TextAlign::Right,
+                        height: 12.0,
+                        top: -4.0,
+                        finish: Color::WHITE.into(),
+                    },
+                    ..Default::default()
+                });
+            },
+            Node::new(Style::stack().fill()),
+            200.0,
+            200.0,
+        );
+        let boxed = Rect::new(10.0, 20.0, 100.0, 30.0);
+        let texts: Vec<_> = dl
+            .cmds
+            .iter()
+            .filter_map(|c| match c {
+                Cmd::Text { rect, spec, .. } => Some((*rect, spec.text.to_string(), spec.align)),
+                _ => None,
+            })
+            .collect();
+        // An empty line draws nothing, and keeps its place.
+        assert_eq!(
+            texts,
+            [
+                (Rect::new(10.0, 16.0, 100.0, 12.0), "one".to_string(), TextAlign::Right),
+                (Rect::new(10.0, 40.0, 100.0, 12.0), "three".to_string(), TextAlign::Right),
+            ]
+        );
+        assert_eq!(dl.cmds.first(), Some(&Cmd::PushClip(boxed)));
+        assert_eq!(dl.cmds.last(), Some(&Cmd::PopClip));
     }
 
     #[test]

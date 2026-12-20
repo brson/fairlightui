@@ -8,7 +8,7 @@ use crate::geom::Corners;
 use crate::semantics::Semantics;
 use crate::material::{MaterialId};
 use crate::relief::{Relief};
-use crate::text::TextSpec;
+use crate::text::{Font, Str, TextAlign, TextSpec};
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
@@ -607,6 +607,16 @@ pub enum Paint {
     /// `a_zoomed_series_keeps_its_columns_rather_than_gaining_detail`; the fix
     /// is a `Cmd::Columns` the renderer expands after the fit.
     Columns { values: Arc<[Column]>, finish: Finish },
+    /// Lines of text one under another, each `height` tall, clipped to the
+    /// node's box: what a code view draws of the lines in view.
+    ///
+    /// The first line's top is `top` below the box's, which is at or above
+    /// it when the view is scrolled part way into a line. Each line is one
+    /// [`Cmd::Text`](crate::display::Cmd::Text) as drawn, set in `font` and
+    /// `align` across the box's width. One layout box rather than a node a
+    /// line, for the reason [`Paint::Columns`] is: nothing in it is laid
+    /// out but by its line.
+    Lines { lines: Arc<[Str]>, font: Font, align: TextAlign, height: f32, top: f32, finish: Finish },
 }
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
@@ -863,7 +873,7 @@ impl Node {
             Paint::Path { fill, stroke, .. } => {
                 (fill.as_mut(), stroke.as_mut().map(|s| &mut s.finish))
             }
-            Paint::Columns { finish, .. } => (Some(finish), None),
+            Paint::Columns { finish, .. } | Paint::Lines { finish, .. } => (Some(finish), None),
         };
         body.into_iter().chain(outline)
     }

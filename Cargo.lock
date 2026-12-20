@@ -1256,6 +1256,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fairlightui-editor"
+version = "0.1.0"
+dependencies = [
+ "fairlightui-buffer",
+ "fairlightui-core",
+ "fairlightui-desktop",
+ "fairlightui-host",
+ "fairlightui-text",
+ "rustmax",
+]
+
+[[package]]
 name = "fairlightui-formal-tests"
 version = "0.1.0"
 dependencies = [

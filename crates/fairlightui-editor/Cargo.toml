@@ -1,0 +1,18 @@
+[package]
+name = "fairlightui-editor"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "fairlightui's code editor: a view of a buffer, the lines in view only"
+
+[dependencies]
+rmx.workspace = true
+fairlightui-buffer.workspace = true
+fairlightui-core.workspace = true
+
+[dev-dependencies]
+rmx = { workspace = true, features = ["proptest"] }
+fairlightui-desktop.workspace = true
+fairlightui-host.workspace = true
+fairlightui-text.workspace = true

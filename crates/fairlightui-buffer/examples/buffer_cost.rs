@@ -143,7 +143,7 @@ fn main() {
                 b.end_transaction();
                 b
             },
-            |b| drop(b.undo()),
+            |b| { b.undo(); },
         ),
     );
 
