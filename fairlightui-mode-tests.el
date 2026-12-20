@@ -128,7 +128,7 @@
                   "uilib/heading.fui"
                   "uilib/prelude.fui"
                   "uilib/stacked_slider.fui"
-                  "crates/fairlightui-view/src/inspector.fui"))
+                  "crates/fairlightui-inspector/src/inspector.fui"))
     (let* ((src (with-temp-buffer (insert-file-contents path) (buffer-string)))
            (out (fui--reindent src)))
       (unless (equal src out)
