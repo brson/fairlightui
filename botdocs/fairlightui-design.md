@@ -664,9 +664,10 @@ unprivileged panels plan](plan-panels.md).
 
 Consequences worth naming:
 
-- **Damage tracking would be a diff.** Compare frames; the union of changed
-  rects is the damage region. Slint spends 33k lines
-  (`partial_renderer.rs`) achieving this against a live property graph.
+- **Damage tracking is a diff.** Compare frames; the union of changed
+  instances is the damage region, and the lighting's reach widens it (§3.3c).
+  Slint spends 33k lines (`partial_renderer.rs`) achieving this against a
+  live property graph.
 - **Snapshot tests are trivial and GPU-free** (§6).
 - **A scene is a file.** The viewer serializes a `Scene` -- a list with its
   materials and rig -- as a `.flui`, so producing a scene and rendering one are
@@ -887,6 +888,60 @@ pixels; the deferred pass is the largest, and the key's shadow march most of
 that. Commands outside the viewport are dropped by `flatten`, so the list is
 bounded by the screen. Current numbers are in
 [fairlightui-progress.md](fairlightui-progress.md).
+
+### 3.3c Drawing only what was drawn, and only what changed
+
+All of it is in `crates/fairlightui-gpu/src/damage.rs`.
+
+**Every full-screen pass is scissored.** A frame's passes run over a
+`Plan`: a region for the G-buffer, one per level of the pyramid and of the
+bloom chain, one for `lit` and one for the output. Outside them each pass
+would write what its target already holds. A frame drawn whole starts from
+targets cleared, which are the last frame of a scene with nothing in it,
+so its regions are what differs from that: everything drawn, and as far as
+bloom spreads it. A layer of chrome over the window therefore costs the
+pixels it covers, and an empty one costs nothing. The deferred pass also
+returns early where nothing covers a pixel.
+
+**A retained frame draws again only what changed.** Pixel mode
+(`render_magnified`), which is how the viewer draws every scene, keeps its
+1:1 frame, and with it a `Retained`: attachments of its own and everything
+the last frame was drawn from (`Drawing`). The next frame is compared with
+it:
+
+- **Anything frame-wide differs** -- the globals, which hold the whole rig and
+  the size, the format, the table of layers, or whether the layers pass runs
+  -- and the frame is drawn whole. So is the first, and any after the
+  texture is made again (`Retained::forget`).
+- **Otherwise the instances are compared**, each kind as a sequence,
+  aligned from both ends and pairwise where the middle is the same length.
+  An instance is the same if its bytes are, with its indices into the curve
+  texture taken out, and so are the entries those indices read: an entry
+  that moved draws the same, and one rewritten in place (a path re-flattened,
+  a meter's columns) does not. The quads of the ones that differ, old and new,
+  are the region of the G-buffer to clear and draw again.
+- **Each pass's region follows from what it reads**, never a margin set by
+  eye. The pyramid's levels halve the region as a texel reads three by three
+  above it. `lit` grows by `light_reach`: the normal's neighbours, the
+  widest texel occlusion reads (twice its size: a bilinear tap reaches a
+  texel and a half, and odd levels are not quite halved), and the longest
+  shadow march. It is then cut to what any surface covers in either frame,
+  since a pixel nothing covers is written as nothing. Bloom goes down the
+  chain by the same halving and back up by the tent's reach, and since a down
+  pass reads the level above in place, that level is drawn again wherever it
+  is read. The output takes `lit`'s region and the top bloom level's.
+- **Nothing changed is no pass at all**: the target already holds the frame.
+
+`a_retained_frame_redrawn_in_part_is_the_frame_drawn_whole` steps a scene
+through edits of every kind under rigs with and without each long-reaching
+term and holds every frame to the one drawn whole, bit for bit. Halving the
+occlusion term's reach fails it; so does dropping bloom's climb up the chain.
+
+**What it costs.** Occlusion's reach is the large one: the prelude's
+`ao_radius` reads the pyramid out to about 320 device pixels at 2x, so a
+control that changes relights some 500 px round it, and bloom's coarse
+levels spread further still. At 3840x2160 a nudged control costs about a
+third of a whole frame; a still frame costs nothing.
 
 ### 3.3b Procedural texture
 

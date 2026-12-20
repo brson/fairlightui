@@ -67,7 +67,9 @@ const HEIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 /// What an [`Image`] is read back from.
 const READBACK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
+mod damage;
 mod pixels;
+use damage::{Drawing, Plan, Region, Retained};
 pub use pixels::Magnify;
 mod swapchain;
 pub use swapchain::{Swapchain, Target};
@@ -654,62 +656,15 @@ fn height_levels(width: u32, height: u32) -> u32 {
     (32 - width.min(height).max(1).leading_zeros()).min(9)
 }
 
-/// The device pixels a frame's full-screen passes need to run over, as
-/// `(x0, y0, x1, y1)`: everything drawn, and as far again as bloom spreads it.
-/// Outside, every pass would write what its target was cleared to.
-fn drawn_bounds(frame: &Frame<'_>, width: u32, height: u32, bloom_levels: u32) -> (u32, u32, u32, u32) {
-    let Some(r) = frame
-        .display
-        .cmds
-        .iter()
-        .filter_map(|c| c.rect())
-        .filter(|r| !r.is_empty())
-        .reduce(|a, b| a.union(&b))
-    else {
-        return (0, 0, 0, 0);
-    };
-    // A pixel for antialiasing and the normal's neighbours; the bloom chain's
-    // reach is about two of its deepest texels, each a tent wider by the
-    // radius.
-    let spread = if bloom_levels > 0 {
-        (2u32 << bloom_levels) as f32 * (2.0 + frame.lighting.bloom_radius.max(0.0) / 16.0)
-    } else {
-        0.0
-    };
-    let pad = 4.0 + spread;
-    let clamp = |v: f32, hi: u32| v.clamp(0.0, hi as f32) as u32;
-    (
-        clamp((r.x - pad).floor(), width),
-        clamp((r.y - pad).floor(), height),
-        clamp((r.x + r.w + pad).ceil(), width),
-        clamp((r.y + r.h + pad).ceil(), height),
-    )
-}
-
-/// `bounds` at a level `shift` halvings down, `size` large, widened to every
-/// texel whose footprint meets it and one more for the filters that reach a
-/// neighbour.
-fn scissor_at(bounds: (u32, u32, u32, u32), shift: u32, size: (u32, u32)) -> (u32, u32, u32, u32) {
-    let (x0, y0, x1, y1) = bounds;
-    if x1 <= x0 || y1 <= y0 {
-        return (0, 0, 0, 0);
-    }
-    let lo = |v: u32, n: u32| (v >> shift).saturating_sub(1).min(n);
-    let hi = |v: u32, n: u32| (v.div_ceil(1 << shift) + 1).min(n);
-    let (ax, ay) = (lo(x0, size.0), lo(y0, size.1));
-    (ax, ay, hi(x1, size.0) - ax, hi(y1, size.1) - ay)
-}
-
-fn mip_size((w, h): (u32, u32), level: u32) -> (u32, u32) {
-    ((w >> level).max(1), (h >> level).max(1))
-}
-
-fn bloom_size((mut w, mut h): (u32, u32), shift: u32) -> (u32, u32) {
-    for _ in 0..shift {
-        w = (w / 2).max(1);
-        h = (h / 2).max(1);
-    }
-    (w, h)
+/// What `upload_geometry` built and uploaded.
+struct Geometry {
+    glyphs: Vec<GlyphInst>,
+    fills: Vec<StrokeInst>,
+    strokes: Vec<StrokeInst>,
+    /// The curve texture's rows, as written.
+    data: Vec<f32>,
+    /// The curve texture, or `None` when there was nothing to put in it.
+    bind: Option<wgpu::BindGroup>,
 }
 
 /// The highest elevation in a display list, and never below the plane, which
@@ -1626,6 +1581,8 @@ pub struct Renderer {
     /// points. The coverage each one needs is factored in the shader rather
     /// than copied -- see `rect_alpha` and friends.
     rect_grain_pipeline: wgpu::RenderPipeline,
+    clear_rects_pipeline: wgpu::RenderPipeline,
+    clear_grain_pipeline: wgpu::RenderPipeline,
     glyph_grain_pipeline: wgpu::RenderPipeline,
     stroke_grain_pipeline: wgpu::RenderPipeline,
     fill_grain_pipeline: wgpu::RenderPipeline,
@@ -2657,7 +2614,47 @@ impl Renderer {
             "fill grain", "stroke_vs", "fill_grain_fs",
             std::mem::size_of::<StrokeInst>() as u64, &stroke_attrs, &glyph_layout);
 
+        // A retained frame's partial redraw clears its region by drawing the
+        // clear values over it, unblended; see `clear_fs`.
+        let bare_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("clear"),
+            bind_group_layouts: &[],
+            immediate_size: 0,
+        });
+        let clear_pipeline = |label: &'static str, fs: &'static str, formats: &[wgpu::TextureFormat]| {
+            let targets: Vec<Option<wgpu::ColorTargetState>> = formats
+                .iter()
+                .map(|&format| Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL }))
+                .collect();
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&bare_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("fullscreen_vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(fs),
+                    compilation_options: Default::default(),
+                    targets: &targets,
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let clear_rects_pipeline =
+            clear_pipeline("clear", "clear_fs", &[ALBEDO_FORMAT, HDR_FORMAT, MATERIAL_FORMAT, HDR_FORMAT]);
+        let clear_grain_pipeline = clear_pipeline("clear grain", "clear_grain_fs", &[HDR_FORMAT, HDR_FORMAT]);
+
         Renderer {
+            clear_rects_pipeline,
+            clear_grain_pipeline,
             timing: None,
             stamps: None,
             targets: Vec::new(),
@@ -2767,7 +2764,7 @@ impl Renderer {
         height: u32,
         dither: f32,
         layers: &mut Layers,
-    ) -> (u32, Vec<[f32; 4]>) {
+    ) -> (Globals, Vec<Instance>, Vec<[f32; 4]>) {
         let g = Globals {
             viewport: [width as f32, height as f32],
             _pad0: [0.0; 2],
@@ -2818,7 +2815,7 @@ impl Renderer {
         // that refused light on area instead. `deferred_fs` grants it now, and
         // `bloom_cut_fs` gets what was refused.
         if instances.is_empty() {
-            return (0, columns);
+            return (g, instances, columns);
         }
         let needed = instances.len() as u64;
         if needed > self.instance_capacity {
@@ -2831,7 +2828,7 @@ impl Renderer {
             });
         }
         self.queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&instances));
-        (instances.len() as u32, columns)
+        (g, instances, columns)
     }
 
     /// Upload glyph curves, a series' columns and an edge profile's sides,
@@ -2853,7 +2850,7 @@ impl Renderer {
         frame: &Frame<'_>,
         columns: &[[f32; 4]],
         layers: &mut Layers,
-    ) -> (u32, u32, u32, Option<wgpu::BindGroup>) {
+    ) -> Geometry {
         let glyphs = build_glyphs(frame.display, frame.glyphs, layers);
         let glyph_curves = glyph_curves(frame);
         // Columns are numbered from the end of the glyph curves, and segments
@@ -2861,7 +2858,7 @@ impl Renderer {
         let (strokes, fills, segments) =
             build_strokes(frame.display, glyph_curves + columns.len(), layers);
         if glyph_curves == 0 && columns.is_empty() && strokes.is_empty() && fills.is_empty() {
-            return (0, 0, 0, None);
+            return Geometry { glyphs, fills, strokes, data: Vec::new(), bind: None };
         }
 
         // Two RGBA32F texels per entry: a curve is (p0, p1) then (p2, unused);
@@ -2967,7 +2964,7 @@ impl Renderer {
         if !glyphs.is_empty() {
             self.queue.write_buffer(&self.glyph_instances, 0, bytemuck::cast_slice(&glyphs));
         }
-        (glyphs.len() as u32, strokes.len() as u32, fills.len() as u32, Some(bind))
+        Geometry { glyphs, fills, strokes, data, bind: Some(bind) }
     }
 
     /// Run all three passes into `target`, replacing what was there.
@@ -2981,7 +2978,7 @@ impl Renderer {
         width: u32,
         height: u32,
     ) {
-        self.render_composed(frame, target, format, width, height, Compose::Replace, dither_step(format));
+        self.render_composed(frame, target, format, width, height, Compose::Replace, dither_step(format), None);
     }
 
     /// The same, composited over what is already in `target`.
@@ -3005,7 +3002,7 @@ impl Renderer {
         if !frame.display.cmds.iter().filter_map(|c| c.rect()).any(|r| !r.is_empty()) {
             return;
         }
-        self.render_composed(frame, target, format, width, height, Compose::Over, dither_step(format));
+        self.render_composed(frame, target, format, width, height, Compose::Over, dither_step(format), None);
     }
 
     /// Time every frame from now on, or stop.
@@ -3061,33 +3058,28 @@ impl Renderer {
         height: u32,
         compose: Compose,
         dither: f32,
+        mut retained: Option<&mut Retained>,
     ) {
+        assert!(
+            retained.is_none() || compose == Compose::Replace,
+            "a retained frame replaces what it is drawn into"
+        );
         let began = web_time::Instant::now();
         // Looked up before anything of the renderer's is borrowed, since it
         // may add a pipeline. Safe for the reason given where it is used.
         let output_pipeline = self.output_pipeline(format, compose) as *const wgpu::RenderPipeline;
         let mut layers = Layers::new(frame.materials, frame.display.scale);
-        let (count, columns) = self.upload(frame, width, height, dither, &mut layers);
+        let (globals, rects, columns) = self.upload(frame, width, height, dither, &mut layers);
+        let count = rects.len() as u32;
         let instanced = web_time::Instant::now();
-        let (glyph_count, stroke_count, fill_count, curve_bind) =
-            self.upload_geometry(frame, &columns, &mut layers);
+        let geometry = self.upload_geometry(frame, &columns, &mut layers);
+        let (glyph_count, stroke_count, fill_count) =
+            (geometry.glyphs.len() as u32, geometry.strokes.len() as u32, geometry.fills.len() as u32);
+        let curve_bind = geometry.bind.clone();
         let shaped = web_time::Instant::now();
         let rect_curves = curve_bind.as_ref().unwrap_or(&self.curve_stub);
         if !layers.slots.is_empty() {
             self.queue.write_buffer(&self.layers, 0, bytemuck::cast_slice(&layers.slots));
-        }
-
-        // Reuse last frame's attachments unless the size moved. See `Targets`
-        // for what this is worth, which is most of the frame.
-        match self.targets.iter().position(|t| t.size == (width, height)) {
-            Some(i) => {
-                let t = self.targets.remove(i);
-                self.targets.insert(0, t);
-            }
-            None => {
-                self.targets.insert(0, Targets::build(&self.device, &self.queue, width, height));
-                self.targets.truncate(TARGET_SIZES);
-            }
         }
         // Whether anything in this frame is brushed, coated or fuzzed decides
         // two things at once: whether the layers pass runs, and whether the
@@ -3103,11 +3095,72 @@ impl Renderer {
                 m.anisotropy > 0.0 || m.clearcoat > 0.0 || m.sheen > 0.0
             })
         });
-        if self.targets[0].binds[usize::from(layered)].is_none() {
-            let b = Binds::build(&self.device, &self.tex_layout, &self.sampler, &self.dfg, &self.targets[0], layered);
-            self.targets[0].binds[usize::from(layered)] = Some(b);
+
+        // Everything the frame is drawn from, to compare with the next.
+        let size = (width, height);
+        let drawing = Drawing {
+            size,
+            format,
+            globals,
+            slots: layers.slots.clone(),
+            layered,
+            rects,
+            fills: geometry.fills,
+            strokes: geometry.strokes,
+            glyphs: geometry.glyphs,
+            data: geometry.data,
+        };
+
+        // Reuse last frame's attachments unless the size moved. See `Targets`
+        // for what this is worth, which is most of the frame. A retained
+        // frame has its own, which hold the last frame it drew.
+        let mut pooled = None;
+        match retained.as_deref_mut() {
+            Some(r) => {
+                if r.targets.as_ref().is_none_or(|t| t.size != size) {
+                    r.targets = Some(Targets::build(&self.device, &self.queue, width, height));
+                    r.last = None;
+                }
+            }
+            None => {
+                pooled = Some(match self.targets.iter().position(|t| t.size == size) {
+                    Some(i) => self.targets.remove(i),
+                    None => Targets::build(&self.device, &self.queue, width, height),
+                });
+            }
         }
-        let targets = &self.targets[0];
+
+        // What each pass runs over: for a retained frame whose last frame is
+        // comparable, what changed since; for any other, everything drawn,
+        // over targets cleared. See `damage`.
+        let last = retained.as_deref().and_then(|r| r.last.as_ref());
+        let plan = match last.and_then(|last| Some((drawing.changed_since(last)?, last.covered()))) {
+            Some((changed, was)) => {
+                let covered = was.union(drawing.covered());
+                Plan::new(false, changed, covered, size, &globals, height_levels(width, height), bloom_levels(width, height))
+            }
+            None => {
+                let covered = drawing.covered();
+                Plan::new(true, covered, covered, size, &globals, height_levels(width, height), bloom_levels(width, height))
+            }
+        };
+        if !plan.cleared && plan.is_empty() {
+            // Nothing differs: what was drawn last is this frame already.
+            if let Some(r) = retained {
+                r.last = Some(drawing);
+            }
+            return;
+        }
+
+        let targets: &mut Targets = match retained.as_deref_mut() {
+            Some(r) => r.targets.as_mut().expect("built above"),
+            None => pooled.as_mut().expect("taken above"),
+        };
+        if targets.binds[usize::from(layered)].is_none() {
+            let b = Binds::build(&self.device, &self.tex_layout, &self.sampler, &self.dfg, targets, layered);
+            targets.binds[usize::from(layered)] = Some(b);
+        }
+        let targets = &*targets;
         let binds = targets.binds[usize::from(layered)].as_ref().expect("built above");
         let albedo = &targets.albedo;
         let gbuffer = &targets.gbuffer;
@@ -3131,10 +3184,15 @@ impl Renderer {
         // between frames at one size; the chain is allocated either way and
         // this only decides whether the passes run over it.
         let bloom = (frame.lighting.bloom_strength > 0.0).then_some(targets.bloom.as_slice());
-        let drawn = drawn_bounds(frame, width, height, bloom.map_or(0, |b| b.len() as u32));
-        let clip = |pass: &mut wgpu::RenderPass<'_>, shift: u32, size: (u32, u32)| {
-            let (x, y, w, h) = scissor_at(drawn, shift, size);
+        let clip = |pass: &mut wgpu::RenderPass<'_>, region: Region| {
+            let (x, y, w, h) = region.scissor();
             pass.set_scissor_rect(x, y, w, h);
+        };
+        // Cleared where the frame starts from nothing, and otherwise kept,
+        // the part to be drawn again cleared by drawing the clear over it.
+        let fresh = |clear: wgpu::Color| wgpu::Operations {
+            load: if plan.cleared { wgpu::LoadOp::Clear(clear) } else { wgpu::LoadOp::Load },
+            store: wgpu::StoreOp::Store,
         };
 
         let mut enc = self.device.create_command_encoder(&Default::default());
@@ -3156,10 +3214,7 @@ impl Renderer {
         };
 
         {
-            let clear = wgpu::Operations {
-                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                store: wgpu::StoreOp::Store,
-            };
+            let clear = fresh(wgpu::Color::TRANSPARENT);
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("rects"),
                 color_attachments: &[
@@ -3177,15 +3232,7 @@ impl Renderer {
                         // to one, because a pixel nothing drew is undimmed
                         // rather than blacked out, and `unmix` reads this as
                         // the value to unmix toward.
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color {
-                                r: 0.0,
-                                g: 0.0,
-                                b: 1.0,
-                                a: 0.0,
-                            }),
-                            store: wgpu::StoreOp::Store,
-                        },
+                        ops: fresh(wgpu::Color { r: 0.0, g: 0.0, b: 1.0, a: 0.0 }),
                     }),
                     Some(wgpu::RenderPassColorAttachment {
                         view: material,
@@ -3206,6 +3253,11 @@ impl Renderer {
                 timestamp_writes: stamp("rects"),
                 ..Default::default()
             });
+            if !plan.cleared {
+                clip(&mut pass, plan.gbuffer);
+                pass.set_pipeline(&self.clear_rects_pipeline);
+                pass.draw(0..3, 0..1);
+            }
             if count > 0 {
                 pass.set_pipeline(&self.rect_pipeline);
                 pass.set_bind_group(0, &self.globals_bind, &[]);
@@ -3264,10 +3316,7 @@ impl Renderer {
                     view,
                     depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
+                    ops: fresh(wgpu::Color::TRANSPARENT),
                 })
             };
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -3276,6 +3325,11 @@ impl Renderer {
                 timestamp_writes: stamp("layers"),
                 ..Default::default()
             });
+            if !plan.cleared {
+                clip(&mut pass, plan.gbuffer);
+                pass.set_pipeline(&self.clear_grain_pipeline);
+                pass.draw(0..3, 0..1);
+            }
             if count > 0 {
                 pass.set_pipeline(&self.rect_grain_pipeline);
                 pass.set_bind_group(0, &self.globals_bind, &[]);
@@ -3325,17 +3379,17 @@ impl Renderer {
             for i in 0..levels.len() - 1 {
                 steps.push((&self.height_down_pipeline, &levels[i + 1]));
             }
-            for (level, ((pipeline, target), group)) in (0u32..).zip(steps.into_iter().zip(&binds.height)) {
+            for (&region, ((pipeline, target), group)) in plan.pyramid.iter().zip(steps.into_iter().zip(&binds.height)) {
+                if !plan.cleared && region.is_empty() {
+                    continue;
+                }
                 let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("height"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                         view: target,
                         depth_slice: None,
                         resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            store: wgpu::StoreOp::Store,
-                        },
+                        ops: fresh(wgpu::Color::TRANSPARENT),
                     })],
                     timestamp_writes: stamp("height"),
                     ..Default::default()
@@ -3343,7 +3397,7 @@ impl Renderer {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &self.globals_bind, &[]);
                 pass.set_bind_group(1, group, &[]);
-                clip(&mut pass, level, mip_size((width, height), level));
+                clip(&mut pass, region);
                 pass.draw(0..3, 0..1);
             }
         }
@@ -3355,10 +3409,7 @@ impl Renderer {
                     view: lit,
                     depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
+                    ops: fresh(wgpu::Color::TRANSPARENT),
                 })],
                 timestamp_writes: stamp("deferred"),
                 ..Default::default()
@@ -3366,7 +3417,7 @@ impl Renderer {
             pass.set_pipeline(&self.deferred_pipeline);
             pass.set_bind_group(0, &self.globals_bind, &[]);
             pass.set_bind_group(1, &binds.deferred, &[]);
-            clip(&mut pass, 0, (width, height));
+            clip(&mut pass, plan.lit);
             pass.draw(0..3, 0..1);
         }
 
@@ -3377,31 +3428,31 @@ impl Renderer {
             // built as a list and run identically. Only the last one loads
             // rather than clears, because it adds into what is already there.
             // What each reads is in `binds.bloom`, built in this same order.
-            let mut steps: Vec<(&wgpu::RenderPipeline, &wgpu::TextureView, bool, u32)> =
+            let mut steps: Vec<(&wgpu::RenderPipeline, &wgpu::TextureView, bool, Region)> =
                 Vec::with_capacity(levels.len() * 2);
-            steps.push((&self.bloom_cut_pipeline, &levels[0], false, 1));
+            steps.push((&self.bloom_cut_pipeline, &levels[0], false, plan.bloom[0]));
             for i in 0..levels.len() - 1 {
-                steps.push((&self.bloom_down_pipeline, &levels[i + 1], false, i as u32 + 2));
+                steps.push((&self.bloom_down_pipeline, &levels[i + 1], false, plan.bloom[i + 1]));
             }
             // Back up, adding into the larger level each time.
             for i in (0..levels.len() - 1).rev() {
-                steps.push((&self.bloom_up_pipeline, &levels[i], true, i as u32 + 1));
+                steps.push((&self.bloom_up_pipeline, &levels[i], true, plan.bloom[i]));
             }
 
-            for ((pipeline, target, additive, shift), group) in steps.into_iter().zip(&binds.bloom) {
+            for ((pipeline, target, additive, region), group) in steps.into_iter().zip(&binds.bloom) {
+                if (additive || !plan.cleared) && region.is_empty() {
+                    continue;
+                }
                 let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("bloom"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                         view: target,
                         depth_slice: None,
                         resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: if additive {
-                                wgpu::LoadOp::Load
-                            } else {
-                                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
-                            },
-                            store: wgpu::StoreOp::Store,
+                        ops: if additive {
+                            wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }
+                        } else {
+                            fresh(wgpu::Color::TRANSPARENT)
                         },
                     })],
                     timestamp_writes: stamp("bloom"),
@@ -3410,7 +3461,7 @@ impl Renderer {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &self.globals_bind, &[]);
                 pass.set_bind_group(1, group, &[]);
-                clip(&mut pass, shift, bloom_size((width, height), shift));
+                clip(&mut pass, region);
                 pass.draw(0..3, 0..1);
             }
         }
@@ -3425,8 +3476,8 @@ impl Renderer {
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: match compose {
-                            Compose::Replace => wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            Compose::Over => wgpu::LoadOp::Load,
+                            Compose::Replace if plan.cleared => wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            _ => wgpu::LoadOp::Load,
                         },
                         store: wgpu::StoreOp::Store,
                     },
@@ -3440,7 +3491,7 @@ impl Renderer {
             pass.set_pipeline(unsafe { &*pipeline });
             pass.set_bind_group(0, &self.globals_bind, &[]);
             pass.set_bind_group(1, &binds.output, &[]);
-            clip(&mut pass, 0, (width, height));
+            clip(&mut pass, plan.output);
             pass.draw(0..3, 0..1);
         }
 
@@ -3478,6 +3529,13 @@ impl Renderer {
                 }
             }
         }
+        match retained {
+            Some(r) => r.last = Some(drawing),
+            None => {
+                self.targets.insert(0, pooled.expect("taken above"));
+                self.targets.truncate(TARGET_SIZES);
+            }
+        }
     }
 
     /// Render to an offscreen texture and read it back as 8-bit sRGB.
@@ -3506,7 +3564,7 @@ impl Renderer {
         let (texture, view) = self.readback_target(width, height);
         for (i, frame) in frames.iter().enumerate() {
             let compose = if i == 0 { Compose::Replace } else { Compose::Over };
-            self.render_composed(frame, &view, READBACK_FORMAT, width, height, compose, 0.0);
+            self.render_composed(frame, &view, READBACK_FORMAT, width, height, compose, 0.0, None);
         }
         self.read_back(&texture, width, height)
     }
@@ -3521,7 +3579,7 @@ impl Renderer {
     /// Waits for the GPU, so not on the web; see [`measure`](Self::measure).
     pub fn heights(&mut self, frame: &Frame<'_>, width: u32, height: u32) -> Heights {
         let (_, view) = self.readback_target(width, height);
-        self.render_composed(frame, &view, READBACK_FORMAT, width, height, Compose::Replace, 0.0);
+        self.render_composed(frame, &view, READBACK_FORMAT, width, height, Compose::Replace, 0.0, None);
         let gbuffer = self.targets[0].gbuffer.texture();
         // Four half floats a texel, rows 256-byte aligned.
         let unpadded = width * 8;

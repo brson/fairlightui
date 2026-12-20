@@ -153,7 +153,7 @@ targets and bind groups are pooled by size. Details are in
 
 Not built: local
 illumination (an emitter lights nothing near it), vignette, film grain,
-fresnel rim, damage tracking, joins other than round, an image
+fresnel rim, joins other than round, an image
 primitive. Diffuse takes a flat ambient rather than the studio's irradiance,
 and the studio is lit from the key's bearing only.
 
@@ -382,7 +382,8 @@ by up to half between sessions on this integrated GPU, so comparisons are
 interleaved against the previous build. Tools: `bench` in
 `fairlightui-desktop/examples`, `scale`, `stages`, `tiles` and `motion_cost`
 in `fairlightui-view/examples`, `stage_cost`,
-`stroke_cost` and `target_cost` in `fairlightui-gpu/examples`, and
+`stroke_cost` and `target_cost` in `fairlightui-gpu/examples`, `retained_cost`
+in `fairlightui-view/examples`, and
 `--timing` in the viewer. Analysis of the rebuild-per-frame bet is in
 [the design document](fairlightui-design.md).
 
@@ -467,6 +468,13 @@ Kept because they still decide things; reasons beyond this are in
   scene ran the whole pipeline over the whole window; at 3840x2160 on the
   780M a sidebar strip went from about 9 ms to 3.6, an empty layer from 8.5
   to nothing. Pixel-identical, swatches and a blooming emitter alike.
+- **A retained frame draws again only what changed**: the viewer's scene,
+  through pixel mode, compares each frame's instances with the last and
+  draws the region that differs, grown by how far each pass reads. At
+  3840x2160 on the 780M, a frame with nothing changed went from a whole
+  frame (10 to 17 ms) to nothing, and one control nudged to about 3 ms
+  (`retained_cost`); a transition over the whole scene costs what it did.
+  Exact, and tested so.
 - **Pooling render targets** took a one-rect frame at 1800x1120 from 18.4 to
   7.6 ms; allocation had been most of the frame.
 - **Rejected:** the shadow at half resolution (texture cache locality made it

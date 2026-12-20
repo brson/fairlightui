@@ -122,9 +122,10 @@ semantics and snapshot tests. What that buys over Slint:
   text" (`fairlightui-test`), with no window or GPU.
 - **Text carries material.** Glyph coverage reaches the G-buffer, so text can
   be engraved or embossed — what the Slint route could not do.
-- **Damage tracking is possible** by diffing consecutive lists. Not built,
-  and unlikely to be: deferred lighting means a rig change touches every
-  pixel.
+- **Damage tracking is possible** by diffing consecutive lists. A rig
+  change touches every pixel, but most frames change no rig; it has since
+  been built, at the level of the GPU's instances (see the design document's
+  §3.3c).
 
 ### Reactivity: none
 

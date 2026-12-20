@@ -75,6 +75,9 @@ pub(crate) struct Cache {
     pipelines: Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
     /// The 1:1 frame, kept while its size and format hold.
     source: Option<Source>,
+    /// What `source` was last drawn from, so the next frame draws again only
+    /// what differs; see [`crate::Retained`].
+    retained: crate::Retained,
 }
 
 struct Source {
@@ -128,9 +131,13 @@ impl Renderer {
             });
             self.magnify.source =
                 Some(Source { size, format, view: texture.create_view(&Default::default()) });
+            // A new texture holds nothing of the last frame.
+            self.magnify.retained.forget();
         }
         let src = self.magnify.source.as_ref().expect("just built").view.clone();
-        self.render_composed(frame, &src, format, size.0, size.1, Compose::Replace, dither);
+        let mut retained = std::mem::take(&mut self.magnify.retained);
+        self.render_composed(frame, &src, format, size.0, size.1, Compose::Replace, dither, Some(&mut retained));
+        self.magnify.retained = retained;
 
         let pipeline = self.magnify_pipeline(format).clone();
         let params = Params {

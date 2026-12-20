@@ -1217,6 +1217,29 @@ fn fullscreen_vs(@builtin(vertex_index) vi: u32) -> FsOut {
     return out;
 }
 
+// What the main pass's targets are cleared to, written over a scissored
+// region rather than the whole target: a redraw of part of a retained frame
+// starts that part from nothing, as a whole frame starts from a clear. Must
+// match the clear values in `render_composed`.
+@fragment
+fn clear_fs(in: FsOut) -> RectTargets {
+    var out: RectTargets;
+    out.albedo = vec4<f32>(0.0);
+    out.gbuffer = vec4<f32>(0.0, 0.0, 1.0, 0.0);
+    out.material = vec4<f32>(0.0);
+    out.emission = vec4<f32>(0.0);
+    return out;
+}
+
+// The same for the layers pass's targets.
+@fragment
+fn clear_grain_fs(in: FsOut) -> GrainTargets {
+    var out: GrainTargets;
+    out.aniso = vec4<f32>(0.0);
+    out.layers = vec4<f32>(0.0);
+    return out;
+}
+
 @group(1) @binding(0) var albedo_tex: texture_2d<f32>;
 @group(1) @binding(1) var gbuffer_tex: texture_2d<f32>;
 @group(1) @binding(2) var tex_sampler: sampler;

@@ -121,7 +121,11 @@ CPU under Xvfb. Time the same frames offscreen instead:
 ```sh
 cargo run --release -p fairlightui-view --example motion_cost -- swatches/appear.fui [W H]
 cargo run --release -p fairlightui-gpu --example stage_cost [W H]
+cargo run --release -p fairlightui-view --example retained_cost [DOC] [W H]
 ```
+
+`retained_cost` times the viewer's retained frames against frames drawn
+whole: still, one control nudged, and a transition.
 
 To compare revisions, build each in a throwaway worktree with its own target
 directory, and run them interleaved, since the integrated GPU's clocks move

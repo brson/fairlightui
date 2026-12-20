@@ -77,9 +77,10 @@ macro_rules! needs_view_formats {
 /// reason to ask a driver for the thing that provoked it.
 ///
 /// Sharing is safe because a `Renderer` carries no per-frame state between
-/// calls: `render` allocates its own targets, the instance buffers are
-/// overwritten every frame, and the only thing that accumulates is a pipeline
-/// cache keyed by output format.
+/// calls that changes what it draws: `render` allocates its own targets, the
+/// instance buffers are overwritten every frame, and what accumulates is a
+/// pipeline cache keyed by output format and pixel mode's last frame, which
+/// it draws again only where the next differs.
 fn shared() -> Option<&'static std::sync::Mutex<Renderer>> {
     static SHARED: std::sync::OnceLock<Option<std::sync::Mutex<Renderer>>> =
         std::sync::OnceLock::new();
@@ -4835,6 +4836,142 @@ fn a_seed_picks_another_variant_and_the_preview_knows_which() {
             for x in W / 4 + 1..W * 3 / 4 - 1 {
                 let d = diff(other.pixel(x, y), fill.pixel(x, y));
                 assert!(d <= 2, "({x}, {y}) differs by {d}");
+            }
+        }
+    });
+}
+
+/// One state of the scene `a_retained_frame_redrawn_in_part_is_the_frame_drawn_whole`
+/// steps through.
+#[derive(Clone)]
+struct Panel {
+    /// Where the moving dome sits.
+    knob: (f32, f32),
+    /// The plate's colour under the second row.
+    plate: u32,
+    /// How bright the lamp is.
+    lamp: f32,
+    /// The meter's level, 0 to 1.
+    level: f32,
+    /// The pointer's angle, radians.
+    pointer: f32,
+    /// Whether the last button is there.
+    button: bool,
+    /// Whether a new tile is added at the end.
+    tile: bool,
+}
+
+fn panel(p: &Panel, (w, h): (u32, u32)) -> DisplayList {
+    let mut b = Builder::new();
+    let wide = edge(Measure::Px(4.0), Measure::Px(6.0), Measure::Pct(0.5), Some(45f32.to_radians()));
+    let tree = b.build(Node::new(Style::stack().fill()), |b| {
+        // A panel short of the frame, so some of it is never covered.
+        b.leaf(Node::rounded(Style::stack().at(16.0, 16.0).size(w as f32 - 64.0, h as f32 - 48.0), Color::hex(0x3a3d44), 6.0));
+        b.leaf(
+            Node::rounded(Style::stack().at(40.0, 300.0).size(260.0, 90.0), Color::hex(p.plate), 10.0)
+                .relief(Relief { elevation: 6.0, profile: Profile::Edge([wide; 4]), ..Relief::FLAT }),
+        );
+        b.leaf(
+            Node::rounded(Style::stack().at(p.knob.0, p.knob.1).size(48.0, 48.0), Color::hex(0x8a8f9a), 24.0)
+                .relief(Relief::dome(30.0)),
+        );
+        b.leaf(
+            Node::rounded(
+                Style::stack().at(520.0, 60.0).size(20.0, 20.0),
+                Finish::new(Color::hex(0x401010)).with_emission(Color::hex(0xff3030).scale(p.lamp)),
+                10.0,
+            )
+            .relief(Relief::dome(3.0)),
+        );
+        let n = 24;
+        let values: Vec<Column> =
+            (0..n).map(|i| Column::new(0.0, (p.level * (1.0 - i as f32 / n as f32 * 0.5)).clamp(0.0, 1.0))).collect();
+        b.leaf(Node::columns(Style::stack().at(600.0, 200.0).size(80.0, 160.0), values, Color::hex(0x70c070)).relief(Relief::raised(2.0).with_profile(Profile::Bevel(1.0))));
+        let (s, c) = p.pointer.sin_cos();
+        let pointer = vec![PathCmd::MoveTo(30.0, 30.0), PathCmd::LineTo(30.0 + 26.0 * s, 30.0 - 26.0 * c)];
+        b.leaf(
+            Node::path(Style::stack().at(400.0, 380.0).size(60.0, 60.0), pointer, Stroke::new(Color::hex(0xe0e0e0), 3.0))
+                .relief(Relief { elevation: 4.0, ..Relief::FLAT }),
+        );
+        if p.button {
+            b.leaf(
+                Node::rounded(Style::stack().at(160.0, 80.0).size(120.0, 40.0), Color::hex(0xb0b4bc), 8.0)
+                    .relief(Relief::raised(4.0).with_profile(Profile::Bevel(3.0))),
+            );
+        }
+        b.leaf(Node::rounded(Style::stack().at(700.0, 420.0).size(60.0, 30.0), Color::hex(0x5a6070), 4.0).relief(Relief::raised(3.0).with_profile(Profile::Bevel(2.0))));
+        if p.tile {
+            b.leaf(Node::rounded(Style::stack().at(60.0, 120.0).size(30.0, 30.0), Color::hex(0xa08060), 4.0).relief(Relief::dome(5.0)));
+        }
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(w as f32, h as f32), &mut m);
+    display::flatten(tree, &l)
+}
+
+#[test]
+fn a_retained_frame_redrawn_in_part_is_the_frame_drawn_whole() {
+    // Pixel mode at 1:1 keeps its frame and draws again only what changed;
+    // each step changes one thing, or two far apart, or nothing, and every
+    // frame must be the one drawn from scratch, to the bit. Large enough that
+    // a change's reach is a part of the frame, under rigs with and without
+    // each long-reaching term.
+    gpu_test!(r, {
+        // Odd sizes several levels down, where halving is not quite exact.
+        let size = (810u32, 534u32);
+        let mats = materials();
+        let empty = Default::default();
+        let base = Panel { knob: (120.0, 200.0), plate: 0x50555e, lamp: 8.0, level: 0.6, pointer: 0.3, button: true, tile: false };
+        let steps: Vec<(&str, Panel)> = vec![
+            ("start", base.clone()),
+            ("same again", base.clone()),
+            ("the knob moves", Panel { knob: (127.0, 203.5), ..base.clone() }),
+            ("the plate's colour", Panel { knob: (127.0, 203.5), plate: 0x5e555e, ..base.clone() }),
+            ("the lamp brightens", Panel { knob: (127.0, 203.5), plate: 0x5e555e, lamp: 20.0, ..base.clone() }),
+            ("the meter falls", Panel { knob: (127.0, 203.5), plate: 0x5e555e, lamp: 20.0, level: 0.35, ..base.clone() }),
+            ("the pointer turns", Panel { knob: (127.0, 203.5), plate: 0x5e555e, lamp: 20.0, level: 0.35, pointer: 1.1, ..base.clone() }),
+            ("a button goes", Panel { knob: (127.0, 203.5), plate: 0x5e555e, lamp: 20.0, level: 0.35, pointer: 1.1, button: false, ..base.clone() }),
+            ("a tile comes", Panel { knob: (127.0, 203.5), plate: 0x5e555e, lamp: 20.0, level: 0.35, pointer: 1.1, button: false, tile: true }),
+            ("two at once, far apart", Panel { knob: (60.0, 380.0), plate: 0x5e555e, lamp: 2.0, level: 0.35, pointer: 1.1, button: false, tile: true }),
+            ("back to the start", base.clone()),
+        ];
+        let rigs = [
+            ("the test rig", RIG),
+            ("a short reach", Lighting { ao_radius: 0.5, bloom_radius: 2.0, key_elevation_deg: 70.0, ..RIG }),
+            ("no shadow or occlusion", Lighting { ao_strength: 0.0, shadow_strength: 0.0, ..RIG }),
+            ("no bloom", Lighting { bloom_strength: 0.0, ..RIG }),
+            // Occlusion as strong as the house rig's and wider, so its far
+            // tail is large enough to show in eight bits.
+            ("deep occlusion", Lighting { ao_strength: 1.4, ao_radius: 4.0, shadow_strength: 0.0, bloom_strength: 0.0, ..RIG }),
+        ];
+        let one = fairlightui_gpu::Magnify { scale: 1.0, origin: (0, 0) };
+        for (rig, lighting) in rigs {
+            for (what, state) in &steps {
+                let list = panel(state, size);
+                let frame = Frame {
+                    display: &list,
+                    materials: &mats,
+                    lighting,
+                    transform: OutputTransform::Sdr,
+                    white_scale: 1.0,
+                    gamma: OOTF_UNITY,
+                    glyphs: &empty,
+                    view: View::Lit,
+                };
+                let kept = r.render_magnified_to_image(&frame, size, one, size.0, size.1);
+                let whole = r.render_to_image(&frame, size.0, size.1);
+                let wrong = (0..size.1)
+                    .flat_map(|y| (0..size.0).map(move |x| (x, y)))
+                    .filter(|&(x, y)| kept.pixel(x, y) != whole.pixel(x, y))
+                    .collect::<Vec<_>>();
+                assert!(
+                    wrong.is_empty(),
+                    "{rig}, {what}: {} pixels differ, the first at {:?}: {:?} kept, {:?} drawn whole",
+                    wrong.len(),
+                    wrong[0],
+                    kept.pixel(wrong[0].0, wrong[0].1),
+                    whole.pixel(wrong[0].0, wrong[0].1)
+                );
             }
         }
     });
