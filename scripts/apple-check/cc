@@ -1,0 +1,27 @@
+#!/bin/sh
+# A C compiler for `just check-apple` that compiles nothing.
+#
+# Type-checking never links, so the objects a build script makes are never
+# read: an empty file wherever `-o` points is all cargo needs, and no Apple
+# SDK or headers. Every probe of what the compiler supports succeeds.
+#
+# cc-rs tells a compiler's family by preprocessing a file of `#pragma
+# message`s, one under each family's macro, and reading which survive. Saying
+# clang, which is what a Mac has, gets it the flags clang takes; saying
+# nothing gets it MSVC's.
+out=
+pre=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -o) out="$2"; shift ;;
+        -o*) out="${1#-o}" ;;
+        -E) pre=1 ;;
+    esac
+    shift
+done
+if [ -n "$pre" ]; then
+    echo '#pragma message "clang"'
+    echo '#pragma message "gcc"'
+fi
+[ -n "$out" ] && : > "$out"
+exit 0

@@ -102,6 +102,31 @@ view-win *args:
     cargo build -p fairlightui-view --target {{win}}
     ./target/{{win}}/debug/fairlightui-view.exe {{args}}
 
+# Type-check everything for macOS and iOS, from any host and with no Apple
+# SDK: the C that build scripts compile goes to stubs that make empty objects,
+# which nothing reads because nothing links. The Rust is checked as it would
+# be on a Mac; the C, and that the frameworks link, only CI's macOS job
+# checks. The plugin-window host is left out of iOS, which baseview has no
+# backend for. Needs the four targets: see botdocs/apple.md.
+check-apple:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    stubs="$PWD/scripts/apple-check"
+    # cc asks xcrun for the SDK unless SDKROOT names a directory that exists,
+    # and runs the compiler through sccache when rustc is, which will not run
+    # a compiler it does not recognise.
+    sdk="$PWD/target/apple-check-sdk"
+    mkdir -p "$sdk"
+    check() {
+        echo "== $1"
+        RUSTC_WRAPPER= TARGET_CC="$stubs/cc" TARGET_CXX="$stubs/cc" TARGET_AR="$stubs/ar" SDKROOT="$sdk" \
+            cargo check --workspace --all-targets --target "$@"
+    }
+    check aarch64-apple-darwin
+    check x86_64-apple-darwin
+    check aarch64-apple-ios --exclude fairlightui-baseview
+    check aarch64-apple-ios-sim --exclude fairlightui-baseview
+
 # The web module, into target/web: the wasm and its JavaScript, and the
 # script that opens a page's demos. The wasm-bindgen CLI must be the version
 # in Cargo.lock.

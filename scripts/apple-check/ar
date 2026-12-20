@@ -1,0 +1,5 @@
+#!/bin/sh
+# An archiver for `just check-apple`: an empty archive, for the empty objects
+# `cc` beside it makes. The archive is the first argument after the flags.
+shift
+printf '!<arch>\n' > "$1"
