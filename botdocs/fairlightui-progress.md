@@ -481,6 +481,11 @@ Kept because they still decide things; reasons beyond this are in
   it in the cut; exact.
 - **Pooling render targets** took a one-rect frame at 1800x1120 from 18.4 to
   7.6 ms; allocation had been most of the frame.
+- **Rejected:** keeping `lit` rather than the finished frame, and putting it
+  through the output transform as pixel mode places it, to save the output
+  pass. The placing pass then tone-maps and dithers every pixel of every
+  frame where it had copied them: a still frame at 3840x2160 went from 0.7
+  to 1.6 ms, and the frames that changed gained a few tenths at most.
 - **Rejected:** the shadow at half resolution (texture cache locality made it
   no faster); merging the pyramid and bloom chains into compute (the tail
   passes are a few percent); skipping bloom from the CPU when nothing emits
