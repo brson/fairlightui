@@ -186,19 +186,19 @@ pub const PARAMS: [Param; 18] = [
 ];
 
 /// The index of the field PRINT and `--rig` call `name`.
-pub fn param_named(name: &str) -> Option<usize> {
+fn param_named(name: &str) -> Option<usize> {
     PARAMS.iter().position(|p| p.name == name)
 }
 
 /// The key's colour at its brightest channel's full scale, which is the same
 /// light, since only its hue is read, and always fits in a hex literal.
-pub fn key_color_shown(rig: &Lighting) -> Color {
+fn key_color_shown(rig: &Lighting) -> Color {
     let c = rig.key_color;
     c.scale(1.0 / c.r.max(c.g).max(c.b))
 }
 
 /// `#rrggbb`, for a colour already in the eight-bit range.
-pub fn hex(c: Color) -> String {
+fn hex(c: Color) -> String {
     let [r, g, b, _] = c.to_srgb8();
     format!("#{r:02x}{g:02x}{b:02x}")
 }
