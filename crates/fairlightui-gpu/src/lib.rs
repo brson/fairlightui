@@ -391,6 +391,9 @@ struct Targets {
     /// the grain. See `GrainTargets` in the shader.
     layers: wgpu::TextureView,
     lit: wgpu::TextureView,
+    /// The greatest index of an opaque rect covering each pixel whole, for
+    /// the rect passes to test against. See `occluder_vs`.
+    depth: wgpu::TextureView,
     /// One zeroed texel, bound in `aniso`'s and `layers`' places when the
     /// frame has no brushed, coated or fuzzed material.
     ///
@@ -590,6 +593,18 @@ impl Targets {
             aniso: make("aniso", width, height),
             layers: make("layers", width, height),
             lit: make("lit", width, height),
+            depth: device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("occluders"),
+                    size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: DEPTH_FORMAT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default()),
             bloom,
             binds: [None, None],
         }
@@ -1577,6 +1592,10 @@ pub struct Timing {
 /// How many timestamps a frame can write: two a pass.
 const STAMPS: u32 = 128;
 
+/// The occluders' depth: a rect's index times 2^-24, exact in a 32-bit
+/// float for every index below 2^24.
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
 /// Where measuring writes and reads back each pass's timestamps.
 struct Stamps {
     set: wgpu::QuerySet,
@@ -1620,6 +1639,12 @@ pub struct Renderer {
     /// and lie over none; see [`emission_runs`]. `None` where the device
     /// cannot mask one target alone, as WebGL2 cannot.
     dark_rect_pipeline: Option<wgpu::RenderPipeline>,
+    /// Writes each opaque rect's index over where it covers whole, so that
+    /// the rect passes skip what a later rect hides. See `occluder_vs`.
+    occluder_pipeline: wgpu::RenderPipeline,
+    /// Whether the occluders are drawn; off, every fragment is shaded, as
+    /// before they were. For tests: see [`Renderer::set_occlusion`].
+    occlusion: bool,
     clear_rects_pipeline: wgpu::RenderPipeline,
     clear_grain_pipeline: wgpu::RenderPipeline,
     glyph_grain_pipeline: wgpu::RenderPipeline,
@@ -2214,6 +2239,20 @@ impl Renderer {
             .collect();
 
         let blend = Some(wgpu::BlendState::ALPHA_BLENDING);
+        // The G-buffer passes carry a depth target for occlusion: a rect's
+        // fragment is drawn only where no later opaque rect covers it (see
+        // `occluder_vs`), and everything else in those passes ignores it.
+        let depth_state = |write: bool, compare: wgpu::CompareFunction| {
+            Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(write),
+                depth_compare: Some(compare),
+                stencil: Default::default(),
+                bias: Default::default(),
+            })
+        };
+        let culled = depth_state(false, wgpu::CompareFunction::GreaterEqual);
+        let beside = depth_state(false, wgpu::CompareFunction::Always);
         // Two of them, the second writing no emission: see `emission_runs`.
         let rect_pipeline_writing = |label: &'static str, emission: wgpu::ColorWrites| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
@@ -2256,7 +2295,7 @@ impl Renderer {
                 ],
             }),
             primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
+            depth_stencil: culled.clone(),
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
@@ -2266,6 +2305,28 @@ impl Renderer {
         // blending, which WebGL2 does not have; there every rect writes.
         let dark_rect_pipeline =
             independent_blend.then(|| rect_pipeline_writing("dark rects", wgpu::ColorWrites::empty()));
+        // Each opaque rect's index over where it covers whole: no colour, and
+        // the greatest index wins. See `occluder_vs`.
+        let occluder_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("occluders"),
+            layout: Some(rect_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("occluder_vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<Instance>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &attrs,
+                })],
+            },
+            fragment: None,
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: depth_state(true, wgpu::CompareFunction::Greater),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
 
         let deferred_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("deferred"),
@@ -2493,7 +2554,7 @@ impl Renderer {
                 ],
             }),
             primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
+            depth_stencil: beside.clone(),
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
@@ -2540,7 +2601,7 @@ impl Renderer {
                 ],
             }),
             primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
+            depth_stencil: beside.clone(),
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
@@ -2587,7 +2648,7 @@ impl Renderer {
                 ],
             }),
             primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
+            depth_stencil: beside.clone(),
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
@@ -2628,7 +2689,8 @@ impl Renderer {
                               fs: &'static str,
                               stride: u64,
                               attributes: &[wgpu::VertexAttribute],
-                              layout: &wgpu::PipelineLayout| {
+                              layout: &wgpu::PipelineLayout,
+                              depth: &Option<wgpu::DepthStencilState>| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(layout),
@@ -2649,7 +2711,7 @@ impl Renderer {
                     targets: &layer_targets,
                 }),
                 primitive: Default::default(),
-                depth_stencil: None,
+                depth_stencil: depth.clone(),
                 multisample: Default::default(),
                 multiview_mask: None,
                 cache: None,
@@ -2657,16 +2719,16 @@ impl Renderer {
         };
         let rect_grain_pipeline = grain_pipeline(
             "rect grain", "rect_vs", "rect_grain_fs",
-            std::mem::size_of::<Instance>() as u64, &attrs, rect_layout);
+            std::mem::size_of::<Instance>() as u64, &attrs, rect_layout, &culled);
         let glyph_grain_pipeline = grain_pipeline(
             "glyph grain", "glyph_vs", "glyph_grain_fs",
-            std::mem::size_of::<GlyphInst>() as u64, &glyph_attrs, &glyph_layout);
+            std::mem::size_of::<GlyphInst>() as u64, &glyph_attrs, &glyph_layout, &beside);
         let stroke_grain_pipeline = grain_pipeline(
             "stroke grain", "stroke_vs", "stroke_grain_fs",
-            std::mem::size_of::<StrokeInst>() as u64, &stroke_attrs, &glyph_layout);
+            std::mem::size_of::<StrokeInst>() as u64, &stroke_attrs, &glyph_layout, &beside);
         let fill_grain_pipeline = grain_pipeline(
             "fill grain", "stroke_vs", "fill_grain_fs",
-            std::mem::size_of::<StrokeInst>() as u64, &stroke_attrs, &glyph_layout);
+            std::mem::size_of::<StrokeInst>() as u64, &stroke_attrs, &glyph_layout, &beside);
 
         // A retained frame's partial redraw clears its region by drawing the
         // clear values over it, unblended; see `clear_fs`.
@@ -2696,7 +2758,7 @@ impl Renderer {
                     targets: &targets,
                 }),
                 primitive: Default::default(),
-                depth_stencil: None,
+                depth_stencil: beside.clone(),
                 multisample: Default::default(),
                 multiview_mask: None,
                 cache: None,
@@ -2708,6 +2770,8 @@ impl Renderer {
 
         Renderer {
             dark_rect_pipeline,
+            occluder_pipeline,
+            occlusion: true,
             clear_rects_pipeline,
             clear_grain_pipeline,
             timing: None,
@@ -3060,6 +3124,15 @@ impl Renderer {
         self.render_composed(frame, target, format, width, height, Compose::Over, dither_step(format), None);
     }
 
+    /// Whether a rect's fragments hidden under a later opaque rect are
+    /// skipped, as they are by default. Off shades every one, which draws the
+    /// same frame more slowly: for tests to show that it is the same, and for
+    /// measuring what skipping saves.
+    #[doc(hidden)]
+    pub fn set_occlusion(&mut self, on: bool) {
+        self.occlusion = on;
+    }
+
     /// Time every frame from now on, or stop.
     ///
     /// For finding where a frame goes, not for running: the GPU's share is
@@ -3268,10 +3341,48 @@ impl Renderer {
             })
         };
 
+        // The occluders: each opaque rect's index over where it covers whole,
+        // the greatest winning, so that the rect passes shade a fragment only
+        // where no later rect hides it. Exact: a rect at full alpha replaces
+        // what is under it in every target. See `occluder_vs`.
+        let occluding = self.occlusion && count > 0;
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("occluders"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &targets.depth,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: if occluding { stamp("occluders") } else { None },
+                ..Default::default()
+            });
+            if occluding {
+                if !plan.cleared {
+                    clip(&mut pass, plan.gbuffer);
+                }
+                pass.set_pipeline(&self.occluder_pipeline);
+                pass.set_bind_group(0, &self.globals_bind, &[]);
+                pass.set_bind_group(1, &self.empty_bind, &[]);
+                pass.set_bind_group(2, rect_curves, &[]);
+                pass.set_vertex_buffer(0, self.instances.slice(..));
+                pass.draw(0..6, 0..count);
+            }
+        }
+        let tested = || {
+            Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &targets.depth,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                stencil_ops: None,
+            })
+        };
+
         {
             let clear = fresh(wgpu::Color::TRANSPARENT);
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("rects"),
+                depth_stencil_attachment: tested(),
                 color_attachments: &[
                     Some(wgpu::RenderPassColorAttachment {
                         view: albedo,
@@ -3387,6 +3498,7 @@ impl Renderer {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("layers"),
                 color_attachments: &[attach(aniso), attach(layers_view)],
+                depth_stencil_attachment: tested(),
                 timestamp_writes: stamp("layers"),
                 ..Default::default()
             });

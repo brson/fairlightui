@@ -952,6 +952,32 @@ control that changes relights some 500 px round it, and bloom's coarse
 levels spread further still. At 3840x2160 a nudged control costs about a
 third of a whole frame; a still frame costs nothing.
 
+**Shading only what is seen.** Rects are drawn back to front and blended,
+so a fragment a later opaque rect covers was shaded for nothing, and a
+procedural texture makes that expensive: in `swatches/stress.fui`, a
+textured backdrop almost all under tiles cost about 7.5 ms of a 4K frame.
+Before the rects pass, a depth-only pass draws each rect that can hide
+anything, `occluder_vs`, over where it covers whole, at depth its index
+times 2^-24, keeping the greatest. The rects pass and the layers pass draw
+each rect at its own index, testing `GreaterEqual` without writing, so a
+fragment survives only where no later rect covers it; the GPU tests depth
+before shading. Fills, glyphs, strokes and the clears test `Always`.
+
+It is exact because a fragment at alpha one in every target is written
+whole by alpha blending, which keeps nothing of what was under it. Every
+target's alpha is the brush's times the coverage, so a rect hides only
+where both are one: both of the face's colours opaque, and the band's if
+it has one (`brush_at` gives exactly the shared alpha between two equal
+ones, which `mix` need not); coverage one, which is everywhere in the box
+inset by its largest corner and a pixel and a half; inside its clip by a
+pixel; and not carved, nor a column series, whose outlines are not the
+box's. `what_a_later_rect_hides_is_not_shaded_and_the_frame_is_the_same`
+draws every kind of cover both ways and holds them to the bit; loosening
+any one of those conditions fails it. On the 780M at 4K the prepass costs
+0.15 to 0.25 ms, and the rects pass went from about 20 to 11 ms on
+`stress` and 3.5 to 2.4 on `library`. `Renderer::set_occlusion(false)`
+shades everything, for tests and for measuring.
+
 ### 3.3b Procedural texture
 
 A material's `texture` varies three things the G-buffer already carries —

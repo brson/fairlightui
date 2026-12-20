@@ -326,8 +326,13 @@ fn quad_corner(i: u32) -> vec2<f32> {
     }
 }
 
+// A rect's depth: its index, scaled into [0, 1) exactly. The rect passes
+// test it against the occluders' (see `occluder_vs`), and nothing else
+// reads it.
+const DEPTH_STEP: f32 = 1.0 / 16777216.0;
+
 @vertex
-fn rect_vs(@builtin(vertex_index) vi: u32, inst: Instance) -> RectOut {
+fn rect_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32, inst: Instance) -> RectOut {
     let corner = quad_corner(vi);
     // Grow the quad by a pixel so antialiasing has somewhere to fall off.
     let pad = 1.0;
@@ -337,7 +342,7 @@ fn rect_vs(@builtin(vertex_index) vi: u32, inst: Instance) -> RectOut {
     var out: RectOut;
     var ndc = px / globals.viewport * 2.0 - 1.0;
     ndc.y = -ndc.y;
-    out.pos = vec4<f32>(ndc, 0.0, 1.0);
+    out.pos = vec4<f32>(ndc, f32(ii) * DEPTH_STEP, 1.0);
     out.frame = vec4<f32>(local, inst.rect.zw);
     out.seed = inst.seed;
     out.radius = inst.radius;
@@ -366,6 +371,39 @@ fn rect_vs(@builtin(vertex_index) vi: u32, inst: Instance) -> RectOut {
     out.border_material = inst.border_material;
     out.screen = px;
     return out;
+}
+
+// Where a rect covers whole: the part of it every target is written at full
+// alpha, as its index for depth, so that the rect passes shade no fragment
+// of an earlier rect there. Anything else is collapsed to nothing.
+//
+// A fragment's alpha in every target is its brush's alpha times its
+// coverage. The brush is opaque when both of the face's colours are, and
+// the band's if it has one; `brush_at` gives exactly one between two ones.
+// Coverage is one where the distance to the outline is at most -0.5, which
+// is everywhere inside the box inset by its largest corner and half a pixel
+// more; the inset here is a pixel and a half, for slack. A cut or a column
+// series shapes the outline otherwise, and is not an occluder. The clip
+// discards what is outside it, so the box is the clip's inset by a pixel too.
+//
+// With every target at alpha one, blending writes the rect's own values and
+// keeps nothing of what was under it, so what was under it need never have
+// been shaded: skipping it draws the same frame.
+@vertex
+fn occluder_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32, inst: Instance) -> @builtin(position) vec4<f32> {
+    let face = inst.color_a.a >= 1.0 && (all(inst.grad.xy == vec2<f32>(0.0)) || inst.color_b.a >= 1.0);
+    let band = inst.grad.w <= 0.0 || (inst.border_color.a >= 1.0 && inst.border_to.a >= 1.0);
+    let r = max(max(inst.radius.x, inst.radius.y), max(inst.radius.z, inst.radius.w));
+    let inset = r + 1.5;
+    let lo = max(inst.rect.xy + inset, inst.clip.xy + 1.0);
+    let hi = min(inst.rect.xy + inst.rect.zw - inset, inst.clip.xy + inst.clip.zw - 1.0);
+    if (!face || !band || inst.seed.w != 0.0 || any(hi <= lo)) {
+        return vec4<f32>(2.0, 2.0, 0.0, 1.0);
+    }
+    let px = lo + quad_corner(vi) * (hi - lo);
+    var ndc = px / globals.viewport * 2.0 - 1.0;
+    ndc.y = -ndc.y;
+    return vec4<f32>(ndc, f32(ii) * DEPTH_STEP, 1.0);
 }
 
 // Signed distance to a rounded rectangle. Negative inside.
@@ -893,7 +931,11 @@ fn brush_at(start: vec4<f32>, to: vec4<f32>, dir: vec2<f32>, p: vec2<f32>, size:
     // The box projects onto the direction over `extent`, centred on its middle.
     let extent = max(abs(dir.x) * size.x + abs(dir.y) * size.y, 1e-6);
     let t = clamp(dot(p - size * 0.5, dir) / extent + 0.5, 0.0, 1.0);
-    return mix(start, to, t);
+    // Exactly the shared alpha where the two ends share one, which `mix`
+    // need not give: an opaque gradient is opaque, which `occluder_vs` relies
+    // on.
+    let c = mix(start, to, t);
+    return vec4<f32>(c.rgb, select(c.a, start.a, start.a == to.a));
 }
 
 fn unpack_colour(a: u32, b: u32) -> vec4<f32> {

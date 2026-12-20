@@ -5019,3 +5019,117 @@ fn an_emitter_under_an_opaque_rect_makes_no_light() {
         assert!(hidden.pixels == alone.pixels, "the hidden lamp changed the frame");
     });
 }
+
+/// Rects over rects, every way one can lie over another: a later rect hides
+/// what is under it only where it covers whole, at full alpha on every
+/// target, and the renderer skips shading what is hidden there. Skipping must
+/// draw the same frame as shading everything, to the bit, whatever the cover:
+/// opaque and translucent, a gradient opaque at both ends or at one, a band
+/// opaque or not, clipped, carved, a column series, and over textures,
+/// grains, coats and a light.
+#[test]
+fn what_a_later_rect_hides_is_not_shaded_and_the_frame_is_the_same() {
+    gpu_test!(r, {
+        let size = (517u32, 389u32);
+        let mats = materials();
+        let empty = Default::default();
+        let gradient = |a: f32, b: f32| Brush::Linear {
+            angle_deg: 60.0,
+            from: Color::hex(0x6070a0).with_alpha(a),
+            to: Color::hex(0xa07060).with_alpha(b),
+        };
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            // A textured backdrop over all of it, under everything else.
+            b.leaf(Node::rounded(Style::stack().fill(), Finish::new(Color::hex(0x505860)).with_material(NOISY), 0.0));
+            let finishes = [
+                Finish::new(Color::hex(0xb8bcc0)).with_material(BRUSHED[0]),
+                Finish::new(Color::hex(0x8a2a24)).with_material(COATED_PAINT),
+                Finish::new(Color::hex(0x2a3a6a)).with_material(VELVET),
+                Finish::new(Color::hex(0x9098a0)).with_material(PEBBLED),
+                Finish::new(Color::hex(0xc0c4c8)).with_material(TURNED),
+            ];
+            // Tiles in a grid, each with a smaller one on it and a lamp under
+            // some of the covers, the radii running from none to round.
+            for j in 0..4 {
+                for i in 0..6 {
+                    let k = i + 6 * j;
+                    let (x, y) = (12.0 + 82.0 * i as f32, 12.0 + 92.0 * j as f32);
+                    let radius = [0.0, 2.0, 7.5, 20.0, 37.0][k % 5];
+                    let finish = finishes[k % 5];
+                    let tile = Node::rounded(Style::stack().at(x, y).size(74.0, 84.0), finish, radius)
+                        .relief(if k % 2 == 0 { Relief::raised(6.0).with_profile(Profile::Bevel(3.0)) } else { Relief::dome(4.0) });
+                    b.leaf(if k % 3 == 0 { tile.border(3.0, Finish::new(Color::hex(0xd0d0d0).with_alpha(if k % 2 == 0 { 1.0 } else { 0.6 }))) } else { tile });
+                    if k % 4 == 1 {
+                        b.leaf(
+                            Node::rounded(
+                                Style::stack().at(x + 20.0, y + 20.0).size(20.0, 20.0),
+                                Finish::new(Color::hex(0x401010)).with_emission(Color::hex(0xff3030).scale(6.0)),
+                                10.0,
+                            )
+                            .relief(Relief::dome(3.0)),
+                        );
+                    }
+                    let cover = match k % 6 {
+                        0 => Finish::new(Color::hex(0x303438)).with_material(PEBBLED),
+                        1 => Finish::new(Color::hex(0x303438).with_alpha(0.5)),
+                        2 => Finish::new(gradient(1.0, 1.0)),
+                        3 => Finish::new(gradient(1.0, 0.4)),
+                        4 => Finish::new(Color::hex(0x202226)).with_material(LACQUER),
+                        _ => Finish::new(Color::hex(0x202226).with_alpha(0.999)),
+                    };
+                    b.leaf(
+                        Node::rounded(Style::stack().at(x + 9.5, y + 11.25).size(55.0, 52.5), cover, [0.0, 3.0, 12.0, 26.0][k % 4])
+                            .relief(Relief { elevation: -3.0, ..Relief::FLAT }),
+                    );
+                }
+            }
+            // Clipped: a cover that runs out of the box clipping it.
+            b.child(Node::new(Style::stack().at(300.0, 200.0).size(90.0, 70.0).clip()), |b| {
+                b.leaf(Node::rounded(Style::stack().at(-30.0, 20.0).size(200.0, 100.0), Color::hex(0x606870), 4.0));
+            });
+            // Carved: a cover with a hole that shows what is under it.
+            let hole = Id::new("hole");
+            b.leaf(
+                Node::rounded(Style::stack().at(100.0, 150.0).size(120.0, 90.0), Color::hex(0x707070), 6.0)
+                    .relief(Relief::raised(5.0))
+                    .carve([Carve { by: hole, gap: 2.0, edge: None, fillet: 0.0 }]),
+            );
+            b.leaf(Node::rounded(Style::stack().at(140.0, 175.0).size(30.0, 30.0), Color::hex(0x404040), 15.0).id(hole));
+            // A column series over a tile: its box covers, its columns do not.
+            let values: Vec<Column> = (0..16).map(|i| Column::new(0.0, 0.3 + 0.04 * i as f32)).collect();
+            b.leaf(Node::columns(Style::stack().at(420.0, 120.0).size(70.0, 120.0), values, Color::hex(0x70c070)));
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(size.0 as f32, size.1 as f32), &mut m);
+        let list = display::flatten(tree, &l);
+        for (rig, lighting) in [("the test rig", RIG), ("no bloom", Lighting { bloom_strength: 0.0, ..RIG })] {
+            let frame = Frame {
+                display: &list,
+                materials: &mats,
+                lighting,
+                transform: OutputTransform::Sdr,
+                white_scale: 1.0,
+                gamma: OOTF_UNITY,
+                glyphs: &empty,
+                view: View::Lit,
+            };
+            r.set_occlusion(false);
+            let shaded = r.render_to_image(&frame, size.0, size.1);
+            r.set_occlusion(true);
+            let skipped = r.render_to_image(&frame, size.0, size.1);
+            let wrong = (0..size.1)
+                .flat_map(|y| (0..size.0).map(move |x| (x, y)))
+                .filter(|&(x, y)| shaded.pixel(x, y) != skipped.pixel(x, y))
+                .collect::<Vec<_>>();
+            assert!(
+                wrong.is_empty(),
+                "{rig}: {} pixels differ, the first at {:?}: {:?} with every fragment shaded, {:?} with the hidden skipped",
+                wrong.len(),
+                wrong[0],
+                shaded.pixel(wrong[0].0, wrong[0].1),
+                skipped.pixel(wrong[0].0, wrong[0].1)
+            );
+        }
+    });
+}

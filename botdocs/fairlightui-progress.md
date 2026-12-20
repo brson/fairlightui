@@ -491,10 +491,16 @@ Kept because they still decide things; reasons beyond this are in
   procedural textures are most of the rects pass, 20 to 8 without them, the
   backdrop's noise alone about 7.5 and the pebbles about 7; the layered
   materials, heights, lamps, wells and labels each cost 1 to 4 of the frame.
-  The textures are paid for every fragment drawn, and about 84% of the
-  backdrop is covered by tiles drawn after it: a depth prepass of each
-  opaque rect's fully covered interior, tested early in the rect pass,
-  would skip those fragments exactly.
+  The textures were paid for every fragment drawn, and about 84% of the
+  backdrop is covered by tiles drawn after it.
+- **A rect hidden under a later opaque one is not shaded**: a depth
+  prepass draws each opaque rect's index over where it covers whole, and
+  the rects and layers passes test against it before shading. Exact (see
+  `fairlightui-design.md` §3.3c). At 4K on the 780M, interleaved with the
+  build before: `stress` 31 to 38 ms a whole frame went to 26 to 33, its
+  rects pass 15 to 20 to 10 to 15; `library` 10.8 to 11.1 to 9.9 to 10.1,
+  rects 3.5 to 2.4. Every swatch draws the same pixels as before natively at
+  1x and 3x, and in Chromium on WebGPU and WebGL2.
 - **Kept frames checked on the web and Android**: every swatch, driven by
   clicks in headless Chromium on WebGPU (1x, 2x) and WebGL2, matches the
   same frame drawn whole after a resize; on the emulator the GPU tests pass
