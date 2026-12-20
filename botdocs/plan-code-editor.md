@@ -25,9 +25,12 @@ In order:
 
 ## Decisions taken
 
-- **The buffer is a rope from a crate**, not our own. Which one (`ropey`,
-  `crop`) is chosen when the buffer is built, by what each gives for
-  snapshots, line lookup and UTF-16 offsets.
+- **The buffer is our own rope, on our own sum tree.** At first the plan
+  was a rope from a crate; [Ropey and crop](#ropey-and-crop) says why it
+  changed. In short: the editor needs a B-tree with summaries for its
+  display map, anchors and spans as well as for its text, and no rope
+  crate offers one as public API, so taking a rope would mean keeping two
+  trees. crop stays, as a dev-dependency the rope is tested against.
 - **Monospace for the first version.** Code is the main use. Nothing is to
   assume it beyond the first version's layout: lines are still shaped (so
   ligatures, emoji, CJK at double width and tabs come out right), positions
@@ -64,15 +67,36 @@ kept between frames, as `layout::Retained` and `ScrollList` keep theirs.
 
 From the text up.
 
+### Sum tree
+
+A B-tree of items, generic over the item, in which every node keeps the
+summary of what is under it: summaries add, and a search descends by any
+measure that can be read from a summary (bytes, lines, rows, UTF-16 units).
+So "where is line n" and "what line is byte b" are a walk from the root in
+O(log n), for the text and for every layer above it. Nodes are shared by
+`Arc` and copied when written (`Arc::make_mut`), so cloning a tree is O(1)
+and a clone is a snapshot another thread can read while this one edits.
+No `unsafe` of our own: crop's one data race was in its own `Arc`.
+
+This is the design of Zed's `SumTree`, and of the tree inside crop, which
+crop keeps out of its public API.
+
 ### Buffer
 
-A rope: edits and line lookups in O(log n); byte, char, line and column,
-and UTF-16 offsets (which language servers count in); and immutable
-snapshots that are cheap to take, so colouring and search can run on another
-thread against the text as it was. Undo is transactions of edits rather
-than copies of the text. Places in the text that must survive edits around
-them (carets, diagnostics, folds, the top of the view) are anchors that
-edits move.
+A rope: the sum tree over chunks of text. Positions are bytes, as in
+`TextEdit` and HarfRust's clusters; the chunk summary counts bytes, line
+breaks (`\n`, with `\r\n` kept within a chunk), UTF-16 units (which language
+servers count in), and the longest line, which the horizontal scrollbar
+wants and no rope crate keeps. Chunks are small gap buffers, as crop's are,
+so typing in one place moves few bytes. Undo is transactions of edits
+rather than copies of the text. Places in the text that must survive edits
+around them (carets, diagnostics, folds, the top of the view) are anchors
+that edits move.
+
+Tested by properties against a `String`, by the same edits made to a crop
+`Rope` and compared, by fuzzing, and under Miri. The tree's invariants
+(every node within its arity, every summary the sum of its children's) are
+checked after each operation in tests, and are a candidate for `formal/`.
 
 ### Selections
 
@@ -85,7 +109,8 @@ carry over.
 
 What turns buffer lines into rows on screen, as layers: tabs expanded,
 folds collapsed, lines soft-wrapped, and blocks (an inline diagnostic, a
-hint) put between rows. Soft wrap is the hard layer, since the scrollbar
+hint) put between rows, each a sum tree of spans, so a buffer position
+and a row on screen are a walk apart in either direction. Soft wrap is the hard layer, since the scrollbar
 needs the wrapped height of the whole file: wrapped in the background, or
 estimated and corrected as it is learned. Not in the first version.
 
@@ -136,10 +161,13 @@ expose a window of text around the caret, as AccessKit's text ranges allow.
 
 - **Slug without bands, at this many glyphs.** Every fragment of a glyph
   loops over all of that glyph's curves, and bands were never needed for
-  labels. A screen of code is thousands of glyphs, drawn in more than one
-  pass, which is why it was measured first.
-- **Shaping a page of new lines in a frame** while scrolling fast. The
-  cache is what makes it fit; it has to be measured with the cache cold.
+  labels. Measured first, and it holds: see [the bench](#the-glyph-bench).
+- **Shaping a page of new lines in a frame** while scrolling fast.
+  Measured with the cache cold, and it fits.
+- **A B-tree of our own.** Rebalancing and chunk boundaries (a UTF-8
+  sequence or a `\r\n` split across two chunks) are where such trees go
+  wrong. The differential tests against crop and a `String`, fuzzing and
+  the checked invariants are what answer it.
 - **Android and the web** inherit text entry's open questions: GameActivity
   for a real IME, and a hidden `<textarea>` on the web that mirrors the text
   near the caret.
@@ -147,17 +175,18 @@ expose a window of text around the caret, as AccessKit's text ranges allow.
 ## Order
 
 1. **The glyph bench**: a screen of code through the renderer as it is.
-2. **The buffer**: the rope chosen, wrapped, property-tested against a
-   `String`.
-3. **A read-only view**: one node, the lines in view only, monospace, a
+   Done.
+2. **The sum tree**, generic, with its invariants checked.
+3. **The rope** on it, tested against a `String` and against crop.
+4. **A read-only view**: one node, the lines in view only, monospace, a
    gutter, scrolling a file of a million lines within a frame.
-4. **Editing**: selections, undo as transactions, the keymap, the system
+5. **Editing**: selections, undo as transactions, the keymap, the system
    clipboard.
-5. **Colouring `.fui`**, and placed glyphs with a colour each in the display
+6. **Colouring `.fui`**, and placed glyphs with a colour each in the display
    list.
-6. **In the inspector**, editing the document beside its scene.
-7. **Soft wrap, folding, search, composition.**
-8. **synth4's language**, then the relay client and proportional text.
+7. **In the inspector**, editing the document beside its scene.
+8. **Soft wrap, folding, search, composition.**
+9. **synth4's language**, then the relay client and proportional text.
 
 ## The glyph bench
 
@@ -182,7 +211,10 @@ On an AMD Radeon 780M (integrated, RADV), December 2026:
 | 3840x2160 | 13 px | 4470 | 12.73 | 17.11 | 4.4 | 0.95 | 1.56 |
 | 3840x2160 | 24 px | 2577 | 14.06 | 17.80 | 3.7 | 0.55 | 0.90 |
 
-Milliseconds. The empty floor at 4K moves by a millisecond from row to row, so differences there are rough; the G-buffer pass alone, where the text is drawn, goes from 3.5-3.8 ms empty to 6.0-7.9 with text. What it says:
+Milliseconds. The empty floor at 4K moves by a millisecond from row to
+row, so differences there are rough; the G-buffer pass alone, where the
+text is drawn, goes from 3.5-3.8 ms empty to 6.0-7.9 with text. What it
+says:
 
 - **Text holds up at a laptop's window size.** A full screen of code adds
   about 2 ms of GPU time to a 3.5 ms floor, well inside a 60 Hz frame on an
@@ -210,3 +242,30 @@ Not measured: building and laying out the scene, which is the document's
 cost and is measured by `bench.rs`; denser text than this source; a
 discrete GPU; and the 4K rows at a scale factor of 2, which is what the
 size column there amounts to (13 px at 2x is about the 24 px row).
+
+## Ropey and crop
+
+Looked at in December 2026, when the plan was to take a rope from a crate.
+
+- **Ropey** is the established one (Helix uses it; about 400 crates depend
+  on it). 1.6.1, from 2023, is the stable release, and indexes by char,
+  which would mean converting at every boundary with our byte offsets.
+  2.0 indexes by byte, tracks several line conventions at once, and has
+  optional UTF-16 and char metrics, but has been `2.0.0-beta.1` since
+  August 2025.
+- **crop** (0.4.3, April 2025) indexes by byte, breaks lines at `\n` and
+  `\r\n`, has optional UTF-16 and grapheme support, clones in O(1) with
+  copy-on-write, and keeps its text in gap-buffer leaves, which its own
+  benchmark of real editing traces puts at three or four times Ropey 1's
+  speed. About a dozen crates depend on it. Its main branch fixes a data
+  race not in 0.4.3: editing a rope while a clone of it is dropped on
+  another thread, which is how a colouring thread would use it, raced for
+  want of an acquire fence in its own `Arc`.
+
+crop was the better fit, at about 13,200 lines (8,700 without comments
+and blanks): about 6,900 of them a generic B-tree with summaries, and 6,200
+the rope on it. That split is what decided against it. The generic tree is
+the part the editor needs most, for the display map, anchors and spans as
+well as the text, and crop keeps it `#[doc(hidden)]`, out of its API. So we
+write the tree, take the rope's ideas (gap-buffer chunks, summaries per
+chunk), and keep crop as the oracle the rope is tested against.
