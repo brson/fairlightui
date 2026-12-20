@@ -904,8 +904,9 @@ pixels it covers, and an empty one costs nothing. The deferred pass also
 returns early where nothing covers a pixel.
 
 **A retained frame draws again only what changed.** Pixel mode
-(`render_magnified`), which is how the viewer draws every scene, keeps its
-1:1 frame, and with it a `Retained`: attachments of its own and everything
+(`render_magnified`), which is how every host draws its scene -- the
+viewer's window, and the plugin, phone and web hosts through
+`Pane::draw_sdr` -- keeps its 1:1 frame, and with it a `Retained`: attachments of its own and everything
 the last frame was drawn from (`Drawing`). The next frame is compared with
 it:
 
@@ -930,7 +931,15 @@ it:
   chain by the same halving and back up by the tent's reach, and since a down
   pass reads the level above in place, that level is drawn again wherever it
   is read. The output takes `lit`'s region and the top bloom level's.
-- **Nothing changed is no pass at all**: the target already holds the frame.
+- **Nothing changed is no pass at all**: the kept frame already holds it.
+
+A swapchain's image holds nothing of the last frame, which is why the frame
+is kept in a texture of the renderer's and copied to it: a full-window copy
+every frame, a read and a write of four bytes a pixel, against a redraw of
+what changed rather than of the window. A renderer keeps one such frame, so
+one drawing several panes into the same size draws each against the
+other's last; correct, since the comparison is with what the texture holds,
+but whole.
 
 `a_retained_frame_redrawn_in_part_is_the_frame_drawn_whole` steps a scene
 through edits of every kind under rigs with and without each long-reaching

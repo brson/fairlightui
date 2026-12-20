@@ -468,7 +468,7 @@ Kept because they still decide things; reasons beyond this are in
   scene ran the whole pipeline over the whole window; at 3840x2160 on the
   780M a sidebar strip went from about 9 ms to 3.6, an empty layer from 8.5
   to nothing. Pixel-identical, swatches and a blooming emitter alike.
-- **A retained frame draws again only what changed**: the viewer's scene,
+- **A retained frame draws again only what changed**: every host's scene,
   through pixel mode, compares each frame's instances with the last and
   draws the region that differs, grown by how far each pass reads. At
   3840x2160 on the 780M, a frame with nothing changed went from a whole

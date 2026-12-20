@@ -63,7 +63,7 @@ use fairlightui_core::source::Revision;
 use fairlightui_core::output::{OOTF_UNITY, OutputTransform};
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::{Action, Clipboard, LocalClipboard, Ui};
-use fairlightui_gpu::{Frame, Renderer, Target};
+use fairlightui_gpu::{Frame, Magnify, Renderer, Target};
 use fairlightui_text::Shaper;
 
 pub use fairlightui_core::ui::{NextFrame, Notice, Scheme};
@@ -528,6 +528,12 @@ impl Pane {
     ///
     /// SDR, at a white scale of one and no OOTF: how a host draws that asks
     /// the display nothing, which the plugin, phone and web hosts do.
+    ///
+    /// Through pixel mode at 1:1, as the desktop viewer draws: a swapchain's
+    /// image holds nothing of the last frame, so the frame is kept in a
+    /// texture of the renderer's and copied out, and only what changed since
+    /// the last is drawn again into it. Most frames change a control or
+    /// nothing, and cost that rather than the window.
     pub fn draw_sdr(
         &mut self,
         scene: &Scene,
@@ -548,7 +554,13 @@ impl Pane {
             glyphs: self.glyphs.update(&display),
             view: fairlightui_gpu::View::Lit,
         };
-        renderer.render(&frame, &target.view, target.format, width, height);
+        renderer.render_magnified(
+            &frame,
+            (width, height),
+            Magnify { scale: 1.0, origin: (0, 0) },
+            &target.view,
+            target.format,
+        );
         self.moving()
     }
 }
