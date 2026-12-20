@@ -461,6 +461,12 @@ Kept because they still decide things; reasons beyond this are in
   to avoid. Parley remains the candidate for bidi and editing.
 - **Bundled fonts**, because layout is computed from metrics and must not
   vary by machine.
+- **The full-screen passes run only over what was drawn**, scissored to
+  the frame's drawn bounds and bloom's reach, and the deferred pass returns
+  early where nothing covers a pixel. Each layer the viewer draws over the
+  scene ran the whole pipeline over the whole window; at 3840x2160 on the
+  780M a sidebar strip went from about 9 ms to 3.6, an empty layer from 8.5
+  to nothing. Pixel-identical, swatches and a blooming emitter alike.
 - **Pooling render targets** took a one-rect frame at 1800x1120 from 18.4 to
   7.6 ms; allocation had been most of the frame.
 - **Rejected:** the shadow at half resolution (texture cache locality made it

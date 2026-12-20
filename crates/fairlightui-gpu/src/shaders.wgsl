@@ -1643,6 +1643,16 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // `relief` scales the height differences, so 0 faces every normal front
     // and the frame shades as if it were painted flat.
     let n = normalize(vec3<f32>((hl - hr) * globals.relief, (hu - hd) * globals.relief, 2.0));
+    // Taken before the early return below, which makes what follows
+    // non-uniform: a derivative must be asked of every pixel in the quad.
+    let dndx = dpdx(n);
+    let dndy = dpdy(n);
+    // A pixel nothing covered is written as nothing, as it would be at the
+    // end, without reading the rest of the G-buffer or marching for it.
+    if (albedo.a <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let px = vec2<i32>(in.pos.xy);
 
     // Everything below the normal is a property *of a surface*, so it is
     // unmixed against the coverage before use and the coverage re-applied once
@@ -1662,15 +1672,15 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // the case that made it visible, which has no diffuse term and turned the
     // rim of every rubber dome near black. These three interpolate, so an edge
     // is now a surface part way between the two rather than a third one.
-    let mat_g = textureSample(material_tex, tex_sampler, in.uv);
+    let mat_g = textureLoad(material_tex, px, 0);
     // Premultiplied radiance, so it needs the coverage undone like the rest.
-    let emissive = unmix3(textureSample(emission_tex, tex_sampler, in.uv).rgb, coverage, 0.0);
+    let emissive = unmix3(textureLoad(emission_tex, px, 0).rgb, coverage, 0.0);
     let roughness = clamp(unmix(g.g, coverage, 0.0), 0.02, 1.0);
     let dim = unmix(g.b, coverage, 1.0);
     let metallic = clamp(unmix(mat_g.r, coverage, 0.0), 0.0, 1.0);
     let specular = clamp(unmix(mat_g.g, coverage, 0.0), 0.0, 1.0);
     let clearcoat = clamp(unmix(mat_g.b, coverage, 0.0), 0.0, 1.0);
-    let lay = textureSample(layers_tex, tex_sampler, in.uv);
+    let lay = textureLoad(layers_tex, min(px, vec2<i32>(textureDimensions(layers_tex)) - 1), 0);
     let coat_roughness = clamp(unmix(lay.r, coverage, 0.0), 0.02, 1.0);
     let sheen = clamp(unmix(lay.g, coverage, 0.0), 0.0, 1.0);
     let sheen_roughness = clamp(unmix(lay.b, coverage, 0.0), 0.0, 1.0);
@@ -1721,7 +1731,7 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // From the grain pass, or from a 1x1 zero texture when the frame had no
     // anisotropic material and the pass was skipped -- which is isotropic, and
     // is what `d_ggx_aniso` reduces to term for term.
-    let grain = textureSample(aniso_tex, tex_sampler, in.uv).xy / max(coverage, 1e-4);
+    let grain = textureLoad(aniso_tex, min(px, vec2<i32>(textureDimensions(aniso_tex)) - 1), 0).xy / max(coverage, 1e-4);
     let anisotropy = clamp(length(grain), 0.0, 1.0);
     let unit = grain / max(anisotropy, 1e-6);
     let cos2t = select(1.0, unit.x, anisotropy > 1e-4);
@@ -1760,8 +1770,6 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // how fast the normal turns across the pixel, so a mirror's edge is
     // filtered rather than sampled. Nothing turns across a flat surface, and
     // the CPU preview's surfaces sit at no height, so it needs neither term.
-    let dndx = dpdx(n);
-    let dndy = dpdy(n);
     // The elevation is half precision, so the slope differenced from it is
     // only good to half an ulp of the height either side over two texels:
     // `h * 2^-11`. That error is structured rather than random, so the

@@ -654,6 +654,64 @@ fn height_levels(width: u32, height: u32) -> u32 {
     (32 - width.min(height).max(1).leading_zeros()).min(9)
 }
 
+/// The device pixels a frame's full-screen passes need to run over, as
+/// `(x0, y0, x1, y1)`: everything drawn, and as far again as bloom spreads it.
+/// Outside, every pass would write what its target was cleared to.
+fn drawn_bounds(frame: &Frame<'_>, width: u32, height: u32, bloom_levels: u32) -> (u32, u32, u32, u32) {
+    let Some(r) = frame
+        .display
+        .cmds
+        .iter()
+        .filter_map(|c| c.rect())
+        .filter(|r| !r.is_empty())
+        .reduce(|a, b| a.union(&b))
+    else {
+        return (0, 0, 0, 0);
+    };
+    // A pixel for antialiasing and the normal's neighbours; the bloom chain's
+    // reach is about two of its deepest texels, each a tent wider by the
+    // radius.
+    let spread = if bloom_levels > 0 {
+        (2u32 << bloom_levels) as f32 * (2.0 + frame.lighting.bloom_radius.max(0.0) / 16.0)
+    } else {
+        0.0
+    };
+    let pad = 4.0 + spread;
+    let clamp = |v: f32, hi: u32| v.clamp(0.0, hi as f32) as u32;
+    (
+        clamp((r.x - pad).floor(), width),
+        clamp((r.y - pad).floor(), height),
+        clamp((r.x + r.w + pad).ceil(), width),
+        clamp((r.y + r.h + pad).ceil(), height),
+    )
+}
+
+/// `bounds` at a level `shift` halvings down, `size` large, widened to every
+/// texel whose footprint meets it and one more for the filters that reach a
+/// neighbour.
+fn scissor_at(bounds: (u32, u32, u32, u32), shift: u32, size: (u32, u32)) -> (u32, u32, u32, u32) {
+    let (x0, y0, x1, y1) = bounds;
+    if x1 <= x0 || y1 <= y0 {
+        return (0, 0, 0, 0);
+    }
+    let lo = |v: u32, n: u32| (v >> shift).saturating_sub(1).min(n);
+    let hi = |v: u32, n: u32| (v.div_ceil(1 << shift) + 1).min(n);
+    let (ax, ay) = (lo(x0, size.0), lo(y0, size.1));
+    (ax, ay, hi(x1, size.0) - ax, hi(y1, size.1) - ay)
+}
+
+fn mip_size((w, h): (u32, u32), level: u32) -> (u32, u32) {
+    ((w >> level).max(1), (h >> level).max(1))
+}
+
+fn bloom_size((mut w, mut h): (u32, u32), shift: u32) -> (u32, u32) {
+    for _ in 0..shift {
+        w = (w / 2).max(1);
+        h = (h / 2).max(1);
+    }
+    (w, h)
+}
+
 /// The highest elevation in a display list, and never below the plane, which
 /// is what an uncovered pixel stands at.
 fn height_max(list: &DisplayList) -> f32 {
@@ -2943,6 +3001,10 @@ impl Renderer {
         width: u32,
         height: u32,
     ) {
+        // Nothing drawn leaves every pixel as it was, which is no pass at all.
+        if !frame.display.cmds.iter().filter_map(|c| c.rect()).any(|r| !r.is_empty()) {
+            return;
+        }
         self.render_composed(frame, target, format, width, height, Compose::Over, dither_step(format));
     }
 
@@ -3069,6 +3131,11 @@ impl Renderer {
         // between frames at one size; the chain is allocated either way and
         // this only decides whether the passes run over it.
         let bloom = (frame.lighting.bloom_strength > 0.0).then_some(targets.bloom.as_slice());
+        let drawn = drawn_bounds(frame, width, height, bloom.map_or(0, |b| b.len() as u32));
+        let clip = |pass: &mut wgpu::RenderPass<'_>, shift: u32, size: (u32, u32)| {
+            let (x, y, w, h) = scissor_at(drawn, shift, size);
+            pass.set_scissor_rect(x, y, w, h);
+        };
 
         let mut enc = self.device.create_command_encoder(&Default::default());
         // Each pass's label, in the order its timestamps were written.
@@ -3258,7 +3325,7 @@ impl Renderer {
             for i in 0..levels.len() - 1 {
                 steps.push((&self.height_down_pipeline, &levels[i + 1]));
             }
-            for ((pipeline, target), group) in steps.into_iter().zip(&binds.height) {
+            for (level, ((pipeline, target), group)) in (0u32..).zip(steps.into_iter().zip(&binds.height)) {
                 let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("height"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -3276,6 +3343,7 @@ impl Renderer {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &self.globals_bind, &[]);
                 pass.set_bind_group(1, group, &[]);
+                clip(&mut pass, level, mip_size((width, height), level));
                 pass.draw(0..3, 0..1);
             }
         }
@@ -3298,6 +3366,7 @@ impl Renderer {
             pass.set_pipeline(&self.deferred_pipeline);
             pass.set_bind_group(0, &self.globals_bind, &[]);
             pass.set_bind_group(1, &binds.deferred, &[]);
+            clip(&mut pass, 0, (width, height));
             pass.draw(0..3, 0..1);
         }
 
@@ -3308,18 +3377,18 @@ impl Renderer {
             // built as a list and run identically. Only the last one loads
             // rather than clears, because it adds into what is already there.
             // What each reads is in `binds.bloom`, built in this same order.
-            let mut steps: Vec<(&wgpu::RenderPipeline, &wgpu::TextureView, bool)> =
+            let mut steps: Vec<(&wgpu::RenderPipeline, &wgpu::TextureView, bool, u32)> =
                 Vec::with_capacity(levels.len() * 2);
-            steps.push((&self.bloom_cut_pipeline, &levels[0], false));
+            steps.push((&self.bloom_cut_pipeline, &levels[0], false, 1));
             for i in 0..levels.len() - 1 {
-                steps.push((&self.bloom_down_pipeline, &levels[i + 1], false));
+                steps.push((&self.bloom_down_pipeline, &levels[i + 1], false, i as u32 + 2));
             }
             // Back up, adding into the larger level each time.
             for i in (0..levels.len() - 1).rev() {
-                steps.push((&self.bloom_up_pipeline, &levels[i], true));
+                steps.push((&self.bloom_up_pipeline, &levels[i], true, i as u32 + 1));
             }
 
-            for ((pipeline, target, additive), group) in steps.into_iter().zip(&binds.bloom) {
+            for ((pipeline, target, additive, shift), group) in steps.into_iter().zip(&binds.bloom) {
                 let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("bloom"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -3341,6 +3410,7 @@ impl Renderer {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &self.globals_bind, &[]);
                 pass.set_bind_group(1, group, &[]);
+                clip(&mut pass, shift, bloom_size((width, height), shift));
                 pass.draw(0..3, 0..1);
             }
         }
@@ -3370,6 +3440,7 @@ impl Renderer {
             pass.set_pipeline(unsafe { &*pipeline });
             pass.set_bind_group(0, &self.globals_bind, &[]);
             pass.set_bind_group(1, &binds.output, &[]);
+            clip(&mut pass, 0, (width, height));
             pass.draw(0..3, 0..1);
         }
 
