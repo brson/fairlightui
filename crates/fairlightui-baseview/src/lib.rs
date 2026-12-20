@@ -819,11 +819,15 @@ fn translate_button(button: MouseButton) -> Option<Button> {
     }
 }
 
+/// The toolkit's modifiers, from baseview's.
+///
+/// Command on a Mac, which baseview calls meta, is Control, as it is in the
+/// other hosts.
 fn translate_mods(mods: keyboard_types::Modifiers) -> Modifiers {
     use keyboard_types::Modifiers as Held;
     Modifiers {
         shift: mods.contains(Held::SHIFT),
-        ctrl: mods.contains(Held::CONTROL),
+        ctrl: mods.intersects(Held::CONTROL | Held::META),
         alt: mods.contains(Held::ALT),
     }
 }
@@ -839,6 +843,17 @@ fn report(log: Option<&Logger>, line: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_is_control() {
+        use keyboard_types::Modifiers as Held;
+        assert!(translate_mods(Held::META).ctrl);
+        assert!(translate_mods(Held::CONTROL).ctrl);
+        assert_eq!(
+            translate_mods(Held::SHIFT | Held::ALT),
+            Modifiers { shift: true, ctrl: false, alt: true }
+        );
+    }
 
     /// Compiled, not run: an app that cannot leave its thread still opens,
     /// made on the window's.

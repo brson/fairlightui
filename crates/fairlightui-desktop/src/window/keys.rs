@@ -56,8 +56,11 @@ pub fn button(b: MouseButton) -> Button {
 }
 
 /// The toolkit's modifiers, from the window system's.
+///
+/// Command on a Mac, which winit calls super, is Control, as it is in the web
+/// host: it is what copies, pastes and undoes there.
 pub fn modifiers(m: ModifiersState) -> Modifiers {
-    Modifiers { shift: m.shift_key(), ctrl: m.control_key(), alt: m.alt_key() }
+    Modifiers { shift: m.shift_key(), ctrl: m.control_key() || m.super_key(), alt: m.alt_key() }
 }
 
 /// A wheel's movement in notches.
@@ -106,6 +109,14 @@ mod tests {
         assert_eq!(key_name(&char("A")), Some(KeyName::Char('a')));
         assert_eq!(key_name(&Key::Named(NamedKey::Backspace)), Some(KeyName::Backspace));
         assert_eq!(key_name(&Key::Named(NamedKey::F1)), None);
+    }
+
+    #[test]
+    fn command_is_control() {
+        assert!(modifiers(ModifiersState::SUPER).ctrl);
+        assert!(modifiers(ModifiersState::CONTROL).ctrl);
+        let m = modifiers(ModifiersState::SHIFT | ModifiersState::ALT);
+        assert_eq!(m, Modifiers { shift: true, ctrl: false, alt: true });
     }
 
     #[test]
