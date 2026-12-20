@@ -43,7 +43,7 @@ The binary is `target/debug/fairlightui-view`; `--help` lists everything.
 | `--scheme light\|dark` | a PNG is dark without it |
 | `--layers MASK` | the six shading switches: `100000` is the key light alone |
 | `--view height` | the elevation field as a ramp with contours, not the picture |
-| `--rig K=V,...` | rig fields by their `lighting` names, as PRINT RIG writes them |
+| `--rig K=V,...` | rig fields by their `lighting` names, as `P` prints them |
 | `--dump FILE` | write the scene as a `.flui`, exit |
 | `--caps` | list the graphics adapters and say which was chosen |
 

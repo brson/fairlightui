@@ -323,12 +323,11 @@ TalkBack, phone-sized controls, and the rest.
 
 `fairlightui-view FILE` opens a `.fui` or a `.flui` scene, reloads on save,
 and with no file prints its usage. A sidebar, itself a document
-(`inspector.fui`), reaches every rig field over pages for the shading
-switches, key, key colour, fill and tone, occlusion and bloom, and studio;
-it follows the scene's rig or overrides it, and PRINT RIG writes a
-`lighting` block that `--rig` reads back. It has a scheme row (system, light,
-dark), a zoom ladder with pan, and a pixel mode that draws at 1:1 and
-enlarges nearest-neighbour. The scene is always drawn into a texture of its
+(`inspector.fui`), switches the shading layers on its RIG page and edits
+the document's rig on its LIGHTING page; `P` prints the rig in force as a
+`lighting` block that `--rig` reads back. A top bar (`topbar.fui`) has the
+drafts, a scheme row (system, light, dark), a zoom ladder with pan, and a
+pixel mode that draws at 1:1 and enlarges nearest-neighbour. The scene is always drawn into a texture of its
 own extent, so its picture does not depend on the window. A scene is built
 only when something it can see changed; pan, zoom, resize and rig edits are
 compose-only, and a still document wakes four times a second to check for

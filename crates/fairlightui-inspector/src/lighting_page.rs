@@ -11,9 +11,8 @@
 //! not write has OVERRIDE HERE too, which writes the prelude's value for it
 //! into the document's `lighting` block, so it is the document's alone.
 //!
-//! The rig the sidebar's RIG page moves is the viewer's, written nowhere
-//! until PRINT RIG; this one is the document's, and its edits are drafts
-//! that undo, redo, revert and commit as the finish page's do.
+//! The rig is the document's, and its edits are drafts that undo, redo,
+//! revert and commit as the finish page's do.
 
 use std::sync::Arc;
 

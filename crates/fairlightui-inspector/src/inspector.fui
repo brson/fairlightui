@@ -1,6 +1,6 @@
-// The viewer's sidebar: the rig and the shading switches; or, on the
-// finish page, the finish of a surface picked in the scene; or, on the
-// lighting page, the rig the document writes.
+// The viewer's sidebar: the switches for the stages of the lighting model;
+// or, on the finish page, the finish of a surface picked in the scene; or,
+// on the lighting page, the rig the document writes.
 //
 // This file is the sidebar's frame: folding it away, which page it shows,
 // and its width. The pages are components of their own, `rig_page.fui`,
@@ -44,21 +44,17 @@ model {
   mode: int = 0
 }
 
-// What its momentary switches say, which the Rust behind it answers.
-events { reset(); print() }
-
 let pad = style.pad
 let gap = style.gap
 let tight = style.tight
 let row = style.row
 let label = style.label
 
-// The shortest the contents fit in: the occlusion page is the tallest, at
-// five sliders. The finish page takes the same room, which holds the
-// albedo's three sliders and three of a material's, and clips the rest.
+// The shortest the contents fit in: room for five sliders, which holds the
+// finish page's albedo and three of a material's, and clips the rest, as
+// the lighting page does.
 let page_h = 5 * style.slider_h + 4 * gap + 2 * style.inner
-let footer_h = row
-let min_h = 2 * pad + 3 * row + style.tabs_h + footer_h + page_h + 5 * gap
+let min_h = 2 * pad + 2 * row + page_h + 2 * gap
 // The narrowest it is, which is what it opens at, and how much wider the
 // sash makes it: `WIDEST` in `inspector.rs`.
 let min_w = 224px
@@ -111,13 +107,6 @@ scene {
         }
         if model.mode == 0 {
           rig_page { id = rig; grow = 1 }
-        }
-        // What to do with the rig.
-        row {
-          h = row; gap = tight; align = stretch
-
-          lib_switch { id = reset; grow = 1; h = row; says = reset(); label = "RESET RIG" }
-          lib_switch { id = print; grow = 1; h = row; says = print(); label = "PRINT RIG" }
         }
       }
 

@@ -398,7 +398,6 @@ pub enum Keyed {
 /// Letters are the same either case.
 pub fn keyed(key: KeyPress) -> Option<Keyed> {
     let c = match key.key {
-        KeyName::Tab => return Some(Keyed::Command(Command::NextTab)),
         KeyName::Char(c) => c.to_ascii_lowercase(),
         _ => return None,
     };
@@ -740,9 +739,9 @@ mod tests {
         let fit = control(&o, BAR, "FIT");
         o.view_apply(BAR, Action::Activate { id: fit });
         assert_eq!(heard(&mut o), (None, vec![Command::ZoomFit]));
-        let reset = control(&o, SIDEBAR, "RESET RIG");
-        o.view_apply(SIDEBAR, Action::Activate { id: reset });
-        assert_eq!(heard(&mut o), (None, vec![Command::ResetRig]));
+        let none = control(&o, SIDEBAR, "NONE");
+        o.view_apply(SIDEBAR, Action::Activate { id: none });
+        assert_eq!(heard(&mut o), (None, vec![Command::AllLayers(false)]));
         let hide = control(&o, BAR, "HIDE TOOLBAR");
         o.view_apply(BAR, Action::Activate { id: hide });
         assert_eq!(heard(&mut o), (None, vec![Command::CollapseBar]));
@@ -787,7 +786,6 @@ mod tests {
 
     #[test]
     fn the_inspectors_keys_are_its_commands_and_the_browser() {
-        assert_eq!(press(KeyName::Tab), Some(Keyed::Command(Command::NextTab)));
         assert_eq!(press(KeyName::Char('S')), Some(Keyed::Command(Command::Hide)));
         assert_eq!(press(KeyName::Char('+')), Some(Keyed::Command(Command::Zoom(true))));
         assert_eq!(press(KeyName::Char('b')), Some(Keyed::Browser));

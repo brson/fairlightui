@@ -125,7 +125,7 @@ three conventions to make up for it -- a momentary switch's slot set back
 so the next press was heard, and toggles and sliders compared with what
 was last written to tell which moved -- which `bound` retired.
 
-A momentary switch -- UNDO, FIT, PRINT RIG -- writes nothing at all. It
+A momentary switch -- UNDO, FIT, ALL -- writes nothing at all. It
 says an event, `lib_switch { id = fit; says = fit() }`, which its page
 declares, `events { … fit() … }`, and `Scope::says` hands the controller
 the event, whose name the controller matches. Before, each page declared an

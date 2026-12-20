@@ -1032,13 +1032,12 @@ first: never open a window there.
 A flag the viewer does not know, or one missing its value, is an error
 rather than something skipped.
 
-**The sidebar** holds the rig on six pages -- SHADING, KEY, KEY COLOUR, FILL &
-TONE, OCCLUSION & BLOOM, STUDIO -- with the six shading layers switchable on
-their own, so any scene can be asked what each contributes; NORMALIZE; the
-SCHEME; and the zoom. RIG SCENE shows the document's own rig; touching a
-slider switches to RIG VIEWER. **PRINT RIG** writes what you dialled in as a
-`lighting` block, ready to paste. The sidebar is lit by a rig of its own, so
-it stays legible with the scene's switched off. Its left edge drags to make
+**The sidebar's RIG page** switches the six shading layers on and off on
+their own, so any scene can be asked what each contributes. The zoom, the
+SCHEME and the drafts are in the top bar. `P` prints the rig in force -- the
+document's own, or the one `--rig` wrote -- as a `lighting` block, ready to
+paste. The sidebar is lit by a rig of its own, so it stays legible with the
+scene's switched off. Its left edge drags to make
 it wider, up to two and a half times as wide as it opens; its controls take
 the room, and the window will not shrink past a canvas beside it.
 
@@ -1090,8 +1089,7 @@ every document that leaves it to the prelude. Such a field has OVERRIDE
 HERE too, which writes the prelude's value for it into the document's
 `lighting` block instead, so moving it changes this document alone: on a
 line of its own below the block's last field, or in a block of its own
-above the scene where there is none. Not the RIG page's rig, which is the viewer's and is written nowhere
-until PRINT RIG.
+above the scene where there is none.
 
 Edits are drafts. They are drawn at once and kept in memory, and no file
 is written until COMMIT, below the page. Each slider drag is one step:

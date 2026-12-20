@@ -17,7 +17,7 @@ use fairlightui_core::window::{LogicalPoint, LogicalRect, LogicalSize, ScaleFact
 use fairlightui_lang::Scheme;
 
 use crate::panel;
-use crate::rig::{self, LAYERS, Layers, PARAMS, RigFlags};
+use crate::rig::{self, LAYERS, Layers, RigFlags};
 
 /// The zoom, logical pixels per scene pixel, at which a scene of size
 /// `natural` just fits in `room`: what FIT sets.
@@ -54,53 +54,10 @@ pub const WIDEST: f32 = 2.5;
 /// and says nothing about it.
 pub const ZOOMS: [f32; 11] = [0.25, 0.33, 0.5, 0.67, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0];
 
-/// Which page of controls the sidebar is showing.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Tab {
-    /// The six switches: what each layer of the chain is contributing.
-    #[default]
-    Shading,
-    Key,
-    /// The key's hue and saturation: [`TINT`](rig::TINT).
-    KeyColour,
-    FillTone,
-    Occlusion,
-    /// What every surface reflects besides the key.
-    Studio,
-}
-
-impl Tab {
-    /// Every tab, in the order the sidebar shows them; a tab's place here is
-    /// how `inspector.fui` names it.
-    pub const ALL: [Tab; 6] = [Tab::Shading, Tab::Key, Tab::KeyColour, Tab::FillTone, Tab::Occlusion, Tab::Studio];
-
-    /// What the page's switch says.
-    pub fn name(self) -> &'static str {
-        match self {
-            Tab::Shading => "SHADING",
-            Tab::Key => "KEY",
-            Tab::KeyColour => "KEY COLOUR",
-            Tab::FillTone => "FILL & TONE",
-            Tab::Occlusion => "OCCLUSION & BLOOM",
-            Tab::Studio => "STUDIO",
-        }
-    }
-
-    /// Where this tab is in [`Tab::ALL`].
-    pub fn index(self) -> usize {
-        Tab::ALL.iter().position(|t| *t == self).expect("every tab is in ALL")
-    }
-
-    /// The tab after this one, round to the first after the last.
-    pub fn next(self) -> Tab {
-        Tab::ALL[(self.index() + 1) % Tab::ALL.len()]
-    }
-}
-
 /// What the sidebar is for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Mode {
-    /// The rig, its layers and its tabs.
+    /// The switches for the stages of the rig.
     #[default]
     Rig,
     /// The finish of a surface picked in the scene, changed where it is
@@ -115,43 +72,28 @@ pub enum Mode {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Source {
     /// The scene's own, whatever it is this frame.
-    ///
-    /// The sidebar shows it and tracks it, so a document that animates its rig
-    /// moves the sliders.
     #[default]
     Scene,
-    /// The sidebar's stored rig, which the scene's no longer overwrites.
+    /// The one `--rig` wrote, which the scene's no longer overwrites.
     Viewer,
 }
 
 /// One thing asked of the inspector, by a control in the sidebar or by a key.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Command {
-    Tab(Tab),
-    NextTab,
     Mode(Mode),
     /// From the rig to the finish page, to the lighting page, and back.
     NextMode,
-    Source(Source),
     /// Switch layer `i` of [`LAYERS`] off, or back on.
     Layer(usize),
     AllLayers(bool),
-    /// Slider `i` of [`PARAMS`] moved to `normalized`.
-    Param(usize, f32),
-    /// Slider `i` of [`TINT`](rig::TINT) moved to `normalized`.
-    Tint(usize, f32),
     /// The sidebar's left edge dragged to `normalized`: see [`Inspector::edge`].
     Edge(f32),
-    /// Rebalance the key and the fill so a flat front-facing surface returns
-    /// its albedo unchanged, as the language's `normalize` does.
-    Normalize,
     /// One rung up the zoom ladder, or with `false` down.
     Zoom(bool),
     ZoomFit,
     ZoomOne,
     Pixels,
-    /// Follow the scene's rig again, discarding the viewer's edits.
-    ResetRig,
     /// Write the rig as a `lighting` block for the host to print.
     PrintRig,
     /// Light or dark, or `None` for whatever the window system asks for.
@@ -170,18 +112,12 @@ pub enum Command {
 #[derive(Clone, PartialEq)]
 pub struct Inspector {
     pub mode: Mode,
-    pub tab: Tab,
     pub source: Source,
-    /// The rig the sliders show.
+    /// The rig in force, before the switches.
     ///
-    /// While [`Source::Scene`] it is overwritten from the scene every frame,
-    /// which is what makes adopting it seamless: flipping to
-    /// [`Source::Viewer`] starts exactly where the scene was.
+    /// While [`Source::Scene`] it is overwritten from the scene every frame.
     pub rig: Lighting,
     pub layers: Layers,
-    /// The last hue dialled, which is what HUE shows and SAT turns while the
-    /// key is grey and has none of its own. See [`rig::key_hue`].
-    pub hue: f32,
     /// Logical pixels per scene pixel, or in pixel mode device pixels per
     /// scene pixel.
     ///
@@ -233,11 +169,9 @@ impl Default for Inspector {
     fn default() -> Self {
         Inspector {
             mode: Mode::default(),
-            tab: Tab::default(),
             source: Source::default(),
             rig: Lighting::STUDIO,
             layers: [true; LAYERS.len()],
-            hue: rig::DEFAULT_HUE,
             zoom: 1.0,
             pan: LogicalPoint::ZERO,
             pixels: false,
@@ -274,9 +208,9 @@ impl Inspector {
 
     /// Take note of the rig the scene just asked for.
     ///
-    /// While following, the stored rig is the scene's, so the sliders show
-    /// what is actually being drawn and a drag on one starts from it. While
-    /// overriding, the scene's is ignored entirely.
+    /// While following, the stored rig is the scene's, so the switches zero
+    /// what is actually being drawn and PRINT writes it. While `--rig`
+    /// overrides it, the scene's is ignored entirely.
     pub fn observe(&mut self, scene: Lighting) {
         if self.source == Source::Scene {
             self.rig = scene;
@@ -387,7 +321,7 @@ impl Inspector {
 
     /// Apply one command.
     ///
-    /// Returns anything the host should print, which only PRINT RIG produces:
+    /// Returns anything the host should print, which only `P` produces:
     /// whether a thing is worth saying is known here, and saying it is the
     /// host's business. It also makes the button testable without a window.
     ///
@@ -396,8 +330,6 @@ impl Inspector {
     #[must_use]
     pub fn apply(&mut self, command: Command, natural: Size, canvas: LogicalRect) -> Option<String> {
         match command {
-            Command::Tab(tab) => self.tab = tab,
-            Command::NextTab => self.tab = self.tab.next(),
             Command::Mode(mode) => self.mode = mode,
             Command::NextMode => {
                 self.mode = match self.mode {
@@ -406,29 +338,11 @@ impl Inspector {
                     Mode::Lighting => Mode::Rig,
                 }
             }
-            Command::Source(source) => self.source = source,
             Command::Layer(i) => self.layers[i] = !self.layers[i],
             Command::AllLayers(on) => self.layers = [on; LAYERS.len()],
-            // Touching a slider adopts the rig, and that is the whole
-            // interaction: while following, the value the widget declared was
-            // the scene's, so the drag starts from exactly what was on screen.
-            Command::Param(i, normalized) => {
-                self.source = Source::Viewer;
-                PARAMS[i].apply(&mut self.rig, normalized);
-            }
-            // The hue is remembered either way, so taking the saturation to
-            // zero and back finds the colour it left.
-            Command::Tint(i, normalized) => {
-                self.source = Source::Viewer;
-                (self.rig.key_color, self.hue) = rig::tinted(&self.rig, self.hue, i, normalized);
-            }
             Command::Edge(normalized) => {
                 let (lo, hi) = Inspector::widths();
                 self.width = hi - normalized.clamp(0.0, 1.0) * (hi - lo);
-            }
-            Command::Normalize => {
-                self.source = Source::Viewer;
-                self.rig = self.rig.normalized();
             }
             Command::Zoom(up) => self.zoom_step(up),
             Command::ZoomFit => {
@@ -441,7 +355,6 @@ impl Inspector {
                 self.pan = LogicalPoint::ZERO;
             }
             Command::Pixels => self.pixels = !self.pixels,
-            Command::ResetRig => self.source = Source::Scene,
             Command::PrintRig => return Some(rig::print(&self.rig)),
             Command::Scheme(scheme) => self.scheme = scheme,
             Command::NextScheme => {
@@ -573,7 +486,7 @@ mod tests {
 
     /// Every font size the sidebar draws, at a given scale.
     fn font_sizes(ui: f32) -> Vec<f32> {
-        let i = Inspector { ui, tab: Tab::Occlusion, ..opened() };
+        let i = Inspector { ui, ..opened() };
         let window = i.window(LogicalSize::new(400.0, 200.0));
         let mut sidebar = crate::sidebar::Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
         sidebar.inspect(&i);
@@ -604,7 +517,7 @@ mod tests {
         assert_eq!(two.min_h(), 2.0 * one.min_h());
 
         let (small, large) = (font_sizes(1.0), font_sizes(2.0));
-        assert!(small.len() >= 3, "only {small:?} in the sidebar");
+        assert!(small.len() >= 2, "only {small:?} in the sidebar");
         assert_eq!(small.len(), large.len(), "{small:?} against {large:?}");
         for (a, b) in small.iter().zip(&large) {
             assert!((b - a * 2.0).abs() < 1e-3, "{a} did not double: {small:?} {large:?}");
@@ -643,9 +556,10 @@ mod tests {
     fn the_window_opens_wide_enough_for_the_sidebar_and_the_scene() {
         let i = opened();
         let w = (840.0 + i.sidebar_w()).ceil();
-        let h = i.window(LogicalSize::new(840.0, 408.0)).h;
-        assert_eq!(i.window(LogicalSize::new(840.0, 408.0)), LogicalSize::new(w, h));
-        // All of the sidebar, its last fraction of a pixel included.
+        // A scene shorter than the sidebar is given all of the sidebar, its
+        // last fraction of a pixel included.
+        let h = i.window(LogicalSize::new(840.0, 200.0)).h;
+        assert_eq!(i.window(LogicalSize::new(840.0, 200.0)), LogicalSize::new(w, h));
         assert!(h >= i.min_h() && h < i.min_h() + 1.0, "{h} for a sidebar {} tall", i.min_h());
         // A tall scene is not cropped to make room for controls that fit.
         assert_eq!(i.window(LogicalSize::new(840.0, 900.0)), LogicalSize::new(w, 900.0));
@@ -688,23 +602,6 @@ mod tests {
         assert_eq!(i.fit(natural, canvas, ScaleFactor(2.0)).scale, 2.0);
     }
 
-    #[test]
-    fn saturating_a_white_key_warms_it_and_the_hue_survives_going_grey() {
-        let mut i = opened();
-        press(&mut i, Command::Tint(1, 0.3));
-        assert_eq!(i.source, Source::Viewer, "a tint slider adopts the rig as any slider does");
-        let c = i.rig.key_color;
-        assert!(c.r > c.g && c.g > c.b, "a white key saturated was not warm: {c:?}");
-
-        press(&mut i, Command::Tint(0, 200.0 / 360.0));
-        press(&mut i, Command::Tint(1, 0.0));
-        assert_eq!(i.rig.key_color, Color::WHITE);
-        assert!((rig::tint_normalized(0, &i.rig, i.hue) - 200.0 / 360.0).abs() < 1e-5, "HUE snapped back on a grey key");
-        press(&mut i, Command::Tint(1, 0.5));
-        let (h, _) = rig::hue_sat(i.rig.key_color);
-        assert!((h.expect("a hue") - 200.0).abs() < 1e-2, "{h:?}");
-    }
-
     /// The canvas the demo opens with, for the commands that need one.
     fn canvas() -> LogicalRect {
         let i = opened();
@@ -720,58 +617,9 @@ mod tests {
         i.apply(command, natural(), canvas())
     }
 
-    fn exposure() -> usize {
-        rig::param_named("exposure").expect("exposure")
-    }
-
-    #[test]
-    fn touching_a_slider_adopts_the_rig() {
-        // The whole of the interaction: no button has to be pressed first, and
-        // the drag starts from the value the widget was showing, which while
-        // following was the scene's.
-        let mut i = opened();
-        i.observe(Lighting { exposure: 2.0, ..Lighting::STUDIO });
-        assert_eq!(i.source, Source::Scene);
-        press(&mut i, Command::Param(exposure(), 0.25));
-        assert_eq!(i.source, Source::Viewer);
-        assert_eq!(i.rig.exposure, 1.0);
-        // And the scene no longer overwrites it.
-        i.observe(Lighting { exposure: 3.0, ..Lighting::STUDIO });
-        assert_eq!(i.rig.exposure, 1.0);
-    }
-
-    #[test]
-    fn going_back_to_the_scenes_rig_keeps_the_edits_for_the_way_back() {
-        // The pair of buttons is an A/B between the authored look and yours,
-        // so switching away must not throw the edits out. RESET is the only
-        // thing that does.
-        let mut i = opened();
-        i.observe(Lighting { exposure: 2.0, ..Lighting::STUDIO });
-        press(&mut i, Command::Param(exposure(), 0.0));
-        assert_eq!(i.rig.exposure, 0.0);
-
-        press(&mut i, Command::Source(Source::Scene));
-        i.observe(Lighting { exposure: 2.0, ..Lighting::STUDIO });
-        assert_eq!(i.lighting().exposure, 2.0, "the scene's rig is not in force again");
-
-        press(&mut i, Command::Source(Source::Viewer));
-        assert_eq!(i.rig.exposure, 2.0, "the edit should have survived the round trip");
-    }
-
-    #[test]
-    fn resetting_the_rig_is_the_one_thing_that_discards_an_edit() {
-        let mut i = opened();
-        press(&mut i, Command::Param(exposure(), 0.0));
-        press(&mut i, Command::ResetRig);
-        i.observe(Lighting { exposure: 2.0, ..Lighting::STUDIO });
-        assert_eq!(i.rig.exposure, 2.0);
-    }
-
     #[test]
     fn the_buttons_do_what_they_say() {
         let mut i = opened();
-        press(&mut i, Command::Tab(Tab::FillTone));
-        assert_eq!(i.tab, Tab::FillTone);
         press(&mut i, Command::Layer(0));
         assert!(!i.layers[0]);
         press(&mut i, Command::Layer(0));
@@ -784,18 +632,6 @@ mod tests {
         assert!(!i.shown && !i.open());
         press(&mut i, Command::Hide);
         assert!(i.open());
-    }
-
-    #[test]
-    fn the_tab_key_steps_through_every_tab_and_round() {
-        let mut i = opened();
-        let mut seen = vec![i.tab];
-        for _ in 0..Tab::ALL.len() {
-            press(&mut i, Command::NextTab);
-            seen.push(i.tab);
-        }
-        assert_eq!(seen[..Tab::ALL.len()], Tab::ALL);
-        assert_eq!(seen[Tab::ALL.len()], Tab::ALL[0]);
     }
 
     #[test]
@@ -813,19 +649,6 @@ mod tests {
         assert!(!i.is_picking(), "the lighting page picks nothing");
         press(&mut i, Command::NextMode);
         assert_eq!(i.mode, Mode::Rig);
-    }
-
-    #[test]
-    fn normalizing_rebalances_the_key_and_the_fill_and_adopts_the_rig() {
-        let mut i = opened();
-        i.observe(Lighting { key_intensity: 4.0, ambient: 1.0, ..Lighting::STUDIO });
-        press(&mut i, Command::Normalize);
-        assert_eq!(i.source, Source::Viewer);
-        assert!(
-            (i.rig.flat_irradiance() - 1.0).abs() < 1e-4,
-            "a flat surface returns {} of what fell on it",
-            i.rig.flat_irradiance()
-        );
     }
 
     #[test]
@@ -931,9 +754,6 @@ mod tests {
             Command::Zoom(true),
             Command::ZoomFit,
             Command::AllLayers(false),
-            Command::Normalize,
-            Command::ResetRig,
-            Command::Tab(Tab::Key),
             Command::Layer(3),
         ] {
             assert!(press(&mut i, c).is_none(), "{c:?} wanted to print");

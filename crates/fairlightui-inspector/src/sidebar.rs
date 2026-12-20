@@ -38,13 +38,13 @@ use fairlightui_host::document::DocumentView;
 use fairlightui_lang::{BoundTo, Controller, Document, Hosted, Scheme, Scope, Value};
 
 use crate::browser::Ident;
-use crate::inspector::{Command, Inspector, Mode, Source, Tab};
+use crate::inspector::{Command, Inspector, Mode};
 use fairlightui_host::layout::{Dock, Edge, Taken};
 use crate::lighting_page::LightingPage;
 use crate::literals::{Made, Slider};
 use crate::panel::{self, record, text};
 use crate::picker::Picker;
-use crate::rig::{self, LAYERS, Layers, PARAMS, TINT};
+use crate::rig::{LAYERS, Layers};
 
 /// Where the document is.
 pub fn path() -> PathBuf {
@@ -167,9 +167,6 @@ impl Controller for Frame {
     }
 
     fn apply(&mut self, scope: &mut Scope<'_>, action: Action) {
-        if let Some(name) = said(scope, &action) {
-            return self.shared.ask(Out::Command(momentary(&name)));
-        }
         let Some(b) = scope.bound(&action) else { return };
         let command = match (action, b.slot.as_str()) {
             (Action::SetValue { normalized, .. }, "edge") => Command::Edge(normalized),
@@ -260,8 +257,8 @@ impl Writes for Bar {
     }
 }
 
-/// The Rust behind `rig_page.fui`: the viewer's rig, and the commands its
-/// controls ask of the window.
+/// The Rust behind `rig_page.fui`: the switches for the stages of the
+/// viewer's rig.
 struct RigPage {
     shared: Rc<Shared>,
 }
@@ -276,60 +273,18 @@ impl Controller for RigPage {
             return self.shared.ask(Out::Command(momentary(&name)));
         }
         let Some(b) = scope.bound(&action) else { return };
-        let command = match (action, b.slot.as_str(), b.index) {
-            (Action::SetValue { normalized, .. }, "vals", Some(i)) if i < PARAMS.len() => Command::Param(i, normalized),
-            (Action::SetValue { normalized, .. }, "vals", Some(i)) => Command::Tint(i - PARAMS.len(), normalized),
-            (Action::Activate { .. }, "layers", Some(i)) => Command::Layer(i),
-            (Action::Activate { .. }, "source", _) => Command::Source(if num(&b) == 0 { Source::Scene } else { Source::Viewer }),
-            (Action::Activate { .. }, "tab", _) => {
-                let i = num(&b) as usize;
-                Command::Tab(*Tab::ALL.get(i).unwrap_or_else(|| panic!("`rig_page.fui` has a tab {i}")))
-            }
-            _ => return,
-        };
-        self.shared.ask(Out::Command(command));
+        if let (Action::Activate { .. }, "layers", Some(i)) = (action, b.slot.as_str(), b.index) {
+            self.shared.ask(Out::Command(Command::Layer(i)));
+        }
     }
 }
 
 impl Writes for RigPage {
-    /// The tables, which do not change, and the rig.
-    ///
-    /// The tables are the names of the tabs and the layers, and the rig
-    /// sliders, [`PARAMS`] then [`TINT`], so a slider's index past the first
-    /// is the second's.
+    /// The names of the stages, which do not change, and which are on.
     fn write(&mut self, scope: &mut Scope<'_>) {
-        scope.set("tabs", Value::List(Tab::ALL.iter().map(|t| text(t.name())).collect()));
         scope.set("layer_names", Value::List(LAYERS.iter().map(|l| text(l.label)).collect()));
-        let slider = |label: &str, unit: &str, lo: f32, hi: f32, tab: Tab| {
-            record(&[
-                ("label", text(label)),
-                ("unit", text(unit)),
-                ("lo", Value::num(lo)),
-                ("hi", Value::num(hi)),
-                ("tab", Value::num(tab.index() as f32)),
-            ])
-        };
-        let params = PARAMS
-            .iter()
-            .map(|p| {
-                let (lo, hi) = p.span();
-                slider(p.label, p.unit, lo, hi, p.tab)
-            })
-            .chain(TINT.iter().map(|t| slider(t.label, t.unit, 0.0, t.max, Tab::KeyColour)));
-        scope.set("params", Value::List(params.collect()));
-
         let insp = self.shared.insp.borrow();
-        scope.set("tab", Value::int(insp.tab.index() as i64));
-        scope.set("source", Value::int(if insp.source == Source::Viewer { 1 } else { 0 }));
         scope.set("layers", Value::List(insp.layers.iter().map(|on| Value::Bool(*on)).collect()));
-        let vals = PARAMS
-            .iter()
-            .map(|p| p.normalized(&insp.rig))
-            .chain((0..TINT.len()).map(|i| rig::tint_normalized(i, &insp.rig, insp.hue)));
-        scope.set("vals", Value::List(vals.map(Value::num).collect()));
-        let key = rig::key_color_shown(&insp.rig);
-        scope.set("key_color", Value::colour(key));
-        scope.set("key_hex", text(&rig::hex(key)));
         scope.set("caption", text(&caption(&insp.layers)));
     }
 }
@@ -787,14 +742,11 @@ fn momentary(name: &str) -> Command {
     match name {
         "all" => Command::AllLayers(true),
         "none" => Command::AllLayers(false),
-        "normalize" => Command::Normalize,
         "zoom_out" => Command::Zoom(false),
         "zoom_in" => Command::Zoom(true),
         "fit" => Command::ZoomFit,
         "one" => Command::ZoomOne,
-        "reset" => Command::ResetRig,
-        "print" => Command::PrintRig,
-        other => panic!("`inspector.fui` names a momentary switch `{other}` that nothing answers"),
+        other => panic!("the sidebar names a momentary switch `{other}` that nothing answers"),
     }
 }
 
@@ -843,7 +795,6 @@ mod tests {
                 })
                 .collect()
         };
-        assert_eq!(names("tabs"), Tab::ALL.map(|t| t.name()));
         assert_eq!(names("layer_names"), LAYERS.map(|l| l.label));
     }
 
@@ -865,6 +816,6 @@ mod tests {
                 }
             }
         }
-        assert!(names >= 14, "found only {names} events");
+        assert!(names >= 11, "found only {names} events");
     }
 }

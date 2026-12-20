@@ -19,7 +19,7 @@
 //!   sidebar's page -- which the host's thread keeps, and the
 //!   [`Command`](inspector::Command)s that change it.
 //! - [`rig`]: the tables of the rig's fields and layers, `--rig`, `--layers`
-//!   and PRINT RIG.
+//!   and what `P` prints.
 //! - [`sidebar`]: `inspector.fui` and its pages, and `topbar.fui`, and the
 //!   controllers behind them, which show the inspector, the finish page,
 //!   the lighting page and the drafts, and say what a gesture on them asks

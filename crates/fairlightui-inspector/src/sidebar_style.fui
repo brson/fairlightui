@@ -19,5 +19,3 @@ let tree_h = 16 * (line + tight)
 // glance.
 let label = 10px
 let slider_h = 23px
-// The rig page's switches for its pages, three rows of two.
-let tabs_h = 3 * row + 4 * tight

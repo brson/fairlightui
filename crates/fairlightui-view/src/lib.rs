@@ -60,7 +60,7 @@ pub struct Args {
     /// `--rig K=V,...`: rig fields by the names a `lighting` block uses.
     ///
     /// With `--layers`, the reason a look dialled in by hand is reproducible:
-    /// PRINT RIG writes the block, these two put it back, and `--png` needs no
+    /// `P` prints the block, these two put it back, and `--png` needs no
     /// display to render it. Applied whether or not there is a sidebar --
     /// which is the point, since the headless path has no window at all.
     pub rig: Option<String>,

@@ -2,16 +2,12 @@
 //! colour, and the two ways it is written down.
 //!
 //! Every table here is the only declaration of what it lists. The sidebar's
-//! sliders and switches, `--rig` and `--layers`, and what PRINT RIG writes all
-//! read them, so a field cannot be adjustable and unnameable, or named two
-//! ways. Nothing here knows about the sidebar's state; that is
+//! switches, `--rig` and `--layers`, and what PRINT writes all read them, so
+//! a field cannot be named two ways. Nothing here knows about the sidebar's state; that is
 //! [`Inspector`](crate::inspector::Inspector).
 
 use fairlightui_core::color::Color;
 use fairlightui_core::lighting::Lighting;
-use fairlightui_lang::schema;
-
-use crate::inspector::Tab;
 
 /// One layer of the shading chain, switchable on its own.
 ///
@@ -65,185 +61,125 @@ pub fn switched(layers: &Layers, mut rig: Lighting) -> Lighting {
     rig
 }
 
-/// One numeric field of the rig, as a slider and as a name.
+/// One numeric field of the rig, by name.
 pub struct Param {
     /// As the `.fui` `lighting` block spells it, so what PRINT writes can be
     /// pasted into a document unedited.
     ///
     /// A test holds this to `fairlightui_lang::schema::LIGHTING`.
     pub name: &'static str,
-    pub label: &'static str,
     pub unit: &'static str,
-    pub tab: Tab,
     pub get: fn(&Lighting) -> f32,
     pub set: fn(&mut Lighting, f32),
-}
-
-impl Param {
-    /// The ends of the slider: the field's span, as the language gives it,
-    /// which a document's literal for the field is moved across too.
-    pub fn span(&self) -> (f32, f32) {
-        let spec = schema::LIGHTING.iter().find(|p| p.name.name() == self.name);
-        let bounds = spec.and_then(|p| p.bounds).unwrap_or_else(|| panic!("`{}` is a rig field with a span", self.name));
-        bounds.span()
-    }
-
-    /// Where this field sits on its slider, 0 to 1.
-    pub fn normalized(&self, rig: &Lighting) -> f32 {
-        let (min, max) = self.span();
-        ((self.get)(rig) - min) / (max - min)
-    }
-
-    /// Write the value a normalized position names.
-    pub fn apply(&self, rig: &mut Lighting, normalized: f32) {
-        let (min, max) = self.span();
-        (self.set)(rig, min + normalized.clamp(0.0, 1.0) * (max - min));
-    }
 }
 
 /// Every numeric field of [`Lighting`], in the language's order.
 pub const PARAMS: [Param; 18] = [
     Param {
         name: "key_azimuth",
-        label: "AZIMUTH",
         unit: "deg",
-        tab: Tab::Key,
         get: |l| l.key_azimuth_deg,
         set: |l, v| l.key_azimuth_deg = v,
     },
     Param {
         name: "key_elevation",
-        label: "ELEVATION",
         unit: "deg",
-        tab: Tab::Key,
         get: |l| l.key_elevation_deg,
         set: |l, v| l.key_elevation_deg = v,
     },
     Param {
         name: "key_intensity",
-        label: "INTENSITY",
         unit: "x",
-        tab: Tab::Key,
         get: |l| l.key_intensity,
         set: |l, v| l.key_intensity = v,
     },
     Param {
         name: "key_softness",
-        label: "SOFTNESS",
         unit: "deg",
-        tab: Tab::Key,
         get: |l| l.key_softness_deg,
         set: |l, v| l.key_softness_deg = v,
     },
     Param {
         name: "shadow_strength",
-        label: "SHADOW",
         unit: "x",
-        tab: Tab::Key,
         get: |l| l.shadow_strength,
         set: |l, v| l.shadow_strength = v,
     },
     Param {
         name: "ambient",
-        label: "AMBIENT",
         unit: "x",
-        tab: Tab::FillTone,
         get: |l| l.ambient,
         set: |l, v| l.ambient = v,
     },
     Param {
         name: "exposure",
-        label: "EXPOSURE",
         unit: "x",
-        tab: Tab::FillTone,
         get: |l| l.exposure,
         set: |l, v| l.exposure = v,
     },
     Param {
         name: "specular",
-        label: "SPECULAR",
         unit: "x",
-        tab: Tab::FillTone,
         get: |l| l.specular,
         set: |l, v| l.specular = v,
     },
     Param {
         name: "relief",
-        label: "RELIEF",
         unit: "x",
-        tab: Tab::FillTone,
         get: |l| l.relief,
         set: |l, v| l.relief = v,
     },
     Param {
         name: "ao_strength",
-        label: "AO STRENGTH",
         unit: "x",
-        tab: Tab::Occlusion,
         get: |l| l.ao_strength,
         set: |l, v| l.ao_strength = v,
     },
     Param {
         name: "ao_radius",
-        label: "AO RADIUS",
         unit: "px",
-        tab: Tab::Occlusion,
         get: |l| l.ao_radius,
         set: |l, v| l.ao_radius = v,
     },
     Param {
         name: "bloom_strength",
-        label: "BLOOM",
         unit: "x",
-        tab: Tab::Occlusion,
         get: |l| l.bloom_strength,
         set: |l, v| l.bloom_strength = v,
     },
     Param {
         name: "bloom_threshold",
-        label: "THRESHOLD",
         unit: "x",
-        tab: Tab::Occlusion,
         get: |l| l.bloom_threshold,
         set: |l, v| l.bloom_threshold = v,
     },
     Param {
         name: "bloom_radius",
-        label: "BLOOM RADIUS",
         unit: "px",
-        tab: Tab::Occlusion,
         get: |l| l.bloom_radius,
         set: |l, v| l.bloom_radius = v,
     },
     Param {
         name: "studio_sweep",
-        label: "SWEEP",
         unit: "x",
-        tab: Tab::Studio,
         get: |l| l.studio_sweep,
         set: |l, v| l.studio_sweep = v,
     },
     Param {
         name: "studio_floor",
-        label: "FLOOR",
         unit: "x",
-        tab: Tab::Studio,
         get: |l| l.studio_floor,
         set: |l, v| l.studio_floor = v,
     },
     Param {
         name: "studio_card",
-        label: "CARD",
         unit: "x",
-        tab: Tab::Studio,
         get: |l| l.studio_card,
         set: |l, v| l.studio_card = v,
     },
     Param {
         name: "studio_horizon",
-        label: "HORIZON",
         unit: "deg",
-        tab: Tab::Studio,
         get: |l| l.studio_horizon_deg,
         set: |l, v| l.studio_horizon_deg = v,
     },
@@ -252,96 +188,6 @@ pub const PARAMS: [Param; 18] = [
 /// The index of the field PRINT and `--rig` call `name`.
 pub fn param_named(name: &str) -> Option<usize> {
     PARAMS.iter().position(|p| p.name == name)
-}
-
-/// One of the sliders on the key's colour.
-pub struct Tint {
-    pub label: &'static str,
-    pub unit: &'static str,
-    /// The slider's top; its bottom is zero.
-    pub max: f32,
-}
-
-/// The sliders on the key's colour, which is one field of the rig and two
-/// controls: its hue in degrees and its saturation, 0 to 1, on a page of
-/// their own with a swatch of the light they make.
-///
-/// Hue and saturation rather than a temperature, because a temperature
-/// cannot say every colour a document can, and a slider that rewrote a
-/// scene's key to the nearest one it could would lose it.
-pub const TINT: [Tint; 2] =
-    [Tint { label: "HUE", unit: "deg", max: 360.0 }, Tint { label: "SAT", unit: "", max: 1.0 }];
-
-/// The hue the sidebar starts from: what a white key turns as its saturation
-/// is raised, before any hue has been dialled.
-///
-/// Warm, as a key usually is.
-pub const DEFAULT_HUE: f32 = 30.0;
-
-/// A colour's hue in degrees, or `None` if it is grey, and its saturation.
-///
-/// HSV at full value, taken in linear light so that [`from_hue_sat`] is its
-/// exact inverse. The brightness is dropped, which the renderer does too.
-pub fn hue_sat(c: Color) -> (Option<f32>, f32) {
-    let max = c.r.max(c.g).max(c.b);
-    let min = c.r.min(c.g).min(c.b);
-    let sat = if max > 0.0 { 1.0 - min / max } else { 0.0 };
-    if sat < 1e-4 {
-        return (None, sat);
-    }
-    let d = max - min;
-    let h = if max == c.r {
-        ((c.g - c.b) / d).rem_euclid(6.0)
-    } else if max == c.g {
-        (c.b - c.r) / d + 2.0
-    } else {
-        (c.r - c.g) / d + 4.0
-    };
-    (Some(h * 60.0), sat)
-}
-
-/// The colour at `hue` degrees and saturation `sat`, at full value.
-pub fn from_hue_sat(hue: f32, sat: f32) -> Color {
-    let h = hue.rem_euclid(360.0) / 60.0;
-    let x = 1.0 - (h % 2.0 - 1.0).abs();
-    let (r, g, b) = match h as u32 {
-        0 => (1.0, x, 0.0),
-        1 => (x, 1.0, 0.0),
-        2 => (0.0, 1.0, x),
-        3 => (0.0, x, 1.0),
-        4 => (x, 0.0, 1.0),
-        _ => (1.0, 0.0, x),
-    };
-    let sat = sat.clamp(0.0, 1.0);
-    let ch = |p: f32| 1.0 - sat * (1.0 - p);
-    Color::linear(ch(r), ch(g), ch(b), 1.0)
-}
-
-/// The key's hue as the HUE slider shows it: the colour's own, or for a grey
-/// key, which has none, `remembered`.
-pub fn key_hue(rig: &Lighting, remembered: f32) -> f32 {
-    hue_sat(rig.key_color).0.unwrap_or(remembered)
-}
-
-/// Where [`TINT`]'s slider `i` sits, 0 to 1.
-pub fn tint_normalized(i: usize, rig: &Lighting, remembered: f32) -> f32 {
-    match i {
-        0 => key_hue(rig, remembered) / TINT[0].max,
-        1 => hue_sat(rig.key_color).1,
-        _ => unreachable!("there are two tint sliders"),
-    }
-}
-
-/// The key colour with [`TINT`]'s slider `i` moved to `normalized`, and the
-/// hue it is at, which the caller remembers for when the key goes grey.
-pub fn tinted(rig: &Lighting, remembered: f32, i: usize, normalized: f32) -> (Color, f32) {
-    let normalized = normalized.clamp(0.0, 1.0);
-    let (hue, sat) = match i {
-        0 => (normalized * TINT[0].max, hue_sat(rig.key_color).1),
-        1 => (key_hue(rig, remembered), normalized),
-        _ => unreachable!("there are two tint sliders"),
-    };
-    (from_hue_sat(hue, sat), hue)
 }
 
 /// The key's colour at its brightest channel's full scale, which is the same
@@ -361,12 +207,12 @@ pub fn hex(c: Color) -> String {
 pub fn print(rig: &Lighting) -> String {
     let mut s = String::from("lighting {\n");
     for p in &PARAMS {
-        // The multiplier `x` is how the sidebar labels a bare number, and
-        // the language writes none.
+        // The multiplier `x` is how the table labels a bare number, and the
+        // language writes none.
         let unit = if matches!(p.unit, "deg" | "px") { p.unit } else { "" };
         s.push_str(&format!("    {} = {}{}\n", p.name, round((p.get)(rig)), unit));
     }
-    // Two sliders rather than one, so written after the table.
+    // Not a number, so not in the table.
     s.push_str(&format!("    key_color = {}\n", hex(key_color_shown(rig))));
     s.push_str("}\n");
     s
@@ -497,43 +343,18 @@ mod tests {
     fn every_field_of_the_rig_is_reachable_and_spelled_as_the_language_spells_it() {
         // A field added to `Lighting` and to the language and forgotten here
         // fails, and so does one renamed in either place. That is the property
-        // worth having: the sidebar cannot drift from the rig it is a control
-        // surface for.
+        // worth having: `--rig` and PRINT cannot drift from the rig they
+        // name.
         let ours: Vec<&str> = PARAMS.iter().map(|p| p.name).collect();
         let theirs: Vec<&str> = schema::LIGHTING
             .iter()
             .map(|p| p.name.name())
             // Not a field of the rig: a one-shot rebalance, and a button.
             .filter(|n| *n != "normalize")
-            // Not a number, so not one slider: it is `TINT`'s two.
+            // Not a number, so written apart from the table.
             .filter(|n| *n != "key_color")
             .collect();
         assert_eq!(ours, theirs);
-    }
-
-    #[test]
-    fn every_param_is_on_a_tab_and_no_tab_is_empty() {
-        for tab in Tab::ALL {
-            let n = PARAMS.iter().filter(|p| p.tab == tab).count();
-            match tab {
-                // The switches live there instead.
-                Tab::Shading => assert_eq!(n, 0),
-                // `TINT`'s sliders do.
-                Tab::KeyColour => assert_eq!(n, 0),
-                _ => assert!(n > 0, "{} has no controls", tab.name()),
-            }
-        }
-    }
-
-    #[test]
-    fn a_param_round_trips_through_its_slider() {
-        let mut rig = Lighting::STUDIO;
-        for p in &PARAMS {
-            let was = p.normalized(&rig);
-            assert!((0.0..=1.0).contains(&was), "{} sits at {was} on its slider", p.name);
-            p.apply(&mut rig, was);
-            assert!((p.normalized(&rig) - was).abs() < 1e-5, "{} did not survive the trip", p.name);
-        }
     }
 
     #[test]
@@ -687,18 +508,5 @@ mod tests {
         let (flags, say) = RigFlags::parse(None, None);
         assert!(say.is_empty());
         assert_eq!(flags.applied(Lighting::STUDIO), Lighting::STUDIO);
-    }
-
-    #[test]
-    fn hue_and_saturation_are_a_colours_exact_inverse() {
-        for (h, sat) in [(0.0, 1.0), (30.0, 0.25), (130.0, 0.6), (210.0, 0.05), (300.0, 0.9), (359.0, 0.5)] {
-            let (back_h, back_sat) = hue_sat(from_hue_sat(h, sat));
-            assert!((back_h.expect("a hue") - h).abs() < 1e-3, "{h} came back as {back_h:?}");
-            assert!((back_sat - sat).abs() < 1e-5, "{sat} came back as {back_sat}");
-        }
-        assert_eq!(hue_sat(Color::WHITE), (None, 0.0));
-        // The brightness is not a coordinate.
-        let c = from_hue_sat(200.0, 0.4);
-        assert_eq!(hue_sat(c.scale(3.0)).1, hue_sat(c).1);
     }
 }

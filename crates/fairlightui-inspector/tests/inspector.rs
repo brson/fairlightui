@@ -17,7 +17,7 @@ use fairlightui_gpu::{Frame, GlyphAtlas, Image, Renderer};
 use fairlightui_text::bundled;
 
 use fairlightui_inspector::sidebar::{Said, Sidebar};
-use fairlightui_inspector::inspector::{Command, Inspector, Mode, Source, Tab};
+use fairlightui_inspector::inspector::{Command, Inspector, Mode};
 
 /// The compressor, the scene these tests draw the sidebar beside: one of
 /// the language's examples, read strictly and measured with the bundled
@@ -286,7 +286,7 @@ fn hiding_the_sidebar_gives_the_whole_window_to_the_scene() {
 // ---------------------------------------------------------------------------
 
 use fairlightui_core::interact::Event;
-use fairlightui_core::ui::{Action, Ui};
+use fairlightui_core::ui::Ui;
 
 /// Where a control sits in the sidebar, found rather than hardcoded so this
 /// does not quietly stop testing the control when the layout moves.
@@ -445,141 +445,20 @@ fn clicking_a_scheme_in_the_top_bar_chooses_it() {
 }
 
 #[test]
-fn clicking_a_tab_in_the_sidebar_turns_the_page() {
-    let size = LogicalSize::new(W as f32, H as f32);
-    let mut insp = opened();
-    click(&mut insp, "OCCLUSION & BLOOM", size);
-    assert_eq!(insp.tab, Tab::Occlusion);
-    // And the page really is the one asked for: a control from it is now
-    // findable, and one from the page before is not.
-    let chrome = chrome(&insp, size);
-    let labelled = |name: &str| {
-        chrome
-            .display
-            .semantics
-            .iter()
-            .any(|e| e.semantics.label.as_deref() == Some(name))
-    };
-    assert!(labelled("BLOOM RADIUS"), "the occlusion page did not draw");
-    assert!(!labelled("ALL"), "the shading page is still there");
-}
-
-#[test]
-fn dragging_a_slider_in_the_sidebar_adopts_the_rig_and_moves_it() {
-    // The one interaction the two-source design rests on: no button is pressed
-    // first, and the drag starts from the value the slider was showing, which
-    // while following was the scene's.
-    let size = LogicalSize::new(W as f32, H as f32);
-    let mut insp = Inspector { tab: Tab::Key, ..opened() };
-    insp.observe(Lighting { key_elevation_deg: 55.0, ..Lighting::STUDIO });
-
-    let at = centre_of(&insp, "ELEVATION", size);
-    let mut ui = Ui::new();
-    let canvas = insp.canvas(size);
-    let natural = Size::new(compressor::WIDTH, compressor::HEIGHT);
-    let mut begun = false;
-    let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
-    for ev in [
-        Event::down(at, 0.0),
-        Event::moved(at.offset(-60.0, 0.0), 0.1),
-        Event::up(at.offset(-60.0, 0.0), 0.2),
-    ] {
-        let (chrome, fit) = shown(&mut sidebar, &insp, size, ScaleFactor::ONE, &mut bundled::shaper());
-        ui.set_fit(fit);
-        for action in ui.event(ev, &chrome.display) {
-            begun |= matches!(action, Action::Begin { .. });
-            for command in commands(sidebar.apply(action)) {
-                assert!(insp.apply(command, natural, canvas).is_none());
-            }
-        }
-    }
-    assert!(begun, "the press never reached a control");
-    assert_eq!(insp.source, Source::Viewer, "the drag did not adopt the rig");
-    assert!(
-        insp.rig.key_elevation_deg < 55.0,
-        "dragging left should lower the elevation, got {}",
-        insp.rig.key_elevation_deg
-    );
-    // The scene's rig no longer overwrites what was just dialled in.
-    insp.observe(Lighting { key_elevation_deg: 55.0, ..Lighting::STUDIO });
-    assert!(insp.rig.key_elevation_deg < 55.0);
-}
-
-#[test]
-fn dragging_the_saturation_tints_the_key_and_the_swatch_shows_it() {
-    let size = LogicalSize::new(W as f32, H as f32);
-    let mut insp = Inspector { tab: Tab::KeyColour, ..opened() };
-    let at = centre_of(&insp, "SAT", size);
-    let mut ui = Ui::new();
-    let canvas = insp.canvas(size);
-    let natural = Size::new(compressor::WIDTH, compressor::HEIGHT);
-    let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
-    let swatch = |sidebar: &mut Sidebar, insp: &Inspector| {
-        let (chrome, _) = shown(sidebar, insp, size, ScaleFactor::ONE, &mut bundled::shaper());
-        let hex = chrome
-            .display
-            .cmds
-            .iter()
-            .filter_map(|c| match c {
-                fairlightui_core::display::Cmd::Text { spec, .. } => Some(spec.text.to_string()),
-                _ => None,
-            })
-            .find(|t| t.starts_with('#'));
-        hex.expect("the key page shows its colour")
-    };
-    assert_eq!(swatch(&mut sidebar, &insp), "#ffffff");
-    for ev in [
-        Event::down(at, 0.0),
-        Event::moved(at.offset(40.0, 0.0), 0.1),
-        Event::up(at.offset(40.0, 0.0), 0.2),
-    ] {
-        let (chrome, fit) = shown(&mut sidebar, &insp, size, ScaleFactor::ONE, &mut bundled::shaper());
-        ui.set_fit(fit);
-        for action in ui.event(ev, &chrome.display) {
-            for command in commands(sidebar.apply(action)) {
-                assert!(insp.apply(command, natural, canvas).is_none());
-            }
-        }
-    }
-    let c = insp.rig.key_color;
-    assert_eq!(insp.source, Source::Viewer);
-    assert!(c.r > c.b, "dragging SAT right should warm a white key, got {c:?}");
-    assert_ne!(swatch(&mut sidebar, &insp), "#ffffff", "the swatch did not follow");
-}
-
-#[test]
-fn print_reaches_the_host_through_the_click_that_asked_for_it() {
-    let size = LogicalSize::new(W as f32, H as f32);
-    let mut insp = opened();
-    let said = click(&mut insp, "PRINT RIG", size);
-    assert_eq!(said.len(), 1, "{said:?}");
-    assert!(said[0].starts_with("lighting {"), "{}", said[0]);
-}
-
-#[test]
-fn every_tab_draws_and_lays_out_inside_the_sidebar() {
+fn the_rig_page_draws_and_lays_out_inside_the_sidebar() {
     // A page that overflows its column would spill over the canvas, and the
-    // clip is what stops it. This is the cheaper half of that claim: every
+    // clip is what stops it. This is the cheaper half of that claim: the
     // page fits, so the clip is a guard rather than the thing holding the
     // layout together.
     let mut metrics = bundled::shaper();
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
     let size = LogicalSize::new(W as f32, H as f32);
-    for tab in Tab::ALL {
-        for source in [Source::Scene, Source::Viewer] {
-            let insp = Inspector { tab, source, ..opened() };
-            let chrome = drawn(shown(&mut sidebar, &insp, size, ScaleFactor::ONE, &mut metrics));
-            let left = W as f32 - sidebar_w();
-            assert!(!chrome.display.cmds.is_empty(), "{} drew nothing", tab.name());
-            for c in &chrome.display.cmds {
-                let Some(r) = c.rect() else { continue };
-                assert!(
-                    r.x >= left - 0.01 && r.max_y() <= size.h + 0.01,
-                    "{} put {r:?} outside the sidebar",
-                    tab.name()
-                );
-            }
-        }
+    let chrome = drawn(shown(&mut sidebar, &opened(), size, ScaleFactor::ONE, &mut metrics));
+    let left = W as f32 - sidebar_w();
+    assert!(!chrome.display.cmds.is_empty(), "the rig page drew nothing");
+    for c in &chrome.display.cmds {
+        let Some(r) = c.rect() else { continue };
+        assert!(r.x >= left - 0.01 && r.max_y() <= size.h + 0.01, "the rig page put {r:?} outside the sidebar");
     }
 }
 
@@ -699,7 +578,7 @@ fn a_wider_sidebar_lays_its_controls_out_across_its_width() {
         }
     }
     // A switch that grows spans more of it.
-    let (a, b) = (right_of(&narrow, "RESET RIG"), right_of(&wide, "RESET RIG"));
+    let (a, b) = (right_of(&narrow, "ALL"), right_of(&wide, "ALL"));
     assert!(b.1 - b.0 > (a.1 - a.0) * 1.3, "{a:?} then {b:?}");
 
     // The edge is a strip down the whole left of it, however wide it is: in
@@ -727,7 +606,7 @@ fn the_sidebar_document_says_nothing_is_wrong_with_it() {
 fn every_page_is_drawn_and_the_frame_answers_its_switches() {
     let size = LogicalSize::new(W as f32, H as f32);
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
-    for (mode, shows) in [(Mode::Rig, "SCENE"), (Mode::Lighting, "OVERRIDE HERE")] {
+    for (mode, shows) in [(Mode::Rig, "ALL"), (Mode::Lighting, "OVERRIDE HERE")] {
         let insp = Inspector { mode, ..opened() };
         let (chrome, _) = shown(&mut sidebar, &insp, size, ScaleFactor::ONE, &mut bundled::shaper());
         assert!(chrome.display.semantics.iter().any(|e| e.semantics.label.as_deref() == Some(shows)), "{mode:?} shows no {shows}");
