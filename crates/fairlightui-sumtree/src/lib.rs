@@ -94,7 +94,7 @@ impl<S> Dimension<S> for () {
 }
 
 /// Which item a place on the boundary between two items belongs to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Bias {
     /// The item that ends there.
     Left,

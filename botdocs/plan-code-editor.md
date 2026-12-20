@@ -44,7 +44,8 @@ In order:
 
 ## What is built
 
-The sum tree and the rope, with no editor on them yet.
+The sum tree, the rope, and a buffer that keeps its history, with no
+editor on them yet.
 
 - **`crates/fairlightui-sumtree`**: `SumTree<T: Item>`, persistent, nodes
   of six to twelve shared by `Arc` and copied by `Arc::make_mut` when
@@ -64,7 +65,21 @@ The sum tree and the rope, with no editor on them yet.
   (`replace`, `insert`, `delete`), `slice`, chunk iteration, every
   conversion between bytes, chars, UTF-16 units and points, `line_range`,
   `summary_to` and `summary_in`, and grapheme boundaries across chunks.
-  Not yet: anchors, undo, and the display map.
+- **`Buffer`**, in the same crate: the rope plus a sum tree of fragments,
+  each a run of one edit's inserted text, which deletion hides rather
+  than removes (Zed's design, less collaboration). An `Anchor` is a byte
+  named by the edit that inserted it and its place in that edit's text,
+  and resolves in two seeks however old it is; one in deleted text is
+  where the text was, and back beside its byte when an undo brings the
+  text back. Undo and redo are of transactions, which nest, and flip
+  fragments between shown and hidden, moving their text between the
+  visible rope and a hidden one; nothing is copied to make an undo
+  possible. `Snapshot` is the buffer at one version, O(1) to take.
+  Fragments are found through a second tree, from an edit's text to the
+  fragments holding it, by a `u64` label that grows along the fragments
+  and is kept so by order maintenance; see [the buffer](#the-buffer).
+  Not yet: grouping keystrokes into one transaction after the fact,
+  telling consumers what changed since a version, and the display map.
 
 How it is checked, which is most of the work:
 
@@ -77,9 +92,12 @@ How it is checked, which is most of the work:
 | `TextSummary` as a monoid: `of (a ++ b) = add (of a) (of b)` for all text, associativity and identity on the summaries text has, and what `of` counts against plain definitions | `formal/Fairlight/Proofs/Text.lean` | `just formal-build` |
 | `TextSummary::of` against the Lean model's | `formal-tests/tests/text_oracle.rs` | `just test-formal` |
 | `TextSummary::of`, which counts by bytes, against the char-at-a-time loop the model transcribes | `a_summary_counts_what_a_char_at_a_time_does` | `just test` |
-| Snapshots read and dropped on other threads while the original is edited | `buffer/tests/snapshots.rs` | `just test`; ThreadSanitizer and Miri in `just test-buffer` |
+| Snapshots of ropes, and of buffers with anchors resolved in them, read and dropped on other threads while the original is edited and undone | `buffer/tests/snapshots.rs` | `just test`; ThreadSanitizer and Miri in `just test-buffer` |
 | Undefined behaviour | Miri over the unit tests and the snapshot test | `just test-buffer` |
-| Edits from a fuzzer against a `String` | `buffer/fuzz`, small chunks and nodes under `--cfg fuzzing` | `just fuzz-buffer`, a minute of it in `just test-buffer` |
+| The buffer against a model that keeps every char ever inserted with the edit that made it and the edit that last deleted it: text, hidden text, every anchor made (what it is and where it resolves) after every edit, undo, redo and nested transaction, and snapshots afterwards; undo checked again against the texts before and after each transaction | `buffer/src/buffer/tests.rs`, labels of 16 bits so that labelling again happens all the time | `just test`, and with nodes of two to four in `just test-buffer` |
+| The buffer's invariants after every operation: fragments nonempty, labels increasing and in range, each shown as its edits say, as long in all as the two ropes; a piece for every fragment, every edit's text covered once | `Buffer::check` | every buffer test |
+| Edits from a fuzzer against a `String` | `buffer/fuzz/fuzz_targets/edits.rs`, small chunks and nodes under `--cfg fuzzing` | `just fuzz-buffer edits`, a minute of it in `just test-buffer` |
+| The buffer from a fuzzer, by its public API only: text against a stack of texts, anchors back where they were after undo and redo, anchors never passing each other, snapshots unchanged | `buffer/fuzz/fuzz_targets/buffer.rs` | `just fuzz-buffer buffer`, a minute of it in `just test-buffer` |
 
 CI runs `just test-buffer` as its `buffer` job ([CI](ci.md)).
 
@@ -91,6 +109,12 @@ wrong bias at an edit's start) were each caught, with a shrunk
 counterexample. ThreadSanitizer, given the snapshot test written for
 crop's `Rope` instead, reports crop 0.4.3's data race in its `tiny_arc`,
 and nothing for ours. And the Lean model found one real gap, below.
+Planted bugs in the buffer (new text put after the deleted text rather
+than before it, undo forgetting what an edit deleted, anchors made by the
+wrong bias, a hidden anchor not collapsed, every piece of a cut keeping
+the label, relabelled pieces not told, a relabelling window that never
+grows, a run labelled without room, runs labelled from the wrong
+neighbour) were each caught too.
 
 What the checks found:
 
@@ -164,9 +188,10 @@ are; as built, chunks are at most 256 bytes and never changed, an edit
 making new ones for the few it touches, so a leaf a snapshot shares is
 copied as pointers, and moving 256 bytes is cheap enough that a gap would
 save little. Undo is transactions of edits rather than copies of the
-text. Places in the text that must survive edits
-around them (carets, diagnostics, folds, the top of the view) are anchors
-that edits move.
+text: deleted text stays in the buffer's fragments, hidden, and undo
+shows it again. Places in the text that must survive edits around them
+(carets, diagnostics, folds, the top of the view) are anchors, which name
+a byte rather than an offset, so no edit has to move them.
 
 Tested by properties against a `String`, by the same edits made to a crop
 `Rope` and compared, by fuzzing, and under Miri. The tree's invariants
@@ -252,8 +277,9 @@ expose a window of text around the caret, as AccessKit's text ranges allow.
 1. **The glyph bench**: a screen of code through the renderer as it is.
    Done.
 2. **The sum tree**, generic, with its invariants checked. Done.
-3. **The rope** on it, tested against a `String` and against crop. Done;
-   anchors and undo as transactions are next, on the same tree.
+3. **The rope** on it, tested against a `String` and against crop, and
+   **the buffer**: anchors and undo as transactions, on the same tree.
+   Done.
 4. **A read-only view**: one node, the lines in view only, monospace, a
    gutter, scrolling a file of a million lines within a frame.
 5. **Editing**: selections, undo as transactions, the keymap, the system
@@ -356,6 +382,57 @@ thousand times over:
 - **Building sums with a scalar loop**; crop counts newlines with SIMD.
 - **A seek starts from the root** each time; a cursor that goes forward
   from where it is would make an edit's second seek nearly free.
+
+## The buffer
+
+How labels work, since they are the buffer's one piece of design not
+from Zed. Anchors and undo find fragments through the pieces tree, which
+maps a place in an edit's text to the fragment holding it, and that has
+to name the fragment by something ordered as the fragments are, so that
+the fragment tree can be sought by it. Zed names them by dense ids,
+sequences of numbers with always room for another between two, made a
+level longer when two are adjacent. Built that way first, backspacing
+ran them out: each backspace cuts the fragment again and its new id goes
+just before the last one, the direction in which such ids grow a level
+every few edits, and 20,000 backspaces made ids thousands of numbers long.
+
+So labels are `u64`, and when an edit's new fragments have no room
+between their neighbours' labels, the smallest aligned range of labels
+around them that is sparse enough is labelled again, evenly: an
+order-maintenance list (Bender et al., 2002), a range of 2^i labels
+being sparse enough at (2/1.4)^i fragments, which lets all 2^64 hold 8.6
+billion. New labels go close to whichever neighbour the next edit will
+want room beside: after the label before, as typing wants, or, when the
+fragment after was touched by the edit just before, before that one, as
+backspacing wants. Halving the room instead ran out in a few dozen edits
+and relabelled forty fragments an edit; even spreading after a relabel
+with a fixed gap, the first try, relabelled windows of thousands. Under
+test labels have 16 bits, so relabelling is exercised all the time.
+
+`crates/fairlightui-buffer/examples/buffer_cost.rs`, the same 1 MB file
+and machine as below, median of five runs, nanoseconds per operation:
+
+| | ns |
+| --- | --- |
+| type a char: the bare rope | 713 |
+| type a char: the buffer | 4,586 |
+| backspace: the bare rope | 725 |
+| backspace: the buffer | 4,999 |
+| replace a few bytes at random: the buffer | 13,888 |
+| undo one of 20,000 random edits | 8,956 |
+| redo one | 8,222 |
+| undo 20,000 typed chars as one transaction, per char | 1,949 |
+| make an anchor, after 20,000 edits | 1,056 |
+| find an anchor, no edits since | 71 |
+| find an anchor made before 20,000 edits | 717 |
+
+History costs six or seven times the bare rope on an edit: a fragment
+split and new pieces in the second tree, the deleted text into the
+hidden rope, and now and then a relabelling. Edits at random are dearer
+again, each landing in a fresh fragment. All of it is far inside a
+frame, and what would cut most is merging: typing and backspacing in one
+transaction could extend the fragment and piece the last keystroke made
+rather than make new ones, so a run of keystrokes cost one fragment.
 
 ## Ropey and crop
 

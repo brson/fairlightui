@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 123b82fd418fb7b2e5d70c15d8966222a8c500f1b991458c23017217d4319691 # shrinks to start = "", edits = [(0, 0, "aaaaa"), (10326677768369329, 0, "a")]
+cc c85a8d663cb5ef5d4c9b8b0a26d9a4dc005e119760e6c42f10bf11561f89a30a # shrinks to start = "", ops = [Edit(0, 0, "a"), Edit(497782000035353537, 0, "a")]
+cc a1071a0ce0a2a818e80ad55067321d40a076855f19b43dcd1a0347787f497f83 # shrinks to start = "𝄞a𝄞a𝄞𝄞\r\naa€a𝄞aa€\r\na\r\n\r\n\r\na\r\n\r\n𝄞\r\naé\r\n", ops = [Edit(3053835051342345069, 1, "𝄞a\r\n"), Edit(1279860139537415093, 10, ""), Edit(3489497762427521320, 4, ""), Edit(3849709545570075825, 0, "a"), Undo, Edit(5763881019241014096, 9, "a\r\n"), Edit(15432711377078626255, 1, ""), Edit(0, 0, ""), Edit(0, 0, ""), Edit(0, 0, ""), Edit(360824187327, 3, ""), Edit(14056520136321574693, 11, "👍é€"), Edit(4646769366391338056, 2, "a\r👍"), Edit(7679148671806621272, 5, ""), Edit(12456324657496657603, 4, "𝄞👍"), Edit(1355495066062614969, 8, "\r\né\u{301}\r👍"), Edit(15371328911810390070, 7, "𝄞\n"), Edit(634384246009341804, 10, ""), Edit(2891027378883493025, 13, ""), Edit(7639476845159916780, 6, "éé👍\r"), Edit(8708907504175771286, 5, "")]

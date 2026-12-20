@@ -1,5 +1,5 @@
-//! Snapshots read and dropped on other threads while the original is
-//! edited.
+//! Snapshots, of ropes and of buffers, read and dropped on other threads
+//! while the original is edited.
 //!
 //! This is how a colouring or search thread will use the rope, and the race
 //! crop 0.4.3 has: a node's last other owner dropping it on one thread while
@@ -11,7 +11,7 @@
 use std::sync::mpsc;
 use std::thread;
 
-use fairlightui_buffer::Rope;
+use fairlightui_buffer::{Anchor, Buffer, Rope, Snapshot};
 
 fn sizes() -> (usize, usize) {
     // Rounds, and lines of text: Miri runs a thousand times slower.
@@ -71,4 +71,39 @@ fn snapshots_dropped_on_many_threads_at_once() {
         });
     }
     assert_eq!(rope.len(), text.len() + rounds / 10 + 1);
+}
+
+#[test]
+fn buffer_snapshots_resolve_anchors_on_other_threads() {
+    // A buffer's snapshot, with anchors made in it, sent to a reader that
+    // resolves them while the buffer is edited, undone and redone.
+    let (rounds, lines) = sizes();
+    let text: String = (0..lines).map(|i| format!("line {i}\n")).collect();
+    let mut buffer = Buffer::new(&text);
+
+    let (send, receive) = mpsc::channel::<(Snapshot, Vec<(Anchor, usize)>)>();
+    let reader = thread::spawn(move || {
+        for (snapshot, anchors) in receive {
+            for (anchor, at) in anchors {
+                assert_eq!(snapshot.offset_of(&anchor), at);
+            }
+        }
+    });
+
+    for round in 0..rounds {
+        let at = (round * 7919) % (buffer.len() + 1);
+        let at = (0..=at).rev().find(|&i| buffer.text().is_char_boundary(i)).expect("0 is a boundary");
+        let anchors: Vec<(Anchor, usize)> = [buffer.anchor_before(at), buffer.anchor_after(at)].into_iter().map(|a| (a, at)).collect();
+        send.send((buffer.snapshot(), anchors)).expect("the reader is alive");
+        buffer.insert(at, &format!("edit {round} é\n"));
+        if round % 3 == 0 {
+            buffer.undo();
+        } else if round % 5 == 0 {
+            buffer.undo();
+            buffer.redo();
+        }
+    }
+    drop(send);
+    reader.join().expect("the reader saw what it was sent");
+    buffer.check().expect("the buffer keeps its invariants");
 }

@@ -77,27 +77,30 @@ test-rt:
     TSAN_OPTIONS="halt_on_error=1" RUSTFLAGS="-Zsanitizer=thread" RUSTC_WRAPPER= cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu -p fairlightui-rt --lib --test stress
 
 # The sum tree and the rope, checked as a persistent tree shared between
-# threads wants: the differential tests against crop again with chunks of
-# 24 bytes and nodes of two to four, so that little text makes deep trees;
-# Miri over the unit tests and the snapshot test, the differential tests
-# being too slow under it to say more than the unit tests do; ThreadSanitizer over
-# snapshots read and dropped on other threads while the original is
-# edited, the race crop 0.4.3 has; and a minute of fuzzing against a
-# `String`. Nightly, with Miri, rust-src and cargo-fuzz; see
-# botdocs/plan-code-editor.md. The plain tests run with `just test`. Miri
-# wants isolation off for proptest, which reads and writes the cases it
-# has seen fail.
+# threads wants: the unit tests and the differential tests against crop
+# again with chunks of 24 bytes and nodes of two to four, so that little
+# text makes deep trees; Miri over the unit tests and the snapshot tests,
+# the differential tests being too slow under it to say more than the unit
+# tests do; ThreadSanitizer over snapshots of ropes and buffers read and
+# dropped on other threads while the original is edited, the race crop
+# 0.4.3 has; and a minute of fuzzing each of the rope against a `String`
+# and the buffer's undo and anchors against a stack of texts. Nightly, with
+# Miri, rust-src and cargo-fuzz; see botdocs/plan-code-editor.md. The plain
+# tests run with `just test`. Miri wants isolation off for proptest, which
+# reads and writes the cases it has seen fail.
 test-buffer:
-    CARGO_TARGET_DIR=target/small RUSTFLAGS="--cfg rope_small --cfg sumtree_small" PROPTEST_CASES=256 cargo test --release -p fairlightui-buffer --test crop --test snapshots
+    CARGO_TARGET_DIR=target/small RUSTFLAGS="--cfg rope_small --cfg sumtree_small" PROPTEST_CASES=256 cargo test --release -p fairlightui-buffer --lib --test crop --test snapshots
     MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test -p fairlightui-sumtree -p fairlightui-buffer --lib --test snapshots
     TSAN_OPTIONS="halt_on_error=1" RUSTFLAGS="-Zsanitizer=thread" RUSTC_WRAPPER= cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu -p fairlightui-buffer --test snapshots
-    just fuzz-buffer 60
+    just fuzz-buffer edits 60
+    just fuzz-buffer buffer 60
 
-# Fuzz the rope's edits against a `String` for SECONDS. A failure leaves
-# its input in crates/fairlightui-buffer/fuzz/artifacts/edits, which
-# `cargo +nightly fuzz run edits <file>` runs again.
-fuzz-buffer SECONDS='600':
-    cd crates/fairlightui-buffer/fuzz && cargo +nightly fuzz run edits -- -max_total_time={{SECONDS}} -max_len=4096
+# Fuzz TARGET for SECONDS: `edits`, the rope's edits against a `String`, or
+# `buffer`, the buffer's edits, undo and anchors against a stack of texts.
+# A failure leaves its input in crates/fairlightui-buffer/fuzz/artifacts/,
+# which `cargo +nightly fuzz run TARGET <file>` runs again.
+fuzz-buffer TARGET='edits' SECONDS='600':
+    cd crates/fairlightui-buffer/fuzz && cargo +nightly fuzz run {{TARGET}} -- -max_total_time={{SECONDS}} -max_len=4096
 
 # The meter scene in a plugin window. `--parented` nests it in another window,
 # which is what a DAW does to an editor.
