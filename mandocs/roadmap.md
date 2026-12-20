@@ -2,6 +2,7 @@
 
 - color/finish/material editor
 - default colors and materials and finishes
+- text editing
 
 
 ## On deck
