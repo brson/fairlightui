@@ -6,7 +6,6 @@
 
 ## On deck
 
-- mac support
 - vio, modules and uilib packaging
 - prelude
 - uilib
