@@ -554,6 +554,20 @@ Kept because they still decide things; reasons beyond this are in
     `library` 3.33 to 3.27. Every swatch is the same pixels at 1x and 3x,
     and the kept-frame check passes on WebGPU and WebGL2. An arm inset by
     nothing, or a single quad clear of nothing, fails the exactness test.
+  - The pebble texture, taken apart on a swatch that is one pebbled velvet
+    over the whole frame (4K, the rects pass 12.7 to 14.8 ms between runs,
+    3.3 with the pebbles off). The three by three cell search costs about
+    what one octave of noise does; the octaves of noise over the cells
+    cost about 1.5 ms each, three of them drawn at a 4 px cell; a cheaper
+    hash was within the noise of the measurement; the exact skipping of
+    corner cells that cannot be nearer was slower than searching them. The
+    rect shader is about 6,400 instructions at 128 VGPRs, 8 waves a SIMD,
+    whatever the pebbles do. Kept: a texture with no tone and no gloss
+    draws only the octaves that have relief, since the tone of the rest was
+    multiplied by zero. The same pixels everywhere; median of six
+    interleaved, the pebble swatch's rects 14.4 to 12.8 ms and `stress`'s
+    17.7 to 16.4. Not done, since they change the pattern: fewer octaves
+    over the cells (two fewer saved 3.1 ms of the pebble swatch's 12.7).
   - The 780M's clocks moved the same scene from 12 to 17 ms between runs
     here, so a saving under a millisecond needs many interleaved runs to
     show.

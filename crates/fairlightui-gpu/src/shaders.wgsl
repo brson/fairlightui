@@ -165,6 +165,12 @@ fn texture_field(t1: vec4<f32>, t2: vec4<f32>, p: vec2<f32>, centre: vec2<f32>, 
         along = 2.0 * PI * r / t2.y;
     }
     let seed = u32(t2.w) + node_seed;
+    // An octave too fine for relief still draws tone, and where the texture
+    // has neither tone nor gloss that is computed only to be multiplied by
+    // zero: a pebbled velvet's finest octave, at 4K, was an eighth of its
+    // cost. Such a texture draws only the octaves with relief, so its first
+    // field is not `Texture::field`'s, and nothing reads it.
+    let toned = t1.w != 0.0 || t2.x != 0.0;
     var amp = 1.0;
     var norm = 0.0;
     var tone = 0.0;
@@ -186,7 +192,7 @@ fn texture_field(t1: vec4<f32>, t2: vec4<f32>, p: vec2<f32>, centre: vec2<f32>, 
         let wt = clamp(size * finest / TONE_FINEST - 1.0, 0.0, 1.0);
         let wr = clamp(size * finest / RELIEF_FINEST - 1.0, 0.0, 1.0);
         norm += amp;
-        if (wt > 0.0) {
+        if (select(wr, wt, toned) > 0.0) {
             let at = q * scale;
             var n: f32;
             if (i == 0u && kind == 4u) {
