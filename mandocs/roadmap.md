@@ -7,6 +7,7 @@
 
 ## On deck
 
+- rewrite history to remove claude commit trailers
 - vio, modules and uilib packaging
 - prelude
 - uilib
