@@ -4,8 +4,9 @@ A plan for a text editing widget at the scale a code editor needs: files of
 tens of thousands of lines, syntax colouring, many selections, and typing
 that never waits on the size of the file. Written December 2026, before any
 of it was built. The first step, measuring what a screen of code costs to
-draw, is [below](#the-glyph-bench); the second to sixth, the sum tree,
-the rope and buffer on it, a view, editing in it, and colouring it, are
+draw, is [below](#the-glyph-bench); the second to seventh, the sum tree,
+the rope and buffer on it, a view, editing in it, colouring it, and
+editing a document in the inspector beside its scene, are
 [built](#what-is-built).
 
 ## Who it is for
@@ -121,6 +122,14 @@ that edits and colours, scrolled and drawn a screenful at a time.
   colours the latest text it is given and hands back what it made. The
   `view` example colours `.fui` by `fairlightui_lang::highlight`; see
   [colouring](#colouring-1).
+- **The source panel**, `fairlightui-inspector`'s `source`: the viewed
+  document's own file, edited in the browser's place (E), its typing
+  drafted and drawn at once; see [in the inspector](#in-the-inspector).
+  For it: `Sources::text`, the file as drafted, on every scene that
+  says where things are written; `changes` and `changed` in the editor,
+  what makes one text into another; `Editor::edit_elsewhere` and
+  `steps`; `Ui::let_go_of_keyboard`; and the desktop host sending keys
+  to a layer with the keyboard.
 
 How it is checked, which is most of the work:
 
@@ -147,6 +156,11 @@ How it is checked, which is most of the work:
 | A glyph in the tint over the byte it starts at, on a wrapped text's later lines too | `text/src/atlas.rs` | `just test` |
 | Colours against a model in which every byte, deleted ones kept, carries the colour it was made in: through inserts, deletes, undo and redo, and every range of the text asked for | `editor/src/colour/tests.rs` | `just test`, and at small sizes in `just test-buffer` |
 | A line's tints where its text is drawn: over a tab's spaces, cut where the line is, across a line's break; through the view, colours moved by typing before new ones come, and late ones of an older text not drawn | `editor/src/view/tests.rs` | `just test` |
+| The editor's model test with edits made elsewhere among the commands: carets carried through them, each a step of undo | `editor/src/editor/tests.rs` | `just test` |
+| `changes` against an LCS by dynamic programming: the lines it changes are the fewest there can be, and the changes made to one text give the other; `changed` cut to as little as differs | `editor/src/diff.rs` | `just test` |
+| The scene's text as drafted, a draft that will not be read included, and shared from frame to frame | `lang/tests/sources.rs` | `just test` |
+| The source panel against a hosted document: typing drafted, a run of it one step of the drafts' undo, Ctrl+S committing, a scene behind what was typed left alone, two changes made elsewhere coming in apart with the caret between them kept, a draft that will not be read kept, the text coloured; and in the overlay, taking the browser's place | `inspector/src/source/tests.rs`, `inspector/src/overlay.rs` | `just test` |
+| The keyboard let go of from outside, as a press on another scene does | `core/src/ui.rs` | `just test` |
 | The buffer from a fuzzer, by its public API only: text against a stack of texts, anchors back where they were after undo and redo, anchors never passing each other, snapshots unchanged | `buffer/fuzz/fuzz_targets/buffer.rs` | `just fuzz-buffer buffer`, a minute of it in `just test-buffer` |
 
 CI runs `just test-buffer` as its `buffer` job ([CI](ci.md)).
@@ -338,7 +352,8 @@ expose a window of text around the caret, as AccessKit's text ranges allow.
 6. **Colouring `.fui`**, and placed glyphs with a colour each in the display
    list. Done as tints on a text command rather than placed glyphs; see
    [colouring](#colouring-1).
-7. **In the inspector**, editing the document beside its scene.
+7. **In the inspector**, editing the document beside its scene. Done;
+   see [in the inspector](#in-the-inspector).
 8. **Soft wrap, folding, search, composition.**
 9. **synth4's language**, then the relay client and proportional text.
 
@@ -610,12 +625,68 @@ Not yet, or rough:
   can start at a line (a lexer's state kept at each line's start, as
   editors' grammars do) would colour from the edit until the state is
   as it was, and is what synth4's language or a large file will want.
-- **`.fui`'s `Colouring` is in the example**, with its palette, until
-  the inspector, which has both the language and the editor, takes it.
+- **`.fui`'s `Colouring`** is the source panel's, `source::Fui`, with a
+  copy in the editor's example.
 - **The colours are fixed**, a dark scheme's, as `Look`'s finishes are.
 - **A wrapped text whose last line is elided** at a newline other than
   `\n` (`\u{2028}`, three bytes, drawn as a space) has its tints off by
   the difference after it. Code is not wrapped, so nothing meets it yet.
+
+## In the inspector
+
+E opens the viewed document's own file in a panel in the browser's place
+(opening either closes the other). Its text is the viewed app's drafts,
+which the finish and lighting pages edit too: what it draws from, and
+writes to its files when committed.
+
+- **What is typed is drafted.** After each gesture the panel sends what
+  changed since it last sent, as one `SourceEdit` of the text it sent it
+  against, closing a step of the drafts' history first wherever the
+  editor began a new step of its own (`Editor::steps`), so a run of
+  typing is one step there as it is in the editor.
+- **One history, the drafts'.** Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) are
+  the drafts' undo and redo, as the top bar's are, and Ctrl+S commits
+  them. The editor's own undo, which puts back the selections, is not
+  used in the panel: an undo there would have been a new edit of the
+  drafts, and two histories of one text disagree.
+- **Every scene says the text as drafted**, `Sources::text`, read out of
+  the drafts as each frame is built while sources are asked for, and
+  shared with the last frame's when it is the same. Not the parsed
+  document's: a half-typed word does not parse, the last document that
+  did goes on drawing, and its text is older than what was typed.
+- **A scene behind what was typed is left alone.** The panel keeps each
+  text it sent until a scene says it or a later one; a scene that says
+  one of those has not caught up.
+- **Any other text is a change made elsewhere** (a slider, the top bar's
+  undo, a save from outside) and is made in the panel as edits:
+  `changes`, Myers's diff by lines cut down to the chars that differ,
+  each change apart, so a caret between two changes stays with its text.
+
+The desktop host sends a layer's keys to it when it has the keyboard, as
+it does the viewed scene's, before the inspector's letters; a press on
+any scene lets the keyboard go on every other (`Ui::let_go_of_keyboard`),
+so a click on the scene, or the sidebar, gives the letters back. It is
+the only host that draws the panels.
+
+Not yet, or rough:
+
+- **An edit typed while the drafts change under it is lost.** Its `was`
+  no longer matches, the viewed app refuses it with a notice, and the
+  next scene's text, which does not have it, is made in the panel.
+- **The root file only.** A document's `use`d files cannot be opened.
+- **The clipboard is the panel's own**: the inspector has no window
+  library, and the host lends its clipboard only to fields.
+- **Its width is fixed**, 560 units at the UI scale, with no sash, and it
+  is drawn in the editor's dark scheme whatever the scheme.
+- **The undo that puts back the selections is gone** in the panel: after
+  the drafts' undo the carets are where their text went.
+- **Diagnostics are not shown in it**: what will not draw is said in the
+  terminal, as it was.
+- **Not looked at running**: the viewer's `--png` draws no inspector,
+  and a window under xvfb drew nothing to grab, so it is checked by its
+  tests and the overlay's.
+- **`.fui`'s colouring is in two places**, the panel's and the editor's
+  example, which cannot depend on the inspector.
 
 ## Ropey and crop
 

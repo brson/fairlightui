@@ -9,12 +9,14 @@
 //! colouring, and the display map.
 
 mod colour;
+mod diff;
 mod editor;
 pub mod keymap;
 mod view;
 mod viewport;
 
 pub use colour::{Colourer, Colouring, Colours};
+pub use diff::{changed, changes};
 pub use editor::{Command, Editor, Motion, Span};
 pub use view::{Look, View};
 pub use viewport::Viewport;

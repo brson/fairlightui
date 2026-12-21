@@ -456,3 +456,33 @@ fn a_scene_counts_the_edits_its_document_was_read_after() {
     hosted.revise(Revision::Edit(edit("5", "0"))).unwrap();
     assert_eq!(sources(&frame(&mut hosted)).edits, 3);
 }
+
+#[test]
+fn a_scene_carries_its_file_as_drafted_even_where_it_will_not_draw() {
+    let path = dir("drafted-text").join("doc.fui");
+    std::fs::write(&path, DOC).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    hosted.set_sources(true);
+    let text = |scene: &Scene| sources(scene).text.as_ref().expect("the file's text").clone();
+    let first = text(&frame(&mut hosted));
+    assert_eq!((&*first.text, &*first.file), (DOC, path.to_str().unwrap()));
+
+    // A frame that changes nothing shares the text it had.
+    let again = text(&frame(&mut hosted));
+    assert!(std::sync::Arc::ptr_eq(&first.text, &again.text));
+
+    // Half a word typed, which does not parse: the last good picture, with
+    // the text that would not draw.
+    let at = DOC.find("stack {").unwrap() as u32;
+    let typed = SourceEdit { file: first.file.clone(), start: at, end: at, was: "".into(), now: "sta".into() };
+    hosted.revise(Revision::Edit(typed)).unwrap_or_else(|e| panic!("{e}"));
+    let scene = frame(&mut hosted);
+    let mut broken = DOC.to_string();
+    broken.insert_str(at as usize, "sta");
+    assert_eq!(&*text(&scene).text, broken);
+    assert_eq!(fills(&scene).len(), 4, "still drawing the last good picture");
+
+    hosted.revise(Revision::Close).unwrap();
+    hosted.revise(Revision::Undo).unwrap();
+    assert_eq!(&*text(&frame(&mut hosted)).text, DOC);
+}

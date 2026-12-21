@@ -10,7 +10,9 @@ description = "The fairlightui viewer's inspector: its sidebar, browser and sele
 # what a host draws around the app it shows (`fairlightui_host::chrome`).
 [dependencies]
 rmx.workspace = true
+fairlightui-buffer.workspace = true
 fairlightui-core.workspace = true
+fairlightui-editor.workspace = true
 fairlightui-host = { workspace = true, features = ["document"] }
 fairlightui-lang.workspace = true
 fairlightui-text.workspace = true

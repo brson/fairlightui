@@ -187,6 +187,12 @@ impl Layers {
         (0..self.list.len()).rev().find(|&i| self.list[i].front.pane.ui.active().is_some())
     }
 
+    /// The layer with the keyboard, a text field or a control that takes
+    /// the keys itself, if any has it.
+    pub fn typing(&self) -> Option<usize> {
+        (0..self.list.len()).rev().find(|&i| self.list[i].front.typing())
+    }
+
     /// Each layer's front, with which it is.
     pub fn fronts_mut(&mut self) -> impl Iterator<Item = (usize, &mut Front)> {
         self.list.iter_mut().map(|l| &mut l.front).enumerate()

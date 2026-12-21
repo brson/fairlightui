@@ -113,18 +113,43 @@ pub struct Editor {
     around: HashMap<TransactionId, (Vec<Selection>, Vec<Selection>)>,
     /// How many columns a tab goes to the next multiple of.
     tab: usize,
+    /// How many steps of undo have begun.
+    steps: u64,
 }
 
 impl Editor {
     /// `buffer`, with a caret at its start.
     pub fn new(buffer: Buffer, tab: usize) -> Editor {
-        let mut e = Editor { buffer, selections: Vec::new(), run: None, around: HashMap::new(), tab };
+        let mut e = Editor { buffer, selections: Vec::new(), run: None, around: HashMap::new(), tab, steps: 0 };
         e.set_spans(vec![Span::caret(0)]);
         e
     }
 
     pub fn buffer(&self) -> &Buffer {
         &self.buffer
+    }
+
+    /// How many steps of undo have begun, each a run of typing or of
+    /// deleting, or one edit: what an editor keeping a history elsewhere
+    /// counts its own steps by.
+    pub fn steps(&self) -> u64 {
+        self.steps
+    }
+
+    /// Replace `range` with `text`, for an edit made elsewhere: as a step
+    /// of its own, leaving the selections where their text goes.
+    pub fn edit_elsewhere(&mut self, range: Range<usize>, text: &str) {
+        self.end_run();
+        let before = self.selections.clone();
+        self.buffer.start_transaction();
+        self.buffer.edit(range, text);
+        // Selections the edit brought together are one.
+        let spans = self.spans();
+        self.set_spans(spans);
+        if let Some(id) = self.buffer.end_transaction() {
+            self.around.insert(id, (before, self.selections.clone()));
+        }
+        self.steps += 1;
     }
 
     /// The selections as offsets, in order.
@@ -318,6 +343,7 @@ impl Editor {
             self.end_run();
         }
         if self.run.is_none() {
+            self.steps += 1;
             self.buffer.start_transaction();
             self.run = Some((run.unwrap_or(Run::Typing), self.selections.clone()));
         }

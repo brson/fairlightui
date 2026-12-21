@@ -42,6 +42,7 @@ rmx.features = [
 fairlightui-android = { version = "0.1.0", path = "crates/fairlightui-android" }
 fairlightui-buffer = { version = "0.1.0", path = "crates/fairlightui-buffer" }
 fairlightui-core = { version = "0.1.0", path = "crates/fairlightui-core" }
+fairlightui-editor = { version = "0.1.0", path = "crates/fairlightui-editor" }
 fairlightui-gpu = { version = "0.1.0", path = "crates/fairlightui-gpu" }
 fairlightui-host = { version = "0.1.0", path = "crates/fairlightui-host" }
 fairlightui-icons = { version = "0.1.0", path = "crates/fairlightui-icons" }

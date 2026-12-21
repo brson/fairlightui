@@ -710,6 +710,17 @@ impl Front {
         self.acted(actions) || self.pane.ui.edits() != before
     }
 
+    /// Let the keyboard go, for a press on another front's scene, and say
+    /// whether anything changed.
+    pub fn let_go_of_keyboard(&mut self) -> bool {
+        if !self.typing() {
+            return false;
+        }
+        let actions = self.pane.ui.let_go_of_keyboard();
+        self.acted(actions);
+        true
+    }
+
     /// Whether a text field, or a control that takes the keys itself, has
     /// the keyboard, so a host knows whether keys are the app's or its own.
     pub fn typing(&self) -> bool {

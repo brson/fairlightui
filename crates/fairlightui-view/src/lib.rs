@@ -203,14 +203,14 @@ mod tests {
 
     #[test]
     fn every_inspector_key_the_help_lists_is_one() {
-        // `usage.txt` lists the keys in a table, two to a line, and then B, F
-        // and H on lines of their own. H is the host's, the height view.
+        // `usage.txt` lists the keys in a table, two to a line, and then B,
+        // E, F and H on lines of their own. H is the host's, the height view.
         let usage = include_str!("usage.txt");
-        for key in ["0", "1", "S", "B", "F", "N", "P", "T", "H"] {
+        for key in ["0", "1", "S", "B", "E", "F", "N", "P", "T", "H"] {
             let listed = usage.lines().any(|l| l.split_whitespace().any(|w| w == key));
             assert!(listed, "{key} is not in the help");
         }
-        for key in ['0', '1', 'S', 'B', 'F', 'N', 'P', 'T', '-', '='] {
+        for key in ['0', '1', 'S', 'B', 'E', 'F', 'N', 'P', 'T', '-', '='] {
             let press = KeyPress { key: KeyName::Char(key), mods: Modifiers::default() };
             assert!(keyed(press).is_some(), "the help lists {key}, which the inspector does not answer");
         }

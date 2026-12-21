@@ -34,6 +34,8 @@
 //!   controller behind it.
 //! - [`scroll_list`]: the controller behind `scroll_list.fui`, the browser's
 //!   lists, of which only the lines in view are drawn.
+//! - [`source`]: the viewed document's own file, edited in the browser's
+//!   place beside the scene it draws.
 //! - [`mark`]: the browser's selection, outlined over the scene.
 //! - [`panel`]: what the panels share: where their documents are and the
 //!   scale they are drawn at.
@@ -49,5 +51,6 @@ pub mod picker;
 pub mod rig;
 pub mod scroll_list;
 pub mod sidebar;
+pub mod source;
 
 pub use overlay::Panels;

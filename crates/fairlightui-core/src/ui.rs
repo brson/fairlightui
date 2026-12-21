@@ -514,6 +514,14 @@ impl Ui {
         self.keys
     }
 
+    /// Let the keyboard go, as a press on another router's scene does: the
+    /// focused field is let go of as a press elsewhere would, writing what
+    /// it holds, and a control that takes the keys loses them.
+    pub fn let_go_of_keyboard(&mut self) -> Vec<Action> {
+        self.key_to(None);
+        self.blur()
+    }
+
     /// Give the keys to `id`, or to nothing.
     fn key_to(&mut self, id: Option<Id>) {
         if self.keys != id {
@@ -2548,6 +2556,17 @@ mod tests {
         assert_eq!(ui.keyed(), None);
         assert_eq!(ui.key(key(KeyName::Tab), &l, clip), vec![]);
         assert_eq!(ui.text("x"), vec![]);
+
+        // Let go of from outside, as a press on another scene does: the
+        // keys, and a field, which this one, being live, has already
+        // written.
+        click(&mut ui, &l, p(10.0, 220.0), 5.0);
+        assert_eq!(ui.let_go_of_keyboard(), vec![]);
+        assert_eq!(ui.keyed(), None);
+        click(&mut ui, &l, p(10.0, 10.0), 6.0);
+        assert_eq!(ui.text("z"), vec![set(NAME, "z")]);
+        assert_eq!(ui.let_go_of_keyboard(), vec![]);
+        assert_eq!(ui.focused().map(|f| f.0), None);
     }
 
     #[test]

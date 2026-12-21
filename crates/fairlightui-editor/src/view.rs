@@ -126,6 +126,15 @@ impl View {
         &self.look
     }
 
+    /// Replace `range` with `text`, for an edit made elsewhere; see
+    /// [`Editor::edit_elsewhere`].
+    pub fn edit_elsewhere(&mut self, range: Range<usize>, text: &str) {
+        self.editor.edit_elsewhere(range, text);
+        if let Some(c) = &mut self.colourer {
+            c.ask(self.editor.buffer());
+        }
+    }
+
     /// Draw it `size`, gutter and scrollbar included.
     pub fn resize(&mut self, size: Size) {
         self.size = size;

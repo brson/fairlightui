@@ -1357,7 +1357,9 @@ dependencies = [
 name = "fairlightui-inspector"
 version = "0.1.0"
 dependencies = [
+ "fairlightui-buffer",
  "fairlightui-core",
+ "fairlightui-editor",
  "fairlightui-gpu",
  "fairlightui-host",
  "fairlightui-lang",

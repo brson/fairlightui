@@ -1123,6 +1123,7 @@ reloading, refused if the file no longer holds the text it replaces. See
 | `N` | pixels on and off |
 | `S` | hide the sidebar, switch and all; its top-right switch folds it to that switch alone |
 | `B` | open or fold the browser |
+| `E` | open or close the document's own file, to edit, in the browser's place |
 | `D` | the drafts or the files as saved, as DRAFT and DISK do |
 | `P` | print the rig |
 | `T` | scheme: system, light, dark |
@@ -1130,6 +1131,13 @@ reloading, refused if the file no longer holds the text it replaces. See
 | `F` | the finish page, the lighting page, or back to the rig |
 | `Tab` | next sidebar page |
 | ctrl-wheel, middle-drag | zoom, pan |
+
+**The source** (`E`) is the viewed document's own file, in the browser's
+place, to edit: what is typed is drafted and drawn at once, as the finish
+page's sliders are, and an edit they make comes into the text where it is
+written. Ctrl+Z and Ctrl+Shift+Z undo and redo the drafts, as the top
+bar's buttons do, and Ctrl+S commits them. While it has the keyboard the
+letters above are typed into it; a click on the scene gives them back.
 
 **The browser** (the switch at the window's top left, or `B`) shows the
 viewed document's elements as a tree and, below it, what the selected one

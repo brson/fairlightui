@@ -54,13 +54,14 @@ use fairlightui_host::chrome::{Chrome, Placed};
 use fairlightui_host::layers::{Layer, Layers, Target};
 use fairlightui_host::layout::{self, Anchor};
 use fairlightui_host::document::DocumentView;
-use fairlightui_host::{App, Capture, Clicked, Fence, Front, Message, NextFrame, Notice, Rewriter, Watched};
+use fairlightui_host::{App, Capture, Clicked, Fence, Front, Link, Message, NextFrame, Notice, Rewriter, Watched};
 use fairlightui_lang::Scheme;
 
 use crate::browser::Browser;
 use crate::inspector::{Command, Inspector, Mode};
 use crate::mark::Mark;
 use crate::sidebar::{Said, Sidebar};
+use crate::source::{Coloured, Source};
 
 /// The overlay's views, in the order they are drawn: the mark under the
 /// panels, so they cover it where they overlap the canvas, and the top bar
@@ -69,6 +70,8 @@ const MARK: usize = 0;
 const BAR: usize = 1;
 const SIDEBAR: usize = 2;
 const BROWSER: usize = 3;
+/// In the browser's place, which it takes while it is open.
+const SOURCE: usize = 4;
 
 /// What the window tells the overlay.
 enum ToOverlay {
@@ -78,6 +81,8 @@ enum ToOverlay {
     /// canvas draws it, whenever it changes.
     Zoomed(f32),
     ToggleBrowser,
+    /// Open the document's file to edit, in the browser's place, or close it.
+    ToggleSource,
     /// Show the files beneath the viewed app's drafts, or the drafts again.
     ToggleCompare,
     /// The right to take the clicks on the viewed scene, which the finish
@@ -85,8 +90,9 @@ enum ToOverlay {
     Capture(Capture),
 }
 
-/// What the overlay tells the window: whether the browser is open, whenever
-/// that changes.
+/// What the overlay tells the window: whether the browser or the source is
+/// open, either of which wants to be told where everything is written,
+/// whenever that changes.
 #[derive(Clone, Copy, PartialEq)]
 struct Browsed(bool);
 
@@ -111,6 +117,7 @@ fn told(window: Option<Size>) -> LogicalSize {
 struct Overlay {
     sidebar: RefCell<Sidebar>,
     browser: RefCell<Browser>,
+    source: RefCell<Source>,
     mark: RefCell<Mark>,
     inspector: Inspector,
     window: LogicalSize,
@@ -130,13 +137,15 @@ impl Overlay {
     /// edit the viewed app's source; or say why one did not open.
     ///
     /// The rest of what it has of the viewed app comes as messages: its
-    /// scenes, the right to take its clicks, and the clicks.
-    fn open(inspector: Inspector, rewriter: Rewriter) -> Result<Overlay, String> {
+    /// scenes, the right to take its clicks, and the clicks. `link` is its
+    /// own, by which the source's colours come back to it.
+    fn open(inspector: Inspector, rewriter: Rewriter, link: Link) -> Result<Overlay, String> {
         let mut sidebar = Sidebar::open()?;
         sidebar.inspect(&inspector);
         Ok(Overlay {
             sidebar: RefCell::new(sidebar),
             browser: RefCell::new(Browser::open()?),
+            source: RefCell::new(Source::new(link)),
             mark: RefCell::new(Mark::open()?),
             inspector,
             window: LogicalSize::new(0.0, 0.0),
@@ -199,7 +208,7 @@ impl App for Overlay {
     }
 
     fn views(&self) -> usize {
-        4
+        5
     }
 
     /// Each part's scene, which each keeps until what it shows changes.
@@ -207,12 +216,13 @@ impl App for Overlay {
         match view {
             MARK => self.mark.borrow_mut().scene(metrics),
             BAR => {
-                let left = self.browser.borrow().panel_w(self.inspector.ui);
+                let left = self.browser.borrow().panel_w(self.inspector.ui) + self.source.borrow().panel_w(self.inspector.ui);
                 self.sidebar.borrow_mut().bar_scene(self.window, ScaleFactor::ONE, left, metrics).0
             }
             SIDEBAR => self.sidebar.borrow_mut().scene(self.window, ScaleFactor::ONE, metrics).0,
             BROWSER => self.browser.borrow_mut().scene(self.window, ScaleFactor::ONE, self.inspector.ui, metrics).0,
-            _ => unreachable!("four views"),
+            SOURCE => self.source.borrow_mut().scene(self.window, self.inspector.ui, metrics),
+            _ => unreachable!("five views"),
         }
     }
 
@@ -238,6 +248,11 @@ impl App for Overlay {
                     self.sidebar.get_mut().choose(scene, now);
                 }
             }
+            SOURCE => {
+                for revision in self.source.get_mut().apply(action) {
+                    self.rewriter.revise(revision);
+                }
+            }
             _ => unreachable!("the mark takes no input"),
         }
         self.changed();
@@ -249,7 +264,8 @@ impl App for Overlay {
             BAR => self.sidebar.get_mut().bar_pointer(hover, pressed),
             SIDEBAR => self.sidebar.get_mut().pointer(hover, pressed),
             BROWSER => self.browser.get_mut().pointer(hover, pressed),
-            _ => unreachable!("four views"),
+            SOURCE => {}
+            _ => unreachable!("five views"),
         }
     }
 
@@ -259,7 +275,8 @@ impl App for Overlay {
             BAR => Anchor::Dock(self.sidebar.borrow().bar_last().expect("asked after it built").1),
             SIDEBAR => Anchor::Dock(self.sidebar.borrow().last().expect("asked after it built").1),
             BROWSER => Anchor::Dock(self.browser.borrow().last().expect("asked after it built").1),
-            _ => unreachable!("four views"),
+            SOURCE => Anchor::Dock(self.source.borrow().last().expect("asked after it built").1),
+            _ => unreachable!("five views"),
         }
     }
 
@@ -315,8 +332,16 @@ impl App for Overlay {
             Ok(watched) => {
                 self.sidebar.get_mut().observe(&watched.0);
                 self.browser.get_mut().observe(&watched.0);
+                self.source.get_mut().observe(&watched.0);
                 self.scene = Some(watched.0);
                 self.changed();
+                return true;
+            }
+            Err(message) => message,
+        };
+        let message = match message.downcast::<Coloured>() {
+            Ok(coloured) => {
+                self.source.get_mut().colour(*coloured);
                 return true;
             }
             Err(message) => message,
@@ -343,7 +368,19 @@ impl App for Overlay {
             ToOverlay::Zoomed(px) => self.mark.get_mut().px = px,
             ToOverlay::ToggleBrowser => {
                 let browser = self.browser.get_mut();
-                browser.set_open(!browser.is_open());
+                let open = !browser.is_open();
+                browser.set_open(open);
+                if open {
+                    self.source.get_mut().set_open(false);
+                }
+            }
+            ToOverlay::ToggleSource => {
+                let source = self.source.get_mut();
+                let open = !source.is_open();
+                source.set_open(open);
+                if open {
+                    self.browser.get_mut().set_open(false);
+                }
             }
             ToOverlay::ToggleCompare => {
                 let said = self.sidebar.get_mut().compare();
@@ -356,7 +393,7 @@ impl App for Overlay {
     }
 
     fn outbox(&mut self) -> Vec<Message> {
-        let now = Browsed(self.browser.get_mut().is_open());
+        let now = Browsed(self.browser.get_mut().is_open() || self.source.get_mut().is_open());
         if self.browsed != Some(now) {
             self.browsed = Some(now);
             self.outbox.push(Box::new(now));
@@ -389,6 +426,8 @@ pub enum Keyed {
     Command(Command),
     /// Open the browser, or fold it away.
     Browser,
+    /// Open the document's file to edit, or close it.
+    Source,
     /// Show the files beneath the viewed app's drafts, or the drafts again.
     Compare,
 }
@@ -403,6 +442,7 @@ pub fn keyed(key: KeyPress) -> Option<Keyed> {
     };
     let command = match c {
         'b' => return Some(Keyed::Browser),
+        'e' => return Some(Keyed::Source),
         'd' => return Some(Keyed::Compare),
         '-' | '_' => Command::Zoom(false),
         '=' | '+' => Command::Zoom(true),
@@ -441,7 +481,7 @@ impl Panels {
         let fronts = Front::try_spawn_views(
             {
                 let inspector = inspector.clone();
-                move |_| Overlay::open(inspector, rewriter)
+                move |link| Overlay::open(inspector, rewriter, link)
             },
             start,
             scheme,
@@ -571,6 +611,7 @@ impl Chrome for Panels {
         match keyed(key) {
             Some(Keyed::Command(command)) => self.command(command, natural, window),
             Some(Keyed::Browser) => self.overlay().message(Box::new(ToOverlay::ToggleBrowser)),
+            Some(Keyed::Source) => self.overlay().message(Box::new(ToOverlay::ToggleSource)),
             Some(Keyed::Compare) => self.overlay().message(Box::new(ToOverlay::ToggleCompare)),
             None => return false,
         }
@@ -644,7 +685,7 @@ mod tests {
     fn overlay(viewed: &mut Front, scene: &Arc<Scene>, finish: bool) -> Overlay {
         let mode = if finish { Mode::Finish } else { Mode::Rig };
         let inspector = Inspector { mode, collapsed: false, bar_collapsed: false, ..Inspector::default() };
-        let mut o = Overlay::open(inspector, viewed.rewriter()).unwrap_or_else(|e| panic!("{e}"));
+        let mut o = Overlay::open(inspector, viewed.rewriter(), Link::unheard()).unwrap_or_else(|e| panic!("{e}"));
         o.window(Some(Size::new(1200.0, 700.0)));
         o.message(Box::new(ToOverlay::Capture(viewed.capture(viewed.link()))));
         o.message(Box::new(Watched(scene.clone())));
@@ -780,6 +821,29 @@ mod tests {
         assert!((e.rect.center().x - middle).abs() < 0.5, "{} is not the middle, {middle}", e.rect.center().x);
     }
 
+    #[test]
+    fn the_source_takes_the_browsers_place_and_shows_the_viewed_file() {
+        let (mut viewed, scene) = viewed();
+        let mut o = overlay(&mut viewed, &scene, false);
+        o.message(Box::new(ToOverlay::ToggleBrowser));
+        assert_eq!(heard(&mut o).0, Some(true));
+        o.message(Box::new(ToOverlay::ToggleSource));
+        assert!(!o.browser.get_mut().is_open() && o.source.get_mut().is_open());
+        // Still one of the two open, which wants the scene's sources.
+        assert_eq!(heard(&mut o).0, None);
+        let drawn = o.view_scene(SOURCE, 0.0, &mut bundled::shaper());
+        assert!(!drawn.display.cmds.is_empty());
+        assert_eq!(o.source.get_mut().text(), Some(std::fs::read_to_string(compressor()).unwrap()));
+        let Anchor::Dock(dock) = o.view_anchor(SOURCE) else { panic!("docked") };
+        assert_eq!((dock.edge, dock.takes > 0.0), (layout::Edge::Left, true));
+
+        // The browser opened again closes it.
+        o.message(Box::new(ToOverlay::ToggleBrowser));
+        assert!(o.browser.get_mut().is_open() && !o.source.get_mut().is_open());
+        o.message(Box::new(ToOverlay::ToggleBrowser));
+        assert_eq!(heard(&mut o).0, Some(false));
+    }
+
     fn press(key: KeyName) -> Option<Keyed> {
         keyed(KeyPress { key, mods: Modifiers::default() })
     }
@@ -790,6 +854,7 @@ mod tests {
         assert_eq!(press(KeyName::Char('+')), Some(Keyed::Command(Command::Zoom(true))));
         assert_eq!(press(KeyName::Char('b')), Some(Keyed::Browser));
         assert_eq!(press(KeyName::Char('D')), Some(Keyed::Compare));
+        assert_eq!(press(KeyName::Char('e')), Some(Keyed::Source));
         // The host's own keys are not the inspector's.
         assert_eq!(press(KeyName::Escape), None);
         assert_eq!(press(KeyName::Char('h')), None);

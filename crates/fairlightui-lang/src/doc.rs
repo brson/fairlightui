@@ -18,7 +18,7 @@ use fairlightui_core::node::{Dim, Edges, Id, Node, NodeId, Paint, Tree};
 use fairlightui_core::semantics::Stop;
 use fairlightui_core::material::{Grain, Material, MaterialId, MaterialTable};
 use fairlightui_core::source::{
-    Derived, Drafted, Field, How, Insertion, Outline, Picked, Revision, Rig, Site, SourceEdit, Sources, Use, UseOf,
+    Derived, Drafted, Field, How, Insertion, Outline, Picked, Revision, Rig, Site, SourceEdit, SourceText, Sources, Use, UseOf,
 };
 use fairlightui_core::source::Written as WrittenDown;
 use fairlightui_core::texture::{Pattern, SEED_MASK};
@@ -1394,7 +1394,7 @@ impl Document {
             keys: (0..tree.len()).map(|i| tree.node(NodeId(i as u32)).key.unwrap_or(fairlightui_core::node::Key::ROOT)).collect(),
             uses: said.uses.take(),
         };
-        Sources { edits: 0, drafted: Drafted::default(), picked, outline, rig: self.rig_sources() }
+        Sources { edits: 0, drafted: Drafted::default(), picked, outline, rig: self.rig_sources(), text: None }
     }
 
     /// Where the rig a frame is lit by is written: which fields the
@@ -4763,6 +4763,19 @@ impl Hosted {
         out
     }
 
+    /// The document's own file as drafted, sharing the last frame's text
+    /// when it is the same; `None` if it cannot be read.
+    fn text(&self) -> Option<SourceText> {
+        let file = self.path();
+        let now = self.drafts.read_to_string(Path::new(&file)).ok()?;
+        let last = self.last.borrow();
+        let was = last.as_ref().and_then(|l| l.sources.as_ref()).and_then(|s| s.text.as_ref());
+        match was {
+            Some(t) if *t.text == *now => Some(t.clone()),
+            _ => Some(SourceText { file: Arc::from(file), text: Arc::from(now) }),
+        }
+    }
+
     /// The document's own file.
     fn path(&self) -> String {
         self.doc.files().next().expect("a document is read from a file").to_string()
@@ -4812,12 +4825,14 @@ impl Hosted {
             scene = self.doc.scene(t, metrics);
         }
         self.report(scene.as_ref().err().cloned());
+        let text = self.sources.then(|| self.text());
         match scene {
             Ok(mut s) => {
                 if let Some(sources) = &mut s.sources {
                     let made = Arc::get_mut(sources).expect("made by this frame");
                     made.edits = self.read;
                     made.drafted = Drafted { disk: self.comparing, ..self.history.state() };
+                    made.text = text.flatten();
                     // The same as the last frame said, it is the last frame's,
                     // so a reader can tell there is nothing new to read without
                     // reading it: a frame for a window resized, or for a hover,
@@ -4837,13 +4852,21 @@ impl Hosted {
             // exception: keep the last good picture and report over it.
             Err(msg) => {
                 *self.error.borrow_mut() = Some(msg);
-                self.last.borrow().clone().unwrap_or_else(|| {
+                let mut s = self.last.borrow().clone().unwrap_or_else(|| {
                     fairlightui_core::scene::Scene::new(
                         Default::default(),
                         self.doc.materials().clone(),
                         *self.doc.lighting(),
                     )
-                })
+                });
+                // The last good picture, but the text as it is now, which
+                // is what would not draw.
+                if let (Some(sources), Some(text)) = (&mut s.sources, text.flatten())
+                    && sources.text.as_ref() != Some(&text)
+                {
+                    Arc::make_mut(sources).text = Some(text);
+                }
+                s
             }
         }
     }

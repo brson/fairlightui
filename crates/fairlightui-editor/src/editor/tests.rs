@@ -312,6 +312,9 @@ impl Model {
 enum Op {
     Command(Command),
     Click(usize, bool),
+    /// An edit made elsewhere: the bytes from about `.0` to about `.1`
+    /// replaced by `.2`.
+    Elsewhere(usize, usize, String),
 }
 
 fn motion() -> impl Strategy<Value = Motion> {
@@ -349,6 +352,7 @@ fn op() -> impl Strategy<Value = Op> {
         1 => Just(Op::Command(Command::Copy)),
         1 => Just(Op::Command(Command::Paste)),
         2 => (any::<usize>(), any::<bool>()).prop_map(|(at, extend)| Op::Click(at, extend)),
+        2 => (any::<usize>(), any::<usize>(), text(3)).prop_map(|(a, b, t)| Op::Elsewhere(a, b, t)),
     ]
 }
 
@@ -383,6 +387,28 @@ proptest! {
                     model.now.spans = vec![(tail, at, None)];
                     model.run = None;
                     editor.click(at, extend);
+                }
+                Op::Elsewhere(a, b, t) => {
+                    let bs = boundaries(&model.now.text);
+                    let (a, b) = (bs[a % bs.len()], bs[b % bs.len()]);
+                    let r = a.min(b)..a.max(b);
+                    if r.is_empty() && t.is_empty() {
+                        continue;
+                    }
+                    // A caret stays before the edit, or goes after what
+                    // it wrote: it is stuck to the byte after it, and text
+                    // written where it was, or over it, goes before that.
+                    let to = |p: usize| if p < r.start { p } else { p.max(r.end) + t.len() - r.len() };
+                    let before = model.now.clone();
+                    model.now.text.replace_range(r.clone(), &t);
+                    let spans = model.now.spans.iter().map(|&(tail, head, goal)| (to(tail), to(head), goal)).collect();
+                    model.now.spans = merge(spans);
+                    model.undo.push((before, model.now.clone()));
+                    model.redo.clear();
+                    model.run = None;
+                    let steps = editor.steps();
+                    editor.edit_elsewhere(r, &t);
+                    prop_assert_eq!(editor.steps(), steps + 1);
                 }
             }
             if let Err(e) = editor.buffer().check() {

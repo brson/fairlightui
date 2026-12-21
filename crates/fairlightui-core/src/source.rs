@@ -195,6 +195,18 @@ pub struct Sources {
     /// The elements the scene was built from, as written.
     pub outline: Outline,
     pub rig: Rig,
+    /// The producer's own file as drafted, edits it could not read
+    /// included: what an editor of its text shows, which the rest of what
+    /// is said here may be older than.
+    pub text: Option<SourceText>,
+}
+
+/// A file's text, as an editor of it shows it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SourceText {
+    /// The file, as a [`SourceEdit`] of it names it.
+    pub file: Arc<str>,
+    pub text: Arc<str>,
 }
 
 /// Where the rig the scene was lit by is written, past what the outline's

@@ -297,6 +297,21 @@ impl Host {
         }
         let Some(to) = to else { return changed };
 
+        // A press on one scene lets the keyboard go on every other, as a
+        // press on one control lets it go on the others in one scene.
+        if let EventKind::PointerDown(_) = kind {
+            if to != Target::Scene {
+                changed |= self.front.let_go_of_keyboard();
+            }
+            if let Some(c) = &mut self.chrome {
+                for (i, front) in c.layers_mut().fronts_mut() {
+                    if to != Target::Layer(i) {
+                        changed |= front.let_go_of_keyboard();
+                    }
+                }
+            }
+        }
+
         // A click on a scene another app is taking the clicks of is that
         // app's, and the scene's router never sees it.
         let front = self.target(to);
@@ -424,9 +439,14 @@ impl Host {
             return;
         }
         // A field with the keyboard has every key, Escape and Tab and the
-        // viewer's letters included.
-        if self.front.typing() {
-            if self.typed(event) {
+        // viewer's letters included, whether it is the scene's or a layer's.
+        let typing = match &self.chrome {
+            _ if self.front.typing() => Some(Target::Scene),
+            Some(c) => c.layers().typing().map(Target::Layer),
+            None => None,
+        };
+        if let Some(to) = typing {
+            if self.typed(to, event) {
                 self.redraw_later();
             }
             return;
@@ -453,18 +473,20 @@ impl Host {
         }
     }
 
-    /// A key for the text field that has the keyboard, and what it types,
+    /// A key for the text field that has the keyboard, in the scene `to`
+    /// is, and what it types,
     /// and whether either changed anything.
     ///
     /// What a key types is the text winit says it does. With Ctrl held it is
     /// a shortcut and types nothing, whatever a platform reports for it.
-    fn typed(&mut self, event: &KeyEvent) -> bool {
-        let mut changed =
-            keys::key_name(&event.logical_key).is_some_and(|key| self.front.key(KeyPress { key, mods: self.mods }));
-        if !self.mods.ctrl
+    fn typed(&mut self, to: Target, event: &KeyEvent) -> bool {
+        let mods = self.mods;
+        let front = self.target(to);
+        let mut changed = keys::key_name(&event.logical_key).is_some_and(|key| front.key(KeyPress { key, mods }));
+        if !mods.ctrl
             && let Some(text) = &event.text
         {
-            changed |= self.front.text(text);
+            changed |= front.text(text);
         }
         changed
     }
