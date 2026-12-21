@@ -18,11 +18,10 @@ use std::sync::Arc;
 
 use fairlightui_core::scene::Scene;
 use fairlightui_core::source::{Derived, Drafted, Insertion, Revision, Site, SourceEdit, Sources, UseOf};
-use fairlightui_lang::literal::{placed, spans_of};
 use fairlightui_lang::schema;
 
 pub use crate::literals::Line;
-use crate::literals::{Chooser, Made, Slider, Tree, listed, own_slider, solve_edit, solved};
+use crate::literals::{Chooser, Known, Made, Slider, Tree, listed, own_slider, solve_edit, solved};
 use crate::picker::drafted;
 
 /// What the page shows, all of it, so two equal ones draw the same.
@@ -84,6 +83,7 @@ pub struct LightingPage {
     /// What the newest scene taken said, which a scene saying the same
     /// shares.
     taken: Option<Arc<Sources>>,
+    known: Known,
 }
 
 impl LightingPage {
@@ -132,11 +132,11 @@ impl LightingPage {
             })
             .collect();
         let literals: Vec<&Site> = fields.iter().flat_map(|(_, d)| d.literals()).collect();
-        let (placed, spans) = (placed(o), spans_of(o, &literals));
+        let known = self.known.of(&sources, &literals);
         self.rows = fields
             .iter()
             .map(|(name, derived)| {
-                let tree = Tree::of(derived, true, o, &placed, &spans, None);
+                let tree = Tree::of(derived, true, o, known, None);
                 let written = sources.rig.written.iter().any(|w| **w == **name);
                 Row { name: Arc::from(*name), derived: derived.clone(), tree, written }
             })

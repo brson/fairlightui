@@ -37,12 +37,12 @@ use fairlightui_core::hit::element_at;
 use fairlightui_core::material::Material;
 use fairlightui_core::scene::Scene;
 use fairlightui_core::source::{Derived, Drafted, MaterialSource, Revision, Site, SourceEdit, Sources};
-use fairlightui_lang::literal::{self, Literal, placed};
+use fairlightui_lang::literal::{self, Literal};
 use fairlightui_lang::schema::{self, Prop, Want};
 use fairlightui_lang::unit::Unit;
 
 use crate::browser::Ident;
-use crate::literals::{Chooser, Line, Made, Slider, Tree, lab, listed, own_slider, solve_edit, solved, step};
+use crate::literals::{Chooser, Known, Line, Made, Slider, Tree, lab, listed, own_slider, solve_edit, solved, step};
 
 /// A material field the page can move, and how its slider shows it.
 ///
@@ -278,6 +278,7 @@ pub struct Picker {
     /// What the scene last read said, which a scene saying the same
     /// shares.
     read: Option<Arc<Sources>>,
+    known: Known,
 }
 
 impl Picker {
@@ -370,7 +371,7 @@ impl Picker {
         // a literal named elsewhere too is held to those places as well.
         // Spanned are only the element's own, which are all it shows.
         let literals: Vec<&Site> = written.props.iter().filter_map(|f| f.derived.as_deref()).flat_map(|d| d.literals()).collect();
-        let (placed, spans) = (placed(o), literal::spans_of(o, &literals));
+        let known = self.known.of(sources, &literals);
         // The finish the element drew, where it drew one: how it was made,
         // from the element as written, and the material it names, read off
         // that.
@@ -382,7 +383,7 @@ impl Picker {
             let material =
                 derived.as_deref().and_then(|d| literal::material(d, &table.name)).map(|m| (m, table.clone()));
             let tree =
-                derived.map(|d| Tree::of(&d, false, o, &placed, &spans, Some(element))).unwrap_or_default();
+                derived.map(|d| Tree::of(&d, false, o, known, Some(element))).unwrap_or_default();
             Finished {
                 at: made.at.clone(),
                 finish,
@@ -398,7 +399,7 @@ impl Picker {
             .filter(|f| &*f.name != "finish")
             .filter_map(|f| {
                 let derived = f.derived.clone()?;
-                let tree = Tree::of(&derived, true, o, &placed, &spans, Some(element));
+                let tree = Tree::of(&derived, true, o, known, Some(element));
                 Some(Property { name: f.name.clone(), derived, tree, owns: literal::own_spans(o, element, f) })
             })
             .collect();

@@ -501,6 +501,9 @@ struct PreludeScheme {
 /// A parsed document, ready to evaluate.
 pub struct Document {
     prog: Program,
+    /// Which reading of its files this is, of every document's: see
+    /// [`Sources::reading`].
+    reading: u64,
     /// Where `modules` were read from, and where a reload reads them again.
     source: DynFs,
     /// Which of each file's schemed blocks are in force.
@@ -591,6 +594,13 @@ pub enum Mode {
     Complete,
 }
 
+/// A number no document read before has had.
+fn next_reading() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static READINGS: AtomicU64 = AtomicU64::new(1);
+    READINGS.fetch_add(1, Ordering::Relaxed)
+}
+
 impl Document {
     /// Load a document, drawing as much of it as was understood.
     ///
@@ -649,6 +659,7 @@ impl Document {
         let prelude = load_prelude(&*files, &mut modules)?;
 
         let mut doc = Document {
+            reading: next_reading(),
             prog: Program {
                 modules,
                 prelude,
@@ -814,6 +825,7 @@ impl Document {
             return Ok(());
         }
         self.scheme = scheme;
+        self.reading = next_reading();
         self.lighting = match self.seed() {
             Ok(rig) => rig,
             Err((m, d)) if self.mode != Mode::Lax => return Err(self.render(m, &d)),
@@ -1404,7 +1416,15 @@ impl Document {
             keys: (0..tree.len()).map(|i| tree.node(NodeId(i as u32)).key.unwrap_or(fairlightui_core::node::Key::ROOT)).collect(),
             uses: said.uses.take(),
         };
-        Sources { edits: 0, drafted: Drafted::default(), picked, outline, rig: self.rig_sources(), text: None }
+        Sources {
+            edits: 0,
+            reading: self.reading,
+            drafted: Drafted::default(),
+            picked,
+            outline,
+            rig: self.rig_sources(),
+            text: None,
+        }
     }
 
     /// Where the rig a frame is lit by is written: which fields the

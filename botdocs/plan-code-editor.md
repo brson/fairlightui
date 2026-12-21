@@ -680,6 +680,34 @@ writes to its files when committed.
   each revision the panel sends, and the panel of each the sidebar
   sends, which it counts as its own toward a scene being current.
 
+**What the pages cost beside it.** Telling the pages of the panel's
+edits made them read every scene after a keystroke, where before they
+had ignored them all (by the miscount above), and typing with the
+lighting page open became very slow. A profile of the viewer
+(`perf record --call-graph dwarf` on the user's machine) put most of the
+time on the overlay's build thread, in the pages' reading of a scene:
+on `stress.fui` (1454 elements written) one read of the rig took
+350-400 ms. Worse, an animated document's scenes all differ, so a page
+shown read every frame, typing or not. Now:
+
+- `Sources::reading` says which reading of the document's files (and in
+  which scheme) a scene was built from; frames of an animation share
+  one. What a page finds by walking the whole document, where each
+  literal is placed and spanned and which elements use it
+  (`literals::Known`), is kept for a reading, and only the trees of
+  what is shown are made each frame: about 0.3 ms a frame.
+- That walk is linear where it was not: `Derived::literals`,
+  `literal::placed`'s walk and `spans_of` each visit a part shared by
+  many (a palette's colour) once, a value's unit is parsed once a text,
+  and the users of each literal are indexed once rather than found
+  again for every field: 55 ms for the first scene of a reading.
+  `crates/fairlightui-inspector/examples/read_cost.rs` times both.
+
+That 55 ms is still paid once a keystroke and once a slider step while
+a page is shown, on the overlay's thread. Moving what is held by the
+edit, as the trees already are, rather than finding it again, would
+take it away; not done.
+
 **What a keystroke costs, and where.** `crates/fairlightui-inspector/
 examples/keystroke_cost.rs` times one on `swatches/stress.fui` (114
 lines, a grid of 288 animated cells), on a loaded host, so roughly:

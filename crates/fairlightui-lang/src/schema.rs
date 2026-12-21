@@ -173,7 +173,7 @@ impl std::fmt::Display for Prop {
 /// Not a type: several of these admit more than one, and `Edges` admits one,
 /// two or four of a type. It is what the author is told when they get it
 /// wrong, so it is spelled in the language's terms rather than in `Value`'s.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Want {
     /// A number with no unit: a share, a ratio, a weight, a multiplier.
     Ratio,

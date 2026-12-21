@@ -17,12 +17,13 @@
 //! The finish page ([`crate::picker`]) and the lighting page
 //! ([`crate::lighting_page`]) are both made of these.
 
+use rmx::rustc_hash::FxHashMap as HashMap;
 use std::sync::Arc;
 
 use fairlightui_core::color::Color;
 use fairlightui_core::paint_kind::Albedo;
-use fairlightui_core::source::{Derived, How, Outline, Site, SourceEdit};
-use fairlightui_lang::literal::{Literal, Place, read_as_is};
+use fairlightui_core::source::{Derived, How, Outline, Site, SourceEdit, Sources};
+use fairlightui_lang::literal::{Literal, Place, placed, read_as_is, spans_of};
 use fairlightui_lang::ast::ExprKind;
 use fairlightui_lang::parse::parse_expr;
 use fairlightui_lang::replay;
@@ -250,26 +251,69 @@ fn made_of(d: &Arc<Derived>, whole: bool, leaves: &[Site], others: &[usize]) -> 
     w.out
 }
 
-/// How many elements of `o` each of `leaves` is a leaf of a property of,
-/// besides element `but` and those it is inside: an instance that passed a
-/// literal down to it as a prop is the same use, seen from the caller.
-fn others(o: &Outline, but: Option<usize>, leaves: &[Site]) -> Vec<usize> {
-    let mut counts = vec![0; leaves.len()];
-    let inside: Vec<usize> = but.map(|b| o.ancestry(b).collect()).unwrap_or_default();
-    for (_, w) in o.written.iter().enumerate().filter(|(i, _)| !inside.contains(i)) {
-        let mut found = vec![false; leaves.len()];
-        for d in w.props.iter().filter_map(|f| f.derived.as_deref()) {
-            for site in d.literals() {
-                if let Some(at) = leaves.iter().position(|l| same(l, site)) {
-                    found[at] = true;
+/// What a page knows of the literals of one reading of a document
+/// ([`Sources::reading`]), which every scene built from it shares: where
+/// each is placed, which elements each is a leaf of a property of, and
+/// where those a page asked of are usefully moved.
+///
+/// Finding them walks everything the document was made of, which takes
+/// far longer than a tree of one value does, and an animated document
+/// builds a scene every frame; so they are found once a reading.
+#[derive(Default)]
+pub struct Known {
+    reading: u64,
+    placed: Vec<(Site, Place)>,
+    /// By literal, the elements whose properties it is a leaf of, each
+    /// once, in order.
+    users: HashMap<(Arc<str>, u32), Vec<usize>>,
+    /// Where the literals last asked of are usefully moved.
+    spans: Vec<(Site, (f32, f32))>,
+    asked: Vec<(Arc<str>, u32)>,
+}
+
+impl Known {
+    /// What is known of the literals of `sources`, those of `literals`
+    /// spanned: found again only for another reading, or other literals.
+    pub fn of(&mut self, sources: &Sources, literals: &[&Site]) -> &Known {
+        let o = &sources.outline;
+        let asked: Vec<(Arc<str>, u32)> = literals.iter().map(|s| (s.file.clone(), s.start)).collect();
+        let read_again = self.reading != sources.reading;
+        if read_again {
+            self.reading = sources.reading;
+            self.placed = placed(o);
+            self.users = HashMap::default();
+            for (i, w) in o.written.iter().enumerate() {
+                for d in w.props.iter().filter_map(|f| f.derived.as_deref()) {
+                    for site in d.literals() {
+                        let users = self.users.entry((site.file.clone(), site.start)).or_default();
+                        if users.last() != Some(&i) {
+                            users.push(i);
+                        }
+                    }
                 }
             }
         }
-        for (c, f) in counts.iter_mut().zip(found) {
-            *c += f as usize;
+        if read_again || self.asked != asked {
+            self.spans = spans_of(o, literals);
+            self.asked = asked;
         }
+        self
     }
-    counts
+
+    /// How many elements of `o` each of `leaves` is a leaf of a property
+    /// of, besides element `but` and those it is inside: an instance that
+    /// passed a literal down to it as a prop is the same use, seen from the
+    /// caller.
+    fn others(&self, o: &Outline, but: Option<usize>, leaves: &[Site]) -> Vec<usize> {
+        let inside: Vec<usize> = but.map(|b| o.ancestry(b).collect()).unwrap_or_default();
+        leaves
+            .iter()
+            .map(|l| {
+                let users = self.users.get(&(l.file.clone(), l.start));
+                users.map_or(0, |users| users.iter().filter(|i| !inside.contains(i)).count())
+            })
+            .collect()
+    }
 }
 
 /// What a page shows of one value's derivation, and the literals in it.
@@ -293,14 +337,7 @@ impl Tree {
     ///
     /// A literal says how many elements but `element`, and those it is inside,
     /// it reaches.
-    pub fn of(
-        d: &Arc<Derived>,
-        whole: bool,
-        o: &Outline,
-        placed: &[(Site, Place)],
-        spans: &[(Site, (f32, f32))],
-        element: Option<usize>,
-    ) -> Tree {
+    pub fn of(d: &Arc<Derived>, whole: bool, o: &Outline, known: &Known, element: Option<usize>) -> Tree {
         let leaves = leaves(d);
         let named = materials_named(d);
         let kinds = leaves
@@ -308,12 +345,12 @@ impl Tree {
             .map(|l| match named.iter().find(|(s, _)| same(s, l)) {
                 Some((_, names)) => Leaf::Material(names.clone()),
                 None => {
-                    let place = placed.iter().find(|(s, _)| same(s, l)).expect("every literal of a use is placed").1;
-                    Leaf::Literal(place, spans.iter().find(|(s, _)| same(s, l)).map(|(_, span)| *span))
+                    let place = known.placed.iter().find(|(s, _)| same(s, l)).expect("every literal of a use is placed").1;
+                    Leaf::Literal(place, known.spans.iter().find(|(s, _)| same(s, l)).map(|(_, span)| *span))
                 }
             })
             .collect();
-        let others = others(o, element, &leaves);
+        let others = known.others(o, element, &leaves);
         let made = made_of(d, whole, &leaves, &others);
         Tree { leaves, kinds, made }
     }

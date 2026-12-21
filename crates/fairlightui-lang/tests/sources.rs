@@ -486,3 +486,50 @@ fn a_scene_carries_its_file_as_drafted_even_where_it_will_not_draw() {
     hosted.revise(Revision::Undo).unwrap();
     assert_eq!(&*text(&frame(&mut hosted)).text, DOC);
 }
+
+/// Every scene of one reading of the document says the same one, however
+/// many frames are built from it, and a scene after anything that reads it
+/// again says another: what a page finds of where its literals are and
+/// what they are written for is kept that long.
+#[test]
+fn a_reading_lasts_until_the_document_is_read_again() {
+    let path = dir("reading").join("doc.fui");
+    std::fs::write(&path, DOC).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    hosted.set_sources(true);
+    let reading = |hosted: &mut Hosted, t: f64| sources(&hosted.frame(t, &mut FixedMetrics::default())).reading;
+    let first = reading(&mut hosted, 0.0);
+    assert_eq!(reading(&mut hosted, 0.5), first, "a frame later");
+
+    let scene = frame(&mut hosted);
+    let site = sources(&scene).get(fills(&scene)[0].0).unwrap().albedo.clone().unwrap();
+    hosted.revise(Revision::Edit(site.edit("#808080"))).unwrap();
+    let edited = reading(&mut hosted, 0.0);
+    assert_ne!(edited, first, "an edit");
+
+    // An edit that will not read leaves the last reading drawing.
+    let file = sources(&frame(&mut hosted)).text.as_ref().unwrap().file.clone();
+    let half = SourceEdit { file, start: 0, end: 0, was: "".into(), now: "sta".into() };
+    assert!(hosted.revise(Revision::Edit(half)).is_err());
+    assert_eq!(reading(&mut hosted, 0.0), edited, "a draft that would not read");
+    hosted.revise(Revision::Undo).unwrap();
+    let undone = reading(&mut hosted, 0.0);
+    assert_ne!(undone, edited, "an undo");
+
+    hosted.revise(Revision::Compare(true)).unwrap();
+    let compared = reading(&mut hosted, 0.0);
+    assert_ne!(compared, undone, "the files beneath the drafts");
+    hosted.revise(Revision::Compare(false)).unwrap();
+    let drafts = reading(&mut hosted, 0.0);
+    assert_ne!(drafts, compared, "the drafts again");
+
+    hosted.set_scheme(fairlightui_core::ui::Scheme::Light);
+    let light = reading(&mut hosted, 0.0);
+    assert_ne!(light, drafts, "another scheme");
+
+    std::fs::write(&path, format!("{DOC}// Saved in another editor.\n")).unwrap();
+    let f = std::fs::File::options().write(true).open(&path).unwrap();
+    f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+    hosted.reload_if_changed(|_, _| {});
+    assert_ne!(reading(&mut hosted, 0.0), light, "a save from elsewhere");
+}

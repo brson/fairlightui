@@ -7,6 +7,7 @@
 //! scene, finds the node's [`Key`], and rewrites a literal with a
 //! [`SourceEdit`]. Nothing here reads or writes a file.
 
+use rmx::rustc_hash::FxHashSet as HashSet;
 use std::sync::Arc;
 
 use crate::geom::Rect;
@@ -189,6 +190,13 @@ pub struct Sources {
     /// could drawing, and its scenes say how many edits that one had seen:
     /// what they say of where everything is written is of older drafts.
     pub edits: u64,
+    /// Which reading of the producer's files, in which scheme, the scene
+    /// was built from: a new one whenever they are read again, by an edit,
+    /// a reload or a comparison. Two scenes of one reading were built from
+    /// the same text, so every literal is where it was and written for what
+    /// it was; they differ only in what was made of them, as the frames of
+    /// an animation do.
+    pub reading: u64,
     /// Where the producer's drafted edits stood when it built the scene.
     pub drafted: Drafted,
     pub picked: Vec<(Key, Picked)>,
@@ -328,12 +336,20 @@ pub enum How {
 
 impl Derived {
     /// Every literal that can change the value, each once.
+    ///
+    /// A part shared by many, as a palette's colour is by every patch
+    /// drawn in it, is walked once, so this is linear in the parts.
     pub fn literals(&self) -> Vec<&Site> {
         let mut out: Vec<&Site> = Vec::new();
+        let mut seen: HashSet<(&str, u32)> = HashSet::default();
+        let mut walked: HashSet<*const Derived> = HashSet::default();
         let mut stack = vec![self];
         while let Some(d) = stack.pop() {
+            if !walked.insert(d) {
+                continue;
+            }
             if let How::Literal(site) = &d.how
-                && !out.contains(&site)
+                && seen.insert((&site.file, site.start))
             {
                 out.push(site);
             }

@@ -7,7 +7,7 @@
 //! [`Literal::write`] writes one so that `read` gives it back exactly, which
 //! the tests hold of every kind.
 
-use std::collections::HashSet;
+use rmx::rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::sync::Arc;
 
 use fairlightui_core::source::{Derived, Field, How, MaterialSource, Outline, Site, UseOf};
@@ -147,28 +147,21 @@ pub enum Place {
 /// A `let` something does read is held there, through the name, which
 /// holds everything in it that could refuse.
 pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
-    let mut out: Vec<(Site, Place)> = Vec::new();
-    let mut add = |each: Vec<(Site, Place)>| {
-        for (site, place) in each {
-            match out.iter_mut().find(|(s, _)| same(s, &site)) {
-                Some((_, was)) => *was = meet(*was, place),
-                None => out.push((site, place)),
-            }
-        }
-    };
+    let mut p = Placing::default();
+    let mut declared_as: HashMap<&str, At> = HashMap::default();
     for w in &o.written {
         let spec = match w.component {
             Some(_) => None,
-            None => Some(schema::element_spec(&w.name).unwrap_or_else(|| panic!("`{}` is a built-in element", w.name))),
+            None => Some(schema::element_spec(&w.name).unwrap_or_else(|| panic!("`{}` is a built-in element", w.name)).props()),
         };
         for f in &w.props {
             let Some(d) = &f.derived else { continue };
-            let at = match (spec, &f.declared) {
+            let at = match (&spec, &f.declared) {
                 (Some(s), _) => {
-                    let want = s.props().into_iter().find(|p| p.name.name() == &*f.name).map(|p| p.want);
+                    let want = s.iter().find(|p| p.name.name() == &*f.name).map(|p| p.want);
                     want.map_or(At::Nothing, At::Want)
                 }
-                (None, Some(t)) => declared(t),
+                (None, Some(t)) => *declared_as.entry(t).or_insert_with(|| declared(t)),
                 // A property of the instance's own box, `pin` or `w`; or one
                 // misspelt, which the check refuses and a lenient load keeps,
                 // and which is made for nothing, as a built-in element's is.
@@ -177,15 +170,13 @@ pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
                     common.map_or(At::Nothing, |p| At::Want(p.want))
                 }
             };
-            let mut each = Vec::new();
-            walk(d, at, &mut each);
-            add(each);
+            walk(d, at, &mut p);
         }
     }
     // What every property and every other use walks, through names, so a
     // `let` none of them reaches is known: all of it but the elements of the
     // list a `for` walks, which its binding's uses hold.
-    let mut read: HashSet<*const Derived> = HashSet::new();
+    let mut read: HashSet<*const Derived> = HashSet::default();
     let mut stack: Vec<(&Arc<Derived>, bool)> =
         o.written.iter().flat_map(|w| &w.props).filter_map(|f| f.derived.as_ref()).map(|d| (d, false)).collect();
     for u in &o.uses {
@@ -219,11 +210,9 @@ pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
             // made, an index, is held as it is.
             UseOf::Bound => At::Want(Want::Ratio),
         };
-        let mut each = Vec::new();
-        walk(&u.derived, at, &mut each);
-        add(each);
+        walk(&u.derived, at, &mut p);
     }
-    out
+    p.out
 }
 
 /// Where each literal the properties and uses of `o` were made of is
@@ -256,7 +245,7 @@ pub fn spans_of(o: &Outline, of: &[&Site]) -> Vec<(Site, (f32, f32))> {
 }
 
 fn spans_where(o: &Outline, wanted: &dyn Fn(&Site) -> bool) -> Vec<(Site, (f32, f32))> {
-    let mut s = Spanning { wanted, walked: HashSet::new(), out: Vec::new() };
+    let mut s = Spanning { wanted, walked: HashSet::default(), units: HashMap::default(), out: Vec::new() };
     for (i, w) in o.written.iter().enumerate() {
         for f in &w.props {
             if let Some(d) = &f.derived {
@@ -286,6 +275,9 @@ struct Spanning<'a> {
     /// are joined; so it is walked once. A palette's colour, read by every
     /// patch drawn in it, is solved for once rather than once a patch.
     walked: HashSet<(*const Derived, (u8, u32, u32, usize))>,
+    /// The unit of each value text read as a length, by its text: the
+    /// same few are written for every element, and reading one parses it.
+    units: HashMap<Arc<str>, Option<Unit>>,
     out: Vec<(Site, (f32, f32))>,
 }
 
@@ -405,9 +397,18 @@ fn into_spec(p: &schema::PropSpec, room: Option<(f32, f32)>) -> Into {
 /// Where `d`, a length laid out in `extent` pixels, is usefully moved: as
 /// the unit it came to in says.
 fn sized(d: &Derived, extent: f32) -> Into {
-    match replay::read(&d.value).and_then(|v| v.quantity()) {
-        Some((_, Unit::Px)) => Into::Span(0.0, extent),
-        Some((_, Unit::Pct)) => Into::Span(0.0, 100.0),
+    sized_in(unit_of(&d.value), extent)
+}
+
+/// The unit of the quantity a value written `value` came to, if it is one.
+fn unit_of(value: &str) -> Option<Unit> {
+    replay::read(value).and_then(|v| v.quantity()).map(|(_, unit)| unit)
+}
+
+fn sized_in(unit: Option<Unit>, extent: f32) -> Into {
+    match unit {
+        Some(Unit::Px) => Into::Span(0.0, extent),
+        Some(Unit::Pct) => Into::Span(0.0, 100.0),
         _ => Into::Nothing,
     }
 }
@@ -438,7 +439,10 @@ fn spanned(d: &Arc<Derived>, into: Into, s: &mut Spanning<'_>) {
         return;
     }
     match into {
-        Into::Dim(extent) => return spanned(d, sized(d, extent), s),
+        Into::Dim(extent) => {
+            let unit = *s.units.entry(d.value.clone()).or_insert_with(|| unit_of(&d.value));
+            return spanned(d, sized_in(unit, extent), s);
+        }
         Into::Pair(x, y) => {
             return match pair(d) {
                 Some([a, b]) => {
@@ -597,13 +601,27 @@ pub fn material(d: &Derived, name: &str) -> Option<MaterialSource> {
 /// reads the same positions off what the value was made of, so a literal
 /// bound to a name and used where a fraction goes is a fraction too.
 pub fn places(d: &Derived, want: &Want) -> Vec<(Site, Place)> {
-    let mut out = Vec::new();
-    walk(d, At::Want(*want), &mut out);
-    out
+    let mut p = Placing::default();
+    walk(d, At::Want(*want), &mut p);
+    p.out
+}
+
+/// What a walk has placed so far.
+#[derive(Default)]
+struct Placing {
+    /// Each literal reached, in the order it was first, with every place
+    /// it was reached for met.
+    out: Vec<(Site, Place)>,
+    /// Where each is in `out`, by where it is written.
+    index: HashMap<(Arc<str>, u32), usize>,
+    /// Each part walked, and what for: a part shared by every use of a
+    /// name is walked again for the same to no effect, as a literal's
+    /// places are met, and a palette's colour is shared by every patch.
+    walked: HashSet<(*const Derived, At)>,
 }
 
 /// What a part is made for, on the way down.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum At {
     Want(Want),
     Fraction,
@@ -614,14 +632,17 @@ enum At {
     Each,
 }
 
-fn walk(d: &Derived, at: At, out: &mut Vec<(Site, Place)>) {
+fn walk(d: &Derived, at: At, out: &mut Placing) {
     // Only a list written out, or one a name, an `if` or a read chose, is
     // walked by its elements; any other is made for nothing.
     let at = match (&d.how, at) {
         (How::List | How::Tuple | How::Name | How::Chosen | How::Decided, _) | (_, At::Want(_) | At::Fraction | At::Nothing) => at,
         (_, At::Each) => At::Nothing,
     };
-    let parts = |out: &mut Vec<(Site, Place)>, each: &dyn Fn(usize) -> At| {
+    if !out.walked.insert((d, at)) {
+        return;
+    }
+    let parts = |out: &mut Placing, each: &dyn Fn(usize) -> At| {
         for (i, p) in d.parts.iter().enumerate() {
             walk(p, each(i), out);
         }
@@ -629,9 +650,12 @@ fn walk(d: &Derived, at: At, out: &mut Vec<(Site, Place)>) {
     match &d.how {
         How::Literal(site) => {
             let here = place(at);
-            match out.iter_mut().find(|(s, _)| same(s, site)) {
-                Some((_, was)) => *was = meet(*was, here),
-                None => out.push((site.clone(), here)),
+            match out.index.get(&(site.file.clone(), site.start)) {
+                Some(&i) => out.out[i].1 = meet(out.out[i].1, here),
+                None => {
+                    out.index.insert((site.file.clone(), site.start), out.out.len());
+                    out.out.push((site.clone(), here));
+                }
             }
         }
         How::Name => parts(out, &|_| at),
