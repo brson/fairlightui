@@ -513,7 +513,8 @@ Kept because they still decide things; reasons beyond this are in
   - Texture octaves 5 to 4 or 3, or the finest drawn scale raised from 1
     and 2 px to 2 and 4 or 3 and 6: no clear saving, and the scale change
     moves pixels by up to 104 levels (the relief's normals). Rejected.
-  - Shadows at half resolution, prototyped (not committed): a pass marches
+  - Shadows at half resolution, prototyped, then kept in the weighted form
+    for scale 2 and up (design §3.3c): a pass marches
     once per two by two block from the block's mean height and stores the
     visibility and that height; the deferred pass upsamples. Interleaved,
     deferred plus the new pass, best of five: `stress` 20.7 ms to 14.7,
@@ -526,7 +527,14 @@ Kept because they still decide things; reasons beyond this are in
     on `stress`, whose every tile edge is a step, for 1.1% at 6 px. The
     worst single pixels, 56 levels in every mode, are at the feet of label
     glyphs. Kept frames stay exact: the pass runs over the half of `lit`
-    grown by a texel, and the retained test passes in every mode.
+    grown by a texel, and the retained test passes in every mode. At 1x a
+    texel is two logical pixels, wider than a control's contact shadows,
+    and three GPU tests of shadow length and contact failed; it is not used
+    there. In headless Chromium, on WebGPU and WebGL2 alike, kept frames
+    at 2x match the frame drawn whole, and against the build before it
+    `library` and `edges` move 0.05% of pixels by more than 2 levels; the
+    rule is the fit's scale, not the device's, so `edges` (420 px wide in a
+    900 px canvas) takes it at 1x and `stress` (1600 in 1800) does not at 2x.
   - The 780M's clocks moved the same scene from 12 to 17 ms between runs
     here, so a saving under a millisecond needs many interleaved runs to
     show.
@@ -542,8 +550,9 @@ Kept because they still decide things; reasons beyond this are in
   pass. The placing pass then tone-maps and dithers every pixel of every
   frame where it had copied them: a still frame at 3840x2160 went from 0.7
   to 1.6 ms, and the frames that changed gained a few tenths at most.
-- **Rejected:** the shadow at half resolution (texture cache locality made it
-  no faster); merging the pyramid and bloom chains into compute (the tail
+- **Rejected:** the shadow at half resolution as first tried (texture cache
+  locality made it no faster; the later version above measured faster and
+  was kept); merging the pyramid and bloom chains into compute (the tail
   passes are a few percent); skipping bloom from the CPU when nothing emits
   (specular glints bloom too); a true spherical cap for `dome` (it loses the
   rim highlight shallow knobs read by, so the rim angle became a parameter);

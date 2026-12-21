@@ -264,8 +264,12 @@ globals! {
     /// pass dithers by before the target rounds; 0 dithers nothing. See
     /// [`dither_step`].
     dither: f32 => "f32",
+    /// 1 when the deferred pass reads the key's visibility from the
+    /// half-resolution shadow pass, 0 when it marches for every pixel. See
+    /// [`Renderer::set_half_shadows`].
+    half_shadow: u32 => "u32",
     /// Rounds the struct up to sixteen bytes, which WGSL does for itself.
-    _pad1: [f32; 3],
+    _pad1: [f32; 2],
 }
 
 // The rule the pads exist to satisfy, checked where it is cheapest: a uniform
@@ -391,6 +395,10 @@ struct Targets {
     /// the grain. See `GrainTargets` in the shader.
     layers: wgpu::TextureView,
     lit: wgpu::TextureView,
+    /// The key's visibility at half resolution and the height it was
+    /// marched from: `shadow_fs`, which the deferred pass upsamples where
+    /// the shadow mode asks for it. A texel more than half when a side is odd.
+    shadow: wgpu::TextureView,
     /// The greatest index of an opaque rect covering each pixel whole, for
     /// the rect passes to test against. See `occluder_vs`.
     depth: wgpu::TextureView,
@@ -432,6 +440,9 @@ struct Targets {
 /// order the passes run.
 struct Binds {
     deferred: wgpu::BindGroup,
+    /// The half-resolution shadow's: the deferred pass's, bar the shadow
+    /// itself, which it writes.
+    shadow: wgpu::BindGroup,
     output: wgpu::BindGroup,
     /// The elevation pyramid: the G-buffer into its first level, then each
     /// level into the next.
@@ -491,7 +502,8 @@ impl Binds {
             // The deferred pass writes `lit`, so it reads the elevation
             // pyramid in that slot instead; the output pass reads `lit` and
             // writes elsewhere.
-            deferred: bind("deferred", &t.height),
+            deferred: bind_with("deferred", &t.height, &t.shadow),
+            shadow: bind("shadow", &t.height),
             output: bind_with("output", &t.lit, t.bloom.first().unwrap_or(&t.grain_stub)),
             height,
             bloom,
@@ -593,6 +605,7 @@ impl Targets {
             aniso: make("aniso", width, height),
             layers: make("layers", width, height),
             lit: make("lit", width, height),
+            shadow: make("shadow", width.div_ceil(2), height.div_ceil(2)),
             depth: device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some("occluders"),
@@ -1668,6 +1681,12 @@ pub struct Renderer {
     curve_stub: wgpu::BindGroup,
     empty_bind: wgpu::BindGroup,
     deferred_pipeline: wgpu::RenderPipeline,
+    /// Marches for the key's visibility at half resolution; see `shadow_fs`.
+    shadow_pipeline: wgpu::RenderPipeline,
+    /// Whether the key's visibility is marched at half resolution and
+    /// upsampled, or for every pixel; `None` decides by the frame's scale.
+    /// See [`Renderer::set_half_shadows`].
+    half_shadows: Option<bool>,
     bloom_cut_pipeline: wgpu::RenderPipeline,
     bloom_down_pipeline: wgpu::RenderPipeline,
     /// The elevation field copied out of the G-buffer, to be halved.
@@ -2353,6 +2372,32 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
+        // The key's visibility at half resolution; see `shadow_fs`.
+        let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("shadow"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("fullscreen_vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("shadow_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
 
         let bloom_cut_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("bloom cut"),
@@ -2805,6 +2850,8 @@ impl Renderer {
             curves: None,
             empty_bind,
             deferred_pipeline,
+            shadow_pipeline,
+            half_shadows: None,
             bloom_cut_pipeline,
             bloom_down_pipeline,
             height_pipeline,
@@ -2923,7 +2970,12 @@ impl Renderer {
             view_hi: height_max(frame.display).max(height_min(frame.display) + 1e-3) / frame.display.scale,
             view_scale: frame.display.scale,
             dither,
-            _pad1: [0.0; 3],
+            half_shadow: u32::from(
+                self.half_shadows.unwrap_or(frame.display.scale >= 2.0)
+                    && frame.lighting.shadow_strength > 0.0
+                    && frame.view == View::Lit,
+            ),
+            _pad1: [0.0; 2],
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
         let (instances, columns) = build_instances(frame.display, glyph_curves(frame), layers);
@@ -3131,6 +3183,22 @@ impl Renderer {
     #[doc(hidden)]
     pub fn set_occlusion(&mut self, on: bool) {
         self.occlusion = on;
+    }
+
+    /// Whether the key's shadow is marched at half resolution and upsampled
+    /// by height, or for every pixel; `None`, the default, decides by scale.
+    ///
+    /// By default it is half where the frame is drawn at two target pixels
+    /// to a logical one or more, so that a half-resolution texel is no wider
+    /// than a logical pixel: there it takes about a third off the deferred
+    /// pass on a scene of many steps and moves few pixels by more than a
+    /// level or two. Below that a texel is wider than the shortest shadows a
+    /// control casts, a step of a few pixels under a high key, and blending
+    /// one with the lit texel beside it halves it; at 1x a frame is a
+    /// quarter of the pixels anyway. See `shadow_fs`.
+    #[doc(hidden)]
+    pub fn set_half_shadows(&mut self, half: Option<bool>) {
+        self.half_shadows = half;
     }
 
     /// Time every frame from now on, or stop.
@@ -3574,6 +3642,33 @@ impl Renderer {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &self.globals_bind, &[]);
                 pass.set_bind_group(1, group, &[]);
+                clip(&mut pass, region);
+                pass.draw(0..3, 0..1);
+            }
+        }
+
+        // The key's visibility at half resolution, for the deferred pass to
+        // upsample, over the blocks of what it lights and a texel more: a lit
+        // pixel on the odd side of its block reads the texel past it, which
+        // `halved` leaves out where the lit region ends on one.
+        if globals.half_shadow == 1 {
+            let half = (width.div_ceil(2), height.div_ceil(2));
+            let region = damage::halved(plan.lit, half).grow(1, half);
+            if plan.cleared || !region.is_empty() {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("shadow"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &targets.shadow,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: fresh(wgpu::Color::WHITE),
+                    })],
+                    timestamp_writes: stamp("shadow"),
+                    ..Default::default()
+                });
+                pass.set_pipeline(&self.shadow_pipeline);
+                pass.set_bind_group(0, &self.globals_bind, &[]);
+                pass.set_bind_group(1, &binds.shadow, &[]);
                 clip(&mut pass, region);
                 pass.draw(0..3, 0..1);
             }

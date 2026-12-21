@@ -978,6 +978,28 @@ any one of those conditions fails it. On the 780M at 4K the prepass costs
 `stress` and 3.5 to 2.4 on `library`. `Renderer::set_occlusion(false)`
 shades everything, for tests and for measuring.
 
+**The key's shadow at half resolution.** The key's march is most of the
+deferred pass, and a soft shadow changes slowly across what it falls on.
+At display scale 2 and up, `shadow_fs` marches once per block of two by
+two, from the block's mean height, into a half-size RGBA16F target holding
+the visibility and that height, and the deferred pass reads it in the
+glow's bind slot, which it otherwise leaves unread. `key_visibility_here`
+weights each of the four texels around a pixel bilinearly and by
+`1 / (1 + dh^2)`, `dh` its height's distance from the pixel's in pixels, so
+a lit edge does not take the shadow of the floor beside it: a bar
+narrower than a texel came out 10 levels dark along its top with plain
+bilinear. The lowest height rather than the mean darkened bevels facing
+away from the key by a band. At 1x a texel is two logical pixels, wider
+than a control's contact shadows, and it blended them away, so 1x marches
+every pixel; the rule is in `Renderer::set_half_shadows`, which also
+forces it either way for tests. On the 780M at 4K, deferred plus the new
+pass went from 20.7 to 14.7 ms on `stress` and 10.9 to 8.8 on `library`;
+against the march at every pixel, 1.5% of `stress`'s pixels move by more
+than 2 levels and 0.08% of `library`'s.
+`a_shadow_marched_at_half_resolution_is_nearly_the_one_marched_whole`
+bounds it. Kept frames run the pass over the blocks of `lit` and a texel
+more, for the upsample's reach past a block.
+
 ### 3.3b Procedural texture
 
 A material's `texture` varies three things the G-buffer already carries —

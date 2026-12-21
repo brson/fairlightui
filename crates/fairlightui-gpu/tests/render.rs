@@ -4945,35 +4945,41 @@ fn a_retained_frame_redrawn_in_part_is_the_frame_drawn_whole() {
             ("deep occlusion", Lighting { ao_strength: 1.4, ao_radius: 4.0, shadow_strength: 0.0, bloom_strength: 0.0, ..RIG }),
         ];
         let one = fairlightui_gpu::Magnify { scale: 1.0, origin: (0, 0) };
-        for (rig, lighting) in rigs {
-            for (what, state) in &steps {
-                let list = panel(state, size);
-                let frame = Frame {
-                    display: &list,
-                    materials: &mats,
-                    lighting,
-                    transform: OutputTransform::Sdr,
-                    white_scale: 1.0,
-                    gamma: OOTF_UNITY,
-                    glyphs: &empty,
-                    view: View::Lit,
-                };
-                let kept = r.render_magnified_to_image(&frame, size, one, size.0, size.1);
-                let whole = r.render_to_image(&frame, size.0, size.1);
-                let wrong = (0..size.1)
-                    .flat_map(|y| (0..size.0).map(move |x| (x, y)))
-                    .filter(|&(x, y)| kept.pixel(x, y) != whole.pixel(x, y))
-                    .collect::<Vec<_>>();
-                assert!(
-                    wrong.is_empty(),
-                    "{rig}, {what}: {} pixels differ, the first at {:?}: {:?} kept, {:?} drawn whole",
-                    wrong.len(),
-                    wrong[0],
-                    kept.pixel(wrong[0].0, wrong[0].1),
-                    whole.pixel(wrong[0].0, wrong[0].1)
-                );
+        // At 1x the shadow is marched for every pixel unless asked; asked,
+        // it is marched at half resolution over the half of what changed.
+        for (half, lighting_of) in [(None, "marched whole"), (Some(true), "marched at half resolution")] {
+            r.set_half_shadows(half);
+            for (rig, lighting) in rigs {
+                for (what, state) in &steps {
+                    let list = panel(state, size);
+                    let frame = Frame {
+                        display: &list,
+                        materials: &mats,
+                        lighting,
+                        transform: OutputTransform::Sdr,
+                        white_scale: 1.0,
+                        gamma: OOTF_UNITY,
+                        glyphs: &empty,
+                        view: View::Lit,
+                    };
+                    let kept = r.render_magnified_to_image(&frame, size, one, size.0, size.1);
+                    let whole = r.render_to_image(&frame, size.0, size.1);
+                    let wrong = (0..size.1)
+                        .flat_map(|y| (0..size.0).map(move |x| (x, y)))
+                        .filter(|&(x, y)| kept.pixel(x, y) != whole.pixel(x, y))
+                        .collect::<Vec<_>>();
+                    assert!(
+                        wrong.is_empty(),
+                        "{rig}, {lighting_of}, {what}: {} pixels differ, the first at {:?}: {:?} kept, {:?} drawn whole",
+                        wrong.len(),
+                        wrong[0],
+                        kept.pixel(wrong[0].0, wrong[0].1),
+                        whole.pixel(wrong[0].0, wrong[0].1)
+                    );
+                }
             }
         }
+        r.set_half_shadows(None);
     });
 }
 
@@ -5132,4 +5138,104 @@ fn what_a_later_rect_hides_is_not_shaded_and_the_frame_is_the_same() {
             );
         }
     });
+}
+
+/// How two images differ: the share of pixels with a channel more than 2
+/// levels apart, and more than 8, and the largest difference.
+fn differs(a: &Image, b: &Image, (w, h): (u32, u32)) -> (f32, f32, u8) {
+    let (mut two, mut eight, mut most) = (0u32, 0u32, 0u8);
+    for y in 0..h {
+        for x in 0..w {
+            let d = a.pixel(x, y).iter().zip(b.pixel(x, y)).map(|(p, q)| p.abs_diff(q)).max().unwrap_or(0);
+            two += u32::from(d > 2);
+            eight += u32::from(d > 8);
+            most = most.max(d);
+        }
+    }
+    let n = (w * h) as f32;
+    (two as f32 / n, eight as f32 / n, most)
+}
+
+/// At two target pixels to a logical one, the key's shadow is marched at
+/// half resolution and upsampled by height. It must be the shadow marched
+/// for every pixel, nearly: few pixels a level or two out and almost none
+/// further, and a step's short contact shadow, which half resolution would
+/// blend away at 1x, still dark at its foot.
+#[test]
+fn a_shadow_marched_at_half_resolution_is_nearly_the_one_marched_whole() {
+    gpu_test!(r, {
+        let mats = materials();
+        let empty = Default::default();
+        let logical = (405u32, 267u32);
+        let size = (logical.0 * 2, logical.1 * 2);
+        let base = Panel { knob: (60.0, 100.0), plate: 0x50555e, lamp: 8.0, level: 0.6, pointer: 0.3, button: true, tile: true };
+        let list = panel(&base, logical).fitted(Fit { scale: 2.0, dx: 0.0, dy: 0.0 });
+        let frame = Frame {
+            display: &list,
+            materials: &mats,
+            lighting: RIG,
+            transform: OutputTransform::Sdr,
+            white_scale: 1.0,
+            gamma: OOTF_UNITY,
+            glyphs: &empty,
+            view: View::Lit,
+        };
+        r.set_half_shadows(Some(false));
+        let whole = r.render_to_image(&frame, size.0, size.1);
+        r.set_half_shadows(None);
+        let half = r.render_to_image(&frame, size.0, size.1);
+        let (two, eight, most) = differs(&whole, &half, size);
+        // Measured at 0.11% and 0.06%, the most 47 levels, all of them on the
+        // rim of the dome 30px tall, where the height changes fastest.
+        let report = format!("{:.3}% off by more than 2 levels, {:.3}% by more than 8, at most {most}", two * 100.0, eight * 100.0);
+        assert!(two > 0.0, "the half-resolution shadow was not drawn: the frame is the marched one");
+        assert!(two < 0.004 && eight < 0.002, "half resolution moved too much of the panel: {report}");
+
+        // The contact shadow `the_key_term_is_occluded_and_not_only_the_ambient`
+        // finds at 1x, at 2x: two pixels long there, four here.
+        let slab = raised_slab().fitted(Fit { scale: 2.0, dx: 0.0, dy: 0.0 });
+        let key_only = Lighting { ambient: 0.0, ..RIG };
+        let mut shot = |rig| {
+            let frame = Frame { display: &slab, lighting: rig, ..frame };
+            r.render_to_image(&frame, W * 2, H * 2)
+        };
+        let off = shot(Lighting { shadow_strength: 0.0, ..key_only });
+        let on = shot(Lighting { shadow_strength: 1.0, ..key_only });
+        for y in 82..85 {
+            let (lit, shadowed) = (lum(&off, 64, y), lum(&on, 64, y));
+            assert!(
+                (shadowed as f32) < lit as f32 * 0.3,
+                "the contact shadow at the slab's foot was blended away at 2x: row {y}, {lit} then {shadowed}"
+            );
+        }
+
+        // A bar narrower than a texel of the half-resolution shadow, lit,
+        // beside the floor in its shadow: averaged with the floor, its top
+        // came out up to 10 levels dark along its whole length.
+        let bars = thin_bars().fitted(Fit { scale: 2.0, dx: 0.0, dy: 0.0 });
+        let frame = Frame { display: &bars, lighting: Lighting { key_azimuth_deg: 270.0, key_elevation_deg: 30.0, ..RIG }, ..frame };
+        r.set_half_shadows(Some(false));
+        let whole = r.render_to_image(&frame, W * 2, H * 2);
+        r.set_half_shadows(None);
+        let half = r.render_to_image(&frame, W * 2, H * 2);
+        let (_, _, most) = differs(&whole, &half, (W * 2, H * 2));
+        assert!(most <= 5, "the top of a bar narrower than a texel took the shadow beside it: {most} levels off");
+    });
+}
+
+/// Thin raised bars on a textured floor.
+fn thin_bars() -> DisplayList {
+    let mut b = Builder::new();
+    let tree = b.build(Node::new(Style::stack().fill()), |b| {
+        b.leaf(Node::rounded(Style::stack().fill(), Finish::new(Color::hex(0x6a6e74)).with_material(HAMMERED), 0.0));
+        for (i, w) in [1.5f32, 2.0, 3.0].into_iter().enumerate() {
+            b.leaf(
+                Node::fill(Style::stack().at(10.0 + 18.0 * i as f32, 10.0).size(w, 44.0), Color::hex(0xb0b4ba))
+                    .relief(Relief::raised(3.0)),
+            );
+        }
+    });
+    let mut m = FixedMetrics::default();
+    let l = layout::solve(tree, Size::new(W as f32, H as f32), &mut m);
+    display::flatten(tree, &l)
 }

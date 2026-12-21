@@ -1633,6 +1633,60 @@ fn key_visibility(uv: vec2<f32>, h: f32, dir: vec2<f32>, tan_elevation: f32) -> 
     return vis;
 }
 
+// How far apart two heights are, in pixels, before the upsample stops
+// trusting one for the other.
+const SHADOW_HEIGHT_TOLERANCE: f32 = 1.0;
+
+// The key's visibility over a block of two by two, at the block's mean
+// height, and that height: what the deferred pass upsamples.
+//
+// A soft shadow changes slowly across the surface it falls on, so marching
+// once for four pixels loses little, and the march is the most of the
+// deferred pass that can be relaxed. Where it changes fast is where the
+// height does, at a step's foot and on its rim, and there the upsample
+// weights the block nearest in height. The mean rather than the lowest of the
+// four: on a slope the lowest marches from the foot of the block, and a
+// bevel facing away from the key came out a band darker than it is.
+@fragment
+fn shadow_fs(in: FsOut) -> @location(0) vec4<f32> {
+    let h = textureSample(gbuffer_tex, tex_sampler, in.uv).r;
+    let flat_len = length(globals.key_dir.xy);
+    var vis = 1.0;
+    if (flat_len > 1e-4) {
+        vis = key_visibility(in.uv, h, globals.key_dir.xy / flat_len, globals.key_dir.z / flat_len);
+    }
+    return vec4<f32>(vis, h, 0.0, 1.0);
+}
+
+// The key's visibility at `uv`, of height `h`: marched for this pixel, or,
+// when the frame asks for half-resolution shadows, `shadow_fs`'s four texels
+// around it, each weighted bilinearly and by how near its height is to `h`.
+// The half-resolution shadow is bound in the glow's slot, which the deferred
+// pass otherwise leaves unread.
+fn key_visibility_here(uv: vec2<f32>, h: f32, dir: vec2<f32>, tan_elevation: f32) -> f32 {
+    if (globals.half_shadow == 0u) {
+        return key_visibility(uv, h, dir, tan_elevation);
+    }
+    let size = vec2<i32>(textureDimensions(bloom_tex));
+    let f = uv * vec2<f32>(size) - 0.5;
+    let base = vec2<i32>(floor(f));
+    let fr = f - floor(f);
+    var sum = 0.0;
+    var weight = 0.0;
+    for (var j = 0; j < 4; j = j + 1) {
+        let o = vec2<i32>(j & 1, j >> 1);
+        let t = textureLoad(bloom_tex, clamp(base + o, vec2<i32>(0), size - 1), 0);
+        let bilinear = select(1.0 - fr.x, fr.x, o.x == 1) * select(1.0 - fr.y, fr.y, o.y == 1);
+        let dh = (t.g - h) / SHADOW_HEIGHT_TOLERANCE;
+        // Never quite zero, so that four texels all far from `h` in height
+        // still average rather than divide by nothing.
+        let w = bilinear / (1.0 + dh * dh) + 1e-6;
+        sum += w * t.r;
+        weight += w;
+    }
+    return sum / weight;
+}
+
 // sRGB-encoded to linear, for colours written as they would be in a document.
 fn srgb_linear(c: vec3<f32>) -> vec3<f32> {
     return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
@@ -1767,7 +1821,7 @@ fn deferred_fs(in: FsOut) -> @location(0) vec4<f32> {
     // normalizing its zero-length projection would be a NaN; it casts nothing.
     let flat_len = length(globals.key_dir.xy);
     if (globals.shadow_strength > 0.0 && flat_len > 1e-4) {
-        let vis = key_visibility(
+        let vis = key_visibility_here(
             in.uv,
             g.r,
             globals.key_dir.xy / flat_len,
