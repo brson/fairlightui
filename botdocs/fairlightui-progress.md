@@ -501,6 +501,21 @@ Kept because they still decide things; reasons beyond this are in
   rects pass 15 to 20 to 10 to 15; `library` 10.8 to 11.1 to 9.9 to 10.1,
   rects 3.5 to 2.4. Every swatch draws the same pixels as before natively at
   1x and 3x, and in Chromium on WebGPU and WebGL2.
+- **Relaxing quality, measured** (4K, 780M; fastest of four whole frames
+  interleaved with the exact build; pixels against the exact render at 2x):
+  - Shadow march 24 steps to 16: lighting pass 11.1 to 9.6 ms on `stress`,
+    8.5 to 7.8 on `library`. Invisible side by side; 1.8% of `stress`'s
+    pixels move by more than 2 levels, the worst 45, along shadow edges on
+    textured relief. To 12: about 2.3 ms off `stress`, 5% of pixels; to 8:
+    about 3.2 ms, 10%, and visible banding in long shadows.
+  - Occlusion at 4 or 3 radii rather than 5, or 3 spread wide: no time
+    saved within the noise. The pyramid's levels are cheap reads.
+  - Texture octaves 5 to 4 or 3, or the finest drawn scale raised from 1
+    and 2 px to 2 and 4 or 3 and 6: no clear saving, and the scale change
+    moves pixels by up to 104 levels (the relief's normals). Rejected.
+  - The 780M's clocks moved the same scene from 12 to 17 ms between runs
+    here, so a saving under a millisecond needs many interleaved runs to
+    show.
 - **Kept frames checked on the web and Android**: every swatch, driven by
   clicks in headless Chromium on WebGPU (1x, 2x) and WebGL2, matches the
   same frame drawn whole after a resize; on the emulator the GPU tests pass
