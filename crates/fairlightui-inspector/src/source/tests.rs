@@ -105,7 +105,15 @@ fn what_is_typed_is_drafted_and_a_run_of_it_is_one_step() {
 #[test]
 fn a_scene_behind_what_was_typed_is_left_alone() {
     let (mut hosted, mut source, _) = opened("behind");
+    // A scene from before anything was typed, come after it: the viewed
+    // app builds them all the while, for an animation, a hover.
+    let before = frame(&mut hosted);
     let first = typed(&mut source, "x");
+    source.observe(&before);
+    assert_eq!(source.text(), Some(format!("x{DOC}")));
+    // And again, as it is said again by every frame until the edit is made.
+    source.observe(&before);
+    assert_eq!(source.text(), Some(format!("x{DOC}")));
     let second = typed(&mut source, "y");
     revise(&mut hosted, first);
     // The scene of the first is older than the panel's text: kept as it is.
@@ -184,4 +192,41 @@ fn the_panel_draws_the_text_coloured_and_takes_the_keys() {
     source.set_open(false);
     assert!(build(&mut source).display.cmds.is_empty());
     assert_eq!(source.last().unwrap().1.takes, 0.0);
+}
+
+#[test]
+fn an_undo_sent_before_any_scene_caught_up_is_drawn_and_the_scenes_between_are_not() {
+    let (mut hosted, mut source, _) = opened("undone");
+    let before = frame(&mut hosted);
+    let typed_x = typed(&mut source, "x");
+    let undo = key(&mut source, KeyName::Char('z'), CTRL);
+    // Older than both, and then older than the undo: each says a text the
+    // panel had, but neither is the drafts as they will be.
+    source.observe(&before);
+    assert_eq!(source.text(), Some(format!("x{DOC}")));
+    revise(&mut hosted, typed_x);
+    source.observe(&frame(&mut hosted));
+    assert_eq!(source.text(), Some(format!("x{DOC}")));
+    // The undo made: the same text as before anything was typed, but after.
+    revise(&mut hosted, undo);
+    source.observe(&frame(&mut hosted));
+    assert_eq!(source.text().as_deref(), Some(DOC));
+}
+
+#[test]
+fn an_edit_refused_because_the_drafts_changed_under_it_gives_way_to_them() {
+    let (mut hosted, mut source, _) = opened("refused");
+    let file = frame(&mut hosted).sources.as_ref().unwrap().text.as_ref().unwrap().file.clone();
+    // The panel deletes the first char while a line is put in above it.
+    let deleted = key(&mut source, KeyName::Delete, Modifiers::default());
+    assert_eq!(source.text().as_deref(), Some(&DOC[1..]));
+    let above = SourceEdit { file, start: 0, end: 0, was: "".into(), now: "// above\n".into() };
+    revise(&mut hosted, vec![Revision::Edit(above), Revision::Close]);
+    let mut refused = Vec::new();
+    for r in deleted {
+        refused.push(hosted.revise(r));
+    }
+    assert!(refused.iter().any(Result::is_err), "the delete is refused");
+    source.observe(&frame(&mut hosted));
+    assert_eq!(source.text(), Some(format!("// above\n{DOC}")));
 }

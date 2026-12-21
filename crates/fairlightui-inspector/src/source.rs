@@ -5,16 +5,16 @@
 //! their history closing wherever the editor would begin a new step of its
 //! own, and their undo, redo and commit are the panel's too, so there is one
 //! history, whoever made each step. Every scene the viewed app builds says
-//! what its file is as drafted; a text this panel wrote and the scene has
-//! not caught up with is left alone, and any other is a change made
-//! elsewhere -- the finish page's sliders, the top bar's undo, a save from
-//! outside -- and is made here as an edit, so the carets and the scroll
-//! stay with their text.
+//! what its file is as drafted and how many revisions it had been asked for
+//! then. One from before what this panel sent arrived is left alone; in any
+//! other, a text not the panel's is a change made elsewhere -- the finish
+//! page's sliders, the top bar's undo, a save from outside, an edit of the
+//! panel's refused -- and is made here as edits, so the carets and the
+//! scroll stay with their text.
 //!
 //! Drawn by Rust rather than a document, as the editor is; see
 //! `botdocs/plan-code-editor.md`.
 
-use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -73,8 +73,10 @@ struct Editing {
     sent: Snapshot,
     /// The editor's steps when it was.
     steps: u64,
-    /// The texts sent that a scene may yet say, oldest first.
-    written: VecDeque<Arc<str>>,
+    /// How many revisions the drafts will have been asked for once those
+    /// sent are made, if no one else asks for any: a text said before that
+    /// is from before what was sent arrived.
+    expect: u64,
 }
 
 /// The panel: closed, or open on the viewed document's file.
@@ -146,14 +148,14 @@ impl Source {
             self.told = Some(text);
             return;
         }
-        let now = e.view.buffer().text().to_string();
-        if *text.text == *now {
-            e.written.clear();
+        // A scene built before what was sent arrived, as the viewed app
+        // builds them all the while, for an animation or a hover.
+        if text.edits < e.expect {
             return;
         }
-        // A scene that has not caught up with what was typed.
-        if let Some(i) = e.written.iter().position(|w| **w == *text.text) {
-            e.written.drain(..=i);
+        e.expect = text.edits;
+        let now = e.view.buffer().text().to_string();
+        if *text.text == *now {
             return;
         }
         // Each change apart, from the last, so a caret between two stays
@@ -161,7 +163,6 @@ impl Source {
         for (ours, theirs) in changes(&now, &text.text).into_iter().rev() {
             e.view.edit_elsewhere(ours, &text.text[theirs]);
         }
-        e.written.clear();
         e.sent = e.view.buffer().snapshot();
         e.steps = e.view.editor().steps();
     }
@@ -179,13 +180,15 @@ impl Source {
     /// edits typed, and undo, redo and commit, which are the drafts' own.
     pub fn apply(&mut self, action: Action) -> Vec<Revision> {
         let Some(e) = &mut self.editing else { return Vec::new() };
-        if let Action::Key { press, .. } = &action {
-            if let Some(revision) = drafts_key(*press) {
-                return vec![Revision::Close, revision];
+        let revisions = match &action {
+            Action::Key { press, .. } if let Some(revision) = drafts_key(*press) => vec![Revision::Close, revision],
+            _ => {
+                e.view.apply(&action, &mut self.clipboard);
+                e.edits()
             }
-        }
-        e.view.apply(&action, &mut self.clipboard);
-        e.edits()
+        };
+        e.expect += revisions.len() as u64;
+        revisions
     }
 
     /// The panel for a `window` this big, at `ui` times its size: against
@@ -229,7 +232,7 @@ impl Source {
             link.send(Box::new(Coloured { view: made, colours }));
         }));
         let (sent, steps) = (view.buffer().snapshot(), view.editor().steps());
-        Editing { view, file: text.file, made, sent, steps, written: VecDeque::new() }
+        Editing { view, file: text.file, made, sent, steps, expect: text.edits }
     }
 
     /// The scene last built, for routing a gesture to it, and how it docks.
@@ -239,6 +242,7 @@ impl Source {
 }
 
 impl Editing {
+
     /// What changed since the text was last sent, as an edit of the
     /// drafts, closing a step first where the editor began a new one.
     fn edits(&mut self) -> Vec<Revision> {
@@ -257,7 +261,6 @@ impl Editing {
             was: Arc::from(replaced),
             now: text,
         }));
-        self.written.push_back(Arc::from(s.text().to_string()));
         self.sent = s;
         self.steps = self.view.editor().steps();
         out

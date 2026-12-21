@@ -654,11 +654,20 @@ writes to its files when committed.
   shared with the last frame's when it is the same. Not the parsed
   document's: a half-typed word does not parse, the last document that
   did goes on drawing, and its text is older than what was typed.
-- **A scene behind what was typed is left alone.** The panel keeps each
-  text it sent until a scene says it or a later one; a scene that says
-  one of those has not caught up.
-- **Any other text is a change made elsewhere** (a slider, the top bar's
-  undo, a save from outside) and is made in the panel as edits:
+- **A scene from before what was sent arrived is left alone.** The
+  viewed app builds scenes all the while (an animation, a hover), so
+  some are built after a keystroke was sent and before it was made. Each
+  text says how many revisions the drafts had been asked for when it was
+  read, and the panel counts those it sent since the last it agreed
+  with: a text from short of that is ignored. The first cut told them
+  apart by text, keeping the texts it had sent, and dropped the one it
+  had last agreed on, so a scene from just before a keystroke reverted
+  it and the next put it back: the text flickered as it was typed. Text
+  alone cannot tell them apart anyway: an undo sent before any scene
+  caught up leaves the same text as before the typing it undoes.
+- **Any other text not the panel's is a change made elsewhere** (a
+  slider, the top bar's undo, a save from outside, an edit of the
+  panel's refused) and is made in the panel as edits:
   `changes`, Myers's diff by lines cut down to the chars that differ,
   each change apart, so a caret between two changes stays with its text.
 
@@ -672,7 +681,15 @@ Not yet, or rough:
 
 - **An edit typed while the drafts change under it is lost.** Its `was`
   no longer matches, the viewed app refuses it with a notice, and the
-  next scene's text, which does not have it, is made in the panel.
+  next scene's text, which does not have it, is made in the panel. And
+  while another writer's revisions arrive with the panel's, the count
+  says a scene has caught up before it has, and a keystroke may be taken
+  back for a frame. Nothing types and drags a slider at once.
+- **A click in the panel crashed the viewer** at first: the router
+  counts the keys taken as a change of focus, the host told the overlay,
+  and it did not answer `view_focus`, whose default is for an app of one
+  view. The overlay's tests had driven it directly; one now goes through
+  the host.
 - **The root file only.** A document's `use`d files cannot be opened.
 - **The clipboard is the panel's own**: the inspector has no window
   library, and the host lends its clipboard only to fields.

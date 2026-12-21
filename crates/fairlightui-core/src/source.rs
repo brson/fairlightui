@@ -207,6 +207,10 @@ pub struct SourceText {
     /// The file, as a [`SourceEdit`] of it names it.
     pub file: Arc<str>,
     pub text: Arc<str>,
+    /// How many revisions the producer had been asked for when it read
+    /// the text, made or refused, comparisons aside: so an editor that has
+    /// sent some can tell a text from before they arrived from one after.
+    pub edits: u64,
 }
 
 /// Where the rig the scene was lit by is written, past what the outline's

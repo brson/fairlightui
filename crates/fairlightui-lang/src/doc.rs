@@ -4770,10 +4770,11 @@ impl Hosted {
         let now = self.drafts.read_to_string(Path::new(&file)).ok()?;
         let last = self.last.borrow();
         let was = last.as_ref().and_then(|l| l.sources.as_ref()).and_then(|s| s.text.as_ref());
-        match was {
-            Some(t) if *t.text == *now => Some(t.clone()),
-            _ => Some(SourceText { file: Arc::from(file), text: Arc::from(now) }),
-        }
+        let text = match was {
+            Some(t) if *t.text == *now => t.text.clone(),
+            _ => Arc::from(now),
+        };
+        Some(SourceText { file: Arc::from(file), text, edits: self.edits })
     }
 
     /// The document's own file.
