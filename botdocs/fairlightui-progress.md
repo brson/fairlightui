@@ -535,6 +535,20 @@ Kept because they still decide things; reasons beyond this are in
     `library` and `edges` move 0.05% of pixels by more than 2 levels; the
     rule is the fit's scale, not the device's, so `edges` (420 px wide in a
     900 px canvas) takes it at 1x and `stress` (1600 in 1800) does not at 2x.
+  - What the rects pass spends, probed with an override constant on its
+    pipelines (not kept), best of three to five interleaved, `stress` at 4K
+    whole: 24.2 ms as it is; 7.5 with no texture; 5.1 with no profile
+    either; 4.5 writing constants; 24.1 with blending off. The texture is
+    70% of it, and the targets' traffic is not measurable. By pattern:
+    pebbles 9.0 ms (the `well` and `blue_velvet` finishes, about 60% of the
+    frame: a three by three cell search and four octaves of noise), noise
+    5.6 (the backdrop), streaks and radial streaks about 1.5 each, near the
+    noise of the measurement. `library` loses nothing without its texture.
+    The backdrop costs that much under tiles that cover nearly all of it
+    because an occluder is the box inset by its largest corner and a pixel
+    and a half on every side: 47 by 53 of a 62 by 68 tile with 6 px
+    corners, 59% of it. Two occluders per rect, a cross inset by the radius
+    along one axis each, would cover all but the corners, and stay exact.
   - The 780M's clocks moved the same scene from 12 to 17 ms between runs
     here, so a saving under a millisecond needs many interleaved runs to
     show.
