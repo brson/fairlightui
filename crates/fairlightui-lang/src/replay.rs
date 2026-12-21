@@ -36,7 +36,7 @@ pub fn replay(d: &Derived, at: &Site, now: &Value) -> Option<Value> {
     let again = |p: &Derived| replay(p, at, now);
     match &d.how {
         How::Literal(site) => {
-            assert!(same(site, at), "a literal reaches only itself");
+            assert!(site.same_literal(at), "a literal reaches only itself");
             Some(now.clone())
         }
         How::Name => again(&d.parts[0]),
@@ -80,7 +80,7 @@ pub fn replay(d: &Derived, at: &Site, now: &Value) -> Option<Value> {
 /// makes again, or makes sure is made still.
 fn touches(d: &Derived, at: &Site) -> bool {
     match &d.how {
-        How::Literal(site) => same(site, at),
+        How::Literal(site) => site.same_literal(at),
         How::Chosen => d.parts.iter().chain(&d.untaken).any(|p| touches(p, at)),
         _ => d.parts.iter().any(|p| touches(p, at)),
     }
@@ -176,10 +176,6 @@ fn bound(i: usize) -> Expr {
 fn operator(op: &str) -> &'static str {
     const OPS: [&str; 13] = ["+", "-", "*", "/", "==", "!=", "<", "<=", ">", ">=", "and", "or", "not"];
     OPS.iter().find(|o| **o == op).unwrap_or_else(|| panic!("`{op}` is an operator")).to_owned()
-}
-
-fn same(a: &Site, b: &Site) -> bool {
-    a.file == b.file && a.start == b.start
 }
 
 /// Where the number written at `at` can go while `d`, which it feeds,

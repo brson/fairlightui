@@ -12,9 +12,10 @@
 //! literals, which the app makes in the file and reloads, and the next
 //! scene shows.
 //!
-//! Until that scene arrives the page holds what it sent: the literals it
-//! rewrote, moved by its own edits, and the values it asked for. A scene
-//! built before the last edit says nothing new and is not read for the pick.
+//! Until that scene arrives the page holds what was sent: the literals it
+//! rewrote, moved by every edit sent, its own or another's, and the values
+//! it asked for. A scene built before the last revision sent arrived says
+//! nothing new and is not read for the pick.
 //!
 //! What the finish was made of is shown as a tree, down to every literal
 //! that fed it, through names, lists, loops, a component's props and the
@@ -24,9 +25,9 @@
 //! when it is one, is chosen until another is.
 //!
 //! The edits are drafts: the app draws them at once and writes them only
-//! when the page's COMMIT asks it to. Its UNDO, REDO and REVERT are
+//! when the top bar's COMMIT asks it to. Its UNDO, REDO and REVERT are
 //! revisions the app makes too, and the page reads what they did from the
-//! scene after them; see [`Revision`].
+//! scene after them; see [`Revision`](fairlightui_core::source::Revision).
 
 use std::sync::Arc;
 
@@ -36,7 +37,7 @@ use fairlightui_core::geom::Point;
 use fairlightui_core::hit::element_at;
 use fairlightui_core::material::Material;
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{Derived, Drafted, MaterialSource, Revision, Site, SourceEdit, Sources};
+use fairlightui_core::source::{Derived, MaterialSource, Site, SourceEdit, Sources};
 use fairlightui_lang::literal::{self, Literal};
 use fairlightui_lang::schema::{self, Prop, Want};
 use fairlightui_lang::unit::Unit;
@@ -133,8 +134,6 @@ pub struct View {
     pub readout: String,
     pub emission: String,
     pub material: String,
-    /// How many edits are drafted and not yet written.
-    pub drafted: String,
     /// What the finish was made of, a line a part.
     pub made: Vec<Made>,
     /// The literal the first sliders rewrite, by its index in the lines'
@@ -257,7 +256,10 @@ impl Finished {
 }
 
 /// The finish page's state: what is picked in the viewed scene, what its
-/// finish was made of, the literal chosen in that, and the edits drafted.
+/// finish was made of, and the literal chosen in that.
+///
+/// An edit it makes is not yet sent: whoever sends it moves what the page
+/// holds by it with [`moved`](Self::moved), as they do by every edit sent.
 #[derive(Default)]
 pub struct Picker {
     /// The element picked, by its own box's key and its name, which is how
@@ -270,11 +272,6 @@ pub struct Picker {
     /// The property shown in the finish's place, by name; the finish while
     /// `None`, or, of an element that drew none, its first property.
     prop: Option<Arc<str>>,
-    /// How many revisions have been sent, by this page or another.
-    sent: u64,
-    /// Where the app's drafts stood, as of the last scene built after
-    /// everything sent.
-    drafted: Drafted,
     /// What the scene last read said, which a scene saying the same
     /// shares.
     read: Option<Arc<Sources>>,
@@ -284,14 +281,15 @@ pub struct Picker {
 impl Picker {
     /// Pick the innermost element under `p`, in the scene's own units: what
     /// was drawn there, or what holds it and drew nothing there (see
-    /// [`element_at`]).
-    pub fn pick(&mut self, scene: &Scene, p: Point) {
+    /// [`element_at`]); read from `scene` unless it was built before the
+    /// last of the `sent` revisions arrived.
+    pub fn pick(&mut self, scene: &Scene, p: Point, sent: u64) {
         let o = &scene.sources.as_deref().expect("a scene picked in says where it was written").outline;
         let picked = element_at(o, &scene.display, p).and_then(|i| {
             let w = &o.written[i];
             Some((o.key(w)?, w.name.clone()))
         });
-        self.choose(scene, picked);
+        self.choose(scene, picked, sent);
     }
 
     /// The element picked, by its own box's key and its name, if any is.
@@ -299,13 +297,14 @@ impl Picker {
         self.picked.as_ref()
     }
 
-    /// Pick the element `picked` names in `scene`, or nothing.
-    pub fn choose(&mut self, scene: &Scene, picked: Option<Ident>) {
+    /// Pick the element `picked` names in `scene`, or nothing, as
+    /// [`pick`](Self::pick) does.
+    pub fn choose(&mut self, scene: &Scene, picked: Option<Ident>, sent: u64) {
         self.picked = picked;
         self.pick = None;
         self.prop = None;
         self.chooser.forget();
-        self.read(scene);
+        self.read(scene, sent);
     }
 
     /// Choose the literal the first sliders rewrite, by its index in the
@@ -325,36 +324,25 @@ impl Picker {
         self.chooser.follow(tree, prefer);
     }
 
-    /// A revision this page did not make was sent: an edit by another
-    /// page, which moves what is held, or a step of a gesture, an undo, a
-    /// redo, a revert or a commit, after which what is picked is read again
-    /// from the scene built after it.
-    pub fn revised(&mut self, revision: &Revision) {
-        if let Revision::Edit(edit) = revision {
-            self.moved(edit);
-        }
-        self.sent += 1;
-    }
-
     /// Read what the newest scene says of the pick, unless it says what the
-    /// scene read last did.
-    pub fn observe(&mut self, scene: &Scene) {
+    /// scene read last did, or was built before the last of the `sent`
+    /// revisions arrived.
+    pub fn observe(&mut self, scene: &Scene, sent: u64) {
         let Some(sources) = scene.sources.as_ref() else { return };
         if self.read.as_ref().is_some_and(|r| Arc::ptr_eq(r, sources)) {
             return;
         }
-        self.read(scene);
+        self.read(scene, sent);
     }
 
     /// Read what `scene` says of the pick, unless it was built before the
-    /// last revision sent.
-    fn read(&mut self, scene: &Scene) {
+    /// last of the `sent` revisions arrived.
+    fn read(&mut self, scene: &Scene, sent: u64) {
         let Some(sources) = scene.sources.as_ref() else { return };
-        if sources.edits != self.sent {
+        if sources.edits < sent {
             return;
         }
         self.read = Some(sources.clone());
-        self.drafted = sources.drafted;
         // The files beneath the drafts are where no edit goes, so what the
         // page holds of the drafts is kept for when they are shown again.
         if sources.drafted.disk {
@@ -433,7 +421,6 @@ impl Picker {
                     solve_edit(d, site, *span, normalized)?
                 }
             };
-            self.sent(&edit);
             return Some(edit);
         }
         let pick = pick.finish.as_mut().expect("the finish is shown where no other property is");
@@ -477,7 +464,6 @@ impl Picker {
             };
             edit
         };
-        self.sent(&edit);
         Some(edit)
     }
 
@@ -485,9 +471,7 @@ impl Picker {
     /// what is written, for the app to draft.
     pub fn flag(&mut self, on: bool) -> Option<SourceEdit> {
         let (tree, prefer) = shown(self.pick.as_ref()?, self.prop.as_ref())?;
-        let edit = self.chooser.flag(tree, prefer, on)?;
-        self.sent(&edit);
-        Some(edit)
+        self.chooser.flag(tree, prefer, on)
     }
 
     /// The chosen part, a material's name, named `i`th of [`View::names`]
@@ -495,19 +479,12 @@ impl Picker {
     /// draft.
     pub fn name_material(&mut self, i: usize) -> Option<SourceEdit> {
         let (tree, prefer) = shown(self.pick.as_ref()?, self.prop.as_ref())?;
-        let edit = self.chooser.name(tree, prefer, i)?;
-        self.sent(&edit);
-        Some(edit)
+        self.chooser.name(tree, prefer, i)
     }
 
-    /// An edit the page made, sent.
-    fn sent(&mut self, edit: &SourceEdit) {
-        self.moved(edit);
-        self.sent += 1;
-    }
-
-    /// Everything held, moved by `edit`.
-    fn moved(&mut self, edit: &SourceEdit) {
+    /// Everything held, moved by `edit`, which was sent: the page's own
+    /// or another's.
+    pub fn moved(&mut self, edit: &SourceEdit) {
         self.chooser.after(edit);
         if let Some(pick) = &mut self.pick {
             pick.after(edit);
@@ -516,13 +493,12 @@ impl Picker {
 
     /// What the page shows.
     pub fn view(&self) -> View {
-        let drafted = drafted(self.drafted);
         let Some(p) = &self.pick else {
             let title = match self.picked {
                 Some(_) => "that is not in the scene now; pick another".into(),
                 None => "click the scene to pick what is there".into(),
             };
-            return View { title, drafted, ..View::default() };
+            return View { title, ..View::default() };
         };
         let props = p
             .lines()
@@ -537,14 +513,13 @@ impl Picker {
         let at = p.lines().position(|n| n == self.prop.as_ref()).unwrap_or(0);
         let Some((tree, prefer)) = shown(p, self.prop.as_ref()) else {
             let title = format!("{}  {}, which is given nothing to change here", p.element.to_uppercase(), p.place);
-            return View { title, picked: true, drafted, ..View::default() };
+            return View { title, picked: true, ..View::default() };
         };
         let shown = self.chooser.shown(tree, prefer);
         let mut sliders = shown.sliders;
         let common = View {
             title: format!("{}  {}", p.element.to_uppercase(), p.place),
             picked: true,
-            drafted,
             made: tree.made.clone(),
             chosen: shown.chosen,
             flag: shown.flag,
@@ -631,18 +606,6 @@ fn shown<'a>(pick: &'a Pick, prop: Option<&Arc<str>>) -> Option<(&'a Tree, Optio
     match property(pick, prop) {
         Some(p) => Some((&p.tree, None)),
         None => pick.finish.as_ref().map(|f| (&f.tree, f.albedo.as_ref())),
-    }
-}
-
-/// What a page says of the app's drafts.
-pub fn drafted(d: Drafted) -> String {
-    match (d.disk, d.uncommitted) {
-        (false, 0) => "nothing uncommitted".into(),
-        (false, 1) => "1 uncommitted step".into(),
-        (false, n) => format!("{n} uncommitted steps"),
-        (true, 0) => "as saved; nothing uncommitted".into(),
-        (true, 1) => "as saved, without 1 uncommitted step".into(),
-        (true, n) => format!("as saved, without {n} uncommitted steps"),
     }
 }
 

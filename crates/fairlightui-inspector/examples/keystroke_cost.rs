@@ -80,18 +80,20 @@ fn main() {
     let mut source = Source::new(Link::unheard());
     source.set_open(true);
     let scene = hosted.frame(0.0, &mut metrics);
-    source.observe(&scene);
+    source.observe(&scene, 0);
     source.scene(LogicalSize::new(1200.0, 800.0), 1.0, &mut metrics);
     let id = source.view().unwrap().text_id();
+    let mut sent = 0;
     let (mut typed, mut observed, mut built) = (Vec::new(), Vec::new(), Vec::new());
     for _ in 0..KEYS {
         let t = Instant::now();
         let revisions = source.apply(Action::Type { id, text: Str::from("x") });
         typed.push(t.elapsed().as_secs_f64() * 1e3);
+        sent += revisions.len() as u64;
         let _ = hosted.revise_all(revisions);
         let scene = hosted.frame(0.0, &mut metrics);
         let t = Instant::now();
-        source.observe(&scene);
+        source.observe(&scene, sent);
         observed.push(t.elapsed().as_secs_f64() * 1e3);
         let t = Instant::now();
         black_box(source.scene(LogicalSize::new(1200.0, 800.0), 1.0, &mut metrics));

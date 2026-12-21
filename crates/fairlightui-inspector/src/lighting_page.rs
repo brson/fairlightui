@@ -17,12 +17,11 @@
 use std::sync::Arc;
 
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{Derived, Drafted, Insertion, Revision, Site, SourceEdit, Sources, UseOf};
+use fairlightui_core::source::{Derived, Insertion, Site, SourceEdit, Sources, UseOf};
 use fairlightui_lang::schema;
 
 pub use crate::literals::Line;
 use crate::literals::{Chooser, Known, Made, Slider, Tree, listed, own_slider, solve_edit, solved};
-use crate::picker::drafted;
 
 /// What the page shows, all of it, so two equal ones draw the same.
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -46,8 +45,6 @@ pub struct View {
     pub sliders: Vec<Slider>,
     /// The chosen literal, when it is a boolean: what it is.
     pub flag: Option<bool>,
-    /// How many edits are drafted and not yet written.
-    pub drafted: String,
 }
 
 /// One field of the rig, and how it was made.
@@ -61,7 +58,10 @@ struct Row {
 }
 
 /// The lighting page's state: the document's rig, field by field, from the
-/// newest scene, the field and literal chosen, and the edits drafted.
+/// newest scene, and the field and literal chosen.
+///
+/// An edit it makes is not yet sent: whoever sends it moves what the page
+/// holds by it with [`moved`](Self::moved), as they do by every edit sent.
 #[derive(Default)]
 pub struct LightingPage {
     rows: Vec<Row>,
@@ -72,11 +72,6 @@ pub struct LightingPage {
     /// Where a field the document does not write goes, until an override
     /// is sent, after which another waits for the scene that has the first.
     insert: Option<Insertion>,
-    /// How many revisions have been sent, by this page or another.
-    sent: u64,
-    /// Where the app's drafts stood, as of the last scene built after
-    /// everything sent.
-    drafted: Drafted,
     /// What the newest scene built after everything sent says, until it is
     /// [`read`](LightingPage::read).
     unread: Option<Arc<Sources>>,
@@ -87,21 +82,17 @@ pub struct LightingPage {
 }
 
 impl LightingPage {
-    /// Take the newest scene, unless it was built before the last revision
-    /// sent or says what the last taken did, to [`read`](Self::read) what it
-    /// says of the rig when the page is shown.
+    /// Take the newest scene, unless it was built before the last of the
+    /// `sent` revisions arrived or says what the last taken did, to
+    /// [`read`](Self::read) what it says of the rig when the page is shown.
     ///
-    /// Only the drafts are taken at once, which the sidebar's frame shows
-    /// whatever the page. Reading the rig means finding where each literal
-    /// of the whole document is usefully moved, which can take far longer
-    /// than building the scene did, and a scene comes with every frame the
-    /// viewed app builds, as while the window is resized.
-    pub fn observe(&mut self, scene: &Scene) {
+    /// A scene comes with every frame the viewed app builds, as while the
+    /// window is resized, and the page may not be shown.
+    pub fn observe(&mut self, scene: &Scene, sent: u64) {
         let Some(sources) = scene.sources.as_ref() else { return };
-        if sources.edits != self.sent || self.taken.as_ref().is_some_and(|t| Arc::ptr_eq(t, sources)) {
+        if sources.edits < sent || self.taken.as_ref().is_some_and(|t| Arc::ptr_eq(t, sources)) {
             return;
         }
-        self.drafted = sources.drafted;
         // The files beneath the drafts are where no edit goes, so what the
         // page holds of the drafts is kept for when they are shown again.
         if sources.drafted.disk {
@@ -177,25 +168,21 @@ impl LightingPage {
     pub fn set(&mut self, i: usize, normalized: f32) -> Option<SourceEdit> {
         let row = &self.rows[self.chosen_row()?];
         let literal = self.chooser.sliders(&row.tree, None);
-        let edit = match i < literal {
-            true => self.chooser.set(&row.tree, None, i, normalized)?.1,
+        match i < literal {
+            true => Some(self.chooser.set(&row.tree, None, i, normalized)?.1),
             false => {
                 let (site, span) = solved(&row.derived, &row.tree, &self.chooser, span_of(row))
                     .expect("the field has a slider only when it is solved for");
-                solve_edit(&row.derived, &site, span, normalized)?
+                solve_edit(&row.derived, &site, span, normalized)
             }
-        };
-        self.sent(&edit);
-        Some(edit)
+        }
     }
 
     /// The chosen literal, a boolean, set to `on`: the edit, if it changes
     /// what is written, for the app to draft.
     pub fn flag(&mut self, on: bool) -> Option<SourceEdit> {
         let tree = tree(&self.rows, self.field.as_ref())?;
-        let edit = self.chooser.flag(tree, None, on)?;
-        self.sent(&edit);
-        Some(edit)
+        self.chooser.flag(tree, None, on)
     }
 
     /// The chosen field, which the document does not write, written in its
@@ -204,34 +191,16 @@ impl LightingPage {
     pub fn override_here(&mut self) -> Option<SourceEdit> {
         let row = &self.rows[self.chosen_row()?];
         assert!(!row.written, "only a field the document does not write is overridden");
-        let edit = self.insert.take()?.edit(&row.name, &row.derived.written);
-        self.sent(&edit);
-        Some(edit)
+        Some(self.insert.take()?.edit(&row.name, &row.derived.written))
     }
 
-    /// A revision this page did not make was sent: an edit by another
-    /// page, which moves what is held, or a step of a gesture, an undo, a
-    /// redo, a revert or a commit, after which the rig is read again from
-    /// the scene built after it.
-    pub fn revised(&mut self, revision: &Revision) {
-        if let Revision::Edit(edit) = revision {
-            self.moved(edit);
-        }
-        self.sent += 1;
-    }
-
-    /// An edit the page made, sent.
-    fn sent(&mut self, edit: &SourceEdit) {
-        self.moved(edit);
-        self.sent += 1;
-    }
-
-    /// Everything held, moved by `edit`.
+    /// Everything held, moved by `edit`, which was sent: the page's own
+    /// or another's.
     ///
     /// A scene not yet read was built before it, so it is let go of
     /// rather than read where it no longer is: the scene built after it
     /// comes.
-    fn moved(&mut self, edit: &SourceEdit) {
+    pub fn moved(&mut self, edit: &SourceEdit) {
         self.unread = None;
         self.chooser.after(edit);
         for r in &mut self.rows {
@@ -249,9 +218,8 @@ impl LightingPage {
 
     /// What the page shows.
     pub fn view(&self) -> View {
-        let drafted = drafted(self.drafted);
         let Some(chosen) = self.chosen_row() else {
-            return View { title: "waiting for a scene that says where its rig is written".into(), drafted, ..View::default() };
+            return View { title: "waiting for a scene that says where its rig is written".into(), ..View::default() };
         };
         // A literal as it is written, and anything else as what it came to.
         let fields = self.rows.iter().map(|r| Line { name: r.name.to_string(), value: listed(&r.derived), written: r.written }).collect();
@@ -279,7 +247,6 @@ impl LightingPage {
             chosen: shown.chosen,
             sliders,
             flag: shown.flag,
-            drafted,
         }
     }
 }

@@ -73,6 +73,9 @@ struct Host {
     bar_ui: Ui,
     metrics: fairlightui_text::Shaper,
     window: LogicalSize,
+    /// How many revisions were sent to the app, comparisons aside, as the
+    /// overlay counts them.
+    sent: u64,
 }
 
 impl Host {
@@ -83,16 +86,31 @@ impl Host {
         let mut metrics = bundled::shaper();
         let scene = app.scene(0.0, &mut metrics);
         let insp = Inspector { mode: Mode::Finish, collapsed: false, bar_collapsed: false, ..Inspector::default() };
-        let mut host = Host { app, scene, insp, sidebar: Sidebar::open().unwrap(), ui: Ui::new(), bar_ui: Ui::new(), metrics, window: WINDOW };
-        host.sidebar.observe(&host.scene);
+        let sidebar = Sidebar::open().unwrap();
+        let mut host = Host { app, scene, insp, sidebar, ui: Ui::new(), bar_ui: Ui::new(), metrics, window: WINDOW, sent: 0 };
+        host.sidebar.observe(&host.scene, 0);
         host
+    }
+
+    /// Pick for the finish page what is under `at` in the scene.
+    fn pick(&mut self, at: Point) {
+        self.sidebar.pick(&self.scene, at, self.sent);
+    }
+
+    /// Send `revision` to the app as the overlay does a revision of the
+    /// source panel's, or of a page's made outside the sidebar: the pages
+    /// moved by it, counted, and made.
+    fn send(&mut self, revision: Revision) {
+        self.sidebar.revised(&revision);
+        self.sent += 1;
+        self.app.revise(revision);
     }
 
     fn rebuild(&mut self) {
         let said: Vec<String> = self.app.notices().iter().map(ToString::to_string).collect();
         assert!(said.is_empty(), "the app said {}", said.concat());
         self.scene = self.app.scene(0.0, &mut self.metrics);
-        self.sidebar.observe(&self.scene);
+        self.sidebar.observe(&self.scene, self.sent);
     }
 
     fn chrome(&mut self) -> (Scene, fairlightui_core::fit::Fit) {
@@ -145,6 +163,7 @@ impl Host {
                         }
                         Said::Revise(revision) => {
                             edits += usize::from(matches!(revision, Revision::Edit(_)));
+                            self.sent += u64::from(!matches!(revision, Revision::Compare(_)));
                             self.app.revise(revision);
                         }
                     }
@@ -217,7 +236,7 @@ fn picking_a_patch_finds_where_its_colour_and_material_are_written() {
     let mut host = Host::open(&path);
     assert!(!host.view().picked);
     // The first patch: 20px in, 60px wide.
-    host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
+    host.pick(Point::new(40.0, 50.0));
     let v = host.view();
     assert!(v.picked, "{v:?}");
     assert_eq!(v.hex, "#4b4b4b");
@@ -228,9 +247,9 @@ fn picking_a_patch_finds_where_its_colour_and_material_are_written() {
     assert_eq!(labels, ["L*", "C*", "HUE", "ROUGHNESS", "METALLIC", "SPECULAR"]);
 
     // The second, and then the backdrop, whose colour is written in place.
-    host.sidebar.pick(&host.scene, Point::new(120.0, 50.0));
+    host.pick(Point::new(120.0, 50.0));
     assert_eq!(host.view().hex, "#f33535");
-    host.sidebar.pick(&host.scene, Point::new(5.0, 5.0));
+    host.pick(Point::new(5.0, 5.0));
     assert!(host.view().albedo.contains("#000000  doc.fui:12"), "{}", host.view().albedo);
 }
 
@@ -238,7 +257,7 @@ fn picking_a_patch_finds_where_its_colour_and_material_are_written() {
 fn dragging_a_slider_rewrites_the_literal_and_the_scene_follows() {
     let path = file("drag");
     let mut host = Host::open(&path);
-    host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
+    host.pick(Point::new(40.0, 50.0));
 
     // Lightness up: the grey stays grey, lighter, in the file and drawn.
     let at = host.centre_of("L*");
@@ -246,9 +265,9 @@ fn dragging_a_slider_rewrites_the_literal_and_the_scene_follows() {
     let edits = host.gesture([Event::down(at, 0.0), Event::moved(to, 0.1), Event::up(to, 0.2)]);
     assert!(edits > 0, "the drag rewrote nothing");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), DOC, "drafted, not yet written");
-    assert_eq!(host.view().drafted, "1 uncommitted step");
+    assert_eq!(host.sidebar.drafted(), "1 uncommitted step");
     host.press("COMMIT");
-    assert_eq!(host.view().drafted, "nothing uncommitted");
+    assert_eq!(host.sidebar.drafted(), "nothing uncommitted");
     let text = std::fs::read_to_string(&path).unwrap();
     let written = text.lines().nth(1).unwrap().trim().strip_prefix("let gray = #").expect("still a literal").to_string();
     let v = host.view();
@@ -335,13 +354,13 @@ fn a_line_chosen_in_the_browser_is_the_finish_pages_pick() {
         .position(|w| &*w.name == "stack" && w.rect.is_some_and(|r| r.contains(Point::new(120.0, 50.0))))
         .expect("the red patch");
     browser.select(red);
-    host.sidebar.choose(&host.scene, browser.selected_ident());
+    host.sidebar.choose(&host.scene, browser.selected_ident(), host.sent);
     assert_eq!(host.view().hex, "#f33535");
 
     let off = Point::new(-10.0, -10.0);
     assert!(!browser.pick(&host.scene, off));
     assert_eq!(browser.selected_ident(), None);
-    host.sidebar.pick(&host.scene, off);
+    host.pick(off);
     assert!(!host.view().picked);
 }
 
@@ -351,7 +370,7 @@ fn a_line_chosen_in_the_browser_is_the_finish_pages_pick() {
 fn undo_redo_and_revert_step_through_the_drafts() {
     let path = file("history");
     let mut host = Host::open(&path);
-    host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
+    host.pick(Point::new(40.0, 50.0));
     let grey = host.view().hex;
 
     host.drag("L*", 40.0);
@@ -360,7 +379,7 @@ fn undo_redo_and_revert_step_through_the_drafts() {
     host.drag("ROUGHNESS", -50.0);
     let rough = host.roughness();
     assert!(rough < 1.0, "{rough}");
-    assert_eq!(host.view().drafted, "2 uncommitted steps");
+    assert_eq!(host.sidebar.drafted(), "2 uncommitted steps");
 
     host.press("UNDO");
     assert_eq!(host.roughness(), 1.0, "the roughness drag undone whole");
@@ -369,7 +388,7 @@ fn undo_redo_and_revert_step_through_the_drafts() {
     assert_eq!(at, 1.0, "the slider follows the undo");
     host.press("UNDO");
     assert_eq!(host.view().hex, grey);
-    assert_eq!(host.view().drafted, "nothing uncommitted");
+    assert_eq!(host.sidebar.drafted(), "nothing uncommitted");
     host.press("REDO");
     host.press("REDO");
     assert_eq!((host.view().hex, host.roughness()), (lighter.clone(), rough));
@@ -383,7 +402,7 @@ fn undo_redo_and_revert_step_through_the_drafts() {
     assert_ne!(host.view().hex, lighter);
     host.press("REVERT");
     assert_eq!((host.view().hex, host.roughness()), (lighter, rough));
-    assert_eq!(host.view().drafted, "nothing uncommitted");
+    assert_eq!(host.sidebar.drafted(), "nothing uncommitted");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), committed);
 }
 
@@ -393,7 +412,7 @@ fn undo_redo_and_revert_step_through_the_drafts() {
 fn a_shared_literal_says_how_many_more_it_feeds() {
     let path = file_of("shared", &DOC.replace("[colors.gray, colors.red]", "[colors.gray, colors.red, colors.gray]"));
     let mut host = Host::open(&path);
-    host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
+    host.pick(Point::new(40.0, 50.0));
     let v = host.view();
     let grey = v.made.iter().find(|m| m.leaf.is_some()).unwrap();
     assert_eq!(grey.written, "#4b4b4b");
@@ -421,7 +440,7 @@ scene {
 fn every_literal_a_finish_was_made_of_can_be_chosen_and_rewritten() {
     let path = file_of("made", MADE);
     let mut host = Host::open(&path);
-    host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
+    host.pick(Point::new(40.0, 50.0));
     let v = host.view();
     assert_eq!(v.albedo, "ALBEDO made of the literals below");
     let leaves: Vec<&str> = v.made.iter().filter(|m| m.leaf.is_some()).map(|m| m.written.as_str()).collect();
@@ -467,7 +486,7 @@ fn the_finish_page_scrolls() {
     let mut host = Host::open(&path);
     // As short as the window may be, which the page does not fit.
     host.window = LogicalSize::new(WINDOW.w, host.insp.min_window().h);
-    host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
+    host.pick(Point::new(40.0, 50.0));
     let rough = |host: &mut Host| {
         let (chrome, _) = host.chrome();
         let shown = host.ui.scrolled(&chrome.display).into_owned();
@@ -489,7 +508,7 @@ fn the_finish_page_scrolls() {
 fn a_fraction_dragged_to_its_end_can_be_dragged_back() {
     let path = file_of("ends", &MADE.replace("let gain = 1.5", "let gain = 0.5"));
     let mut host = Host::open(&path);
-    host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
+    host.pick(Point::new(40.0, 50.0));
     host.press("0.5");
     let gain = |host: &Host| host.view().made.iter().find(|m| m.leaf == Some(1)).unwrap().written.clone();
     host.drag("VALUE", -400.0);
@@ -511,7 +530,7 @@ fn a_fraction_dragged_to_its_end_can_be_dragged_back() {
 fn a_chosen_literal_stays_chosen_when_the_tree_reorders() {
     let path = file_of("reorder", MADE);
     let mut host = Host::open(&path);
-    host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
+    host.pick(Point::new(40.0, 50.0));
     host.press("1.5");
     let chosen = |v: &View| v.made.iter().find(|m| m.leaf == v.chosen).unwrap().written.clone();
     assert_eq!(chosen(&host.view()), "1.5");
@@ -539,7 +558,7 @@ fn a_chosen_literal_stays_chosen_when_the_tree_reorders() {
 fn a_number_is_not_rewritten_by_a_slider_that_did_not_move() {
     let path = file_of("fine", &MADE.replace("let gain = 1.5", "let gain = 0.8869"));
     let mut host = Host::open(&path);
-    host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
+    host.pick(Point::new(40.0, 50.0));
     host.press("0.8869");
     let at = host.view().sliders[0].at;
     assert_eq!(host.sidebar.picker_mut().set(0, at), None, "rewritten where it stood");
@@ -569,7 +588,7 @@ scene {
 fn a_literal_is_edited_as_its_place_takes() {
     let path = file_of("placed", PLACED);
     let mut host = Host::open(&path);
-    host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
+    host.pick(Point::new(40.0, 50.0));
     // Chosen before anything is asked: the first with sliders, the colour,
     // and not the condition before it.
     let v = host.view();
@@ -607,7 +626,7 @@ fn a_literal_is_edited_as_its_place_takes() {
 fn a_finishs_material_is_chosen_by_name() {
     let path = file("material");
     let mut host = Host::open(&path);
-    host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
+    host.pick(Point::new(40.0, 50.0));
     // The patch's own roughness, as its material slider says it.
     let roughness = |host: &Host| host.view().sliders.iter().find(|s| s.label == "ROUGHNESS").unwrap().at;
     assert_eq!(roughness(&host), 1.0);
@@ -692,7 +711,7 @@ fn a_field_the_document_does_not_write_is_overridden_and_then_moved() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), LIT, "drafted, not yet written");
     let v = host.lighting();
     assert!(v.written, "{v:?}");
-    assert_eq!(v.drafted, "1 uncommitted step");
+    assert_eq!(host.sidebar.drafted(), "1 uncommitted step");
     assert_eq!(v.fields.iter().find(|f| f.name == "exposure").unwrap().value, "1.0");
     assert_eq!(host.scene.lighting.exposure, 1.0, "the override is the prelude's value");
 
@@ -716,27 +735,26 @@ fn a_field_the_document_does_not_write_is_overridden_and_then_moved() {
     assert!(!v.fields.iter().find(|f| f.name == "exposure").unwrap().written, "{v:?}");
 }
 
-/// Each page counts the revisions the other sends, so neither waits for a
-/// scene that will never come.
+/// Each page follows the other's edits: moved by them, and reading the
+/// scene after them.
 #[test]
 fn the_two_pages_follow_each_others_edits() {
     let (_, mut host) = lit("lighting-both", LIT);
-    host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
+    host.pick(Point::new(40.0, 50.0));
     assert_eq!(host.view().hex, "#4b4b4b");
     host.press("ambient");
     host.drag("VALUE", 40.0);
     let ambient = host.scene.lighting.ambient;
     assert!(ambient > 0.3, "{ambient}");
     assert!(host.view().picked, "the finish page lost its pick");
-    assert_eq!(host.view().drafted, "1 uncommitted step", "the finish page did not read the scene after the lighting page's edit");
+    assert_eq!(host.sidebar.drafted(), "1 uncommitted step");
 
     host.insp.mode = Mode::Finish;
     host.drag("L*", 40.0);
     assert_ne!(host.view().hex, "#4b4b4b");
     host.insp.mode = Mode::Lighting;
     let v = host.lighting();
-    assert_eq!(v.drafted, "2 uncommitted steps", "the lighting page did not read the scene after the finish page's edit");
-    assert_eq!(v.drafted, host.view().drafted);
+    assert_eq!(host.sidebar.drafted(), "2 uncommitted steps");
     assert_eq!(v.fields.iter().find(|f| f.name == "ambient").unwrap().value, format!("{ambient}"));
     host.drag("VALUE", -40.0);
     assert!(host.scene.lighting.ambient < ambient, "the lighting page stopped following");
@@ -748,12 +766,11 @@ fn the_two_pages_follow_each_others_edits() {
 #[test]
 fn an_edit_typed_elsewhere_moves_the_literals_the_pages_hold() {
     let (path, mut host) = lit("lighting-typed", LIT);
-    host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
+    host.pick(Point::new(40.0, 50.0));
     host.press("ambient");
     let file = host.scene.sources.as_ref().unwrap().text.as_ref().unwrap().file.clone();
     let typed = Revision::Edit(SourceEdit { file, start: 0, end: 0, was: "".into(), now: "// typed\n".into() });
-    host.sidebar.revised(&typed);
-    host.app.revise(typed);
+    host.send(typed);
     host.drag("VALUE", 40.0);
     let ambient = host.scene.lighting.ambient;
     assert!(ambient > 0.3, "{ambient}");
@@ -781,11 +798,11 @@ fn a_field_the_document_does_not_write_is_moved_in_the_prelude() {
     let v = host.lighting();
     assert!(!v.written, "still the prelude's: {v:?}");
     assert_eq!(v.fields.iter().find(|f| f.name == "exposure").unwrap().value.parse::<f32>().unwrap(), exposure);
-    assert_eq!(v.drafted, "1 uncommitted step");
+    assert_eq!(host.sidebar.drafted(), "1 uncommitted step");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), LIT, "the document is not what changed");
     host.press("REVERT");
     assert_eq!(host.scene.lighting.exposure, 1.0);
-    assert_eq!(host.lighting().drafted, "nothing uncommitted");
+    assert_eq!(host.sidebar.drafted(), "nothing uncommitted");
 }
 
 /// A field made of arithmetic has a slider of its own, over the field's
@@ -842,7 +859,7 @@ scene {
 fn a_picked_elements_properties_are_edited_in_the_finishs_place() {
     let path = file_of("layout", LAYOUT);
     let mut host = Host::open(&path);
-    host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
+    host.pick(Point::new(40.0, 50.0));
     let v = host.view();
     let names: Vec<&str> = v.props.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["finish", "w", "radius", "elevation"]);
@@ -894,7 +911,7 @@ fn a_row_is_picked_between_its_children_and_its_gap_edited() {
     let path = file_of("row", LAYOUT);
     let mut host = Host::open(&path);
     let between = Point::new(90.0, 50.0);
-    host.sidebar.pick(&host.scene, between);
+    host.pick(between);
     let v = host.view();
     assert!(v.picked && !v.finish, "{}", v.title);
     assert!(v.title.starts_with("ROW  "), "{}", v.title);
@@ -920,7 +937,7 @@ fn a_row_is_picked_between_its_children_and_its_gap_edited() {
     assert!(text.contains("pin = 20px"), "{text}");
 
     // Outside the row, the scene painted, and is picked with its finish.
-    host.sidebar.pick(&host.scene, Point::new(5.0, 5.0));
+    host.pick(Point::new(5.0, 5.0));
     let v = host.view();
     assert!(v.finish && v.title.starts_with("SCENE"), "{}", v.title);
     assert_eq!(v.props[0].name, "finish");
@@ -955,7 +972,7 @@ fn a_size_is_slid_across_its_parents_box() {
     // The scene the stacks are in.
     let (across, down) = (200.0, 100.0);
 
-    host.sidebar.pick(&host.scene, centre(&host, "size"));
+    host.pick(centre(&host, "size"));
     host.press("size");
     let leaf = |host: &Host, written: &str| host.view().made.iter().find(|m| m.written == written).and_then(|m| m.leaf).unwrap();
     // The 40px, which the first of the pair is made of by arithmetic: its
@@ -990,7 +1007,7 @@ fn a_size_is_slid_across_its_parents_box() {
 
     // A share of the row it is in, from none of it to all.
     let mut host = Host::open(&path);
-    host.sidebar.pick(&host.scene, centre(&host, "w"));
+    host.pick(centre(&host, "w"));
     host.press("w");
     let v = host.view();
     assert_eq!((v.sliders[0].lo, v.sliders[0].hi, v.sliders[0].unit.as_str()), (0.0, 100.0, "pct"));
@@ -1005,7 +1022,7 @@ fn a_long_tree_lists_every_part_and_scrolls_on_its_own() {
     let doc = MADE.replace("albedo = base * gain", &format!("albedo = base * {gains}"));
     let path = file_of("long", &doc);
     let mut host = Host::open(&path);
-    host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
+    host.pick(Point::new(40.0, 50.0));
     let v = host.view();
     assert_eq!(v.made.iter().filter(|m| m.leaf.is_some()).count(), 22, "the colour, twenty gains and the material");
     assert!(v.made.iter().all(|m| m.written != "..."), "none is cut: {:?}", v.made);
@@ -1032,7 +1049,7 @@ fn a_long_tree_lists_every_part_and_scrolls_on_its_own() {
 fn the_drafts_are_compared_with_the_files() {
     let path = file("compare");
     let mut host = Host::open(&path);
-    host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
+    host.pick(Point::new(40.0, 50.0));
     let saved = host.roughness();
     host.drag("ROUGHNESS", -40.0);
     let drafted = host.roughness();
@@ -1041,18 +1058,18 @@ fn the_drafts_are_compared_with_the_files() {
 
     host.press("DISK");
     assert_eq!(host.roughness(), saved);
-    assert_eq!(host.view().drafted, "as saved, without 1 uncommitted step");
+    assert_eq!(host.sidebar.drafted(), "as saved, without 1 uncommitted step");
     assert_eq!(host.view().sliders, sliders, "the page let go of the drafts");
     host.press("DRAFT");
     assert_eq!(host.roughness(), drafted);
-    assert_eq!(host.view().drafted, "1 uncommitted step");
+    assert_eq!(host.sidebar.drafted(), "1 uncommitted step");
 
     host.flick();
     assert_eq!(host.roughness(), saved);
     host.drag("ROUGHNESS", -40.0);
     assert_ne!(host.roughness(), saved);
     assert_ne!(host.roughness(), drafted);
-    assert_eq!(host.view().drafted, "2 uncommitted steps");
+    assert_eq!(host.sidebar.drafted(), "2 uncommitted steps");
     host.flick();
     assert_eq!(host.roughness(), saved);
     host.flick();
@@ -1097,7 +1114,7 @@ fn a_draft_that_will_not_draw_does_not_lose_the_page_its_place() {
     let path = file_of("unread", SHEET);
     std::fs::write(path.with_file_name("pal.fui"), PALETTE).unwrap();
     let mut host = Host::open(&path);
-    host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
+    host.pick(Point::new(40.0, 50.0));
     host.press("0.5");
     let drawn = |host: &Host| host.view().hex;
     let before = drawn(&host);
@@ -1106,9 +1123,9 @@ fn a_draft_that_will_not_draw_does_not_lose_the_page_its_place() {
     // read, without the router: the slider is below the window.
     let slide = |host: &mut Host, to: f32| {
         let edit = host.sidebar.picker_mut().set(0, to).expect("an edit");
-        host.app.revise(Revision::Edit(edit));
+        host.send(Revision::Edit(edit));
         host.scene = host.app.scene(0.0, &mut host.metrics);
-        host.sidebar.observe(&host.scene);
+        host.sidebar.observe(&host.scene, host.sent);
         host.app.notices().iter().map(ToString::to_string).collect::<String>()
     };
     let said = slide(&mut host, 0.0);

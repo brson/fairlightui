@@ -47,6 +47,7 @@ use fairlightui_core::interact::{KeyName, KeyPress};
 use fairlightui_core::lighting::Lighting;
 use fairlightui_core::node::Id;
 use fairlightui_core::scene::Scene;
+use fairlightui_core::source::Revision;
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::edit::TextEdit;
 use fairlightui_core::ui::Action;
@@ -126,6 +127,11 @@ struct Overlay {
     scene: Option<Arc<Scene>>,
     /// The right to edit the viewed app's source.
     rewriter: Rewriter,
+    /// How many revisions have been sent by it, comparisons aside, which
+    /// the app counts alike: a scene that says it had been asked for fewer
+    /// was built before the last arrived, and says nothing of where
+    /// anything is now.
+    sent: u64,
     /// The right to take the clicks on the viewed scene, once granted.
     capture: Option<Capture>,
     outbox: Vec<Message>,
@@ -152,6 +158,7 @@ impl Overlay {
             window: LogicalSize::new(0.0, 0.0),
             scene: None,
             rewriter,
+            sent: 0,
             capture: None,
             outbox: Vec::new(),
             browsed: None,
@@ -171,15 +178,27 @@ impl Overlay {
     }
 
     /// What the sidebar asked of the window and of the viewed source.
+    ///
+    /// Its revisions each hold the window's frame until the viewed app has
+    /// drawn them, so a slider's knob and the scene move together.
     fn said(&mut self, said: Vec<Said>) {
         for said in said {
             match said {
                 Said::Command(command) => self.outbox.push(Box::new(command)),
-                Said::Revise(revision) => {
-                    self.source.get_mut().revised(&revision);
-                    self.rewriter.revise(revision);
-                }
+                Said::Revise(revision) => self.send(revision, true),
             }
+        }
+    }
+
+    /// Send `revision` to the viewed app, holding the window's frame for its
+    /// answer with `hold`, and count it.
+    fn send(&mut self, revision: Revision, hold: bool) {
+        if !matches!(revision, Revision::Compare(_)) {
+            self.sent += 1;
+        }
+        match hold {
+            true => self.rewriter.revise(revision),
+            false => self.rewriter.send(revision),
         }
     }
 
@@ -188,7 +207,7 @@ impl Overlay {
     /// is picking.
     fn clicked(&mut self, at: fairlightui_core::geom::Point) {
         let scene = self.scene.as_ref().expect("a click on a scene it watched");
-        self.sidebar.get_mut().pick(scene, at);
+        self.sidebar.get_mut().pick(scene, at, self.sent);
         self.browser.get_mut().pick(scene, at);
     }
 }
@@ -249,17 +268,16 @@ impl App for Overlay {
                 if now != was
                     && let Some(scene) = &self.scene
                 {
-                    self.sidebar.get_mut().choose(scene, now);
+                    self.sidebar.get_mut().choose(scene, now, self.sent);
                 }
             }
             // What is typed is drawn in the panel at once, and the scene
-            // follows when it is built: no frame is held for it, as one is
-            // for a slider, whose knob and scene move together. The pages
+            // follows when it is built: no frame is held for it. The pages
             // move the literals they hold by it, as by each other's edits.
             SOURCE => {
                 for revision in self.source.get_mut().apply(action) {
                     self.sidebar.get_mut().revised(&revision);
-                    self.rewriter.send(revision);
+                    self.send(revision, false);
                 }
             }
             _ => unreachable!("the mark takes no input"),
@@ -346,9 +364,9 @@ impl App for Overlay {
     fn message(&mut self, message: Message) -> bool {
         let message = match message.downcast::<Watched>() {
             Ok(watched) => {
-                self.sidebar.get_mut().observe(&watched.0);
+                self.sidebar.get_mut().observe(&watched.0, self.sent);
                 self.browser.get_mut().observe(&watched.0);
-                self.source.get_mut().observe(&watched.0);
+                self.source.get_mut().observe(&watched.0, self.sent);
                 self.scene = Some(watched.0);
                 self.changed();
                 return true;
@@ -858,6 +876,28 @@ mod tests {
         assert!(o.browser.get_mut().is_open() && !o.source.get_mut().is_open());
         o.message(Box::new(ToOverlay::ToggleBrowser));
         assert_eq!(heard(&mut o).0, Some(false));
+    }
+
+    /// Every revision the overlay sends is counted, whichever part made it,
+    /// and a scene from before the last arrived is not taken as the drafts.
+    #[test]
+    fn what_any_part_sends_is_counted_and_an_older_scene_is_behind_it() {
+        let (mut viewed, scene) = viewed();
+        let mut o = overlay(&mut viewed, &scene, false);
+        o.message(Box::new(ToOverlay::ToggleSource));
+        o.view_scene(SOURCE, 0.0, &mut bundled::shaper());
+        let text = o.source.get_mut().text().expect("the file");
+        let id = o.source.get_mut().view().expect("a view").text_id();
+        o.view_apply(SOURCE, Action::Type { id, text: "x".into() });
+        let typed = o.sent;
+        assert!(typed > 0);
+        // A comparison is not counted by the app, nor here.
+        o.message(Box::new(ToOverlay::ToggleCompare));
+        assert_eq!(o.sent, typed);
+        // The scene from before the typing, seen again: the panel keeps
+        // what was typed.
+        o.message(Box::new(Watched(scene.clone())));
+        assert_eq!(o.source.get_mut().text(), Some(format!("x{text}")));
     }
 
     /// Through the host, as the window drives it: the source opened by its

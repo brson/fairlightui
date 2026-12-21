@@ -74,11 +74,6 @@ pub struct Shown {
     pub named: Option<usize>,
 }
 
-/// Whether two sites are the same literal.
-pub fn same(a: &Site, b: &Site) -> bool {
-    a.file == b.file && a.start == b.start
-}
-
 /// What one of the parts a value was made of that a page can change is.
 #[derive(Clone, Debug)]
 enum Leaf {
@@ -179,7 +174,7 @@ fn materials_named(d: &Derived) -> Vec<(Site, Vec<Arc<str>>)> {
 fn leaves(d: &Derived) -> Vec<Site> {
     fn walk(d: &Derived, out: &mut Vec<Site>) {
         if let How::Literal(site) | How::Material { at: site, .. } = &d.how
-            && !out.iter().any(|l| same(l, site))
+            && !out.iter().any(|l| l.same_literal(site))
         {
             out.push(site.clone());
         }
@@ -219,7 +214,7 @@ fn made_of(d: &Arc<Derived>, whole: bool, leaves: &[Site], others: &[usize]) -> 
         seen.push(ptr);
         let (note, leaf) = match &d.how {
             How::Literal(site) | How::Material { at: site, .. } => {
-                let leaf = leaves.iter().position(|l| same(l, site)).expect("every literal is a leaf");
+                let leaf = leaves.iter().position(|l| l.same_literal(site)).expect("every literal is a leaf");
                 let note = match others[leaf] {
                     0 => site.place(),
                     n => format!("{}, in {n} more", site.place()),
@@ -342,11 +337,11 @@ impl Tree {
         let named = materials_named(d);
         let kinds = leaves
             .iter()
-            .map(|l| match named.iter().find(|(s, _)| same(s, l)) {
+            .map(|l| match named.iter().find(|(s, _)| s.same_literal(l)) {
                 Some((_, names)) => Leaf::Material(names.clone()),
                 None => {
-                    let place = known.placed.iter().find(|(s, _)| same(s, l)).expect("every literal of a use is placed").1;
-                    Leaf::Literal(place, known.spans.iter().find(|(s, _)| same(s, l)).map(|(_, span)| *span))
+                    let place = known.placed.iter().find(|(s, _)| s.same_literal(l)).expect("every literal of a use is placed").1;
+                    Leaf::Literal(place, known.spans.iter().find(|(s, _)| s.same_literal(l)).map(|(_, span)| *span))
                 }
             })
             .collect();
@@ -408,7 +403,7 @@ impl Chooser {
     /// A boolean comes after any slider, since a condition is less often what
     /// is being tuned than what it chose.
     pub fn chosen(&self, tree: &Tree, prefer: Option<&Site>) -> Option<usize> {
-        let at = |s: &Site| tree.leaves.iter().position(|l| same(l, s));
+        let at = |s: &Site| tree.leaves.iter().position(|l| l.same_literal(s));
         self.asked
             .as_ref()
             .and_then(at)
@@ -433,7 +428,7 @@ impl Chooser {
             Editor::Flag(_) | Editor::Name(_) | Editor::None => return,
         };
         let (value, unit, whole, fraction, span) = number;
-        let keep = self.range.as_ref().is_some_and(|(at, lo, hi)| same(at, site) && (*lo..=*hi).contains(&value));
+        let keep = self.range.as_ref().is_some_and(|(at, lo, hi)| at.same_literal(site) && (*lo..=*hi).contains(&value));
         if !keep {
             let (lo, hi) = range(value, unit, whole, fraction, span);
             self.range = Some((site.clone(), lo, hi));
@@ -528,7 +523,7 @@ impl Chooser {
                 let (_, lo, hi) = self
                     .range
                     .clone()
-                    .filter(|(at, ..)| same(at, &tree.leaves[i]))
+                    .filter(|(at, ..)| at.same_literal(&tree.leaves[i]))
                     .expect("a number's range is set when it is chosen");
                 let at = ((value - lo) / (hi - lo)).clamp(0.0, 1.0);
                 shown.sliders.push(Slider { label: "VALUE".into(), unit: unit.as_str().into(), lo, hi, literal: true, at });
@@ -595,12 +590,12 @@ pub fn solved(d: &Derived, tree: &Tree, chooser: &Chooser, span: Option<(f32, f3
     if !matches!(Literal::read(&site.text), Literal::Int(_) | Literal::Num(..)) {
         return None;
     }
-    if !d.literals().iter().any(|s| same(s, site)) {
+    if !d.literals().iter().any(|s| s.same_literal(site)) {
         return None;
     }
     let mut as_is = Vec::new();
     read_as_is(d, &mut as_is);
-    if as_is.iter().any(|s| same(s, site)) {
+    if as_is.iter().any(|s| s.same_literal(site)) {
         return None;
     }
     replay::quantity(d)?;

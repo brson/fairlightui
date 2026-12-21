@@ -241,7 +241,7 @@ pub fn spans(o: &Outline) -> Vec<(Site, (f32, f32))> {
 /// again some fifty times, so a document of many such literals takes far
 /// longer to span whole than to build.
 pub fn spans_of(o: &Outline, of: &[&Site]) -> Vec<(Site, (f32, f32))> {
-    spans_where(o, &|site| of.iter().any(|s| same(s, site)))
+    spans_where(o, &|site| of.iter().any(|s| s.same_literal(site)))
 }
 
 fn spans_where(o: &Outline, wanted: &dyn Fn(&Site) -> bool) -> Vec<(Site, (f32, f32))> {
@@ -284,7 +284,7 @@ struct Spanning<'a> {
 impl Spanning<'_> {
     /// `site` is usefully moved across `lo` to `hi` too.
     fn add(&mut self, site: &Site, (lo, hi): (f32, f32)) {
-        match self.out.iter_mut().find(|(s, _)| same(s, site)) {
+        match self.out.iter_mut().find(|(s, _)| s.same_literal(site)) {
             Some((_, (a, b))) => (*a, *b) = (a.min(lo), b.max(hi)),
             None => self.out.push((site.clone(), (lo, hi))),
         }
@@ -460,7 +460,7 @@ fn spanned(d: &Arc<Derived>, into: Into, s: &mut Spanning<'_>) {
         for site in direct.iter().filter(|site| (s.wanted)(site)) {
             s.add(site, (lo, hi));
         }
-        for site in d.literals().into_iter().filter(|site| (s.wanted)(site) && !direct.iter().any(|t| same(site, t))) {
+        for site in d.literals().into_iter().filter(|site| (s.wanted)(site) && !direct.iter().any(|t| site.same_literal(t))) {
             if let Some(span) = replay::span(d, site, (lo, hi)) {
                 s.add(site, span);
             }
@@ -545,10 +545,6 @@ fn declared(text: &str) -> At {
         Ty::Finish => At::Want(Want::Finish),
         _ => At::Nothing,
     }
-}
-
-fn same(a: &Site, b: &Site) -> bool {
-    a.file == b.file && a.start == b.start
 }
 
 /// What a literal written for both `a` and `b` takes.

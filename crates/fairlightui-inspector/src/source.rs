@@ -6,11 +6,11 @@
 //! own, and their undo, redo and commit are the panel's too, so there is one
 //! history, whoever made each step. Every scene the viewed app builds says
 //! what its file is as drafted and how many revisions it had been asked for
-//! then. One from before what this panel sent arrived is left alone; in any
-//! other, a text not the panel's is a change made elsewhere -- the finish
-//! page's sliders, the top bar's undo, a save from outside, an edit of the
-//! panel's refused -- and is made here as edits, so the carets and the
-//! scroll stay with their text.
+//! then. One from before the last revision sent arrived, by this panel or
+//! anyone, is left alone; in any other, a text not the panel's is a change
+//! made elsewhere -- the finish page's sliders, the top bar's undo, a save
+//! from outside, an edit of the panel's refused -- and is made here as
+//! edits, so the carets and the scroll stay with their text.
 //!
 //! Drawn by Rust rather than a document, as the editor is; see
 //! `botdocs/plan-code-editor.md`.
@@ -73,10 +73,6 @@ struct Editing {
     sent: Snapshot,
     /// The editor's steps when it was.
     steps: u64,
-    /// How many revisions the drafts will have been asked for once those
-    /// sent are made, if no one else asks for any: a text said before that
-    /// is from before what was sent arrived.
-    expect: u64,
 }
 
 /// The panel: closed, or open on the viewed document's file.
@@ -135,8 +131,9 @@ impl Source {
         self.editing.as_ref().map(|e| &e.view)
     }
 
-    /// Take what `scene` says of the file as drafted.
-    pub fn observe(&mut self, scene: &Scene) {
+    /// Take what `scene` says of the file as drafted, unless it was said
+    /// before the last of the `sent` revisions arrived.
+    pub fn observe(&mut self, scene: &Scene, sent: u64) {
         let Some(text) = scene.sources.as_ref().and_then(|s| s.text.clone()) else { return };
         let Some(e) = &mut self.editing else {
             self.told = Some(text);
@@ -150,10 +147,9 @@ impl Source {
         }
         // A scene built before what was sent arrived, as the viewed app
         // builds them all the while, for an animation or a hover.
-        if text.edits < e.expect {
+        if text.edits < sent {
             return;
         }
-        e.expect = text.edits;
         let now = e.view.buffer().text().to_string();
         if *text.text == *now {
             return;
@@ -165,17 +161,6 @@ impl Source {
         }
         e.sent = e.view.buffer().snapshot();
         e.steps = e.view.editor().steps();
-    }
-
-    /// A revision the panel did not make was sent, by a page of the
-    /// sidebar: a scene built before it arrives is behind, as one before
-    /// the panel's own is.
-    pub fn revised(&mut self, revision: &Revision) {
-        if let Some(e) = &mut self.editing
-            && !matches!(revision, Revision::Compare(_))
-        {
-            e.expect += 1;
-        }
     }
 
     /// Take colours made on the colourer's thread.
@@ -191,15 +176,13 @@ impl Source {
     /// edits typed, and undo, redo and commit, which are the drafts' own.
     pub fn apply(&mut self, action: Action) -> Vec<Revision> {
         let Some(e) = &mut self.editing else { return Vec::new() };
-        let revisions = match &action {
+        match &action {
             Action::Key { press, .. } if let Some(revision) = drafts_key(*press) => vec![Revision::Close, revision],
             _ => {
                 e.view.apply(&action, &mut self.clipboard);
                 e.edits()
             }
-        };
-        e.expect += revisions.len() as u64;
-        revisions
+        }
     }
 
     /// The panel for a `window` this big, at `ui` times its size: against
@@ -243,7 +226,7 @@ impl Source {
             link.send(Box::new(Coloured { view: made, colours }));
         }));
         let (sent, steps) = (view.buffer().snapshot(), view.editor().steps());
-        Editing { view, file: text.file, made, sent, steps, expect: text.edits }
+        Editing { view, file: text.file, made, sent, steps }
     }
 
     /// The scene last built, for routing a gesture to it, and how it docks.
@@ -253,7 +236,6 @@ impl Source {
 }
 
 impl Editing {
-
     /// What changed since the text was last sent, as an edit of the
     /// drafts, closing a step first where the editor began a new one.
     fn edits(&mut self) -> Vec<Revision> {

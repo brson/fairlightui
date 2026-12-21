@@ -17,7 +17,7 @@ fn main() {
     let mut page = LightingPage::default();
     for i in 0..6 {
         let scene = hosted.frame(i as f64 * 0.1, &mut metrics);
-        page.observe(&scene);
+        page.observe(&scene, 0);
         let t = Instant::now();
         page.read();
         let what = if i == 0 { "the first scene" } else { "an animated frame" };

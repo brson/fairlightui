@@ -26,6 +26,12 @@ pub struct Site {
 }
 
 impl Site {
+    /// Whether `other` is the same literal, wherever an edit of it left its
+    /// end and its text.
+    pub fn same_literal(&self, other: &Site) -> bool {
+        self.file == other.file && self.start == other.start
+    }
+
     /// The edit that writes `now` where this literal is.
     pub fn edit(&self, now: impl Into<String>) -> SourceEdit {
         SourceEdit { file: self.file.clone(), start: self.start, end: self.end, was: self.text.clone(), now: now.into() }

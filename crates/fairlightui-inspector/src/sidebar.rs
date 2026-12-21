@@ -13,13 +13,18 @@
 //! What they show is not theirs. The rig is the [`Inspector`], which the
 //! window keeps and tells the sidebar of; the finish page is a [`Picker`]
 //! and the lighting page a [`LightingPage`], which hear the viewed scene and
-//! each other's edits whether they are shown or not, though the lighting
-//! page reads what a scene says of the rig only once it is shown, since that
-//! is slow. So [`Sidebar`] keeps those, shares them with the controllers, and
-//! has the controllers write them out again whenever it changes them. What a
-//! gesture asks of the window and of the viewed source comes back from
-//! [`Sidebar::apply`] as [`Said`], an edit one page made having been told to
-//! the other.
+//! every edit sent whether they are shown or not, though the lighting page
+//! reads what a scene says of the rig only once it is shown, since that is
+//! slow; and the drafts, which the top bar shows, are where the newest
+//! scene says. So [`Sidebar`] keeps those, shares them with the
+//! controllers, and has the controllers write them out again whenever it
+//! changes them. What a gesture asks of the window and of the viewed source
+//! comes back from [`Sidebar::apply`] as [`Said`], both pages having been
+//! moved by any edit in it.
+//!
+//! Whoever sends the revisions counts them, and is the one to say, as each
+//! scene is shown to the pages, how many had been sent: a scene built before
+//! the last of them arrived says nothing of where anything is now.
 
 use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::path::PathBuf;
@@ -30,7 +35,7 @@ use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Size};
 use fairlightui_core::node::Id;
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{Revision, SourceEdit};
+use fairlightui_core::source::{Drafted, Revision, SourceEdit};
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Action;
 use fairlightui_core::window::{LogicalSize, ScaleFactor};
@@ -92,23 +97,7 @@ pub enum Said {
     /// beginning, ending or abandoned, an undo, a redo, a revert or a
     /// commit, or the files beneath the drafts shown or not.
     ///
-    /// Each page has been told of it already.
-    Revise(Revision),
-}
-
-/// The pages that rewrite the viewed document.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Page {
-    Finish,
-    Lighting,
-}
-
-/// What a controller asks for, which the sidebar passes on.
-enum Out {
-    Command(Command),
-    /// An edit `Page` made, which the other is told of.
-    Edit(Page, SourceEdit),
-    /// A revision both pages are told of.
+    /// Both pages have been moved by it already.
     Revise(Revision),
 }
 
@@ -117,23 +106,34 @@ struct Shared {
     insp: RefCell<Inspector>,
     picker: RefCell<Picker>,
     lighting: RefCell<LightingPage>,
-    out: RefCell<Vec<Out>>,
+    out: RefCell<Vec<Said>>,
     /// Whether the viewed app was last asked to show the files beneath its
     /// drafts, which any other revision shows again.
     disk: Cell<bool>,
+    /// Where the viewed app's drafts stood, as of the newest scene built
+    /// after everything sent.
+    drafted: Cell<Drafted>,
 }
 
 impl Shared {
-    fn ask(&self, out: Out) {
-        self.out.borrow_mut().push(out);
+    fn ask(&self, said: Said) {
+        self.out.borrow_mut().push(said);
+    }
+
+    fn command(&self, command: Command) {
+        self.ask(Said::Command(command));
+    }
+
+    fn revise(&self, revision: Revision) {
+        self.ask(Said::Revise(revision));
     }
 
     /// A page's edit, and the step of its own that a switch's is.
-    fn edited(&self, page: Page, edit: Option<SourceEdit>, closed: bool) {
+    fn edited(&self, edit: Option<SourceEdit>, closed: bool) {
         let Some(edit) = edit else { return };
-        self.ask(Out::Edit(page, edit));
+        self.revise(Revision::Edit(edit));
         if closed {
-            self.ask(Out::Revise(Revision::Close));
+            self.revise(Revision::Close);
         }
     }
 }
@@ -179,7 +179,7 @@ impl Controller for Frame {
             }),
             _ => return,
         };
-        self.shared.ask(Out::Command(command));
+        self.shared.command(command);
     }
 }
 
@@ -213,15 +213,15 @@ impl Controller for Bar {
     fn apply(&mut self, scope: &mut Scope<'_>, action: Action) {
         if let Some(name) = said(scope, &action) {
             return match revision(&name) {
-                Some(revision) => self.shared.ask(Out::Revise(revision)),
-                None => self.shared.ask(Out::Command(momentary(&name))),
+                Some(revision) => self.shared.revise(revision),
+                None => self.shared.command(momentary(&name)),
             };
         }
         let Some(b) = scope.bound(&action) else { return };
         let command = match (action, b.slot.as_str()) {
             (Action::Activate { .. }, "collapsed") => Command::CollapseBar,
             (Action::Activate { .. }, "pixels") => Command::Pixels,
-            (Action::Activate { .. }, "disk") => return self.shared.ask(Out::Revise(Revision::Compare(num(&b) == 1))),
+            (Action::Activate { .. }, "disk") => return self.shared.revise(Revision::Compare(num(&b) == 1)),
             (Action::Activate { .. }, "scheme") => Command::Scheme(match num(&b) {
                 0 => None,
                 1 => Some(Scheme::Light),
@@ -230,7 +230,7 @@ impl Controller for Bar {
             }),
             _ => return,
         };
-        self.shared.ask(Out::Command(command));
+        self.shared.command(command);
     }
 }
 
@@ -240,12 +240,7 @@ impl Writes for Bar {
         scope.set("hidden", Value::Bool(!insp.shown));
         scope.set("collapsed", Value::Bool(insp.bar_collapsed));
         scope.set("pixels", Value::Bool(insp.pixels));
-        // The drafts are the app's, which both pages say alike.
-        let drafted = match insp.mode {
-            Mode::Lighting => self.shared.lighting.borrow().view().drafted,
-            Mode::Rig | Mode::Finish => self.shared.picker.borrow().view().drafted,
-        };
-        scope.set("drafted", text(&drafted));
+        scope.set("drafted", text(&drafted(self.shared.drafted.get())));
         scope.set("disk", Value::int(i64::from(self.shared.disk.get())));
         scope.set("zoom", text(&format!("{:.0}%", insp.zoom * 100.0)));
         let scheme = match insp.scheme {
@@ -270,11 +265,11 @@ impl Controller for RigPage {
 
     fn apply(&mut self, scope: &mut Scope<'_>, action: Action) {
         if let Some(name) = said(scope, &action) {
-            return self.shared.ask(Out::Command(momentary(&name)));
+            return self.shared.command(momentary(&name));
         }
         let Some(b) = scope.bound(&action) else { return };
         if let (Action::Activate { .. }, "layers", Some(i)) = (action, b.slot.as_str(), b.index) {
-            self.shared.ask(Out::Command(Command::Layer(i)));
+            self.shared.command(Command::Layer(i));
         }
     }
 }
@@ -296,8 +291,8 @@ fn gesture(shared: &Shared, action: &Action, b: &BoundTo) {
         return;
     }
     match action {
-        Action::Begin { .. } | Action::End { .. } => shared.ask(Out::Revise(Revision::Close)),
-        Action::Cancel { .. } => shared.ask(Out::Revise(Revision::Abandon)),
+        Action::Begin { .. } | Action::End { .. } => shared.revise(Revision::Close),
+        Action::Cancel { .. } => shared.revise(Revision::Abandon),
         _ => {}
     }
 }
@@ -341,13 +336,13 @@ impl Controller for FinishPage {
         match (action, b.slot.as_str()) {
             (Action::SetValue { normalized, .. }, "vals") => {
                 let i = b.index.expect("a slider of the list");
-                shared.edited(Page::Finish, picker.set(i, normalized), false);
+                shared.edited(picker.set(i, normalized), false);
             }
             (Action::Activate { .. }, "leaf") => picker.choose_literal(num(&b) as usize),
             (Action::Activate { .. }, "prop") => picker.choose_prop(num(&b) as usize),
             // A switch is a gesture of its own, one step to undo.
-            (Action::Activate { .. }, "mat") => shared.edited(Page::Finish, picker.name_material(num(&b) as usize), true),
-            (Action::Activate { .. }, "flag") => shared.edited(Page::Finish, picker.flag(num(&b) == 1), true),
+            (Action::Activate { .. }, "mat") => shared.edited(picker.name_material(num(&b) as usize), true),
+            (Action::Activate { .. }, "flag") => shared.edited(picker.flag(num(&b) == 1), true),
             _ => {}
         }
     }
@@ -404,7 +399,7 @@ impl Controller for LightingControl {
         if let Some(name) = said(scope, &action) {
             let mut page = shared.lighting.borrow_mut();
             return match name.as_str() {
-                "override" => shared.edited(Page::Lighting, page.override_here(), true),
+                "override" => shared.edited(page.override_here(), true),
                 other => panic!("`lighting_page.fui` names a momentary switch `{other}` that nothing answers"),
             };
         }
@@ -414,11 +409,11 @@ impl Controller for LightingControl {
         match (action, b.slot.as_str()) {
             (Action::SetValue { normalized, .. }, "vals") => {
                 let i = b.index.expect("a slider of the list");
-                shared.edited(Page::Lighting, page.set(i, normalized), false);
+                shared.edited(page.set(i, normalized), false);
             }
             (Action::Activate { .. }, "field") => page.choose_field(num(&b) as usize),
             (Action::Activate { .. }, "leaf") => page.choose_literal(num(&b) as usize),
-            (Action::Activate { .. }, "flag") => shared.edited(Page::Lighting, page.flag(num(&b) == 1), true),
+            (Action::Activate { .. }, "flag") => shared.edited(page.flag(num(&b) == 1), true),
             _ => {}
         }
     }
@@ -472,6 +467,7 @@ impl Sidebar {
             lighting: RefCell::new(LightingPage::default()),
             out: RefCell::new(Vec::new()),
             disk: Cell::new(false),
+            drafted: Cell::new(Drafted::default()),
         });
         let mut hosted = Hosted::new(Document::open_in(panel::files()?, path())?);
         let s = shared.clone();
@@ -562,34 +558,59 @@ impl Sidebar {
     }
 
     /// Take the newest scene of the viewed app, which both pages that
-    /// rewrite it read what they show from.
-    pub fn observe(&mut self, scene: &Scene) {
-        self.shared.picker.borrow_mut().observe(scene);
-        self.shared.lighting.borrow_mut().observe(scene);
+    /// rewrite it read what they show from, and which says where the drafts
+    /// stand, unless it was built before the last of the `sent` revisions
+    /// arrived.
+    pub fn observe(&mut self, scene: &Scene, sent: u64) {
+        if let Some(sources) = scene.sources.as_ref()
+            && sources.edits >= sent
+        {
+            self.shared.drafted.set(sources.drafted);
+        }
+        self.shared.picker.borrow_mut().observe(scene, sent);
+        self.shared.lighting.borrow_mut().observe(scene, sent);
         self.sync();
     }
 
     /// A revision neither page made was sent, by the source panel: both
-    /// move what they hold by it, and wait for the scene built after it.
+    /// move what they hold by an edit.
     pub fn revised(&mut self, revision: &Revision) {
         assert!(!matches!(revision, Revision::Compare(_)), "a comparison is the sidebar's own");
-        self.shared.disk.set(false);
-        self.shared.picker.borrow_mut().revised(revision);
-        self.shared.lighting.borrow_mut().revised(revision);
+        self.moved(revision);
         self.sync();
     }
 
-    /// Pick for the finish page what is under `p` in `scene`, in its units.
-    pub fn pick(&mut self, scene: &Scene, p: Point) {
-        self.shared.picker.borrow_mut().pick(scene, p);
+    /// Both pages moved by `revision`, which is sent, and the drafts shown
+    /// again if it is not a comparison.
+    fn moved(&self, revision: &Revision) {
+        match revision {
+            Revision::Compare(on) => self.shared.disk.set(*on),
+            Revision::Edit(edit) => {
+                self.shared.disk.set(false);
+                self.shared.picker.borrow_mut().moved(edit);
+                self.shared.lighting.borrow_mut().moved(edit);
+            }
+            _ => self.shared.disk.set(false),
+        }
+    }
+
+    /// Pick for the finish page what is under `p` in `scene`, in its units,
+    /// as [`Picker::pick`] does.
+    pub fn pick(&mut self, scene: &Scene, p: Point, sent: u64) {
+        self.shared.picker.borrow_mut().pick(scene, p, sent);
         self.sync();
     }
 
     /// Pick for the finish page the element `picked` names in `scene`, or
-    /// nothing.
-    pub fn choose(&mut self, scene: &Scene, picked: Option<Ident>) {
-        self.shared.picker.borrow_mut().choose(scene, picked);
+    /// nothing, as [`Picker::choose`] does.
+    pub fn choose(&mut self, scene: &Scene, picked: Option<Ident>, sent: u64) {
+        self.shared.picker.borrow_mut().choose(scene, picked, sent);
         self.sync();
+    }
+
+    /// What the top bar says of the viewed app's drafts.
+    pub fn drafted(&self) -> String {
+        drafted(self.shared.drafted.get())
     }
 
     /// Apply a gesture on the sidebar's documents, and say what it asks of
@@ -608,38 +629,16 @@ impl Sidebar {
     /// Show the files beneath the viewed app's drafts, or the drafts again
     /// if they are shown, and say what that asks of the viewed source.
     pub fn compare(&mut self) -> Vec<Said> {
-        self.shared.ask(Out::Revise(Revision::Compare(!self.shared.disk.get())));
+        self.shared.revise(Revision::Compare(!self.shared.disk.get()));
         self.said()
     }
 
-    /// What the controllers asked for, each page told of the other's edits.
+    /// What the controllers asked for, both pages moved by its edits.
     fn said(&mut self) -> Vec<Said> {
-        let outs = std::mem::take(&mut *self.shared.out.borrow_mut());
-        let mut said = Vec::new();
-        for out in outs {
-            match out {
-                Out::Command(command) => said.push(Said::Command(command)),
-                // Neither page waits on it, since it is not counted among
-                // the edits.
-                Out::Revise(Revision::Compare(on)) => {
-                    self.shared.disk.set(on);
-                    said.push(Said::Revise(Revision::Compare(on)));
-                }
-                Out::Edit(page, edit) => {
-                    self.shared.disk.set(false);
-                    let revision = Revision::Edit(edit);
-                    match page {
-                        Page::Finish => self.shared.lighting.borrow_mut().revised(&revision),
-                        Page::Lighting => self.shared.picker.borrow_mut().revised(&revision),
-                    }
-                    said.push(Said::Revise(revision));
-                }
-                Out::Revise(revision) => {
-                    self.shared.disk.set(false);
-                    self.shared.picker.borrow_mut().revised(&revision);
-                    self.shared.lighting.borrow_mut().revised(&revision);
-                    said.push(Said::Revise(revision));
-                }
+        let said = std::mem::take(&mut *self.shared.out.borrow_mut());
+        for s in &said {
+            if let Said::Revise(revision) = s {
+                self.moved(revision);
             }
         }
         self.sync();
@@ -745,6 +744,18 @@ fn revision(name: &str) -> Option<Revision> {
         "commit" => Revision::Commit,
         _ => return None,
     })
+}
+
+/// What the top bar says of the viewed app's drafts.
+fn drafted(d: Drafted) -> String {
+    match (d.disk, d.uncommitted) {
+        (false, 0) => "nothing uncommitted".into(),
+        (false, 1) => "1 uncommitted step".into(),
+        (false, n) => format!("{n} uncommitted steps"),
+        (true, 0) => "as saved; nothing uncommitted".into(),
+        (true, 1) => "as saved, without 1 uncommitted step".into(),
+        (true, n) => format!("as saved, without {n} uncommitted steps"),
+    }
 }
 
 /// What the momentary switch that says `name` does.
