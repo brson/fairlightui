@@ -249,9 +249,12 @@ impl App for Overlay {
                     self.sidebar.get_mut().choose(scene, now);
                 }
             }
+            // What is typed is drawn in the panel at once, and the scene
+            // follows when it is built: no frame is held for it, as one is
+            // for a slider, whose knob and scene move together.
             SOURCE => {
                 for revision in self.source.get_mut().apply(action) {
-                    self.rewriter.revise(revision);
+                    self.rewriter.send(revision);
                 }
             }
             _ => unreachable!("the mark takes no input"),

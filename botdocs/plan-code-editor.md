@@ -671,6 +671,35 @@ writes to its files when committed.
   `changes`, Myers's diff by lines cut down to the chars that differ,
   each change apart, so a caret between two changes stays with its text.
 
+**What a keystroke costs, and where.** `crates/fairlightui-inspector/
+examples/keystroke_cost.rs` times one on `swatches/stress.fui` (114
+lines, a grid of 288 animated cells), on a loaded host, so roughly:
+
+| | before | after |
+| --- | --- | --- |
+| a frame of the document, sources off | 1.2 ms | 0.5 ms |
+| a frame of the document, sources on | 183 ms | 44 ms |
+| the edit made in the drafts and the document read again | 2-4 ms | 2-4 ms |
+| the panel: the edit found, a scene's text taken, its scene built | under 1 ms | under 1 ms |
+
+All of it on threads other than the window's: the drafts, the reading
+and the scene on the viewed app's build thread, the panel on the
+overlay's, the colours on the colourer's. Reading the document again
+for every keystroke, which came with the drafts' path as the finish
+page's sliders use it, is not what costs; a frame that says where
+everything is written is, and the panel asks for those as the browser
+and the finish page do, every frame of an animated document. A quarter
+and more of that was the line of each literal found by counting the
+`\n`s before it, for every literal of every frame; modules now keep
+where their lines start. What is left is spread over explaining every
+value (`explain`, comparing each frame's with the last, formatting).
+
+And each keystroke held the window's next frame, the panel's included,
+until the viewed app had drawn it or 16 ms had passed (`hold::PATIENCE`),
+as a slider's edit does so that its knob and the scene move together.
+Typing now goes by `Rewriter::send`, which holds nothing: the panel
+draws what is typed at once, and the scene follows when it is built.
+
 The desktop host sends a layer's keys to it when it has the keyboard, as
 it does the viewed scene's, before the inspector's letters; a press on
 any scene lets the keyboard go on every other (`Ui::let_go_of_keyboard`),
@@ -697,6 +726,10 @@ Not yet, or rough:
   is drawn in the editor's dark scheme whatever the scheme.
 - **The undo that puts back the selections is gone** in the panel: after
   the drafts' undo the carets are where their text went.
+- **The panel needs only the text** of what a scene says of where it was
+  written, but asks for all of it, at 44 ms a frame of `stress.fui`. A
+  request for the text alone would make the panel cost the viewed app
+  nothing but the reading.
 - **Diagnostics are not shown in it**: what will not draw is said in the
   terminal, as it was.
 - **Not looked at running**: the viewer's `--png` draws no inspector,

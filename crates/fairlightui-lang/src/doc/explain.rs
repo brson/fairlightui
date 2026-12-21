@@ -84,7 +84,7 @@ pub(super) fn turned_on(own: Arc<Derived>, outer: Option<Arc<Derived>>) -> Arc<D
 fn site(prog: &Program, m: usize, span: Span) -> Site {
     let module = &prog.modules[m];
     let text = module.src.get(span.start..span.end).unwrap_or_default();
-    let line = module.src[..span.start].matches('\n').count() as u32 + 1;
+    let line = module.line_of(span.start);
     Site { file: Arc::from(module.path.as_str()), start: span.start as u32, end: span.end as u32, line, text: Arc::from(text) }
 }
 

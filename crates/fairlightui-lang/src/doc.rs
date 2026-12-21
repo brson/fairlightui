@@ -82,6 +82,9 @@ struct Seen {
 struct Module {
     path: String,
     src: String,
+    /// Where each line of `src` after the first starts, for the line a
+    /// byte is on: asked for every literal a frame explains.
+    breaks: Vec<usize>,
     ast: ast::Document,
     /// What `path` canonicalizes to in the document's files, which is how two
     /// `use`s of one file are told to be the same module.
@@ -113,6 +116,13 @@ struct Module {
     /// The `lighting`, `palette` and `theme` blocks as each scheme sees them,
     /// by `Scheme::index`.
     views: [ast::Blocks; 2],
+}
+
+impl Module {
+    /// The line byte `at` is on, from 1.
+    fn line_of(&self, at: usize) -> u32 {
+        self.breaks.partition_point(|&b| b <= at) as u32 + 1
+    }
 }
 
 /// What a document is once it is loaded: everything a frame is drawn from
@@ -1438,7 +1448,7 @@ impl Document {
     fn site(&self, lit: Lit) -> Option<Site> {
         let m = self.prog.modules.get(lit.module as usize)?;
         let text = m.src.get(lit.start as usize..lit.end as usize)?;
-        let line = m.src[..lit.start as usize].matches('\n').count() as u32 + 1;
+        let line = m.line_of(lit.start as usize);
         Some(Site { file: Arc::from(m.path.as_str()), start: lit.start, end: lit.end, line, text: Arc::from(text) })
     }
 
@@ -3794,6 +3804,7 @@ fn add_module(
     let views = Scheme::ALL.map(|s| ast.shared.resolved(&ast.schemes[s.index()]));
     modules.push(Module {
         path: path.clone(),
+        breaks: src.match_indices('\n').map(|(i, _)| i + 1).collect(),
         src: src.clone(),
         ast,
         key: key.clone(),

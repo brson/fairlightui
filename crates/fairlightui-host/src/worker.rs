@@ -289,6 +289,13 @@ impl Rewriter {
     pub fn revise(&self, revision: Revision) {
         self.0.deliver(Msg::Revise(revision), true);
     }
+
+    /// Ask the app to revise its source, holding no frame for it: for an
+    /// editor that draws what was typed where it was typed, which should
+    /// not wait on the app reading its source again and drawing it.
+    pub fn send(&self, revision: Revision) {
+        self.0.deliver(Msg::Revise(revision), false);
+    }
 }
 
 /// A scene another app built, sent to an app granted it by
@@ -1305,6 +1312,18 @@ mod tests {
             }
             wakes.recv_timeout(SOON).expect("woken for the fence");
         }
+    }
+
+    #[test]
+    fn a_revision_holds_a_frame_unless_it_is_sent() {
+        let (mut front, _, wakes) = front(NextFrame::Idle);
+        front.wait();
+        front.rewriter().send(Revision::Close);
+        let fence = front.fence();
+        until_reached(&mut front, &wakes, fence);
+        assert!(front.asked().is_none(), "typing holds no frame");
+        front.rewriter().revise(Revision::Close);
+        assert!(front.asked().is_some(), "a slider's edit is drawn with its knob");
     }
 
     #[test]
