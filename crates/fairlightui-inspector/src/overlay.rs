@@ -48,6 +48,7 @@ use fairlightui_core::lighting::Lighting;
 use fairlightui_core::node::Id;
 use fairlightui_core::scene::Scene;
 use fairlightui_core::text::TextMeasure;
+use fairlightui_core::edit::TextEdit;
 use fairlightui_core::ui::Action;
 use fairlightui_core::window::{LogicalPoint, LogicalSize, ScaleFactor};
 use fairlightui_host::chrome::{Chrome, Placed};
@@ -267,6 +268,13 @@ impl App for Overlay {
             SOURCE => {}
             _ => unreachable!("five views"),
         }
+    }
+
+    /// Told whenever the keyboard moves in a view, which in the source is
+    /// a press on its text taking the keys: no panel draws a text field of
+    /// its own, so there is never a field's edit to show.
+    fn view_focus(&mut self, _view: usize, focused: Option<(Id, &TextEdit)>) {
+        assert!(focused.is_none(), "a text field in a panel, which none draws");
     }
 
     fn view_anchor(&self, view: usize) -> Anchor {
@@ -842,6 +850,39 @@ mod tests {
         assert!(o.browser.get_mut().is_open() && !o.source.get_mut().is_open());
         o.message(Box::new(ToOverlay::ToggleBrowser));
         assert_eq!(heard(&mut o).0, Some(false));
+    }
+
+    /// Through the host, as the window drives it: the source opened by its
+    /// key, and a click in its text, which gives it the keys.
+    #[test]
+    fn a_click_in_the_source_through_the_host_gives_it_the_keys() {
+        use fairlightui_core::interact::Event;
+        use fairlightui_core::window::DevicePoint;
+        let (mut viewed, _) = viewed();
+        let inspector = Inspector { collapsed: false, ..Inspector::default() };
+        let mut panels = Panels::spawn(inspector, &mut viewed, Instant::now(), Scheme::Dark, || {}).unwrap_or_else(|e| panic!("{e}"));
+        let window = LogicalSize::new(1200.0, 700.0);
+        panels.layers_mut().lay_out(window, ScaleFactor::ONE);
+        panels.settle();
+        assert!(panels.key(KeyPress::new(KeyName::Char('e')), Size::new(600.0, 400.0), window));
+        panels.settle();
+        // As the window does: the viewed app asked to say where everything
+        // is written, its scene watched by the overlay.
+        assert!(panels.sources());
+        viewed.sources(true);
+        viewed.settle();
+        panels.settle();
+        panels.layers_mut().lay_out(window, ScaleFactor::ONE);
+        panels.settle();
+
+        let source = panels.layers_mut().front_mut(SOURCE);
+        let text = source.scene().expect("drawn").display.semantics.iter().find(|e| e.semantics.actions.contains(fairlightui_core::semantics::Actions::KEYS)).expect("the text").rect;
+        let at = DevicePoint::new(text.x + 40.0, text.y + 30.0);
+        source.input(Event::down(at, 0.0));
+        source.input(Event::up(at, 0.05));
+        assert!(source.typing());
+        panels.settle();
+        assert!(panels.layers().typing() == Some(SOURCE));
     }
 
     fn press(key: KeyName) -> Option<Keyed> {
