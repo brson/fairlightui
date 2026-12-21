@@ -17,7 +17,7 @@
 use std::sync::Arc;
 
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{Derived, Insertion, Site, SourceEdit, Sources, UseOf};
+use fairlightui_core::source::{Derived, Insertion, Site, SourceEdit, Sources, UseOf, file_name};
 use fairlightui_lang::schema;
 
 pub use crate::literals::Line;
@@ -224,7 +224,7 @@ impl LightingPage {
         // A literal as it is written, and anything else as what it came to.
         let fields = self.rows.iter().map(|r| Line { name: r.name.to_string(), value: listed(&r.derived), written: r.written }).collect();
         let title = match &self.insert {
-            Some(i) => format!("LIGHTING  {}", i.at.file.rsplit(['/', '\\']).next().unwrap_or(&i.at.file)),
+            Some(i) => format!("LIGHTING  {}", file_name(&i.at.file)),
             None => "LIGHTING".into(),
         };
         let row = &self.rows[chosen];

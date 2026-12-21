@@ -28,7 +28,7 @@ use fairlightui_core::hit::element_at;
 use fairlightui_core::node::{Id, Key};
 use fairlightui_core::scene::Scene;
 use fairlightui_core::source::{Derived, How};
-use fairlightui_core::source::{Outline, Sources, Written};
+use fairlightui_core::source::{Outline, Sources, Written, file_name};
 use fairlightui_core::text::{Str, TextMeasure};
 use fairlightui_core::ui::Action;
 use fairlightui_core::window::{LogicalSize, ScaleFactor};
@@ -386,7 +386,7 @@ impl Tree {
         let w = &o.written[i];
         let mut out = vec![Line::heading("ELEMENT")];
         if let Some(c) = &w.component {
-            out.push(Line::field("component", file_name(c), ""));
+            out.push(Line::field("component", file_name(c).to_string(), ""));
         }
         if let Some(id) = &w.id {
             out.push(Line::field("id", id.to_string(), ""));
@@ -649,10 +649,6 @@ fn note(o: &Outline, w: &Written) -> String {
     s
 }
 
-fn file_name(path: &str) -> String {
-    path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
-}
-
 fn num(v: f32) -> String {
     let r = (v * 10.0).round() / 10.0;
     if r.fract() == 0.0 { format!("{}", r as i64) } else { format!("{r:.1}") }
@@ -668,12 +664,5 @@ mod tests {
         assert_eq!(num(12.04), "12");
         assert_eq!(num(12.25), "12.3");
         assert_eq!(num(-0.5), "-0.5");
-    }
-
-    #[test]
-    fn a_file_name_is_the_last_part_of_either_kind_of_path() {
-        assert_eq!(file_name("uilib/knob.fui"), "knob.fui");
-        assert_eq!(file_name(r"C:\uilib\knob.fui"), "knob.fui");
-        assert_eq!(file_name("knob.fui"), "knob.fui");
     }
 }

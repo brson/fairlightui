@@ -33,7 +33,7 @@ model {
   collapsed: bool = false
   // Not drawn at all, so the whole window is the scene's.
   hidden: bool = false
-  // How many edits the page shown has drafted and not yet written.
+  // How many edits the viewed app has drafted and not yet written.
   drafted: str = "nothing uncommitted"
   // 0 shows the drafts, 1 the files beneath them, as last saved.
   disk: int = 0

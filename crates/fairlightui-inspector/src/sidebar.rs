@@ -64,11 +64,7 @@ pub fn path() -> PathBuf {
 /// with no Rust behind it, since the Rust asks this.
 pub fn design() -> Size {
     static DESIGN: OnceLock<Size> = OnceLock::new();
-    *DESIGN.get_or_init(|| {
-        let doc = Document::open_in(panel::files().unwrap_or_else(|e| panic!("{e}")), path()).unwrap_or_else(|e| panic!("{e}"));
-        let mut m = fairlightui_text::bundled::shaper();
-        doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}")).display.viewport
-    })
+    *DESIGN.get_or_init(|| designed(path()))
 }
 
 /// Where the top bar's document is.
@@ -81,11 +77,35 @@ pub fn bar_path() -> PathBuf {
 /// Asked of the document, as [`design`] is.
 pub fn bar_design() -> Size {
     static DESIGN: OnceLock<Size> = OnceLock::new();
-    *DESIGN.get_or_init(|| {
-        let doc = Document::open_in(panel::files().unwrap_or_else(|e| panic!("{e}")), bar_path()).unwrap_or_else(|e| panic!("{e}"));
-        let mut m = fairlightui_text::bundled::shaper();
-        doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}")).display.viewport
-    })
+    *DESIGN.get_or_init(|| designed(bar_path()))
+}
+
+/// The size the document at `path` draws itself, drawn alone.
+fn designed(path: PathBuf) -> Size {
+    let doc = Document::open_in(panel::files().unwrap_or_else(|e| panic!("{e}")), path).unwrap_or_else(|e| panic!("{e}"));
+    let mut m = fairlightui_text::bundled::shaper();
+    doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}")).display.viewport
+}
+
+/// The modes, as `inspector.fui`'s mode switch writes them.
+const MODES: [Mode; 3] = [Mode::Rig, Mode::Finish, Mode::Lighting];
+
+/// The schemes, as `topbar.fui`'s scheme switch writes them: the window
+/// system's first.
+const SCHEMES: [Option<Scheme>; 3] = [None, Some(Scheme::Light), Some(Scheme::Dark)];
+
+/// What a switch in the document `file` wrote, of `table`.
+fn written<T: Copy>(table: &[T], b: &BoundTo, file: &str) -> T {
+    let n = num(b);
+    *usize::try_from(n)
+        .ok()
+        .and_then(|i| table.get(i))
+        .unwrap_or_else(|| panic!("`{file}` has a {} switch writing {n}, which nothing answers", b.slot))
+}
+
+/// Where `value` is in `table`, as a switch writes it.
+fn index_of<T: PartialEq>(table: &[T], value: &T) -> Value {
+    Value::int(table.iter().position(|t| t == value).expect("every value is in its table") as i64)
 }
 
 /// What a gesture on the sidebar or the top bar asks for.
@@ -171,12 +191,7 @@ impl Controller for Frame {
         let command = match (action, b.slot.as_str()) {
             (Action::SetValue { normalized, .. }, "edge") => Command::Edge(normalized),
             (Action::Activate { .. }, "collapsed") => Command::Collapse,
-            (Action::Activate { .. }, "mode") => Command::Mode(match num(&b) {
-                0 => Mode::Rig,
-                1 => Mode::Finish,
-                2 => Mode::Lighting,
-                other => panic!("`inspector.fui` has a mode switch writing {other}, which nothing answers"),
-            }),
+            (Action::Activate { .. }, "mode") => Command::Mode(written(&MODES, &b, "inspector.fui")),
             _ => return,
         };
         self.shared.command(command);
@@ -190,12 +205,7 @@ impl Writes for Frame {
         scope.set("w", Value::num(insp.width));
         scope.set("edge", Value::num(Inspector::edge(insp.width)));
         scope.set("collapsed", Value::Bool(insp.collapsed));
-        let mode = match insp.mode {
-            Mode::Rig => 0,
-            Mode::Finish => 1,
-            Mode::Lighting => 2,
-        };
-        scope.set("mode", Value::int(mode));
+        scope.set("mode", index_of(&MODES, &insp.mode));
     }
 }
 
@@ -222,12 +232,7 @@ impl Controller for Bar {
             (Action::Activate { .. }, "collapsed") => Command::CollapseBar,
             (Action::Activate { .. }, "pixels") => Command::Pixels,
             (Action::Activate { .. }, "disk") => return self.shared.revise(Revision::Compare(num(&b) == 1)),
-            (Action::Activate { .. }, "scheme") => Command::Scheme(match num(&b) {
-                0 => None,
-                1 => Some(Scheme::Light),
-                2 => Some(Scheme::Dark),
-                other => panic!("`topbar.fui` has a scheme switch writing {other}, which nothing answers"),
-            }),
+            (Action::Activate { .. }, "scheme") => Command::Scheme(written(&SCHEMES, &b, "topbar.fui")),
             _ => return,
         };
         self.shared.command(command);
@@ -243,12 +248,7 @@ impl Writes for Bar {
         scope.set("drafted", text(&drafted(self.shared.drafted.get())));
         scope.set("disk", Value::int(i64::from(self.shared.disk.get())));
         scope.set("zoom", text(&format!("{:.0}%", insp.zoom * 100.0)));
-        let scheme = match insp.scheme {
-            None => 0,
-            Some(Scheme::Light) => 1,
-            Some(Scheme::Dark) => 2,
-        };
-        scope.set("scheme", Value::int(scheme));
+        scope.set("scheme", index_of(&SCHEMES, &insp.scheme));
     }
 }
 

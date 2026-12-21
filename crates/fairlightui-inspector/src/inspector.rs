@@ -70,7 +70,7 @@ pub enum Mode {
 
 /// Where the rig being drawn comes from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Source {
+pub enum RigFrom {
     /// The scene's own, whatever it is this frame.
     #[default]
     Scene,
@@ -112,10 +112,10 @@ pub enum Command {
 #[derive(Clone, PartialEq)]
 pub struct Inspector {
     pub mode: Mode,
-    pub source: Source,
+    pub rig_from: RigFrom,
     /// The rig in force, before the switches.
     ///
-    /// While [`Source::Scene`] it is overwritten from the scene every frame.
+    /// While [`RigFrom::Scene`] it is overwritten from the scene every frame.
     pub rig: Lighting,
     pub layers: Layers,
     /// Logical pixels per scene pixel, or in pixel mode device pixels per
@@ -169,7 +169,7 @@ impl Default for Inspector {
     fn default() -> Self {
         Inspector {
             mode: Mode::default(),
-            source: Source::default(),
+            rig_from: RigFrom::default(),
             rig: Lighting::STUDIO,
             layers: [true; LAYERS.len()],
             zoom: 1.0,
@@ -201,7 +201,7 @@ impl Inspector {
         // applied when it is drawn, so a layer the flags turned off comes
         // back with its value when it is turned on.
         if flags.writes() {
-            self.source = Source::Viewer;
+            self.rig_from = RigFrom::Viewer;
             self.rig = flags.written(self.rig);
         }
     }
@@ -212,7 +212,7 @@ impl Inspector {
     /// what is actually being drawn and PRINT writes it. While `--rig`
     /// overrides it, the scene's is ignored entirely.
     pub fn observe(&mut self, scene: Lighting) {
-        if self.source == Source::Scene {
+        if self.rig_from == RigFrom::Scene {
             self.rig = scene;
         }
     }
@@ -478,7 +478,7 @@ mod tests {
         i.observe(Lighting { exposure: 2.0, ..Lighting::STUDIO });
         assert_eq!(i.rig.exposure, 2.0);
         // Adopting starts exactly where the scene was, so nothing jumps.
-        i.source = Source::Viewer;
+        i.rig_from = RigFrom::Viewer;
         i.observe(Lighting { exposure: 3.0, ..Lighting::STUDIO });
         assert_eq!(i.rig.exposure, 2.0);
         assert_eq!(i.lighting().exposure, 2.0);
@@ -767,7 +767,7 @@ mod tests {
         let (flags, _) = RigFlags::parse(Some("011111"), Some("exposure=2"));
         let mut i = opened();
         i.seed(&flags);
-        assert_eq!(i.source, Source::Viewer);
+        assert_eq!(i.rig_from, RigFrom::Viewer);
         i.observe(Lighting { exposure: 0.5, ..Lighting::STUDIO });
         assert_eq!(i.rig.exposure, 2.0);
         assert_eq!(i.lighting().key_intensity, 0.0);
@@ -783,7 +783,7 @@ mod tests {
         let (flags, _) = RigFlags::parse(None, Some("key_color=#ffc890"));
         let mut i = opened();
         i.seed(&flags);
-        assert_eq!(i.source, Source::Viewer);
+        assert_eq!(i.rig_from, RigFrom::Viewer);
         assert_eq!(i.rig.key_color, Color::hex(0xffc890));
     }
 
@@ -792,7 +792,7 @@ mod tests {
         let (flags, _) = RigFlags::parse(None, None);
         let mut i = opened();
         i.seed(&flags);
-        assert_eq!(i.source, Source::Scene);
+        assert_eq!(i.rig_from, RigFrom::Scene);
     }
 
     #[test]

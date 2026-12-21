@@ -66,9 +66,14 @@ impl Site {
 
     /// `file:line`, with the file's directories dropped.
     pub fn place(&self) -> String {
-        let name = self.file.rsplit(['/', '\\']).next().unwrap_or(&self.file);
-        format!("{name}:{}", self.line)
+        format!("{}:{}", file_name(&self.file), self.line)
     }
+}
+
+/// The last part of `path`, a file's name, whichever separator it was
+/// written with.
+pub fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 /// Replace `was`, at `start..end` in `file`, with `now`.
@@ -397,8 +402,7 @@ pub struct Written {
 impl Written {
     /// `name.fui:12`.
     pub fn place(&self) -> String {
-        let name = self.file.rsplit(['/', '\\']).next().unwrap_or(&self.file);
-        format!("{name}:{}", self.line)
+        format!("{}:{}", file_name(&self.file), self.line)
     }
 }
 
@@ -492,6 +496,13 @@ impl Sources {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_name_is_the_last_part_of_either_kind_of_path() {
+        assert_eq!(file_name("uilib/knob.fui"), "knob.fui");
+        assert_eq!(file_name(r"C:\uilib\knob.fui"), "knob.fui");
+        assert_eq!(file_name("knob.fui"), "knob.fui");
+    }
 
     fn site(start: u32, text: &str, line: u32) -> Site {
         Site { file: Arc::from("a.fui"), start, end: start + text.len() as u32, line, text: Arc::from(text) }

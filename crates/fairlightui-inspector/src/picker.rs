@@ -6,7 +6,7 @@
 //! between its children, and holds it by its own box's
 //! [`Key`](fairlightui_core::node::Key) and its name, which a reload keeps.
 //! The scene says where that element's `finish` was written, where it drew one
-//! ([`Sources`](fairlightui_core::source::Sources)): the literal its albedo
+//! ([`Sources`]): the literal its albedo
 //! was, through however many names, and its material's definition. A
 //! slider moved on the page is turned into a [`SourceEdit`] of one of those
 //! literals, which the app makes in the file and reloads, and the next

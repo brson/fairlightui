@@ -658,8 +658,8 @@ writes to its files when committed.
   viewed app builds scenes all the while (an animation, a hover), so
   some are built after a keystroke was sent and before it was made. Each
   text says how many revisions the drafts had been asked for when it was
-  read, and the panel counts those it sent since the last it agreed
-  with: a text from short of that is ignored. The first cut told them
+  read, and the overlay, which sends every revision, counts them: a text
+  from short of that count is ignored. The first cut told them
   apart by text, keeping the texts it had sent, and dropped the one it
   had last agreed on, so a scene from just before a keystroke reverted
   it and the next put it back: the text flickered as it was typed. Text
@@ -670,15 +670,16 @@ writes to its files when committed.
   panel's refused) and is made in the panel as edits:
   `changes`, Myers's diff by lines cut down to the chars that differ,
   each change apart, so a caret between two changes stays with its text.
-
-- **Each side counts the other's revisions.** The finish and lighting
-  pages hold where the literals they rewrite are, and move them by every
-  edit sent that they did not make, as they did each other's; the first
-  cut did not tell them of the panel's, so a slider dragged after typing
-  rewrote where its literal had been, and the drafts refused it (`... is
-  no longer at ...; not rewritten`). The overlay tells the sidebar of
-  each revision the panel sends, and the panel of each the sidebar
-  sends, which it counts as its own toward a scene being current.
+- **One count, and every edit moves the pages.** The finish and lighting
+  pages hold where the literals they rewrite are, and are moved by every
+  edit sent, whoever made it. At first each part counted revisions on
+  its own and was told of the others' by hand, and the panel's were
+  left out: a slider dragged after typing rewrote where its literal had
+  been, and the drafts refused it (`... is no longer at ...; not
+  rewritten`). Now the overlay sends and counts every revision, gives
+  the count with each scene to every part that holds a place in the
+  text, and the sidebar moves both pages by every edit in what it is
+  told was sent.
 
 **What the pages cost beside it.** Telling the pages of the panel's
 edits made them read every scene after a keystroke, where before they

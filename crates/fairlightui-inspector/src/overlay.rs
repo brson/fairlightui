@@ -1,16 +1,16 @@
-//! The viewer's overlay: the sidebar, the top bar, the browser and the
-//! browser's mark, drawn by one app beside the one the viewer shows, on a
-//! [`Front`] of its own like any app.
+//! The viewer's overlay: the sidebar, the top bar, the browser, the source
+//! and the browser's mark, drawn by one app beside the one the viewer
+//! shows, on a [`Front`] of its own like any app.
 //!
 //! `Overlay` is one state -- the [`Sidebar`] with its pages and the top
-//! bar, the [`Browser`], and the [`Mark`] -- drawn as four
-//! [views](App::views), since its parts go to four places: the sidebar
-//! docked against the window's right edge, the browser against its left,
-//! the top bar against its top between the two, which keep the window's
-//! whole height, and the mark over the canvas in the viewed scene's units, so it pans and
-//! zooms with the scene in the frame the scene does. What one part shows of
-//! another is a field, not a message, and the views built together are
-//! published together.
+//! bar, the [`Browser`], the [`Source`] and the [`Mark`] -- drawn as five
+//! [views](App::views), since its parts go to five places: the sidebar
+//! docked against the window's right edge, the browser or the source in
+//! its place against its left, the top bar against its top between them,
+//! which keep the window's whole height, and the mark over the canvas in
+//! the viewed scene's units, so it pans and zooms with the scene in the
+//! frame the scene does. What one part shows of another is a field, not a
+//! message, and the views built together are published together.
 //!
 //! It uses nothing an app could not: it is told what it shows by
 //! [`App::message`], asks the window for things by [`App::outbox`], and
@@ -18,11 +18,17 @@
 //! [`App::wake`], as a document app does. What it has of the viewed app it
 //! has by the capabilities the window grants it when it makes it: it
 //! [watches](Front::watch) the viewed app's scenes, holds a [`Rewriter`] for
-//! its source, which the finish page's sliders edit and its undo, redo,
-//! revert and commit revise, and a [`Capture`] of
-//! its clicks, which it takes while the finish page or the browser is
-//! picking. An edit and a click each ask for the frame to be held until
-//! they are answered.
+//! its source, which the pages' sliders and the source panel edit and the
+//! top bar's undo, redo, revert and commit revise, and a [`Capture`] of its
+//! clicks, which it takes while the finish page or the browser is picking.
+//! A slider's edit and a click each ask for the frame to be held until they
+//! are answered; what is typed in the source does not.
+//!
+//! Every revision goes to the viewed app by the overlay, which counts them,
+//! and each part that holds where something is written is given that count
+//! with every scene: one built before the last revision arrived says
+//! nothing of where anything is now. Each edit, whichever part made it,
+//! moves what the pages hold before it is sent.
 //!
 //! There is one selection: the browser's. A click on the scene selects
 //! what is under it in the browser and picks it for the finish page, and a
@@ -32,9 +38,10 @@
 //! [`Panels`] is the overlay as the host holds it: the host's
 //! [`Chrome`], which the host's thread keeps with the [`Inspector`]. The
 //! inspector places the scene every frame, the pan, the zoom and the keys
-//! change it directly, and the overlay is told of it and of the zoom. No frame waits for the overlay but the
-//! first, which settles on scenes built from everything it was told before
-//! it, and those the overlay or the window asked to be answered.
+//! change it directly, and the overlay is told of it and of the zoom. No
+//! frame waits for the overlay but the first, which settles on scenes built
+//! from everything it was told before it, and those the overlay or the
+//! window asked to be answered.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -92,11 +99,12 @@ enum ToOverlay {
     Capture(Capture),
 }
 
-/// What the overlay tells the window: whether the browser or the source is
-/// open, either of which wants to be told where everything is written,
-/// whenever that changes.
+/// What the overlay tells the window whenever it changes: whether a panel
+/// is open that wants the viewed scene to say where everything in it is
+/// written, the browser or the source, as the finish and lighting pages
+/// do, which the window knows of itself.
 #[derive(Clone, Copy, PartialEq)]
-struct Browsed(bool);
+struct WantsSources(bool);
 
 /// The sooner of two asks for a frame.
 fn sooner(a: NextFrame, b: NextFrame) -> NextFrame {
@@ -135,8 +143,8 @@ struct Overlay {
     /// The right to take the clicks on the viewed scene, once granted.
     capture: Option<Capture>,
     outbox: Vec<Message>,
-    /// Whether the window was last told the browser is open.
-    browsed: Option<Browsed>,
+    /// What the window was last told.
+    wants_sources: Option<WantsSources>,
 }
 
 impl Overlay {
@@ -161,7 +169,7 @@ impl Overlay {
             sent: 0,
             capture: None,
             outbox: Vec::new(),
-            browsed: None,
+            wants_sources: None,
         })
     }
 
@@ -427,9 +435,9 @@ impl App for Overlay {
     }
 
     fn outbox(&mut self) -> Vec<Message> {
-        let now = Browsed(self.browser.get_mut().is_open() || self.source.get_mut().is_open());
-        if self.browsed != Some(now) {
-            self.browsed = Some(now);
+        let now = WantsSources(self.browser.get_mut().is_open() || self.source.get_mut().is_open());
+        if self.wants_sources != Some(now) {
+            self.wants_sources = Some(now);
             self.outbox.push(Box::new(now));
         }
         std::mem::take(&mut self.outbox)
@@ -447,7 +455,8 @@ pub struct Panels {
     /// The layer of the sidebar's view, through which the overlay is told
     /// things; any of its views would do.
     sidebar: usize,
-    browsed: bool,
+    /// Whether the overlay last said a panel wants the scene's sources.
+    wants_sources: bool,
     /// What the overlay was last told.
     told: Option<Inspector>,
     zoomed: Option<f32>,
@@ -543,7 +552,7 @@ impl Panels {
             inspector,
             layers,
             sidebar: sidebar.expect("a sidebar view"),
-            browsed: false,
+            wants_sources: false,
             zoomed: None,
         })
     }
@@ -558,16 +567,16 @@ impl Panels {
     }
 
     /// What the overlay has said since last time: the sidebar's commands,
-    /// which are returned, and whether the browser is open; and the
-    /// browser's width given to the inspector, which sizes the window with
-    /// it.
+    /// which are returned, and whether a panel wants the scene's sources;
+    /// and what the panels on the left take given to the inspector, which
+    /// sizes the window with it.
     fn heard(&mut self) -> Vec<Command> {
         let mut commands = Vec::new();
         for message in self.overlay().outbox() {
             match message.downcast::<Command>() {
                 Ok(command) => commands.push(*command),
                 Err(message) => {
-                    self.browsed = message.downcast::<Browsed>().expect("a command or what the browser shows").0;
+                    self.wants_sources = message.downcast::<WantsSources>().expect("a command or what a panel wants").0;
                 }
             }
         }
@@ -661,7 +670,7 @@ impl Chrome for Panels {
     }
 
     fn sources(&self) -> bool {
-        matches!(self.inspector.mode, Mode::Finish | Mode::Lighting) || self.browsed
+        matches!(self.inspector.mode, Mode::Finish | Mode::Lighting) || self.wants_sources
     }
 
     fn take(&mut self, natural: Size, window: LogicalSize) -> bool {
@@ -732,17 +741,18 @@ mod tests {
         o.written.iter().find(|w| &*w.name == name).and_then(|w| w.rect).expect("drawn").center()
     }
 
-    /// What the overlay told the window that it shows of the browser, if it
-    /// told it anything since last asked, and the commands it asked for.
+    /// Whether the overlay told the window a panel wants the scene's
+    /// sources, if it told it anything since last asked, and the commands
+    /// it asked for.
     fn heard(o: &mut Overlay) -> (Option<bool>, Vec<Command>) {
-        let (mut browsed, mut commands) = (None, Vec::new());
+        let (mut wants, mut commands) = (None, Vec::new());
         for message in o.outbox() {
             match message.downcast::<Command>() {
                 Ok(c) => commands.push(*c),
-                Err(m) => browsed = Some(m.downcast::<Browsed>().expect("a command or the browser").0),
+                Err(m) => wants = Some(m.downcast::<WantsSources>().expect("a command or what a panel wants").0),
             }
         }
-        (browsed, commands)
+        (wants, commands)
     }
 
     /// The control labelled `label` in view `view`, built as the host

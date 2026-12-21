@@ -1,8 +1,10 @@
-//! The fairlightui viewer's inspector: the sidebar, the top bar, the browser
-//! and the selection mark a viewer draws around the scene it shows.
+//! The fairlightui viewer's inspector: the sidebar, the top bar, the browser,
+//! the source and the selection mark a viewer draws around the scene it
+//! shows.
 //!
-//! Each is a fairlightui document with Rust behind it, hosted as any app's
-//! is, and the four are one app, the overlay, drawn as four views. What it
+//! Each but the source is a fairlightui document with Rust behind it, hosted
+//! as any app's is; the source is drawn by Rust, as the code editor is. The
+//! five are one app, the overlay, drawn as five views. What it
 //! needs of the host it is drawn in is in `fairlightui_host`: fronts to run
 //! on, layers to be drawn as, and [`Chrome`](fairlightui_host::chrome::Chrome),
 //! by which it places the viewed scene, lights it, takes its keys and holds
@@ -11,10 +13,11 @@
 //!
 //! # Layout
 //!
-//! - [`overlay`]: the app that draws the sidebar, the top bar, the browser and the mark
-//!   beside the viewed one, passes what one shows of another, and says what
-//!   they ask of the window; and [`Panels`], the host's hold on it, which is
-//!   its chrome.
+//! - [`overlay`]: the app that draws the sidebar, the top bar, the browser,
+//!   the source and the mark beside the viewed one, passes what one shows
+//!   of another, sends and counts what they ask of the viewed app's source,
+//!   and says what they ask of the window; and [`Panels`], the host's hold
+//!   on it, which is its chrome.
 //! - [`inspector`]: the viewer's own state -- the rig, the zoom, the
 //!   sidebar's page -- which the host's thread keeps, and the
 //!   [`Command`](inspector::Command)s that change it.
