@@ -1,5 +1,6 @@
 //! A view of a buffer: the lines in view, a gutter and a scrollbar.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use fairlightui_buffer::{Buffer, Rope};
@@ -7,6 +8,7 @@ use fairlightui_core::node::Paint;
 use fairlightui_core::prelude::*;
 use fairlightui_core::ui::Clipboard;
 
+use crate::colour::{Colourer, Colours};
 use crate::editor::{Command, Editor};
 use crate::keymap;
 use crate::viewport::Viewport;
@@ -72,13 +74,40 @@ pub struct View {
     look: Look,
     size: Size,
     id: Id,
+    colours: Option<Colours>,
+    colourer: Option<Colourer>,
 }
 
 impl View {
     /// A view of `buffer` at its top, its controls' ids made from `id`.
     pub fn new(buffer: Buffer, look: Look, id: Id) -> View {
         let viewport = Viewport::new(look.line, 0.0);
-        View { editor: Editor::new(buffer, look.tab), viewport, look, size: Size::ZERO, id }
+        View {
+            editor: Editor::new(buffer, look.tab),
+            viewport,
+            look,
+            size: Size::ZERO,
+            id,
+            colours: None,
+            colourer: None,
+        }
+    }
+
+    /// Colour the text by `colourer`, asking it again whenever the text
+    /// changes. Until its colours come back to
+    /// [`set_colours`](Self::set_colours), the text is drawn in the last it
+    /// had, moved through the edits since.
+    pub fn colour_by(&mut self, mut colourer: Colourer) {
+        colourer.ask(self.editor.buffer());
+        self.colourer = Some(colourer);
+    }
+
+    /// Draw the text in `colours`, unless those it has are of a later
+    /// version of it.
+    pub fn set_colours(&mut self, colours: Colours) {
+        if self.colours.as_ref().is_none_or(|c| c.version() < colours.version()) {
+            self.colours = Some(colours);
+        }
     }
 
     pub fn buffer(&self) -> &Buffer {
@@ -119,6 +148,14 @@ impl View {
     /// Hear `action` if it is on one of this view's controls, and say
     /// whether it was: cut, copy and paste reach `clipboard`.
     pub fn apply(&mut self, action: &Action, clipboard: &mut dyn Clipboard) -> bool {
+        let heard = self.hear(action, clipboard);
+        if let Some(c) = &mut self.colourer {
+            c.ask(self.editor.buffer());
+        }
+        heard
+    }
+
+    fn hear(&mut self, action: &Action, clipboard: &mut dyn Clipboard) -> bool {
         let text = self.text_id();
         match action {
             &Action::SetValue { id, normalized } if id == text || id == self.bar_id() => {
@@ -181,7 +218,17 @@ impl View {
         let columns = ((self.size.w - gutter - gap - BAR) / look.advance).ceil().max(0.0) as usize;
 
         let numbers: Arc<[Str]> = rows.clone().map(|r| Str::from((r + 1).to_string())).collect();
-        let lines: Arc<[Str]> = rows.clone().map(|r| Str::from(shown(s.text(), r, look.tab, columns))).collect();
+        let colours = match (&self.colours, rows.is_empty()) {
+            (Some(c), false) => c.within(s, s.text().line_range(rows.start).start..s.text().line_range(rows.end - 1).end),
+            _ => Vec::new(),
+        };
+        let (lines, tints): (Vec<Str>, Vec<Arc<[Tint]>>) = rows
+            .clone()
+            .map(|r| {
+                let (line, tints) = shown(s.text(), r, look.tab, columns, &colours);
+                (Str::from(line), tints.into())
+            })
+            .unzip();
 
         // The scrollbar's value is 1 at the top, as a drag up and the
         // wheel turned up move it, so both push the text the way they go.
@@ -195,7 +242,7 @@ impl View {
         b.child(Node::fill(Style::row().fill(), look.ground), |b| {
             b.leaf(Node {
                 style: Style::stack().w(gutter).margin(Edges { right: gap, ..Edges::default() }),
-                paint: lines_paint(numbers, look, TextAlign::Right, top, look.numbers),
+                paint: lines_paint(numbers, Arc::from([]), look, TextAlign::Right, top, look.numbers),
                 ..Default::default()
             });
             // The selections behind the text, and the carets in front.
@@ -212,7 +259,7 @@ impl View {
                 }
                 b.leaf(Node {
                     style: Style::inset_fill(0.0),
-                    paint: lines_paint(lines, look, TextAlign::Left, top, look.text),
+                    paint: lines_paint(lines.into(), tints.into(), look, TextAlign::Left, top, look.text),
                     ..Default::default()
                 });
                 for r in carets {
@@ -277,20 +324,32 @@ impl View {
     }
 }
 
-fn lines_paint(lines: Arc<[Str]>, look: &Look, align: TextAlign, top: f32, finish: Finish) -> Paint {
-    Paint::Lines { lines, font: look.font.clone(), align, height: look.line, top, finish }
+fn lines_paint(
+    lines: Arc<[Str]>,
+    tints: Arc<[Arc<[Tint]>]>,
+    look: &Look,
+    align: TextAlign,
+    top: f32,
+    finish: Finish,
+) -> Paint {
+    Paint::Lines { lines, tints, font: look.font.clone(), align, height: look.line, top, finish }
 }
 
-/// Line `row` as it is drawn: tabs to the next multiple of `tab` columns,
-/// and no more than `columns` of it, so a line of megabytes costs what fits.
-fn shown(text: &Rope, row: usize, tab: usize, columns: usize) -> String {
-    let mut out = String::new();
+/// Line `row` as it is drawn, and its tints: tabs to the next multiple of
+/// `tab` columns, and no more than `columns` of it, so a line of megabytes
+/// costs what fits. `colours` are by the text's offsets, in order.
+fn shown(text: &Rope, row: usize, tab: usize, columns: usize, colours: &[(Range<usize>, Color)]) -> (String, Vec<Tint>) {
+    let (mut out, mut tints) = (String::new(), Vec::<Tint>::new());
     let mut column = 0;
-    'chunks: for chunk in text.chunks_in(text.line_range(row)) {
+    let line = text.line_range(row);
+    let mut at = line.start;
+    let mut k = colours.partition_point(|(r, _)| r.end <= at);
+    'chunks: for chunk in text.chunks_in(line) {
         for c in chunk.chars() {
             if column >= columns {
                 break 'chunks;
             }
+            let start = out.len() as u32;
             if c == '\t' {
                 let to = (column / tab + 1) * tab;
                 out.extend(std::iter::repeat_n(' ', to - column));
@@ -299,9 +358,22 @@ fn shown(text: &Rope, row: usize, tab: usize, columns: usize) -> String {
                 out.push(c);
                 column += 1;
             }
+            while colours.get(k).is_some_and(|(r, _)| r.end <= at) {
+                k += 1;
+            }
+            if let Some((r, color)) = colours.get(k)
+                && r.start <= at
+            {
+                let end = out.len() as u32;
+                match tints.last_mut() {
+                    Some(t) if t.end == start && t.color == *color => t.end = end,
+                    _ => tints.push(Tint { start, end, color: *color }),
+                }
+            }
+            at += c.len_utf8();
         }
     }
-    out
+    (out, tints)
 }
 
 #[cfg(test)]

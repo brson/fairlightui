@@ -8,7 +8,7 @@ use crate::geom::Corners;
 use crate::semantics::Semantics;
 use crate::material::{MaterialId};
 use crate::relief::{Relief};
-use crate::text::{Font, Str, TextAlign, TextSpec};
+use crate::text::{Font, Str, TextAlign, TextSpec, Tint};
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
@@ -616,7 +616,18 @@ pub enum Paint {
     /// `align` across the box's width. One layout box rather than a node a
     /// line, for the reason [`Paint::Columns`] is: nothing in it is laid
     /// out but by its line.
-    Lines { lines: Arc<[Str]>, font: Font, align: TextAlign, height: f32, top: f32, finish: Finish },
+    ///
+    /// Line `i` is drawn in `tints[i]`, and a line past the end of `tints`
+    /// in the finish alone.
+    Lines {
+        lines: Arc<[Str]>,
+        tints: Arc<[Arc<[Tint]>]>,
+        font: Font,
+        align: TextAlign,
+        height: f32,
+        top: f32,
+        finish: Finish,
+    },
 }
 
 #[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]

@@ -1047,7 +1047,7 @@ fn emit_paint(
                 });
             }
         }
-        Paint::Lines { lines, font, align, height, top, finish } => {
+        Paint::Lines { lines, tints, font, align, height, top, finish } => {
             if lines.is_empty() || finish.is_invisible() {
                 return;
             }
@@ -1059,7 +1059,13 @@ fn emit_paint(
                 let y = rect.y + top + i as f32 * height;
                 out.cmds.push(Cmd::Text {
                     rect: Rect::new(rect.x, y, rect.w, *height),
-                    spec: TextSpec { text: line.clone(), font: font.clone(), align: *align, ..Default::default() },
+                    spec: TextSpec {
+                        text: line.clone(),
+                        font: font.clone(),
+                        align: *align,
+                        tints: tints.get(i).cloned().unwrap_or_default(),
+                        ..Default::default()
+                    },
                     finish: *finish,
                     physical,
                     id: node.id,
@@ -1094,7 +1100,7 @@ mod tests {
     use crate::layout::solve;
     use crate::node::{Layout as L, Style};
     use crate::semantics::{Actions, Role};
-    use crate::text::{FixedMetrics, Font, Str, TextAlign};
+    use crate::text::{FixedMetrics, Font, Str, TextAlign, Tint};
 
     fn run(build: impl FnOnce(&mut Builder), root: Node, w: f32, h: f32) -> DisplayList {
         let mut b = Builder::new();
@@ -1655,12 +1661,14 @@ mod tests {
     #[test]
     fn lines_are_a_text_each_one_under_another_clipped_to_their_box() {
         let lines: Arc<[Str]> = [Str::from("one"), Str::from(""), Str::from("three")].into();
+        let red: Arc<[Tint]> = [Tint { start: 1, end: 2, color: Color::hex(0xff0000) }].into();
         let dl = run(
             |b| {
                 b.leaf(Node {
                     style: Style::stack().at(10.0, 20.0).size(100.0, 30.0),
                     paint: Paint::Lines {
                         lines,
+                        tints: [red.clone()].into(),
                         font: Font::new(10.0),
                         align: TextAlign::Right,
                         height: 12.0,
@@ -1679,16 +1687,17 @@ mod tests {
             .cmds
             .iter()
             .filter_map(|c| match c {
-                Cmd::Text { rect, spec, .. } => Some((*rect, spec.text.to_string(), spec.align)),
+                Cmd::Text { rect, spec, .. } => Some((*rect, spec.text.to_string(), spec.align, spec.tints.clone())),
                 _ => None,
             })
             .collect();
-        // An empty line draws nothing, and keeps its place.
+        // An empty line draws nothing, and keeps its place, and a line with
+        // no tints given is drawn in the finish alone.
         assert_eq!(
             texts,
             [
-                (Rect::new(10.0, 16.0, 100.0, 12.0), "one".to_string(), TextAlign::Right),
-                (Rect::new(10.0, 40.0, 100.0, 12.0), "three".to_string(), TextAlign::Right),
+                (Rect::new(10.0, 16.0, 100.0, 12.0), "one".to_string(), TextAlign::Right, red),
+                (Rect::new(10.0, 40.0, 100.0, 12.0), "three".to_string(), TextAlign::Right, Arc::from([])),
             ]
         );
         assert_eq!(dl.cmds.first(), Some(&Cmd::PushClip(boxed)));

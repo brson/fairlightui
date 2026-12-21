@@ -1290,6 +1290,7 @@ dependencies = [
  "fairlightui-core",
  "fairlightui-desktop",
  "fairlightui-host",
+ "fairlightui-lang",
  "fairlightui-text",
  "rustmax",
 ]

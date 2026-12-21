@@ -4,8 +4,8 @@ A plan for a text editing widget at the scale a code editor needs: files of
 tens of thousands of lines, syntax colouring, many selections, and typing
 that never waits on the size of the file. Written December 2026, before any
 of it was built. The first step, measuring what a screen of code costs to
-draw, is [below](#the-glyph-bench); the second to fifth, the sum tree,
-the rope and buffer on it, a view, and editing in it, are
+draw, is [below](#the-glyph-bench); the second to sixth, the sum tree,
+the rope and buffer on it, a view, editing in it, and colouring it, are
 [built](#what-is-built).
 
 ## Who it is for
@@ -46,7 +46,7 @@ In order:
 ## What is built
 
 The sum tree, the rope, a buffer that keeps its history, and a view of it
-that edits, scrolled and drawn a screenful at a time.
+that edits and colours, scrolled and drawn a screenful at a time.
 
 - **`crates/fairlightui-sumtree`**: `SumTree<T: Item>`, persistent, nodes
   of six to twelve shared by `Arc` and copied by `Arc::make_mut` when
@@ -111,6 +111,16 @@ that edits, scrolled and drawn a screenful at a time.
   `Action::Caret`, as does a drag; it is sent every key as `Action::Key`
   and what each types as `Action::Type`; a press on anything else lets
   the keys go. The hosts' `typing` counts it, so every key is its.
+- **Colours**: `TextSpec::tints`, in `fairlightui-core`, colours over
+  byte ranges of a text command, which the atlas gives the glyphs that
+  start in them, so a line is still one run and one shaping but its
+  tokens are each in their colour; `Paint::Lines` takes a line's tints.
+  In the editor, a `Colouring` is what colours a language's text,
+  `Colours` is what it said of one version of the text, kept as anchors
+  and so moved through the edits since, and a `Colourer` is a thread that
+  colours the latest text it is given and hands back what it made. The
+  `view` example colours `.fui` by `fairlightui_lang::highlight`; see
+  [colouring](#colouring-1).
 
 How it is checked, which is most of the work:
 
@@ -133,7 +143,10 @@ How it is checked, which is most of the work:
 | The editor against a model on a `String`: every command's text and selections, many carets, moves with their goal columns, word moves, the indent a new line keeps, runs of typing and of deleting undone as one with the selections from before them, the clipboard | `editor/src/editor/tests.rs` | `just test` |
 | A control that takes the keys, through the router: the press and the drag at their places, every key and what it types, a double click, a field or a button taking the keys away | `core/src/ui.rs` | `just test` |
 | Through the router to the view: a click placing the caret, typing, Shift+End selecting, Ctrl+C copying, the selection drawn where it is, Ctrl+Z | `editor/src/view/tests.rs` | `just test` |
-| `Paint::Lines` flattened: a text a line, at its place, empty lines skipped, clipped to its box | `core/src/display.rs` | `just test` |
+| `Paint::Lines` flattened: a text a line, at its place, empty lines skipped, clipped to its box, each with its tints | `core/src/display.rs` | `just test` |
+| A glyph in the tint over the byte it starts at, on a wrapped text's later lines too | `text/src/atlas.rs` | `just test` |
+| Colours against a model in which every byte, deleted ones kept, carries the colour it was made in: through inserts, deletes, undo and redo, and every range of the text asked for | `editor/src/colour/tests.rs` | `just test`, and at small sizes in `just test-buffer` |
+| A line's tints where its text is drawn: over a tab's spaces, cut where the line is, across a line's break; through the view, colours moved by typing before new ones come, and late ones of an older text not drawn | `editor/src/view/tests.rs` | `just test` |
 | The buffer from a fuzzer, by its public API only: text against a stack of texts, anchors back where they were after undo and redo, anchors never passing each other, snapshots unchanged | `buffer/fuzz/fuzz_targets/buffer.rs` | `just fuzz-buffer buffer`, a minute of it in `just test-buffer` |
 
 CI runs `just test-buffer` as its `buffer` job ([CI](ci.md)).
@@ -323,7 +336,8 @@ expose a window of text around the caret, as AccessKit's text ranges allow.
 5. **Editing**: selections, undo as transactions, the keymap, the system
    clipboard. Done, in Rust; see [editing](#editing).
 6. **Colouring `.fui`**, and placed glyphs with a colour each in the display
-   list.
+   list. Done as tints on a text command rather than placed glyphs; see
+   [colouring](#colouring-1).
 7. **In the inspector**, editing the document beside its scene.
 8. **Soft wrap, folding, search, composition.**
 9. **synth4's language**, then the relay client and proportional text.
@@ -481,8 +495,8 @@ it as the browser's lists have. What it draws each frame is a few
 nodes: the gutter and the text are a node each, of `Paint::Lines`, which
 the display list turns into a text command a line, as `Paint::Columns`
 turns into columns, so layout sees three boxes however many lines show.
-Each line is still one run in one finish and shaped when drawn; placed
-glyphs with a colour each are step 6's.
+Each line is still one run in one finish and shaped when drawn, its
+tokens coloured by tints; see [colouring](#colouring-1).
 
 `crates/fairlightui-editor/examples/view_cost.rs`, a million lines (39
 MB) of `ui.rs` over and over, at 1800x1120 in 13 px mono, with the
@@ -545,6 +559,63 @@ Not yet, or rough:
   work where the system composes them and an input method does not.
 - **A caret more is Ctrl+Alt+Up or Down**, which some Linux desktops
   take for themselves.
+
+## Colouring
+
+A language colours a snapshot of the whole text, on a thread of its
+own, and what it says is kept as anchors: a colour starts after text
+typed at its start and ends before text typed at its end, so typing
+beside a word does not take its colour and typing inside it does. Until
+the next colours come, the last are drawn where their text has gone, so
+a frame never waits on them. Colours of an older text that arrive after
+a newer one's are not drawn. The `view` example sends them back through
+the host's `Link`, so their arrival builds the frame that shows them.
+
+The plan was placed glyphs: the editor shapes, and the display list
+takes its glyphs with a colour each. What was built instead is
+`TextSpec::tints`, colours over byte ranges, which the atlas gives each
+glyph it places by the byte the glyph starts at. The renderer already
+had a colour per glyph, for colour emoji's layers, so nothing in it
+changed. A line is still shaped when drawn, by the cache that keeps runs
+from frame to frame, and tints do not change how it is set, so they are
+not in the cache's key. Placed glyphs are still the way to proportional
+text and soft wrap, where the editor has to know where every glyph is to
+place a caret; monospace does not need them yet.
+
+When a colour's last byte is deleted and text is typed where it was, the
+text is in the colour: the buffer puts new text before deleted text at
+the same place, and the colour's end is stuck to the deleted byte. So a
+word whose last letter is typed again keeps its colour while the next
+colours come. The model test, which at first did not keep deleted bytes,
+found this; the model now does.
+
+Planted bugs, a colour's start by the wrong bias and the first colour in
+a range found by its start rather than its end, were each caught.
+
+With every word of a million lines a colour (5.6 million), denser than
+a language's, `view_cost` gives, on a host loaded to three or four times
+its CPUs, so only the difference is worth reading:
+
+| | us, median, plain | coloured |
+| --- | --- | --- |
+| a frame, still | 489 | 591 |
+| a frame, a line further each | 501 | 725 |
+| a frame, a page further each | 499 | 765 |
+
+Not yet, or rough:
+
+- **The whole text is coloured after every edit.** For `.fui`, a few
+  hundred lines, that is nothing; colouring every word of the million
+  lines, anchors and all, took 13 s on the loaded host. A language that
+  can start at a line (a lexer's state kept at each line's start, as
+  editors' grammars do) would colour from the edit until the state is
+  as it was, and is what synth4's language or a large file will want.
+- **`.fui`'s `Colouring` is in the example**, with its palette, until
+  the inspector, which has both the language and the editor, takes it.
+- **The colours are fixed**, a dark scheme's, as `Look`'s finishes are.
+- **A wrapped text whose last line is elided** at a newline other than
+  `\n` (`\u{2028}`, three bytes, drawn as a space) has its tints off by
+  the difference after it. Code is not wrapped, so nothing meets it yet.
 
 ## Ropey and crop
 

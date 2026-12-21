@@ -208,6 +208,32 @@ pub struct TextSpec {
     /// with [`Overflow::Elide`] the last line kept ends in an ellipsis.
     /// `None` is as many as it takes. Ignored without [`TextSpec::wrap`].
     pub max_lines: Option<u16>,
+    /// Colours over parts of the text, in order and not overlapping. A glyph
+    /// is drawn in the tint over the byte it starts at, and in the command's
+    /// finish where there is none. Tints colour; they do not change how the
+    /// text is set.
+    pub tints: Arc<[Tint]>,
+}
+
+/// A colour over the bytes `start..end` of a [`TextSpec`]'s text.
+///
+/// It takes the place of the finish's albedo for the glyphs it covers, and
+/// leaves the material, the lighting and the finish's alpha as they are.
+#[cfg_attr(feature = "serde", derive(rmx::serde::Serialize, rmx::serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "rmx::serde"))]
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Tint {
+    pub start: u32,
+    pub end: u32,
+    pub color: crate::color::Color,
+}
+
+impl Tint {
+    /// The tint over byte `at` of tints in order, if any.
+    pub fn at(tints: &[Tint], at: u32) -> Option<&Tint> {
+        let i = tints.partition_point(|t| t.end <= at);
+        tints.get(i).filter(|t| t.start <= at)
+    }
 }
 
 impl TextSpec {

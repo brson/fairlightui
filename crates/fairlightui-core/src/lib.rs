@@ -84,7 +84,7 @@ pub mod prelude {
     pub use crate::relief::{Axis, Carve, Edge, Measure, Profile, Relief};
     pub use crate::scene::Scene;
     pub use crate::text::{
-        Available, Face, FixedMetrics, Font, Overflow, Str, TextAlign, TextMeasure, TextSpec, TextValign,
+        Available, Face, FixedMetrics, Font, Overflow, Str, TextAlign, TextMeasure, TextSpec, TextValign, Tint,
     };
     pub use crate::{display, layout};
 }

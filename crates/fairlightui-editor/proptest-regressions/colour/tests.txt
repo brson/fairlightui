@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 24cb9d2553e8c41b06e3fb333add2ab18206cbacbdd5804acbfe7f0b99dc0f53 # shrinks to text = " 00 00a0a a", ops = [Insert(0, "aa"), Insert(5656496888666264718, "0 0"), Delete(11066547125747426769, 3), Insert(11677144963531967304, "a0"), Insert(381593271174744304, "a a"), Insert(852121368558, "a00"), Delete(5188310310793511066, 4), Delete(3130010323715235704, 3), Insert(0, "0"), Delete(5301063494521428736, 4), Insert(12579509604073408403, "a"), Insert(0, "0")]

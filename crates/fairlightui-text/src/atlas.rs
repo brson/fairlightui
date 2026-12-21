@@ -8,7 +8,7 @@ use std::hash::Hasher as _;
 
 use fairlightui_core::color::Color;
 use fairlightui_core::display::{Cmd, DisplayList};
-use fairlightui_core::text::{Available, Overflow, TextAlign, TextValign};
+use fairlightui_core::text::{Available, Overflow, TextAlign, TextValign, Tint};
 
 use crate::{GlyphOutlines, Line, ShapedText, Shaper};
 
@@ -21,8 +21,8 @@ pub struct Placement {
     pub bounds: [f32; 4],
     pub first_curve: u32,
     pub curve_count: u32,
-    /// The glyph's own albedo, for a layer of a colour emoji. `None` is the
-    /// text command's finish, which is every other glyph.
+    /// The glyph's own albedo: a layer of a colour emoji's, or the
+    /// [`Tint`] over it. `None` is the text command's finish.
     pub color: Option<Color>,
 }
 
@@ -118,6 +118,7 @@ fn place<'a>(
             let baseline = top + laid.baseline + k as f32 * laid.line_height;
             for g in &line.glyphs {
                 let origin = [x + g.x, baseline + g.y];
+                let tint = Tint::at(&spec.tints, line.range.start as u32 + g.cluster).map(|t| t.color);
                 let mut place = |glyph, color| {
                     let r = outlines.insert(shaper.font(g.face), g.face, laid.weight, glyph);
                     if !r.is_empty() {
@@ -140,7 +141,7 @@ fn place<'a>(
                             place(l.glyph, l.color);
                         }
                     }
-                    _ => place(g.glyph, None),
+                    _ => place(g.glyph, tint),
                 }
             }
         }
@@ -566,6 +567,34 @@ mod tests {
         let first_x = a.placements.first().unwrap().origin[0];
         let last_x = a.placements.last().unwrap().origin[0];
         assert!(last_x > first_x + 10.0, "{first_x} {last_x}");
+    }
+
+    #[test]
+    fn a_glyph_is_in_the_tint_over_its_byte_on_whatever_line_it_is_set() {
+        let (red, blue) = (Color::hex(0xff0000), Color::hex(0x0000ff));
+        // Two lines once wrapped, "ab ce" and "fg", so the second line's
+        // glyphs are found by their place in the whole text.
+        let mut b = Builder::new();
+        let tree = b.build(Node::new(Style::stack().fill()), |b| {
+            b.leaf(Node::text(
+                Style::stack().size(60.0, 200.0),
+                TextSpec {
+                    text: "ab ce fg".into(),
+                    font: fairlightui_core::text::Font::new(20.0).face(Face::Mono),
+                    wrap: true,
+                    tints: [Tint { start: 1, end: 4, color: red }, Tint { start: 7, end: 8, color: blue }].into(),
+                    ..Default::default()
+                },
+                Color::WHITE,
+            ));
+        });
+        let mut m = FixedMetrics::default();
+        let l = layout::solve(tree, Size::new(400.0, 200.0), &mut m);
+        let a = build(&display::flatten(tree, &l), &shaper());
+        let colors: Vec<_> = a.placements.iter().map(|p| p.color).collect();
+        assert_eq!(colors, [None, Some(red), Some(red), None, None, Some(blue)]);
+        let rows: Vec<_> = a.placements.iter().map(|p| p.origin[1]).collect();
+        assert!(rows[4] > rows[3], "{rows:?} on two lines");
     }
 
     #[test]

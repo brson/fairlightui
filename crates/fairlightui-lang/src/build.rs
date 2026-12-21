@@ -654,6 +654,7 @@ fn field(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<N
         wrap: false,
         max_lines: None,
         overflow: Overflow::Clip,
+        tints: Default::default(),
     };
     // Its share of the line from nothing, and no floor at its text's width,
     // so a long text is cut rather than widening the field.
@@ -702,6 +703,7 @@ fn text(b: &mut Builder, p: &Props, bound: &Bound, _kids: Kids<'_>) -> Result<No
         // Said, or else a capped text elides, so the cut shows, and an
         // uncapped one clips at its box.
         overflow: p.opt_overflow(Prop::Overflow).unwrap_or(if max_lines.is_some() { Overflow::Elide } else { Overflow::Clip }),
+        tints: Default::default(),
     };
     let mut node = Node::text(style_of_typeset(p, Layout::Stack)?, spec, finish);
     node.relief = relief_of(p)?;
