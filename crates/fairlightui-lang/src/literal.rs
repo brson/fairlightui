@@ -265,6 +265,9 @@ fn spans_where(o: &Outline, wanted: &dyn Fn(&Site) -> bool) -> Vec<(Site, (f32, 
     s.out
 }
 
+/// What an [`Into`] is, as a key: its kind and its numbers' bits.
+type IntoKey = (u8, u32, u32, usize);
+
 /// What [`spans`] has found so far, and what it is looking for.
 struct Spanning<'a> {
     wanted: &'a dyn Fn(&Site) -> bool,
@@ -274,7 +277,7 @@ struct Spanning<'a> {
     /// walking it again for the same adds nothing, since a literal's spans
     /// are joined; so it is walked once. A palette's colour, read by every
     /// patch drawn in it, is solved for once rather than once a patch.
-    walked: HashSet<(*const Derived, (u8, u32, u32, usize))>,
+    walked: HashSet<(*const Derived, IntoKey)>,
     /// The unit of each value text read as a length, by its text: the
     /// same few are written for every element, and reading one parses it.
     units: HashMap<Arc<str>, Option<Unit>>,
@@ -363,7 +366,7 @@ enum Into {
 
 impl Into {
     /// Itself, as something to tell two apart by.
-    fn key(self) -> (u8, u32, u32, usize) {
+    fn key(self) -> IntoKey {
         match self {
             Into::Span(lo, hi) => (0, lo.to_bits(), hi.to_bits(), 0),
             Into::Dim(extent) => (1, extent.to_bits(), 0, 0),
