@@ -513,6 +513,20 @@ Kept because they still decide things; reasons beyond this are in
   - Texture octaves 5 to 4 or 3, or the finest drawn scale raised from 1
     and 2 px to 2 and 4 or 3 and 6: no clear saving, and the scale change
     moves pixels by up to 104 levels (the relief's normals). Rejected.
+  - Shadows at half resolution, prototyped (not committed): a pass marches
+    once per two by two block from the block's mean height and stores the
+    visibility and that height; the deferred pass upsamples. Interleaved,
+    deferred plus the new pass, best of five: `stress` 20.7 ms to 14.7,
+    `library` 10.9 to 8.8. Upsampled bilinearly, 2.1% of `stress`'s pixels
+    move by more than 2 levels (`library` 0.08%, `edges` 0.08%, worst 28);
+    weighting the four texels by how near each one's height is to the
+    pixel's costs nothing more and brings that to 1.5% (0.08%, 0.06%,
+    worst 17). Marching at full resolution where the four heights disagree
+    by more than a few pixels costs most of what the half resolution saved
+    on `stress`, whose every tile edge is a step, for 1.1% at 6 px. The
+    worst single pixels, 56 levels in every mode, are at the feet of label
+    glyphs. Kept frames stay exact: the pass runs over the half of `lit`
+    grown by a texel, and the retained test passes in every mode.
   - The 780M's clocks moved the same scene from 12 to 17 ms between runs
     here, so a saving under a millisecond needs many interleaved runs to
     show.
