@@ -3435,7 +3435,8 @@ impl Renderer {
                 pass.set_bind_group(1, &self.empty_bind, &[]);
                 pass.set_bind_group(2, rect_curves, &[]);
                 pass.set_vertex_buffer(0, self.instances.slice(..));
-                pass.draw(0..6, 0..count);
+                // Two quads a rect, a cross clear of its corners: see `occluder_vs`.
+                pass.draw(0..12, 0..count);
             }
         }
         let tested = || {

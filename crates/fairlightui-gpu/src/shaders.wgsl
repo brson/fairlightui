@@ -381,10 +381,15 @@ fn rect_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32, ins
 // coverage. The brush is opaque when both of the face's colours are, and
 // the band's if it has one; `brush_at` gives exactly one between two ones.
 // Coverage is one where the distance to the outline is at most -0.5, which
-// is everywhere inside the box inset by its largest corner and half a pixel
-// more; the inset here is a pixel and a half, for slack. A cut or a column
-// series shapes the outline otherwise, and is not an occluder. The clip
-// discards what is outside it, so the box is the clip's inset by a pixel too.
+// is everywhere at least half a pixel inside the box and clear of its
+// corners: inside the box inset by half a pixel along one axis and by its
+// largest corner and half a pixel along the other, either way round. So an
+// occluder is two quads, `vi` 0 to 5 the wide arm of that cross and 6 to 11
+// the tall one, over everything but the four corners; the inset here is a
+// pixel and a half rather than a half, for slack. Square corners need one.
+// A cut or a column series shapes the outline otherwise, and is not an
+// occluder. The clip discards what is outside it, so the box is the clip's
+// inset by a pixel too.
 //
 // With every target at alpha one, blending writes the rect's own values and
 // keeps nothing of what was under it, so what was under it need never have
@@ -394,13 +399,14 @@ fn occluder_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32,
     let face = inst.color_a.a >= 1.0 && (all(inst.grad.xy == vec2<f32>(0.0)) || inst.color_b.a >= 1.0);
     let band = inst.grad.w <= 0.0 || (inst.border_color.a >= 1.0 && inst.border_to.a >= 1.0);
     let r = max(max(inst.radius.x, inst.radius.y), max(inst.radius.z, inst.radius.w));
-    let inset = r + 1.5;
+    let tall = vi >= 6u;
+    let inset = select(vec2<f32>(1.5, r + 1.5), vec2<f32>(r + 1.5, 1.5), tall);
     let lo = max(inst.rect.xy + inset, inst.clip.xy + 1.0);
     let hi = min(inst.rect.xy + inst.rect.zw - inset, inst.clip.xy + inst.clip.zw - 1.0);
-    if (!face || !band || inst.seed.w != 0.0 || any(hi <= lo)) {
+    if (!face || !band || inst.seed.w != 0.0 || any(hi <= lo) || (tall && r == 0.0)) {
         return vec4<f32>(2.0, 2.0, 0.0, 1.0);
     }
-    let px = lo + quad_corner(vi) * (hi - lo);
+    let px = lo + quad_corner(vi % 6u) * (hi - lo);
     var ndc = px / globals.viewport * 2.0 - 1.0;
     ndc.y = -ndc.y;
     return vec4<f32>(ndc, f32(ii) * DEPTH_STEP, 1.0);

@@ -549,6 +549,11 @@ Kept because they still decide things; reasons beyond this are in
     and a half on every side: 47 by 53 of a 62 by 68 tile with 6 px
     corners, 59% of it. Two occluders per rect, a cross inset by the radius
     along one axis each, would cover all but the corners, and stay exact.
+  - The cross, done: interleaved, best of three, `stress`'s rects pass 16.3
+    to 13.1 ms and the whole frame 31.9 to 28.5, the prepass 0.27 to 0.45;
+    `library` 3.33 to 3.27. Every swatch is the same pixels at 1x and 3x,
+    and the kept-frame check passes on WebGPU and WebGL2. An arm inset by
+    nothing, or a single quad clear of nothing, fails the exactness test.
   - The 780M's clocks moved the same scene from 12 to 17 ms between runs
     here, so a saving under a millisecond needs many interleaved runs to
     show.

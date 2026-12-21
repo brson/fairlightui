@@ -968,8 +968,11 @@ whole by alpha blending, which keeps nothing of what was under it. Every
 target's alpha is the brush's times the coverage, so a rect hides only
 where both are one: both of the face's colours opaque, and the band's if
 it has one (`brush_at` gives exactly the shared alpha between two equal
-ones, which `mix` need not); coverage one, which is everywhere in the box
-inset by its largest corner and a pixel and a half; inside its clip by a
+ones, which `mix` need not); coverage one, which is everywhere a pixel and
+a half inside the box and clear of its corners, so the occluder is a cross
+of two quads, each inset by the largest corner along one axis (a single
+quad inset by the corner on both sides left 41% of a 62 by 68 tile with
+6 px corners uncovered); inside its clip by a
 pixel; and not carved, nor a column series, whose outlines are not the
 box's. `what_a_later_rect_hides_is_not_shaded_and_the_frame_is_the_same`
 draws every kind of cover both ways and holds them to the bit; loosening
