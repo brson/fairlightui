@@ -175,7 +175,10 @@ impl Overlay {
         for said in said {
             match said {
                 Said::Command(command) => self.outbox.push(Box::new(command)),
-                Said::Revise(revision) => self.rewriter.revise(revision),
+                Said::Revise(revision) => {
+                    self.source.get_mut().revised(&revision);
+                    self.rewriter.revise(revision);
+                }
             }
         }
     }
@@ -251,9 +254,11 @@ impl App for Overlay {
             }
             // What is typed is drawn in the panel at once, and the scene
             // follows when it is built: no frame is held for it, as one is
-            // for a slider, whose knob and scene move together.
+            // for a slider, whose knob and scene move together. The pages
+            // move the literals they hold by it, as by each other's edits.
             SOURCE => {
                 for revision in self.source.get_mut().apply(action) {
+                    self.sidebar.get_mut().revised(&revision);
                     self.rewriter.send(revision);
                 }
             }

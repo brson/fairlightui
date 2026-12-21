@@ -167,6 +167,17 @@ impl Source {
         e.steps = e.view.editor().steps();
     }
 
+    /// A revision the panel did not make was sent, by a page of the
+    /// sidebar: a scene built before it arrives is behind, as one before
+    /// the panel's own is.
+    pub fn revised(&mut self, revision: &Revision) {
+        if let Some(e) = &mut self.editing
+            && !matches!(revision, Revision::Compare(_))
+        {
+            e.expect += 1;
+        }
+    }
+
     /// Take colours made on the colourer's thread.
     pub fn colour(&mut self, coloured: Coloured) {
         if let Some(e) = &mut self.editing

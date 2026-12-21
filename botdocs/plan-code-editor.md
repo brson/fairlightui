@@ -671,6 +671,15 @@ writes to its files when committed.
   `changes`, Myers's diff by lines cut down to the chars that differ,
   each change apart, so a caret between two changes stays with its text.
 
+- **Each side counts the other's revisions.** The finish and lighting
+  pages hold where the literals they rewrite are, and move them by every
+  edit sent that they did not make, as they did each other's; the first
+  cut did not tell them of the panel's, so a slider dragged after typing
+  rewrote where its literal had been, and the drafts refused it (`... is
+  no longer at ...; not rewritten`). The overlay tells the sidebar of
+  each revision the panel sends, and the panel of each the sidebar
+  sends, which it counts as its own toward a scene being current.
+
 **What a keystroke costs, and where.** `crates/fairlightui-inspector/
 examples/keystroke_cost.rs` times one on `swatches/stress.fui` (114
 lines, a grid of 288 animated cells), on a loaded host, so roughly:

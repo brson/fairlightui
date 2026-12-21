@@ -13,7 +13,7 @@ use fairlightui_core::window::{DevicePoint, LogicalSize, ScaleFactor};
 use fairlightui_core::interact::Event;
 use fairlightui_core::output::{OOTF_UNITY, OutputTransform};
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::Revision;
+use fairlightui_core::source::{Revision, SourceEdit};
 use fairlightui_core::text::TextMeasure;
 use fairlightui_core::ui::Ui;
 use fairlightui_gpu::{Frame, Renderer};
@@ -740,6 +740,30 @@ fn the_two_pages_follow_each_others_edits() {
     assert_eq!(v.fields.iter().find(|f| f.name == "ambient").unwrap().value, format!("{ambient}"));
     host.drag("VALUE", -40.0);
     assert!(host.scene.lighting.ambient < ambient, "the lighting page stopped following");
+}
+
+/// An edit neither page made, as the source panel types, moves what both
+/// hold, so a slider dragged before any scene after it is read rewrites its
+/// literal where it now is.
+#[test]
+fn an_edit_typed_elsewhere_moves_the_literals_the_pages_hold() {
+    let (path, mut host) = lit("lighting-typed", LIT);
+    host.sidebar.pick(&host.scene, Point::new(40.0, 50.0));
+    host.press("ambient");
+    let file = host.scene.sources.as_ref().unwrap().text.as_ref().unwrap().file.clone();
+    let typed = Revision::Edit(SourceEdit { file, start: 0, end: 0, was: "".into(), now: "// typed\n".into() });
+    host.sidebar.revised(&typed);
+    host.app.revise(typed);
+    host.drag("VALUE", 40.0);
+    let ambient = host.scene.lighting.ambient;
+    assert!(ambient > 0.3, "{ambient}");
+    host.insp.mode = Mode::Finish;
+    host.drag("L*", 40.0);
+    assert_ne!(host.view().hex, "#4b4b4b");
+    host.press("COMMIT");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.starts_with("// typed\nlighting {\n  ambient = "), "{text}");
+    assert!(!text.contains("#4b4b4b"), "{text}");
 }
 
 /// A field the document does not write is the prelude's, edited where the

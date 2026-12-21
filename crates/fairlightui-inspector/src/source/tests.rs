@@ -230,3 +230,25 @@ fn an_edit_refused_because_the_drafts_changed_under_it_gives_way_to_them() {
     source.observe(&frame(&mut hosted));
     assert_eq!(source.text(), Some(format!("// above\n{DOC}")));
 }
+
+#[test]
+fn a_scene_after_a_pages_edit_but_before_what_was_typed_is_left_alone() {
+    let (mut hosted, mut source, _) = opened("page");
+    let r = typed(&mut source, "x");
+    revise(&mut hosted, r);
+    source.observe(&frame(&mut hosted));
+    // A slider's edit, sent before the next keystroke of the run, which is
+    // an edit alone, and made before it.
+    let file = frame(&mut hosted).sources.as_ref().unwrap().text.as_ref().unwrap().file.clone();
+    let colour = 1 + DOC.find("#335577").unwrap() as u32;
+    let slider = Revision::Edit(SourceEdit { file, start: colour, end: colour + 7, was: "#335577".into(), now: "#808080".into() });
+    source.revised(&slider);
+    let y = typed(&mut source, "y");
+    assert_eq!(y.len(), 1);
+    revise(&mut hosted, vec![slider]);
+    source.observe(&frame(&mut hosted));
+    assert_eq!(source.text(), Some(format!("xy{DOC}")), "what was typed is kept");
+    revise(&mut hosted, y);
+    source.observe(&frame(&mut hosted));
+    assert_eq!(source.text(), Some(format!("xy{}", DOC.replace("#335577", "#808080"))));
+}

@@ -569,6 +569,16 @@ impl Sidebar {
         self.sync();
     }
 
+    /// A revision neither page made was sent, by the source panel: both
+    /// move what they hold by it, and wait for the scene built after it.
+    pub fn revised(&mut self, revision: &Revision) {
+        assert!(!matches!(revision, Revision::Compare(_)), "a comparison is the sidebar's own");
+        self.shared.disk.set(false);
+        self.shared.picker.borrow_mut().revised(revision);
+        self.shared.lighting.borrow_mut().revised(revision);
+        self.sync();
+    }
+
     /// Pick for the finish page what is under `p` in `scene`, in its units.
     pub fn pick(&mut self, scene: &Scene, p: Point) {
         self.shared.picker.borrow_mut().pick(scene, p);
