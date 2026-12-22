@@ -35,10 +35,16 @@ fn drawn(view: &View, size: Size) -> Vec<(Rect, String)> {
 fn a_line_is_drawn_with_its_tabs_and_no_further_than_fits() {
     let r = Rope::from("\tab\tc\none two three\n");
     let line = |row, columns| shown(&r, row, 4, columns, &[]).0;
-    assert_eq!(line(0, 80), "    ab  c");
-    assert_eq!(line(0, 6), "    ab");
-    assert_eq!(line(1, 3), "one");
-    assert_eq!(line(2, 80), "");
+    assert_eq!(line(0, 0..80), "    ab  c");
+    assert_eq!(line(0, 0..6), "    ab");
+    assert_eq!(line(1, 0..3), "one");
+    assert_eq!(line(2, 0..80), "");
+    // Scrolled sideways, from a column: of a tab cut by the edge, what is
+    // in view.
+    assert_eq!(line(0, 2..80), "  ab  c");
+    assert_eq!(line(0, 5..7), "b  ");
+    assert_eq!(line(1, 4..7), "two");
+    assert_eq!(line(1, 40..80), "");
 }
 
 #[test]
@@ -49,11 +55,13 @@ fn a_line_is_tinted_where_its_text_is_coloured_as_drawn() {
     // a line's break goes on to the next.
     let colours = [(0..2, a), (4..8, b)];
     let tint = |start, end, color| Tint { start, end, color };
-    assert_eq!(shown(&r, 0, 4, 80, &colours), ("    ab  c".into(), vec![tint(0, 5, a), tint(8, 9, b)]));
-    assert_eq!(shown(&r, 0, 4, 6, &colours), ("    ab".into(), vec![tint(0, 5, a)]));
-    assert_eq!(shown(&r, 1, 4, 80, &colours).1, [tint(0, 2, b)]);
+    assert_eq!(shown(&r, 0, 4, 0..80, &colours), ("    ab  c".into(), vec![tint(0, 5, a), tint(8, 9, b)]));
+    assert_eq!(shown(&r, 0, 4, 0..6, &colours), ("    ab".into(), vec![tint(0, 5, a)]));
+    assert_eq!(shown(&r, 0, 4, 2..80, &colours), ("  ab  c".into(), vec![tint(0, 3, a), tint(6, 7, b)]));
+    assert_eq!(shown(&r, 0, 4, 5..80, &colours).1, [tint(3, 4, b)]);
+    assert_eq!(shown(&r, 1, 4, 0..80, &colours).1, [tint(0, 2, b)]);
     // Colours that meet are one tint.
-    assert_eq!(shown(&r, 1, 4, 80, &[(6..8, a), (8..10, a)]).1, [tint(0, 4, a)]);
+    assert_eq!(shown(&r, 1, 4, 0..80, &[(6..8, a), (8..10, a)]).1, [tint(0, 4, a)]);
 }
 
 #[test]
@@ -423,4 +431,61 @@ fn the_find_bar_keeps_the_keys_through_the_router() {
     assert_eq!(view.finding(), None);
     press(&mut ui, &mut view, &mut clipboard, KeyName::Char('x'), Modifiers::default(), Some("x"));
     assert_eq!(view.buffer().text().to_string(), "stack\nx\nstack\n", "over the match, still selected");
+}
+
+/// A caret moved off the view's right edge scrolls it sideways, with a few
+/// columns beyond, and one moved back to the start scrolls it back.
+#[test]
+fn the_caret_is_kept_in_view_sideways() {
+    let long = "x".repeat(200);
+    let mut f = Finding::new(&format!("short\n{long}\n"));
+    let none = Modifiers::default();
+    f.key(KeyName::Down, none);
+    f.key(KeyName::End, none);
+    let shown = f.view.columns();
+    assert_eq!(f.view.left(), 200.0 - shown + REVEAL_MARGIN + 1.0);
+    // The caret is drawn inside the text, and the line from where it is
+    // scrolled to.
+    let size = Size::new(400.0, 300.0);
+    let carets: Vec<Rect> = list(&f.view, size)
+        .cmds
+        .iter()
+        .filter_map(|c| match c {
+            Cmd::Rect { rect, finish, .. } if *finish == f.view.look().caret => Some(*rect),
+            _ => None,
+        })
+        .collect();
+    let text_x = f.view.gutter() + GAP_ADVANCES * f.view.look().advance;
+    assert_eq!(carets.len(), 1);
+    assert!(carets[0].x > text_x && carets[0].x < text_x + f.view.text_w(), "{carets:?}");
+    // Moving left within the margin leaves it; Home goes back.
+    f.key(KeyName::Left, none);
+    assert_eq!(f.view.left(), 200.0 - shown + REVEAL_MARGIN + 1.0);
+    f.key(KeyName::Home, none);
+    assert_eq!(f.view.left(), 0.0);
+    assert_eq!(f.view.editor().column_of(f.heads()[0]), 0);
+}
+
+/// Scrolled sideways, no further than the longest line's end, and a click
+/// lands in the column it is over.
+#[test]
+fn the_text_scrolls_sideways_and_a_click_lands_where_it_is_scrolled() {
+    let long = "x".repeat(200);
+    let mut f = Finding::new(&format!("short\n{long}\n"));
+    let id = f.view.text_id();
+    let sideways = |f: &mut Finding, notches| f.view.apply(&Action::Sideways { id, notches }, &mut f.clipboard);
+    sideways(&mut f, -1.0);
+    assert_eq!(f.view.left(), NOTCH_COLUMNS);
+    sideways(&mut f, -100.0);
+    assert_eq!(f.view.left(), 201.0 - f.view.columns(), "the longest line's end, and a column after it");
+    sideways(&mut f, 100.0);
+    assert_eq!(f.view.left(), 0.0);
+
+    sideways(&mut f, -2.0);
+    let text_x = f.view.gutter() + GAP_ADVANCES * f.view.look().advance;
+    let (line, advance) = (f.view.look().line, f.view.look().advance);
+    let at = Point::new(text_x + 3.0 * advance, 1.5 * line);
+    f.view.apply(&Action::Caret { id, at, extend: false, clicks: 1 }, &mut f.clipboard);
+    assert_eq!(f.view.editor().column_of(f.heads()[0]), 2 * NOTCH_COLUMNS as usize + 3);
+    assert_eq!(f.view.left(), 2.0 * NOTCH_COLUMNS, "a click in view does not scroll");
 }

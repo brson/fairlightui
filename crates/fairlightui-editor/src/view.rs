@@ -18,6 +18,13 @@ use crate::viewport::Viewport;
 /// How many lines a wheel notch scrolls.
 const NOTCH_LINES: f32 = 3.0;
 
+/// How many columns a notch scrolls sideways.
+const NOTCH_COLUMNS: f32 = 6.0;
+
+/// The most columns kept in view beside a caret scrolled to, when there
+/// is room for them.
+const REVEAL_MARGIN: f32 = 4.0;
+
 /// How many advances part the gutter from the text.
 const GAP_ADVANCES: f32 = 2.0;
 
@@ -85,6 +92,9 @@ impl Look {
 pub struct View {
     editor: Editor,
     viewport: Viewport,
+    /// How far the text is scrolled sideways, in columns: the first drawn,
+    /// and how much of it is cut off.
+    left: f32,
     look: Look,
     size: Size,
     id: Id,
@@ -120,6 +130,7 @@ impl View {
         View {
             editor: Editor::new(buffer, look.tab),
             viewport,
+            left: 0.0,
             look,
             size: Size::ZERO,
             id,
@@ -205,6 +216,31 @@ impl View {
         self.viewport.scroll_by(self.editor.buffer(), dy);
     }
 
+    /// How far the text is scrolled sideways, in columns.
+    pub fn left(&self) -> f32 {
+        self.left
+    }
+
+    /// How wide the text is drawn: the view less the gutter, the gap after
+    /// it and the scrollbar.
+    fn text_w(&self) -> f32 {
+        (self.size.w - self.gutter() - GAP_ADVANCES * self.look.advance - BAR).max(0.0)
+    }
+
+    /// How many whole columns are in view.
+    fn columns(&self) -> f32 {
+        (self.text_w() / self.look.advance).floor()
+    }
+
+    /// Scroll sideways by `notches`, positive to the left, no further right
+    /// than shows the longest line's end, unless it is already further.
+    fn scroll_sideways(&mut self, notches: f32) {
+        let longest = self.editor.buffer().text().summary().longest_line_chars() as f32;
+        let max = (longest + 1.0 - self.columns()).max(0.0);
+        let to = (self.left - notches * NOTCH_COLUMNS).max(0.0);
+        self.left = if to > self.left { to.min(max.max(self.left)) } else { to };
+    }
+
     /// The text's id, which takes the keys and the wheel: the whole view's,
     /// so a press on the find bar keeps the keys.
     pub fn text_id(&self) -> Id {
@@ -248,6 +284,7 @@ impl View {
                 self.close_find();
                 return self.hear(action, clipboard);
             }
+            &Action::Sideways { id, notches } if id == text => self.scroll_sideways(notches),
             &Action::SetValue { id, normalized } if id == text || id == self.bar_id() => {
                 self.viewport.set_fraction(self.editor.buffer(), 1.0 - normalized);
             }
@@ -269,14 +306,16 @@ impl View {
                 let y = self.viewport.y(s) + f64::from(at.y);
                 let row = (y / f64::from(self.look.line)).floor().max(0.0) as usize;
                 let x = at.x - self.gutter() - GAP_ADVANCES * self.look.advance;
-                let column = (x / self.look.advance).round().max(0.0) as usize;
+                let column = (x / self.look.advance + self.left).round().max(0.0) as usize;
                 let offset = self.editor.offset_at(row, column);
                 match clicks {
                     2 => self.editor.select_word(offset),
                     n if n >= 3 => self.editor.select_line(row.min(s.text().line_count() - 1)),
                     _ => self.editor.click(offset, extend),
                 }
-                self.reveal();
+                // Where it landed is in view, unless a drag went past an
+                // edge.
+                self.reveal_by(0.0);
             }
             _ => return false,
         }
@@ -393,11 +432,25 @@ impl View {
         }
     }
 
-    /// Scroll the last caret into view.
+    /// Scroll the last caret into view, with a few columns beside it.
     fn reveal(&mut self) {
+        self.reveal_by(REVEAL_MARGIN);
+    }
+
+    /// Scroll the last caret into view, with as many as `margin` columns
+    /// beside it.
+    fn reveal_by(&mut self, margin: f32) {
         let s = self.editor.buffer();
         let head = self.editor.spans().last().expect("a selection").head;
         self.viewport.reveal(s, s.text().offset_to_point(head).row);
+        let column = self.editor.column_of(head) as f32;
+        let shown = self.columns();
+        let margin = margin.min((shown / 4.0).floor());
+        if column < self.left + margin {
+            self.left = (column - margin).max(0.0);
+        } else if column > self.left + shown - margin - 1.0 {
+            self.left = column - shown + margin + 1.0;
+        }
     }
 
     /// How wide the gutter's numbers are: the last line's, and an advance
@@ -440,7 +493,12 @@ impl View {
         let top = v.first_top(s);
         let gutter = self.gutter();
         let gap = GAP_ADVANCES * look.advance;
-        let columns = ((self.size.w - gutter - gap - BAR) / look.advance).ceil().max(0.0) as usize;
+        let text_w = self.text_w();
+        // Whole columns are drawn from the first any of which is in view,
+        // and moved left by how much of it is cut off.
+        let first = self.left.floor();
+        let cut = (self.left - first) * look.advance;
+        let columns = (text_w / look.advance + 1.0).ceil() as usize;
 
         let numbers: Arc<[Str]> = rows.clone().map(|r| Str::from((r + 1).to_string())).collect();
         let colours = match (&self.colours, rows.is_empty()) {
@@ -450,7 +508,7 @@ impl View {
         let (lines, tints): (Vec<Str>, Vec<Arc<[Tint]>>) = rows
             .clone()
             .map(|r| {
-                let (line, tints) = shown(s.text(), r, look.tab, columns, &colours);
+                let (line, tints) = shown(s.text(), r, look.tab, first as usize..first as usize + columns, &colours);
                 (Str::from(line), tints.into())
             })
             .unzip();
@@ -479,7 +537,7 @@ impl View {
                     b.leaf(Node::fill(Style::stack().at(r.x, r.y).size(r.w, r.h), look.selection));
                 }
                 b.leaf(Node {
-                    style: Style::inset_fill(0.0),
+                    style: Style::stack().at(-cut, 0.0).size(text_w + look.advance, text_h),
                     paint: lines_paint(lines.into(), tints.into(), look, TextAlign::Left, top, look.text),
                     ..Default::default()
                 });
@@ -546,7 +604,7 @@ impl View {
                 let l = text.line_range(row);
                 let (a, z) = (r.start.max(l.start), r.end.min(l.end));
                 let y = top + (row - rows.start) as f32 * self.look.line;
-                let x = self.editor.column_of(a) as f32 * self.look.advance;
+                let x = (self.editor.column_of(a) as f32 - self.left) * self.look.advance;
                 let w = (self.editor.column_of(z) - self.editor.column_of(a)) as f32 * self.look.advance;
                 out.push(Rect::new(x, y, w, self.look.line));
             }
@@ -576,10 +634,14 @@ impl View {
                     let from = if r.start > l.start { self.editor.column_of(r.start) } else { 0 };
                     // A selection that goes on past the line takes its break.
                     let to = if r.end <= l.end { self.editor.column_of(r.end) } else { self.editor.column_of(l.end) + 1 };
-                    selections.push(Rect::new(from as f32 * advance, y, (to - from) as f32 * advance, line));
+                    let x = (from as f32 - self.left) * advance;
+                    selections.push(Rect::new(x, y, (to - from) as f32 * advance, line));
                 }
-                if (l.start..=l.end).contains(&span.head) {
-                    let x = self.editor.column_of(span.head) as f32 * advance - CARET / 2.0;
+                // A caret left of the view is not drawn, and one at its
+                // edge is drawn whole.
+                let column = self.editor.column_of(span.head) as f32;
+                if (l.start..=l.end).contains(&span.head) && column >= self.left {
+                    let x = (column - self.left) * advance - CARET / 2.0;
                     carets.push(Rect::new(x.max(0.0), y, CARET, line));
                 }
             }
@@ -599,10 +661,17 @@ fn lines_paint(
     Paint::Lines { lines, tints, font: look.font.clone(), align, height: look.line, top, finish }
 }
 
-/// Line `row` as it is drawn, and its tints: tabs to the next multiple of
-/// `tab` columns, and no more than `columns` of it, so a line of megabytes
-/// costs what fits. `colours` are by the text's offsets, in order.
-fn shown(text: &Rope, row: usize, tab: usize, columns: usize, colours: &[(Range<usize>, Color)]) -> (String, Vec<Tint>) {
+/// Line `row` as it is drawn in `columns`, and its tints: tabs to the next
+/// multiple of `tab` columns, and nothing past the last, so a line of
+/// megabytes costs what fits. `colours` are by the text's offsets, in
+/// order.
+fn shown(
+    text: &Rope,
+    row: usize,
+    tab: usize,
+    columns: Range<usize>,
+    colours: &[(Range<usize>, Color)],
+) -> (String, Vec<Tint>) {
     let (mut out, mut tints) = (String::new(), Vec::<Tint>::new());
     let mut column = 0;
     let line = text.line_range(row);
@@ -610,23 +679,25 @@ fn shown(text: &Rope, row: usize, tab: usize, columns: usize, colours: &[(Range<
     let mut k = colours.partition_point(|(r, _)| r.end <= at);
     'chunks: for chunk in text.chunks_in(line) {
         for c in chunk.chars() {
-            if column >= columns {
+            if column >= columns.end {
                 break 'chunks;
             }
             let start = out.len() as u32;
-            if c == '\t' {
-                let to = (column / tab + 1) * tab;
-                out.extend(std::iter::repeat_n(' ', to - column));
-                column = to;
-            } else {
-                out.push(c);
-                column += 1;
+            let to = if c == '\t' { (column / tab + 1) * tab } else { column + 1 };
+            // Of a tab cut by the view's left edge, only what is in view.
+            if to > columns.start {
+                match c {
+                    '\t' => out.extend(std::iter::repeat_n(' ', to - column.max(columns.start))),
+                    _ => out.push(c),
+                }
             }
+            column = to;
             while colours.get(k).is_some_and(|(r, _)| r.end <= at) {
                 k += 1;
             }
             if let Some((r, color)) = colours.get(k)
                 && r.start <= at
+                && out.len() as u32 > start
             {
                 let end = out.len() as u32;
                 match tints.last_mut() {

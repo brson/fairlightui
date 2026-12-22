@@ -538,10 +538,35 @@ rough:
 - **The wheel scrolls whole notches.** It reaches the view as the text's
   value, so a trackpad's smooth scrolling is notches too.
 - **Tabs count chars**, so a wide char before a tab puts the stop a
-  column late, and a line is cut at the columns that fit, without
-  horizontal scrolling.
+  column late.
 - **`Look`'s finishes are fixed**, a dark scheme's, rather than a
   theme's.
+
+### Sideways
+
+The view keeps how far it is scrolled sideways itself, in columns, not
+whole ones, so a touchpad scrolls it smoothly: the lines are drawn from
+the first column any of which is in view and moved left by what of it is
+cut off. A key that moves a caret past either edge scrolls to it with
+four columns beyond, where there is room; a click or a drag scrolls only
+to where it landed, so a click in view never scrolls it, and a drag past
+an edge scrolls, at each move, by how far past it the pointer is.
+
+The router sends a control that takes the keys `Action::Sideways`, in
+notches, for a scroll sideways over it, a touchpad's or a wheel's with
+Shift held; six columns a notch. A wheel turned up and down still reaches
+the text as its value.
+
+- **It goes no further right than the longest line's end**, by the
+  rope's summary, which counts a tab as one char: a long line of tabs
+  is scrolled to only by moving a caret along it.
+- **What is left of where it is scrolled is still walked** to find the
+  first column drawn, so a line of megabytes scrolled to its end costs
+  its length each frame.
+- **An edit that shortens the longest line leaves the view where it is**,
+  past the end of every line, until a caret moves.
+- **A drag past the edge scrolls only as the pointer moves**, not while
+  it is held still there.
 
 ## Editing
 
@@ -568,9 +593,7 @@ Not yet, or rough:
 - **Tab types four spaces**, wherever the caret is.
 - **The caret does not blink**, and is drawn whether or not the editor
   has the keys: the router does not say when they are let go.
-- **A drag does not scroll** when it passes the edge, and a caret past
-  the columns that fit is not scrolled to, there being no horizontal
-  scrolling.
+- **A drag does not scroll up or down** when it passes the edge.
 - **No composition**: what a key types is what winit says, so dead keys
   work where the system composes them and an input method does not.
 - **A caret more is Ctrl+Alt+Up or Down**, which some Linux desktops

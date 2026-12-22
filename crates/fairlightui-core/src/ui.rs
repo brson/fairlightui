@@ -134,6 +134,10 @@ pub enum Action {
     /// second or third click in the same place is said again at its
     /// release, with its count.
     Caret { id: Id, at: Point, extend: bool, clicks: u32 },
+    /// A scroll sideways over a control that takes the keys itself: a
+    /// touchpad's, or a wheel turned with Shift held. In notches, positive
+    /// to the left, as [`EventKind::Scroll`] has them.
+    Sideways { id: Id, notches: f32 },
 }
 
 /// How long a wheel that scrolled a node keeps scrolling it, in seconds,
@@ -1192,6 +1196,21 @@ impl Ui {
         if self.g.grab.is_some() || self.g.pan.as_ref().is_some_and(|p| p.scrolling) {
             return Vec::new();
         }
+        // A control that takes the keys is scrolled sideways itself, and
+        // Shift turns a wheel sideways over it.
+        let mut out = Vec::new();
+        let (mut dx, mut dy) = (dx, dy);
+        if let Some(hit) = hit_test(list, ev.pos).filter(|h| h.entry.semantics.actions.contains(Actions::KEYS)) {
+            if ev.mods.shift && dx == 0.0 {
+                (dx, dy) = (dy, 0.0);
+            }
+            if dx != 0.0 {
+                out.push(Action::Sideways { id: hit.id, notches: dx });
+            }
+            if dy == 0.0 {
+                return out;
+            }
+        }
         let region = region_at(list, ev.pos);
         let latched = self.wheel.is_some_and(|(key, at)| {
             ev.time - at < WHEEL_LATCH && region.is_some_and(|r| list.scrolls[r].key == key)
@@ -1202,9 +1221,10 @@ impl Ui {
             .filter(|_| !latched);
         if let Some(hit) = taker {
             self.wheel = None;
-            return self.notch(ev, dy, hit.id, hit.entry);
+            out.extend(self.notch(ev, dy, hit.id, hit.entry));
+            return out;
         }
-        let Some(r) = region else { return Vec::new() };
+        let Some(r) = region else { return out };
         let region = &list.scrolls[r];
         self.wheel = Some((region.key, ev.time));
         // A wheel that only turns moves a sideways list too.
@@ -1217,7 +1237,7 @@ impl Ui {
         self.coasts.retain(|c| c.key != key);
         let to = (self.scroll_of(region) - notches * PIXELS_PER_NOTCH).clamp(0.0, region.max().max(0.0));
         self.set_scroll(key, to);
-        Vec::new()
+        out
     }
 
     /// A wheel notch over an adjustable control.
@@ -2567,6 +2587,18 @@ mod tests {
         assert_eq!(ui.text("z"), vec![set(NAME, "z")]);
         assert_eq!(ui.let_go_of_keyboard(), vec![]);
         assert_eq!(ui.focused().map(|f| f.0), None);
+    }
+
+    #[test]
+    fn a_control_that_takes_the_keys_is_scrolled_sideways_itself() {
+        let l = coded();
+        let mut ui = Ui::new();
+        let shift = Modifiers { shift: true, ..Modifiers::default() };
+        let sideways = |notches| Action::Sideways { id: CODE, notches };
+        assert_eq!(ui.event(Event::scroll(p(10.0, 220.0), -1.5, 0.0, 0.0), &l), vec![sideways(-1.5)]);
+        assert_eq!(ui.event(Event::scroll(p(10.0, 220.0), 0.0, 1.0, 1.0).with_mods(shift), &l), vec![sideways(1.0)], "Shift turns a wheel");
+        assert_eq!(ui.event(Event::scroll(p(10.0, 220.0), 0.0, 1.0, 2.0), &l), vec![], "it takes no wheel up and down");
+        assert_eq!(ui.event(Event::scroll(p(10.0, 110.0), -1.0, 0.0, 3.0), &l), vec![], "a button is not scrolled");
     }
 
     #[test]

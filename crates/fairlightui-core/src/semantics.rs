@@ -57,9 +57,11 @@ impl Actions {
     /// Takes the keyboard and does with it what it likes: a press gives it
     /// the keyboard, and it is sent every key, what each types, and where
     /// a press or a drag on it lands, as [`Action::Key`], [`Action::Type`]
-    /// and [`Action::Caret`]. A code editor, which keeps its text and its
+    /// and [`Action::Caret`], and a scroll sideways over it, as
+    /// [`Action::Sideways`]. A code editor, which keeps its text and its
     /// selections itself.
     ///
+    /// [`Action::Sideways`]: crate::ui::Action::Sideways
     /// [`Action::Key`]: crate::ui::Action::Key
     /// [`Action::Type`]: crate::ui::Action::Type
     /// [`Action::Caret`]: crate::ui::Action::Caret

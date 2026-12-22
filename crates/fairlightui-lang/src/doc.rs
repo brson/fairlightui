@@ -1951,7 +1951,7 @@ impl Document {
                     self.write(&b, Value::Str(text));
                 }
             }
-            Action::Key { .. } | Action::Type { .. } | Action::Caret { .. } => {
+            Action::Key { .. } | Action::Type { .. } | Action::Caret { .. } | Action::Sideways { .. } => {
                 unreachable!("no element of the language takes the keys itself")
             }
         }
@@ -5367,7 +5367,8 @@ fn action_id(action: &Action) -> Id {
         | Action::SetText { id, .. }
         | Action::Key { id, .. }
         | Action::Type { id, .. }
-        | Action::Caret { id, .. } => id,
+        | Action::Caret { id, .. }
+        | Action::Sideways { id, .. } => id,
     }
 }
 
