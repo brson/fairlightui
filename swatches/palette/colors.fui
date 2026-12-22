@@ -10,6 +10,10 @@
 // the static one, by nothing until someone moves it: `lighten` in the dark
 // scheme and `darken` in the light, each its own number to try on the
 // finish page.
+//
+// No channel goes over #f3, the most a surface reflects. The dark scheme's
+// hues but brown are lightened up to that, which takes some of their chroma:
+// `desaturate` is how much.
 
 let luminance_static = 0.7402
 let chroma_static = 0.1673
@@ -24,13 +28,13 @@ let gray7_static = oklch(0.783, 0, 0deg)  // #b8b8b8
 let gray8_static = oklch(0.873, 0, 0deg)  // #d5d5d5
 
 let red_static = oklch(luminance_static + -0.156, chroma_static + 0.033, 23.0deg)
-let orange_static = oklch(luminance_static + 0.01, chroma_static + 0.03, 63.472deg)
+let orange_static = oklch(luminance_static + -0.015, chroma_static + 0.005, 58.7deg)
 let yellow_static = oklch(luminance_static + 0.119, chroma_static + 0.177, 101.1deg)
 let green_static = oklch(luminance_static + 0.026, chroma_static + 0.066, 144.2deg)
-let cyan_static = oklch(luminance_static + 0.065, chroma_static + 0.119, 210.2deg)
-let blue_static = oklch(luminance_static + -0.028, chroma_static + 0.264, 253.743deg)
-let purple_static = oklch(luminance_static + -0.059, chroma_static + 0.063, 310.8deg)
-let pink_static = oklch(luminance_static + -0.038, chroma_static + 0.058, 359.8deg)
+let cyan_static = oklch(luminance_static + 0.061, chroma_static + -0.027, 212.5deg)
+let blue_static = oklch(luminance_static + -0.061, chroma_static + -0.013, 250.8deg)
+let purple_static = oklch(luminance_static + -0.082, chroma_static + 0.055, 310.8deg)
+let pink_static = oklch(luminance_static + -0.073, chroma_static + 0.044, 358.4deg)
 let brown_static = oklch(luminance_static + -0.136, chroma_static + -0.0773, 54.3deg)
 
 let gray1_dark = gray1_static
@@ -42,14 +46,14 @@ let gray6_dark = gray6_static
 let gray7_dark = gray7_static
 let gray8_dark = gray8_static
 
-let red_dark = lighten(red_static, 0.096)
-let orange_dark = lighten(orange_static, 0.033)
-let yellow_dark = lighten(yellow_static, 0.063)
-let green_dark = lighten(green_static, 0.134)
-let cyan_dark = lighten(cyan_static, 0.096)
-let blue_dark = lighten(blue_static, 0.056)
-let purple_dark = lighten(purple_static, 0.084)
-let pink_dark = lighten(pink_static, 0.051)
+let red_dark = desaturate(lighten(red_static, 0.077), 0.006)
+let orange_dark = desaturate(lighten(orange_static, 0.018), 0.014)
+let yellow_dark = desaturate(lighten(yellow_static, 0.02), 0.01)
+let green_dark = desaturate(lighten(green_static, 0.092), 0.014)
+let cyan_dark = desaturate(lighten(cyan_static, 0.077), 0.038)
+let blue_dark = desaturate(lighten(blue_static, 0.052), 0.02)
+let purple_dark = desaturate(lighten(purple_static, 0.079), 0.03)
+let pink_dark = desaturate(lighten(pink_static, 0.038), 0.03)
 let brown_dark = lighten(brown_static, 0.079)
 
 let gray1_light = gray8_static
@@ -62,13 +66,13 @@ let gray7_light = gray2_static
 let gray8_light = gray1_static
 
 let red_light = darken(red_static, 0.027)
-let orange_light = darken(orange_static, 0.048)
+let orange_light = darken(orange_static, 0.021)
 let yellow_light = darken(yellow_static, 0.035)
 let green_light = darken(green_static, 0.03)
-let cyan_light = darken(cyan_static, 0.033)
-let blue_light = darken(blue_static, 0.035)
-let purple_light = darken(purple_static, 0.03)
-let pink_light = darken(pink_static, 0.033)
+let cyan_light = darken(cyan_static, 0.02)
+let blue_light = darken(blue_static, 0.008)
+let purple_light = darken(purple_static, 0.008)
+let pink_light = darken(pink_static, 0.007)
 let brown_light = darken(brown_static, 0.038)
 
 let black = oklch(0, 0, 0deg)  // #000000
