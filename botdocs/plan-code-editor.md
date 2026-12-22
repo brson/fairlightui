@@ -704,10 +704,27 @@ shown read every frame, typing or not. Now:
   again for every field: 55 ms for the first scene of a reading.
   `crates/fairlightui-inspector/examples/read_cost.rs` times both.
 
-That 55 ms is still paid once a keystroke and once a slider step while
-a page is shown, on the overlay's thread. Moving what is held by the
-edit, as the trees already are, rather than finding it again, would
-take it away; not done.
+That 55 ms was then paid once a keystroke and once a slider step while
+a page is shown, on the overlay's thread. Since:
+
+- The walks look properties up in the schema's cached tables, find each
+  literal's users from what each part is made of (once a part), do not
+  span into parts that hold none of the literals asked after, and make
+  room for their sets at once: 42 ms became about 15.
+- `Known` follows the revisions sent, as the pages' trees do. An edit
+  that rewrites a placed literal as another literal moves everything it
+  holds; a close or a commit changes nothing; anything else has it found
+  again. A new reading is taken as the old one moved when the producer
+  says it was made from it by edits alone (`Sources::origin`, which a
+  reload, a comparison, a scheme, an undo or a refused edit starts
+  again), it has followed as many revisions as the scene counts, and the
+  outline has the same elements. A slider's step then costs a page
+  about 0.3 ms (`read_cost` times them). Moved, slider ranges are not
+  solved again (they stay still while dragged), and the "in N more"
+  counts are as the branches taken when it was found said.
+
+Typing still has it found again: about 15 ms a keystroke while a page is
+shown.
 
 **What saying sources costs the viewed app.** With any panel open the
 viewed app says on every scene where everything was written and how

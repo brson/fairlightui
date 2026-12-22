@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 use fairlightui_core::color::Color;
 use fairlightui_core::paint_kind::Albedo;
-use fairlightui_core::source::{Derived, How, Outline, Site, SourceEdit, Sources};
+use fairlightui_core::source::{Derived, How, Outline, Revision, Site, SourceEdit, Sources, Written};
 use fairlightui_lang::literal::{Literal, Place, placed, read_as_is, spans_of};
 use fairlightui_lang::ast::ExprKind;
 use fairlightui_lang::parse::parse_expr;
@@ -254,10 +254,28 @@ fn made_of(d: &Arc<Derived>, whole: bool, leaves: &[Site], others: &[usize]) -> 
 ///
 /// Finding them walks everything the document was made of, which takes
 /// far longer than a tree of one value does, and an animated document
-/// builds a scene every frame; so they are found once a reading.
+/// builds a scene every frame; so they are found once a reading. And
+/// since a slider's step, which reads the document again, only rewrites a
+/// literal as another, what is known is moved by such an edit and taken
+/// into the reading after it, as long as the document is built of the same
+/// elements: see [`Known::revised`].
+///
+/// Moved, it is as of the reading it was found in in two ways. Where each
+/// literal is usefully moved is not solved again, which keeps a slider's
+/// range still while it is dragged. And which elements a literal is a leaf
+/// of is as the branches taken then said, where a literal rewritten
+/// changes which an `if` takes without changing what it builds.
 #[derive(Default)]
 pub struct Known {
     reading: u64,
+    /// The [`Sources::origin`] of the reading what is known was found in,
+    /// and how many revisions it has been moved through, from the first the
+    /// producer made: `None` once one was sent that it could not be.
+    followed: Option<(u64, u64)>,
+    /// Each element as written, as when what is known was found: its name,
+    /// its file and line and its parent. A reading it is moved into is of
+    /// the same elements.
+    shape: Vec<Shape>,
     placed: Vec<(Site, Place)>,
     /// By literal, the elements whose properties it is a leaf of, each
     /// once, in order.
@@ -273,9 +291,17 @@ impl Known {
     pub fn of(&mut self, sources: &Sources, literals: &[&Site]) -> &Known {
         let o = &sources.outline;
         let asked: Vec<(Arc<str>, u32)> = literals.iter().map(|s| (s.file.clone(), s.start)).collect();
-        let read_again = self.reading != sources.reading;
+        // What is known is of this reading, or was moved by every revision
+        // made since one it is made from by edits, and the elements are
+        // those it was found among.
+        let follows = self.followed == Some((sources.origin, sources.edits))
+            && (self.reading == sources.reading
+                || self.shape.len() == o.written.len() && self.shape.iter().zip(&o.written).all(|(s, w)| same(s, w)));
+        let read_again = !follows;
+        self.reading = sources.reading;
+        self.followed = Some((sources.origin, sources.edits));
         if read_again {
-            self.reading = sources.reading;
+            self.shape = o.written.iter().map(shape).collect();
             self.placed = placed(o);
             let mut sets = LiteralSets::default();
             let mut users: Vec<Vec<usize>> = Vec::new();
@@ -301,6 +327,56 @@ impl Known {
         self
     }
 
+    /// `revision` was sent: what is known is moved by it, where it is an
+    /// edit that rewrites a literal placed as another literal, or one that
+    /// changes no text, and is otherwise found again from the next reading.
+    pub fn revised(&mut self, revision: &Revision) {
+        let Some((origin, edits)) = self.followed else { return };
+        self.followed = match revision {
+            Revision::Edit(edit) if self.rewrites(edit) => {
+                self.moved(edit);
+                Some((origin, edits + 1))
+            }
+            Revision::Close | Revision::Commit => Some((origin, edits + 1)),
+            _ => None,
+        };
+    }
+
+    /// Whether `edit` rewrites a literal placed, and only it, as another
+    /// literal on the same line.
+    fn rewrites(&self, edit: &SourceEdit) -> bool {
+        let literal = |text: &str| {
+            !text.contains('\n')
+                && matches!(
+                    parse_expr(text).map(|e| e.kind),
+                    Ok(ExprKind::Num(..) | ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Hex(_))
+                )
+        };
+        let placed = self.placed.iter().any(|(s, _)| s.file == edit.file && (s.start, s.end) == (edit.start, edit.end));
+        placed && literal(&edit.was) && literal(&edit.now)
+    }
+
+    /// Every literal known of, moved by `edit`.
+    fn moved(&mut self, edit: &SourceEdit) {
+        let after = |file: &Arc<str>, start: u32| {
+            let delta = edit.now.len() as i64 - (edit.end - edit.start) as i64;
+            match *file == edit.file && start >= edit.end && start != edit.start {
+                true => (start as i64 + delta) as u32,
+                false => start,
+            }
+        };
+        for (s, _) in &mut self.placed {
+            *s = s.after(edit);
+        }
+        for (s, _) in &mut self.spans {
+            *s = s.after(edit);
+        }
+        for (file, start) in &mut self.asked {
+            *start = after(file, *start);
+        }
+        self.users = std::mem::take(&mut self.users).into_iter().map(|((file, start), u)| ((file.clone(), after(&file, start)), u)).collect();
+    }
+
     /// How many elements of `o` each of `leaves` is a leaf of a property
     /// of, besides element `but` and those it is inside: an instance that
     /// passed a literal down to it as a prop is the same use, seen from the
@@ -315,6 +391,18 @@ impl Known {
             })
             .collect()
     }
+}
+
+/// What [`Known`] holds of an element as written: its name, its file and
+/// line, and its parent.
+type Shape = (Arc<str>, Arc<str>, u32, Option<u32>);
+
+fn shape(w: &Written) -> Shape {
+    (w.name.clone(), w.file.clone(), w.line, w.parent)
+}
+
+fn same((name, file, line, parent): &Shape, w: &Written) -> bool {
+    *name == w.name && *file == w.file && *line == w.line && *parent == w.parent
 }
 
 /// The literals each part of a document's derivations can be changed by,
@@ -812,6 +900,125 @@ mod tests {
         assert_eq!(range(1.5, Unit::None, false, true, None), (0.0, 1.0));
         assert_eq!(range(20.0, Unit::Px, false, false, None), (0.0, 40.0));
         assert_eq!(range(-2.0, Unit::None, false, false, None), (-4.0, 4.0));
+    }
+
+    /// What [`Known`] holds of a document's literals, opened to be edited,
+    /// and how it follows the edits sent to it.
+    mod known {
+        use super::*;
+        use fairlightui_core::text::FixedMetrics;
+        use fairlightui_lang::{Document, Hosted};
+
+        const DOC: &str = "lighting { key_azimuth = -35deg; key_elevation = 22deg }\nlet n = 2\nscene {\n  size = (100px, 40px)\n  row { for i in 0 .. n { stack { w = 10px + 2px; h = 10px } } }\n}\n";
+
+        struct Followed {
+            hosted: Hosted,
+            known: Known,
+        }
+
+        impl Followed {
+            fn open(name: &str) -> Followed {
+                let d = std::env::temp_dir().join(format!("fairlightui-known-{}-{name}", std::process::id()));
+                std::fs::create_dir_all(&d).unwrap();
+                let path = d.join("doc.fui");
+                std::fs::write(&path, DOC).unwrap();
+                let mut hosted = Hosted::new(Document::open(&path).unwrap_or_else(|e| panic!("{e}")));
+                hosted.set_sources(true);
+                let mut f = Followed { hosted, known: Known::default() };
+                f.read();
+                f
+            }
+
+            fn sources(&mut self) -> Arc<Sources> {
+                self.hosted.frame(0.0, &mut FixedMetrics::default()).sources.expect("asked for")
+            }
+
+            /// The newest scene read, with every literal spanned; and
+            /// whether what was known was moved into it rather than found
+            /// again, which keeps the elements it was found among.
+            fn read(&mut self) -> bool {
+                let sources = self.sources();
+                let all: Vec<Site> = self.known.placed.iter().map(|(s, _)| s.clone()).collect();
+                let all: Vec<&Site> = all.iter().collect();
+                self.known.of(&sources, &all);
+                !Arc::ptr_eq(&self.known.shape[0].0, &sources.outline.written[0].name)
+            }
+
+            /// What a page that never saw an edit knows of the newest scene.
+            fn fresh(&mut self) -> Known {
+                let sources = self.sources();
+                let mut k = Known::default();
+                k.of(&sources, &[]);
+                k
+            }
+
+            fn send(&mut self, revision: Revision) {
+                self.known.revised(&revision);
+                let _ = self.hosted.revise(revision);
+            }
+
+            /// The literal written `text`, as known.
+            fn site(&self, text: &str) -> Site {
+                self.known.placed.iter().map(|(s, _)| s.clone()).find(|s| &*s.text == text).expect("placed")
+            }
+        }
+
+        fn same(a: &Known, b: &Known) {
+            assert_eq!(a.placed, b.placed);
+            let users = |k: &Known| {
+                let mut u: Vec<_> = k.users.iter().map(|((f, s), u)| (f.to_string(), *s, u.clone())).collect();
+                u.sort();
+                u
+            };
+            assert_eq!(users(a), users(b));
+        }
+
+        #[test]
+        fn a_literal_rewritten_as_another_moves_what_is_known() {
+            let mut f = Followed::open("rewritten");
+            // Longer, so every literal after it moves.
+            let azimuth = f.site("-35deg");
+            f.send(Revision::Edit(azimuth.edit("-140deg")));
+            let width = f.site("2px");
+            f.send(Revision::Edit(width.edit("3px")));
+            f.send(Revision::Close);
+            assert!(f.read(), "moved, not found again");
+            let fresh = f.fresh();
+            same(&f.known, &fresh);
+            // And what is spanned of it too.
+            assert_eq!(f.known.spans.iter().find(|(s, _)| &*s.text == "-140deg").map(|(_, r)| *r), fresh_spans(&mut f, "-140deg"));
+        }
+
+        fn fresh_spans(f: &mut Followed, text: &str) -> Option<(f32, f32)> {
+            let sources = f.sources();
+            let k = f.fresh();
+            let site = k.placed.iter().map(|(s, _)| s.clone()).find(|s| &*s.text == text).unwrap();
+            spans_of(&sources.outline, &[&site]).first().map(|(_, r)| *r)
+        }
+
+        #[test]
+        fn anything_else_has_it_found_again() {
+            let mut f = Followed::open("else");
+            // Text that is no literal.
+            let file = f.site("-35deg").file;
+            f.send(Revision::Edit(SourceEdit { file, start: 0, end: 0, was: "".into(), now: "// above\n".into() }));
+            assert!(!f.read(), "an edit of no literal");
+            let fresh = f.fresh();
+            same(&f.known, &fresh);
+            // An undo.
+            f.send(Revision::Undo);
+            assert!(!f.read(), "an undo");
+            // A literal rewritten that builds other elements.
+            let n = f.site("2");
+            f.send(Revision::Edit(n.edit("3")));
+            assert!(!f.read(), "a count of elements");
+            let fresh = f.fresh();
+            same(&f.known, &fresh);
+            // And after that, a rewrite is followed again.
+            let azimuth = f.site("-35deg");
+            f.send(Revision::Edit(azimuth.edit("-30deg")));
+            assert!(f.read());
+        }
     }
 
     #[test]

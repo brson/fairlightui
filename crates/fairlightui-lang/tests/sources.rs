@@ -533,3 +533,53 @@ fn a_reading_lasts_until_the_document_is_read_again() {
     hosted.reload_if_changed(|_, _| {});
     assert_ne!(reading(&mut hosted, 0.0), light, "a save from elsewhere");
 }
+
+#[test]
+fn a_reading_made_by_edits_alone_keeps_the_origin_of_the_one_before() {
+    let path = dir("origin").join("doc.fui");
+    std::fs::write(&path, DOC).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    hosted.set_sources(true);
+    let read = |hosted: &mut Hosted| {
+        let s = sources(&hosted.frame(0.0, &mut FixedMetrics::default())).clone();
+        (s.reading, s.origin)
+    };
+    let (first, origin) = read(&mut hosted);
+    assert_eq!(origin, first, "opened");
+
+    // Edits, a close and a commit, each read again or not, all of one origin.
+    let scene = frame(&mut hosted);
+    let site = sources(&scene).get(fills(&scene)[0].0).unwrap().albedo.clone().unwrap();
+    hosted.revise(Revision::Edit(site.edit("#808080"))).unwrap();
+    let (edited, from) = read(&mut hosted);
+    assert_ne!(edited, first);
+    assert_eq!(from, first, "an edit");
+    let site = site.after(&site.edit("#808080"));
+    hosted.revise_all([Revision::Close, Revision::Edit(site.edit("#909090")), Revision::Commit]);
+    assert_eq!(read(&mut hosted).1, first, "a close, an edit and a commit");
+
+    // Anything else starts another.
+    hosted.revise(Revision::Undo).unwrap();
+    let (undone, from) = read(&mut hosted);
+    assert_eq!(from, undone, "an undo");
+    hosted.revise(Revision::Compare(true)).unwrap();
+    let (compared, from) = read(&mut hosted);
+    assert_eq!(from, compared, "the files beneath the drafts");
+    hosted.revise(Revision::Compare(false)).unwrap();
+    let (drafts, from) = read(&mut hosted);
+    assert_eq!(from, drafts, "the drafts again");
+    hosted.set_scheme(fairlightui_core::ui::Scheme::Light);
+    let (light, from) = read(&mut hosted);
+    assert_eq!(from, light, "another scheme");
+    let wrong = SourceEdit { was: "#nothing".into(), ..site.edit("#a0a0a0") };
+    assert!(hosted.revise(Revision::Edit(wrong)).is_err());
+    let now = sources(&frame(&mut hosted)).text.as_ref().unwrap().text.clone();
+    let at = now.find("#").unwrap() as u32;
+    let file = sources(&frame(&mut hosted)).text.as_ref().unwrap().file.clone();
+    let swap = |was: &str, now: &str| SourceEdit { file: file.clone(), start: at, end: at + was.len() as u32, was: was.into(), now: now.into() };
+    let was = &now[at as usize..at as usize + 7];
+    let refused = SourceEdit { was: "#zzzzzz".into(), ..swap(was, "#123456") };
+    hosted.revise_all([Revision::Edit(swap(was, "#123456")), Revision::Edit(refused)]);
+    let (after, from) = read(&mut hosted);
+    assert_eq!(from, after, "a batch with an edit refused");
+}

@@ -17,7 +17,7 @@
 use std::sync::Arc;
 
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{Derived, Insertion, Site, SourceEdit, Sources, UseOf, file_name};
+use fairlightui_core::source::{Derived, Insertion, Revision, Site, SourceEdit, Sources, UseOf, file_name};
 use fairlightui_lang::schema;
 
 pub use crate::literals::Line;
@@ -194,13 +194,22 @@ impl LightingPage {
         Some(self.insert.take()?.edit(&row.name, &row.derived.written))
     }
 
-    /// Everything held, moved by `edit`, which was sent: the page's own
-    /// or another's.
+    /// `revision` was sent, the page's own or another's: everything held
+    /// is moved by it, where it is an edit, and what is known of the
+    /// document's literals follows it.
+    pub fn revised(&mut self, revision: &Revision) {
+        if let Revision::Edit(edit) = revision {
+            self.moved(edit);
+        }
+        self.known.revised(revision);
+    }
+
+    /// Everything held, moved by `edit`.
     ///
     /// A scene not yet read was built before it, so it is let go of
     /// rather than read where it no longer is: the scene built after it
     /// comes.
-    pub fn moved(&mut self, edit: &SourceEdit) {
+    fn moved(&mut self, edit: &SourceEdit) {
         self.unread = None;
         self.chooser.after(edit);
         for r in &mut self.rows {

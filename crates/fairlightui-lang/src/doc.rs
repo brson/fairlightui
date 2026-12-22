@@ -596,6 +596,9 @@ pub struct Document {
     /// Which reading of its files this is, of every document's: see
     /// [`Sources::reading`].
     reading: u64,
+    /// The reading this one was made from by drafted edits alone: see
+    /// [`Sources::origin`].
+    origin: u64,
     /// Where `modules` were read from, and where a reload reads them again.
     source: DynFs,
     /// Which of each file's schemed blocks are in force.
@@ -750,8 +753,10 @@ impl Document {
         load_module(&*files, &mut modules, &mut Vec::new(), path, src)?;
         let prelude = load_prelude(&*files, &mut modules)?;
 
+        let reading = next_reading();
         let mut doc = Document {
-            reading: next_reading(),
+            reading,
+            origin: reading,
             prog: Program {
                 modules,
                 prelude,
@@ -920,6 +925,7 @@ impl Document {
         }
         self.scheme = scheme;
         self.reading = next_reading();
+        self.origin = self.reading;
         self.lighting = match self.seed() {
             Ok(rig) => rig,
             Err((m, d)) if self.mode != Mode::Lax => return Err(self.render(m, &d)),
@@ -1516,6 +1522,7 @@ impl Document {
         Sources {
             edits: 0,
             reading: self.reading,
+            origin: self.origin,
             drafted: Drafted::default(),
             picked,
             outline,
@@ -4549,7 +4556,11 @@ impl Hosted {
         let mut said = Vec::new();
         let mut reopen = false;
         let current = self.read == self.edits;
+        // Whether the drafts are read again for nothing but edits made, of
+        // the drafts the document was read from.
+        let mut edited = !self.comparing;
         for revision in revisions {
+            edited &= matches!(revision, Revision::Edit(_) | Revision::Close | Revision::Commit);
             // Any revision but a comparison is of the drafts, which are
             // shown again before it is made.
             if self.comparing && !matches!(revision, Revision::Compare(_)) {
@@ -4558,13 +4569,19 @@ impl Hosted {
             }
             match self.draft(revision) {
                 Ok(changed) => reopen |= changed,
-                Err(e) => said.push(e),
+                Err(e) => {
+                    edited = false;
+                    said.push(e);
+                }
             }
         }
         match reopen {
             true => {
-                if let Err(e) = self.reopen() {
-                    said.push(e);
+                let origin = self.doc.origin;
+                match self.reopen() {
+                    Ok(()) if edited => self.doc.origin = origin,
+                    Ok(()) => {}
+                    Err(e) => said.push(e),
                 }
             }
             // Nothing drafted changed, so a document read from the drafts

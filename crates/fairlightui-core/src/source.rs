@@ -208,6 +208,14 @@ pub struct Sources {
     /// it was; they differ only in what was made of them, as the frames of
     /// an animation do.
     pub reading: u64,
+    /// The reading the producer made this one from by edits of its drafts
+    /// alone, through as many readings as the edits took: `reading` itself
+    /// where it read its files some other way, opened them, reloaded them,
+    /// compared them or read them in another scheme, or an edit was refused
+    /// or undone. An editor that followed every edit since a reading of the
+    /// same origin knows where everything it found then is now, as far as
+    /// the edits say.
+    pub origin: u64,
     /// Where the producer's drafted edits stood when it built the scene.
     pub drafted: Drafted,
     pub picked: Vec<(Key, Picked)>,

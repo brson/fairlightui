@@ -585,12 +585,11 @@ impl Sidebar {
     fn moved(&self, revision: &Revision) {
         match revision {
             Revision::Compare(on) => self.shared.disk.set(*on),
-            Revision::Edit(edit) => {
+            _ => {
                 self.shared.disk.set(false);
-                self.shared.picker.borrow_mut().moved(edit);
-                self.shared.lighting.borrow_mut().moved(edit);
+                self.shared.picker.borrow_mut().revised(revision);
+                self.shared.lighting.borrow_mut().revised(revision);
             }
-            _ => self.shared.disk.set(false),
         }
     }
 

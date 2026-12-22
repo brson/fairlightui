@@ -37,7 +37,7 @@ use fairlightui_core::geom::Point;
 use fairlightui_core::hit::element_at;
 use fairlightui_core::material::Material;
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{Derived, MaterialSource, Site, SourceEdit, Sources};
+use fairlightui_core::source::{Derived, MaterialSource, Revision, Site, SourceEdit, Sources};
 use fairlightui_lang::literal::{self, Literal};
 use fairlightui_lang::schema::{self, Prop, Want};
 use fairlightui_lang::unit::Unit;
@@ -482,9 +482,18 @@ impl Picker {
         self.chooser.name(tree, prefer, i)
     }
 
-    /// Everything held, moved by `edit`, which was sent: the page's own
-    /// or another's.
-    pub fn moved(&mut self, edit: &SourceEdit) {
+    /// `revision` was sent, the page's own or another's: everything held
+    /// is moved by it, where it is an edit, and what is known of the
+    /// document's literals follows it.
+    pub fn revised(&mut self, revision: &Revision) {
+        if let Revision::Edit(edit) = revision {
+            self.moved(edit);
+        }
+        self.known.revised(revision);
+    }
+
+    /// Everything held, moved by `edit`.
+    fn moved(&mut self, edit: &SourceEdit) {
         self.chooser.after(edit);
         if let Some(pick) = &mut self.pick {
             pick.after(edit);
