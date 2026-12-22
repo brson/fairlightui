@@ -582,12 +582,15 @@ impl<'q> Question<'q> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Read {
     /// A name bound before the element began, in its own scope or a
-    /// caller's, as `hop` says.
-    Scoped { name: String, value: Value, hop: Hop },
+    /// caller's, as `hop` says, and how what it is bound to was made, where
+    /// that was explained: an element that says how its values were made
+    /// says it of the binding too.
+    Scoped { name: String, value: Value, how: Option<Arc<Derived>>, hop: Hop },
     /// A name no scope the reader saw bound: the prelude's palette's, or
-    /// nothing's. `hop` says which scope that was, where the element can
-    /// ask it, so that a name bound there since would be found.
-    Unscoped { name: String, shared: Option<Value>, hop: Hop },
+    /// nothing's, and how the palette's was made, as for `Scoped`. `hop`
+    /// says which scope that was, where the element can ask it, so that a
+    /// name bound there since would be found.
+    Unscoped { name: String, shared: Option<Value>, how: Option<Arc<Derived>>, hop: Hop },
     /// What the model holds at a place.
     Model(String, Option<Value>),
     /// Element `i` of what the model holds at a place, where that is a list
@@ -610,18 +613,20 @@ pub enum Read {
     Host(Option<(Size, Edges)>),
     Pointer(Id, (bool, bool)),
     Scheme(Scheme),
-    Theme(Rc<Vec<(String, Value)>>),
+    /// The theme, and how each of its entries was made, where that was
+    /// explained.
+    Theme(Rc<Vec<(String, Value)>>, Rc<Vec<Option<Arc<Derived>>>>),
 }
 
 impl Read {
     /// The same read, made where `hop` says.
     fn at(self: &Rc<Read>, hop: Hop) -> Rc<Read> {
         match &**self {
-            Read::Scoped { name, value, hop: was } if *was != hop => {
-                Rc::new(Read::Scoped { name: name.clone(), value: value.clone(), hop })
+            Read::Scoped { name, value, how, hop: was } if *was != hop => {
+                Rc::new(Read::Scoped { name: name.clone(), value: value.clone(), how: how.clone(), hop })
             }
-            Read::Unscoped { name, shared, hop: was } if *was != hop => {
-                Rc::new(Read::Unscoped { name: name.clone(), shared: shared.clone(), hop })
+            Read::Unscoped { name, shared, how, hop: was } if *was != hop => {
+                Rc::new(Read::Unscoped { name: name.clone(), shared: shared.clone(), how: how.clone(), hop })
             }
             _ => self.clone(),
         }
@@ -642,7 +647,7 @@ impl Read {
             Read::Host(_) => Question::Host,
             Read::Pointer(id, _) => Question::Pointer(*id),
             Read::Scheme(_) => Question::Scheme,
-            Read::Theme(_) => Question::Theme,
+            Read::Theme(..) => Question::Theme,
         }
     }
 }
@@ -936,12 +941,13 @@ impl<'a> Env<'a> {
     /// where the element that asked them begins this time.
     pub fn still(&self, reads: &[Rc<Read>]) -> bool {
         reads.iter().all(|r| match &**r {
-            Read::Scoped { name, value, hop } => {
-                hop.and_then(|k| self.caller(k)).is_some_and(|e| e.find_scoped(name) == Some(value))
-            }
-            Read::Unscoped { name, shared, hop } => {
+            Read::Scoped { name, value, how, hop } => hop
+                .and_then(|k| self.caller(k))
+                .is_some_and(|e| e.find_scoped(name) == Some(value) && e.explained_scoped(name) == *how),
+            Read::Unscoped { name, shared, how, hop } => {
                 hop.is_none_or(|k| self.caller(k).is_some_and(|e| e.find_scoped(name).is_none()))
                     && self.find_shared(name) == shared.as_ref()
+                    && self.explained_shared(name) == *how
             }
             Read::Model(at, v) => self.inputs.model.get(at) == v.as_ref(),
             Read::Element(at, i, v, default) => {
@@ -956,7 +962,10 @@ impl<'a> Env<'a> {
             Read::Host(h) => self.inputs.host == *h,
             Read::Pointer(id, at) => (self.inputs.hover == Some(*id), self.inputs.pressed.contains(id)) == *at,
             Read::Scheme(s) => self.inputs.scheme == *s,
-            Read::Theme(t) => Rc::ptr_eq(t, &self.theme) || **t == *self.theme,
+            Read::Theme(t, how) => {
+                (Rc::ptr_eq(t, &self.theme) || **t == *self.theme)
+                    && (Rc::ptr_eq(how, &self.explained.theme) || **how == *self.explained.theme)
+            }
         })
     }
 
@@ -1037,7 +1046,7 @@ impl<'a> Env<'a> {
                 Read::Scheme(_) => {
                     let _ = self.scheme();
                 }
-                Read::Theme(_) => {
+                Read::Theme(..) => {
                     let _ = self.theme();
                 }
             }
@@ -1082,7 +1091,11 @@ impl<'a> Env<'a> {
         if let Some(f) = trace.open.borrow_mut().last_mut() {
             let at = Where::Bound { scope: self.scope, at, file: Rc::as_ptr(&self.file) };
             let q = Question::Scoped(name, None);
-            f.note(q, q.base(), at, |hop| Rc::new(Read::Scoped { name: name.to_string(), value: v.clone(), hop }));
+            let how = match at {
+                Where::Bound { at: Some(i), .. } => self.explained.locals.get(i).cloned().flatten(),
+                _ => self.file.position(name).and_then(|i| self.explained.file.get(i).cloned().flatten()),
+            };
+            f.note(q, q.base(), at, |hop| Rc::new(Read::Scoped { name: name.to_string(), value: v.clone(), how: how.clone(), hop }));
         }
     }
 
@@ -1099,7 +1112,7 @@ impl<'a> Env<'a> {
         if let Some(f) = trace.open.borrow_mut().last_mut() {
             let q = Question::Unscoped(name, None);
             f.note(q, q.base(), Where::Unbound { scope: self.scope }, |hop| {
-                Rc::new(Read::Unscoped { name: name.to_string(), shared: shared.cloned(), hop })
+                Rc::new(Read::Unscoped { name: name.to_string(), shared: shared.cloned(), how: self.explained_shared(name), hop })
             });
         }
     }
@@ -1239,7 +1252,7 @@ impl<'a> Env<'a> {
 
     /// The theme in force.
     pub fn theme(&self) -> &Rc<Vec<(String, Value)>> {
-        self.read_everywhere(Question::Theme, || Read::Theme(self.theme.clone()));
+        self.read_everywhere(Question::Theme, || Read::Theme(self.theme.clone(), self.explained.theme.clone()));
         &self.theme
     }
 
@@ -1290,6 +1303,22 @@ impl<'a> Env<'a> {
         if let Some(at) = self.file.position(name) {
             return self.explained.file.get(at).cloned().flatten();
         }
+        let at = self.shared.iter().rposition(|(k, _)| k == name)?;
+        self.explained.shared.get(at).cloned().flatten()
+    }
+
+    /// How what `name` is bound to by this scope's file or its blocks was
+    /// made, where that was explained, read as nothing.
+    fn explained_scoped(&self, name: &str) -> Option<Arc<Derived>> {
+        if let Some(at) = self.locals.iter().rposition(|(k, _)| k == name) {
+            return self.explained.locals.get(at).cloned().flatten();
+        }
+        self.explained.file.get(self.file.position(name)?).cloned().flatten()
+    }
+
+    /// How what `name` is in the prelude's palette was made, where that was
+    /// explained, read as nothing.
+    fn explained_shared(&self, name: &str) -> Option<Arc<Derived>> {
         let at = self.shared.iter().rposition(|(k, _)| k == name)?;
         self.explained.shared.get(at).cloned().flatten()
     }

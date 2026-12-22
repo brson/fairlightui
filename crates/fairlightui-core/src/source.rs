@@ -211,8 +211,9 @@ pub struct Sources {
     /// Where the producer's drafted edits stood when it built the scene.
     pub drafted: Drafted,
     pub picked: Vec<(Key, Picked)>,
-    /// The elements the scene was built from, as written.
-    pub outline: Outline,
+    /// The elements the scene was built from, as written; shared with the
+    /// producer, whose next frame copies what it keeps of it.
+    pub outline: Arc<Outline>,
     pub rig: Rig,
     /// The producer's own file as drafted, edits it could not read
     /// included: what an editor of its text shows, which the rest of what
@@ -281,10 +282,11 @@ pub struct Field {
 /// what it came to, and the parts it was made from, down to the literals
 /// written in a file.
 ///
-/// A part another reaches too, a name read twice, is the same `Arc`. The
-/// literals that can change the value are [`Derived::literals`]; see
-/// `botdocs/plan-derivations.md` for the calculus this follows.
-#[derive(Clone, PartialEq, Debug)]
+/// A part another reaches too, a name read twice, is the same `Arc`, which
+/// two are compared by before what they hold. The literals that can change
+/// the value are [`Derived::literals`]; see `botdocs/plan-derivations.md`
+/// for the calculus this follows.
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Derived {
     pub written: Arc<str>,
     pub value: Arc<str>,
@@ -305,7 +307,7 @@ pub struct Derived {
 }
 
 /// What made a value, one step.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum How {
     /// A literal written in a file: what an editor changes.
     Literal(Site),

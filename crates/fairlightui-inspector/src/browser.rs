@@ -235,7 +235,7 @@ impl Tree {
     }
 
     fn outline(&self) -> Option<&Outline> {
-        self.sources.as_deref().map(|s| &s.outline)
+        self.sources.as_deref().map(|s| &*s.outline)
     }
 
     fn ident(&self, i: usize) -> Option<Ident> {

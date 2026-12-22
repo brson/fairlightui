@@ -62,12 +62,14 @@ pub fn work(doc: &mut Document, scene: &Scene, round: usize) -> usize {
 /// kept is laid out as one from nothing.
 ///
 /// Every frame is checked under [`Reuse::Verify`], so an element that read
-/// what it read the frame before must build what it built: between rounds
+/// what it read the frame before must build what it built, and, as every
+/// frame says where everything was written, say what it said: between rounds
 /// the pointer moves over the controls, the scheme and the window change,
 /// and one frame is drawn again with nothing changed.
 pub fn exercise(doc: &mut Document, src: &str, about: &str) -> usize {
     let fail = |e: &str| -> ! { panic!("{about}\n{e}") };
     doc.set_reuse(Reuse::Verify);
+    doc.set_sources(true);
     draw_shaped(doc).unwrap_or_else(|e| fail(&e));
     let mut worked = 0;
     for round in 0..ROUNDS {

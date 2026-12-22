@@ -275,9 +275,8 @@ struct Said {
     /// How long each list was when the tree was built, before what is
     /// decided over the whole of it.
     built: Cell<Option<Marks>>,
-    /// Whether to note what each element's `finish` was made from, into
-    /// `picked`. Only ever for a pass that reuses nothing, which builds
-    /// every element.
+    /// Whether to note where everything was written and how each value was
+    /// made, into `picked`, `outline` and `uses`.
     sources: Cell<bool>,
     /// Each node an element with a `finish` built, the element's name,
     /// where its `finish` is written and in which module, and the literals
@@ -354,6 +353,9 @@ struct Memo {
     instances: Vec<Seen>,
     unwritten: Vec<(String, Value)>,
     warnings: Vec<(usize, Diag)>,
+    picked: Vec<Finished>,
+    /// The frame's outline and uses, where it said them.
+    outline: Arc<Outline>,
 }
 
 /// One element of a frame, as the next frame asks after it.
@@ -402,6 +404,9 @@ struct Marks {
     instances: usize,
     unwritten: usize,
     warnings: usize,
+    picked: usize,
+    outline: usize,
+    uses: usize,
 }
 
 impl Marks {
@@ -415,6 +420,9 @@ impl Marks {
             instances: self.instances - from.instances + to.instances,
             unwritten: self.unwritten - from.unwritten + to.unwritten,
             warnings: self.warnings - from.warnings + to.warnings,
+            picked: self.picked - from.picked + to.picked,
+            outline: self.outline - from.outline + to.outline,
+            uses: self.uses - from.uses + to.uses,
         }
     }
 }
@@ -458,6 +466,9 @@ impl Said {
             instances: self.instances.borrow().len(),
             unwritten: self.unwritten.borrow().len(),
             warnings: self.warnings.borrow().len(),
+            picked: self.picked.borrow().len(),
+            outline: self.outline.borrow().len(),
+            uses: self.uses.borrow().len(),
         }
     }
 
@@ -474,6 +485,23 @@ impl Said {
         self.instances.borrow_mut().extend_from_slice(&last.instances[from.instances..to.instances]);
         self.unwritten.borrow_mut().extend_from_slice(&last.unwritten[from.unwritten..to.unwritten]);
         self.warnings.borrow_mut().extend_from_slice(&last.warnings[from.warnings..to.warnings]);
+        self.picked.borrow_mut().extend(
+            last.picked[from.picked..to.picked].iter().map(|(n, name, at, lits)| (shift(*n), *name, *at, lits.clone())),
+        );
+        // Inside what is being written now, as the element was when it was
+        // built, and what is inside it inside it as it was.
+        let mut outline = self.outline.borrow_mut();
+        let (start, around) = (outline.len() as u32, self.writing.get());
+        let shift = |n: u32| (n as usize - at.nodes.start + base) as u32;
+        outline.extend(last.outline.written[from.outline..to.outline].iter().map(|w| WrittenDown {
+            parent: match w.parent {
+                Some(p) if p as usize >= from.outline => Some(p - from.outline as u32 + start),
+                _ => around,
+            },
+            nodes: shift(w.nodes.start)..shift(w.nodes.end),
+            ..w.clone()
+        }));
+        self.uses.borrow_mut().extend_from_slice(&last.outline.uses[from.uses..to.uses]);
     }
 }
 
@@ -1331,8 +1359,7 @@ impl Document {
             hover: pointer.0,
             pressed: &pointer.1,
         };
-        // Saying where every finish was written takes every element built.
-        let reuse = if self.sources { Reuse::Off } else { self.reuse };
+        let reuse = self.reuse;
         let kept = self.memo.borrow();
         let last = (reuse != Reuse::Off).then_some(&*kept);
         let (scene, said) = self.pass_after(reuse, last, |pass| {
@@ -1357,6 +1384,8 @@ impl Document {
                     instances: said.instances.borrow().clone(),
                     unwritten: said.unwritten.borrow().clone(),
                     warnings: said.warnings.borrow().clone(),
+                    picked: said.picked.take(),
+                    outline: sources.as_ref().map(|s| s.outline.clone()).unwrap_or_default(),
                     ..said.memo.take()
                 },
                 Err(_) => Memo::default(),
@@ -1380,8 +1409,9 @@ impl Document {
     /// Say from the next frame on where each finish was written, on the
     /// scene, or stop: see [`fairlightui_core::source`].
     ///
-    /// Every element of a frame that says is built, none kept from the
-    /// last, so it costs what [`Reuse::Off`] does.
+    /// An element kept from the last frame says what it said then, so it
+    /// is kept only where how everything it read was made, not only what
+    /// it came to, is as it was.
     pub fn set_sources(&mut self, on: bool) {
         self.sources = on;
         *self.memo.get_mut() = Memo::default();
@@ -1411,11 +1441,11 @@ impl Document {
                 ))
             })
             .collect();
-        let outline = Outline {
+        let outline = Arc::new(Outline {
             written: said.outline.take(),
             keys: (0..tree.len()).map(|i| tree.node(NodeId(i as u32)).key.unwrap_or(fairlightui_core::node::Key::ROOT)).collect(),
             uses: said.uses.take(),
-        };
+        });
         Sources {
             edits: 0,
             reading: self.reading,
@@ -1593,6 +1623,7 @@ impl Document {
     /// the element where they part.
     fn verify_reuse(&self, inputs: Inputs<'_>, said: &Said) {
         let (whole, again) = self.pass(|pass| {
+            pass.said.sources.set(self.sources);
             let mut b = Builder::new();
             self.build_scene(pass, inputs, &mut b).expect("the frame built once builds again");
             b
@@ -1622,6 +1653,12 @@ impl Document {
         same("instances", said.instances.borrow()[..end.instances] == again.instances.borrow()[..]);
         same("unwritten slots", said.unwritten.borrow()[..end.unwritten] == again.unwritten.borrow()[..]);
         same("warnings", said.warnings.borrow()[..end.warnings] == again.warnings.borrow()[..]);
+        same("finishes", said.picked.borrow()[..end.picked] == again.picked.borrow()[..]);
+        // Laid out only once the frame is built.
+        let unplaced = |w: &WrittenDown| WrittenDown { rect: None, ..w.clone() };
+        let outline: Vec<WrittenDown> = said.outline.borrow()[..end.outline].iter().map(unplaced).collect();
+        same("outline", outline == *again.outline.borrow());
+        same("uses", said.uses.borrow()[..end.uses] == again.uses.borrow()[..]);
     }
 
     /// Every `field`'s text measured, which is not possible until it is laid
@@ -1976,8 +2013,14 @@ impl<'p> Pass<'p> {
         };
         match &e.kind {
             K::Num(..) | K::Int(_) | K::Bool(_) | K::Hex(_) => {}
-            K::Name(n) => note(env.explained(n)),
+            // Read, though nothing is made of it, so an element kept from
+            // the last frame holds what this held only while it is so.
+            K::Name(n) => {
+                let _ = env.get(n);
+                note(env.explained(n))
+            }
             K::Field(base, k) if matches!(&base.kind, K::Name(r) if r == "theme") && env.get("theme").is_none() => {
+                let _ = env.theme();
                 note(env.explained_theme(k))
             }
             K::Field(base, _) => self.unbuilt_reads(base, env),
