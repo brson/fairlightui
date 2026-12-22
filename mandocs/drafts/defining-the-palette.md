@@ -274,7 +274,7 @@ Each section has 8 gray levels,
 8 colors, pure black and white, and brown.
 
 They grays were easy to define.
-I gave them equal spacing in linear RGB from black to (perceptual) white.
+I gave them equal spacing from black to perceptual white.
 (White in this system is not #ffffff. A tone-mapping curve bends bright
 colors up into brighter than white territory).
 
@@ -284,7 +284,9 @@ different depths or layers of the UI will naturally get a similar
 progression when switching modes.
 Apple does this as well.
 
-<!-- insert swatches/grays.fui -->
+```fui-demo
+swatches/grays.fui
+```
 
 The colors I defined through formulas over built-in color transformation functions,
 such that the dark mode and light mode are defined
@@ -339,7 +341,9 @@ that my perceptual judgement shifted and I didn't trust myself to continue.
 I ended up doing quick passes over every color then setting the project aside overnight.
 There is a similar phenomenon in audio mixing.
 
-<!-- todo insert swatches/colors.fui here -->
+```fui-demo
+swatches/colors.fui
+```
 
 
 
