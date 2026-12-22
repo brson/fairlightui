@@ -284,7 +284,7 @@ different depths or layers of the UI will naturally get a similar
 progression when switching modes.
 Apple does this as well.
 
-<!-- todo put a gray swatch here -->
+<!-- insert swatches/grays.fui -->
 
 The colors I defined through formulas over built-in color transformation functions,
 such that the dark mode and light mode are defined
@@ -296,40 +296,38 @@ I initialized these transformations and offsets to no-op
 in preparation for choosing them visually.
 
 ```fairlightui
-// todo rename to "baseline"
-let luminance_static = 0.74
-let chroma_static = 0.16
+let luminance_baseline = 0.7402
+let chroma_baseline = 0.1673
 
-// todo initialize these hues algorithmically
-let red_static = oklch(luminance_static + 0, chroma_static + 0, 23.0deg)
-let orange_static = oklch(luminance_static + 0, chroma_static + 0, 58.0deg)
-let yellow_static = oklch(luminance_static + 0, chroma_static + 0, 101.1deg)
-let green_static = oklch(luminance_static + 0, chroma_static + 0, 144.2deg)
-let cyan_static = oklch(luminance_static + 0, chroma_static + 0, 210.2deg)
-let blue_static = oklch(luminance_static + 0, chroma_static + 0, 253.743deg)
-let purple_static = oklch(luminance_static + 0, chroma_static + 0, 310.8deg)
-let pink_static = oklch(luminance_static + 0, chroma_static + 0, 359.8deg)
-let brown_static = oklch(luminance_static + 0, chroma_static + -0, 54.3deg)
+let red_baseline = oklch(luminance_baseline + -0.156, chroma_baseline + 0.033, 23.0deg)
+let orange_baseline = oklch(luminance_baseline + -0.015, chroma_baseline + 0.005, 58.7deg)
+let yellow_baseline = oklch(luminance_baseline + 0.119, chroma_baseline + 0.177, 101.1deg)
+let green_baseline = oklch(luminance_baseline + 0.026, chroma_baseline + 0.066, 144.2deg)
+let cyan_baseline = oklch(luminance_baseline + 0.061, chroma_baseline + -0.027, 212.5deg)
+let blue_baseline = oklch(luminance_baseline + -0.061, chroma_baseline + -0.013, 250.8deg)
+let purple_baseline = oklch(luminance_baseline + -0.082, chroma_baseline + 0.055, 310.8deg)
+let pink_baseline = oklch(luminance_baseline + -0.073, chroma_baseline + 0.044, 358.4deg)
+let brown_baseline = oklch(luminance_baseline + -0.136, chroma_baseline + -0.0773, 54.3deg)
 
-let red_dark = lighten(red_static, 0.0)
-let orange_dark = lighten(orange_static, 0.0)
-let yellow_dark = lighten(yellow_static, 0.0)
-let green_dark = lighten(green_static, 0.0)
-let cyan_dark = lighten(cyan_static, 0.0)
-let blue_dark = lighten(blue_static, 0.0)
-let purple_dark = lighten(purple_static, 0.0)
-let pink_dark = lighten(pink_static, 0.0)
-let brown_dark = lighten(brown_static, 0.0)
+let red_dark = desaturate(lighten(red_baseline, 0.077), 0.006)
+let orange_dark = desaturate(lighten(orange_baseline, 0.018), 0.014)
+let yellow_dark = desaturate(lighten(yellow_baseline, 0.02), 0.01)
+let green_dark = desaturate(lighten(green_baseline, 0.092), 0.014)
+let cyan_dark = desaturate(lighten(cyan_baseline, 0.077), 0.038)
+let blue_dark = desaturate(lighten(blue_baseline, 0.052), 0.02)
+let purple_dark = desaturate(lighten(purple_baseline, 0.079), 0.03)
+let pink_dark = desaturate(lighten(pink_baseline, 0.038), 0.03)
+let brown_dark = desaturate(lighten(brown_baseline, 0.079), 0.0)
 
-let red_light = darken(red_static, 0.0)
-let orange_light = darken(orange_static, 0.0)
-let yellow_light = darken(yellow_static, 0.0)
-let green_light = darken(green_static, 0.0)
-let cyan_light = darken(cyan_static, 0.0)
-let blue_light = darken(blue_static, 0.0)
-let purple_light = darken(purple_static, 0.0)
-let pink_light = darken(pink_static, 0.0)
-let brown_light = darken(brown_static, 0.0)
+let red_light = saturate(darken(red_baseline, 0.027), 0.0)
+let orange_light = saturate(darken(orange_baseline, 0.021), 0.0)
+let yellow_light = saturate(darken(yellow_baseline, 0.035), 0.0)
+let green_light = saturate(darken(green_baseline, 0.03), 0.0)
+let cyan_light = saturate(darken(cyan_baseline, 0.02), 0.0)
+let blue_light = saturate(darken(blue_baseline, 0.008), 0.0)
+let purple_light = saturate(darken(purple_baseline, 0.008), 0.0)
+let pink_light = saturate(darken(pink_baseline, 0.007), 0.0)
+let brown_light = saturate(darken(brown_baseline, 0.038), 0.0)
 ```
 
 Using FairlightUI's built-in editor I adjusted all these terms
@@ -341,7 +339,7 @@ that my perceptual judgement shifted and I didn't trust myself to continue.
 I ended up doing quick passes over every color then setting the project aside overnight.
 There is a similar phenomenon in audio mixing.
 
-
+<!-- todo insert swatches/colors.fui here -->
 
 
 
