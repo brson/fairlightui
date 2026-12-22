@@ -171,6 +171,14 @@ impl Editor {
             .collect();
     }
 
+    /// Select each of `ranges`, which are in order and apart, its caret at
+    /// its end: matches found, the first of which is shown.
+    pub fn select(&mut self, ranges: &[Range<usize>]) {
+        assert!(!ranges.is_empty(), "something to select");
+        self.end_run();
+        self.set_spans(ranges.iter().map(|r| Span::new(r.start, r.end)).collect());
+    }
+
     /// Put one caret at `at`, or extend the last selection to it.
     pub fn click(&mut self, at: usize, extend: bool) {
         self.end_run();

@@ -10,7 +10,8 @@ use fairlightui_core::ui::Clipboard;
 
 use crate::colour::{Colourer, Colours};
 use crate::editor::{Command, Editor};
-use crate::keymap;
+use crate::keymap::{self, Find};
+use crate::search::Query;
 use crate::viewport::Viewport;
 
 /// How many lines a wheel notch scrolls.
@@ -22,6 +23,10 @@ const CARET: f32 = 2.0;
 /// The scrollbar's width, and its thumb's shortest.
 const BAR: f32 = 8.0;
 const THUMB_MIN: f32 = 16.0;
+
+/// What the find bar says before the query, and the space about its line.
+const FIND: &str = "find: ";
+const FIND_PAD: f32 = 4.0;
 
 /// How a view looks: its font, measured, and its finishes.
 #[derive(Clone, Debug)]
@@ -39,6 +44,9 @@ pub struct Look {
     pub thumb: Finish,
     pub selection: Finish,
     pub caret: Finish,
+    /// Behind every match of a search in view, and the find bar.
+    pub found: Finish,
+    pub find_bar: Finish,
 }
 
 impl Look {
@@ -58,6 +66,8 @@ impl Look {
             thumb: Color::hex(0x4a4a56).into(),
             selection: Color::hex(0x3a4a6a).into(),
             caret: Color::hex(0xe8e8f0).into(),
+            found: Color::hex(0x4a4430).into(),
+            find_bar: Color::hex(0x2e2e36).into(),
         }
     }
 }
@@ -76,6 +86,27 @@ pub struct View {
     id: Id,
     colours: Option<Colours>,
     colourer: Option<Colourer>,
+    /// The find bar, while it is open.
+    finding: Option<Finding>,
+    /// What was last looked for, which Ctrl+G goes on looking for with the
+    /// bar closed.
+    query: Option<Query>,
+    found: Found,
+}
+
+/// The find bar, open: what is typed into it, and where the search began,
+/// which typing into it looks on from.
+struct Finding {
+    typed: String,
+    from: usize,
+}
+
+/// Every match of the query in one version of the text.
+#[derive(Default)]
+struct Found {
+    version: u64,
+    text: String,
+    matches: Vec<Range<usize>>,
 }
 
 impl View {
@@ -90,6 +121,9 @@ impl View {
             id,
             colours: None,
             colourer: None,
+            finding: None,
+            query: None,
+            found: Found::default(),
         }
     }
 
@@ -133,12 +167,34 @@ impl View {
         if let Some(c) = &mut self.colourer {
             c.ask(self.editor.buffer());
         }
+        self.find_all();
     }
 
-    /// Draw it `size`, gutter and scrollbar included.
+    /// Draw it `size`, gutter, scrollbar and find bar included.
     pub fn resize(&mut self, size: Size) {
         self.size = size;
-        self.viewport.set_height(self.editor.buffer(), size.h);
+        self.viewport.set_height(self.editor.buffer(), self.text_h());
+    }
+
+    /// How tall the find bar is drawn, while it is open.
+    fn find_h(&self) -> f32 {
+        if self.finding.is_some() { self.look.line + 2.0 * FIND_PAD } else { 0.0 }
+    }
+
+    /// How tall the text is drawn: all of the view but the find bar.
+    fn text_h(&self) -> f32 {
+        (self.size.h - self.find_h()).max(0.0)
+    }
+
+    /// What is typed into the find bar, while it is open.
+    pub fn finding(&self) -> Option<&str> {
+        self.finding.as_ref().map(|f| f.typed.as_str())
+    }
+
+    /// Every match of what was last looked for, in order, as of when the
+    /// find bar was last open.
+    pub fn matches(&self) -> &[Range<usize>] {
+        &self.found.matches
     }
 
     pub fn scroll_by(&mut self, dy: f64) {
@@ -161,12 +217,28 @@ impl View {
         if let Some(c) = &mut self.colourer {
             c.ask(self.editor.buffer());
         }
+        self.find_all();
         heard
     }
 
     fn hear(&mut self, action: &Action, clipboard: &mut dyn Clipboard) -> bool {
         let text = self.text_id();
         match action {
+            Action::Key { id, press } if *id == text && let Some(find) = keymap::find(*press, self.finding.is_some()) => {
+                self.find(find, clipboard);
+            }
+            // Typed while the find bar is open, it is looked for.
+            Action::Type { id, text: typed } if *id == text && self.finding.is_some() => {
+                let typed: String = typed.as_str().chars().filter(|c| !c.is_control()).collect();
+                self.finding.as_mut().expect("open").typed.push_str(&typed);
+                self.look_again();
+            }
+            // Any other key, or a click in the text, closes it and is the
+            // text's.
+            Action::Key { id, .. } | Action::Caret { id, .. } if *id == text && self.finding.is_some() => {
+                self.close_find();
+                return self.hear(action, clipboard);
+            }
             &Action::SetValue { id, normalized } if id == text || id == self.bar_id() => {
                 self.viewport.set_fraction(self.editor.buffer(), 1.0 - normalized);
             }
@@ -201,6 +273,116 @@ impl View {
         true
     }
 
+    /// Do what a key asks of a search.
+    fn find(&mut self, find: Find, clipboard: &mut dyn Clipboard) {
+        let text = self.editor.buffer().text();
+        let spans = self.editor.spans();
+        match find {
+            Find::Open => {
+                // What is selected, if it is some of one line, is looked
+                // for; otherwise what was last.
+                let first = spans[0].range();
+                let selected: String = text.chunks_in(first.clone()).collect();
+                let typed = match spans.len() == 1 && !selected.is_empty() && !selected.contains('\n') {
+                    true => selected,
+                    false => self.query.as_ref().map(|q| q.text().to_string()).unwrap_or_default(),
+                };
+                self.finding = Some(Finding { typed, from: first.start });
+                self.resize(self.size);
+                self.look_again();
+            }
+            Find::Next | Find::Previous => {
+                let Some(q) = &self.query else { return };
+                let found = match find {
+                    Find::Next => q.next(text, spans[0].range().end),
+                    _ => q.previous(text, spans[0].range().start),
+                };
+                if let Some(r) = found {
+                    self.editor.select(&[r]);
+                    self.reveal();
+                }
+            }
+            Find::All => {
+                self.find_all();
+                if !self.found.matches.is_empty() {
+                    let all = self.found.matches.clone();
+                    self.editor.select(&all);
+                    self.reveal();
+                }
+                self.close_find();
+            }
+            Find::Close => self.close_find(),
+            Find::Erase { all } => {
+                let typed = &mut self.finding.as_mut().expect("open").typed;
+                match all {
+                    true => typed.clear(),
+                    false => {
+                        typed.pop();
+                    }
+                }
+                self.look_again();
+            }
+            Find::Paste => {
+                if let Some(pasted) = clipboard.get() {
+                    let line = pasted.split(['\n', '\r']).next().unwrap_or_default().to_string();
+                    self.finding.as_mut().expect("open").typed.push_str(&line);
+                    self.look_again();
+                }
+            }
+        }
+    }
+
+    /// Look for what is typed into the find bar from where the search
+    /// began: the first match there or after it is selected, and where
+    /// there is none the selection stays as it is.
+    fn look_again(&mut self) {
+        let finding = self.finding.as_ref().expect("open");
+        self.query = Query::new(&finding.typed);
+        let from = finding.from.min(self.editor.buffer().len());
+        if let Some(r) = self.query.as_ref().and_then(|q| q.next(self.editor.buffer().text(), from)) {
+            self.editor.select(&[r]);
+            self.reveal();
+        }
+    }
+
+    fn close_find(&mut self) {
+        self.finding = None;
+        self.resize(self.size);
+    }
+
+    /// Find every match of the query while the find bar is open, if the
+    /// text or the query changed since they were last found: with it
+    /// closed, typing does not search the text a key.
+    fn find_all(&mut self) {
+        if self.finding.is_none() {
+            return;
+        }
+        let s = self.editor.buffer();
+        let query = self.query.as_ref().map_or("", |q| q.text());
+        if self.found.version == s.version() && self.found.text == query {
+            return;
+        }
+        self.found = Found {
+            version: s.version(),
+            text: query.to_string(),
+            matches: self.query.as_ref().map(|q| q.matches(s.text(), 0..s.len())).unwrap_or_default(),
+        };
+    }
+
+    /// What the find bar says of the matches: which of them is selected,
+    /// and how many there are.
+    fn found_said(&self) -> String {
+        let all = &self.found.matches;
+        let first = self.editor.spans()[0].range();
+        match all.binary_search_by_key(&first.start, |r| r.start) {
+            _ if self.query.is_none() => String::new(),
+            _ if all.is_empty() => "no matches".into(),
+            Ok(i) if all[i] == first => format!("{} of {}", i + 1, all.len()),
+            _ if all.len() == 1 => "1 match".into(),
+            _ => format!("{} matches", all.len()),
+        }
+    }
+
     /// Scroll the last caret into view.
     fn reveal(&mut self) {
         let s = self.editor.buffer();
@@ -216,11 +398,24 @@ impl View {
     }
 
     /// The view, filling its parent: the gutter, the text and the
-    /// scrollbar, in a row.
+    /// scrollbar, in a row, and below them the find bar while it is open.
     pub fn build(&self, b: &mut Builder) {
+        b.child(Node::fill(Style::column().fill(), self.look.ground), |b| {
+            self.text_row(b);
+            if let Some(f) = &self.finding {
+                self.find_bar(b, f);
+            }
+        });
+    }
+
+    /// The gutter, the text and the scrollbar, in a row as wide as the
+    /// view and as tall as the text is drawn.
+    fn text_row(&self, b: &mut Builder) {
         let (s, v, look) = (&**self.editor.buffer(), &self.viewport, &self.look);
         let rows = v.rows(s);
         let (selections, carets) = self.marks(rows.clone(), v.first_top(s));
+        let found = self.found_marks(rows.clone(), v.first_top(s));
+        let text_h = self.text_h();
         let top = v.first_top(s);
         let gutter = self.gutter();
         let gap = 2.0 * look.advance;
@@ -244,11 +439,11 @@ impl View {
         let value = 1.0 - v.fraction(s);
         let max = v.max_y(s) as f32;
         let wheel = if max == 0.0 { 0.0 } else { (NOTCH_LINES * look.line / max).min(1.0) };
-        let thumb = (v.shown(s) * self.size.h).max(THUMB_MIN).min(self.size.h);
-        let travel = self.size.h - thumb;
+        let thumb = (v.shown(s) * text_h).max(THUMB_MIN).min(text_h);
+        let travel = text_h - thumb;
         let display = format!("line {}", v.rows(s).start + 1);
 
-        b.child(Node::fill(Style::row().fill(), look.ground), |b| {
+        b.child(Node::new(Style::row().w(self.size.w).h(text_h)), |b| {
             b.leaf(Node {
                 style: Style::stack().w(gutter).margin(Edges { right: gap, ..Edges::default() }),
                 paint: lines_paint(numbers, Arc::from([]), look, TextAlign::Right, top, look.numbers),
@@ -263,6 +458,9 @@ impl View {
                     .control(Control { travel: Travel::None, wheel, stroke: false }),
             );
             b.child(text, |b| {
+                for r in found {
+                    b.leaf(Node::fill(Style::stack().at(r.x, r.y).size(r.w, r.h), look.found));
+                }
                 for r in selections {
                     b.leaf(Node::fill(Style::stack().at(r.x, r.y).size(r.w, r.h), look.selection));
                 }
@@ -296,9 +494,52 @@ impl View {
             );
         });
     }
+
+    /// The find bar: what is typed into it, a caret after it, and what was
+    /// found, along the view's foot.
+    fn find_bar(&self, b: &mut Builder, f: &Finding) {
+        let look = &self.look;
+        let typed = format!("{FIND}{}", f.typed);
+        let caret = FIND_PAD + typed.chars().count() as f32 * look.advance;
+        b.child(Node::fill(Style::stack().w(self.size.w).h(self.find_h()), look.find_bar), |b| {
+            let line = |text: String, align, finish| Node {
+                style: Style::inset_fill(FIND_PAD),
+                paint: lines_paint(Arc::from([Str::from(text)]), Arc::from([]), look, align, 0.0, finish),
+                ..Default::default()
+            };
+            b.leaf(line(typed, TextAlign::Left, look.text));
+            b.leaf(line(self.found_said(), TextAlign::Right, look.numbers));
+            b.leaf(Node::fill(Style::stack().at(caret, FIND_PAD).size(CARET, look.line), look.caret));
+        });
+    }
 }
 
 impl View {
+    /// The matches' rectangles on `rows`, the first of which is at `top`,
+    /// while the find bar is open.
+    fn found_marks(&self, rows: Range<usize>, top: f32) -> Vec<Rect> {
+        let text = self.editor.buffer().text();
+        if self.finding.is_none() || rows.is_empty() {
+            return Vec::new();
+        }
+        let shown = text.line_range(rows.start).start..text.line_range(rows.end - 1).end;
+        let all = &self.found.matches;
+        let first = all.partition_point(|r| r.end < shown.start);
+        let mut out = Vec::new();
+        for r in all[first..].iter().take_while(|r| r.start <= shown.end) {
+            let (from, to) = (text.offset_to_point(r.start).row, text.offset_to_point(r.end).row);
+            for row in from.max(rows.start)..=to.min(rows.end - 1) {
+                let l = text.line_range(row);
+                let (a, z) = (r.start.max(l.start), r.end.min(l.end));
+                let y = top + (row - rows.start) as f32 * self.look.line;
+                let x = self.editor.column_of(a) as f32 * self.look.advance;
+                let w = (self.editor.column_of(z) - self.editor.column_of(a)) as f32 * self.look.advance;
+                out.push(Rect::new(x, y, w, self.look.line));
+            }
+        }
+        out
+    }
+
     /// The selections' rectangles on `rows`, the first of which is at
     /// `top`, and the carets', within the text's box.
     fn marks(&self, rows: std::ops::Range<usize>, top: f32) -> (Vec<Rect>, Vec<Rect>) {

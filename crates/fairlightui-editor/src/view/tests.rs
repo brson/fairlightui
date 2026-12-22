@@ -230,3 +230,141 @@ fn the_text_is_drawn_in_its_colours_moved_through_the_edits_since() {
     view.set_colours(first);
     assert_eq!(lines(&view)[0].1, [(0, 1), (9, 11)]);
 }
+
+/// What a view with a find bar is sent, and what it has selected.
+struct Finding {
+    view: View,
+    clipboard: LocalClipboard,
+}
+
+impl Finding {
+    fn new(text: &str) -> Finding {
+        let mut view = View::new(Buffer::new(text), look(), Id::new("code"));
+        view.resize(Size::new(400.0, 300.0));
+        Finding { view, clipboard: LocalClipboard::default() }
+    }
+
+    fn key(&mut self, key: KeyName, mods: Modifiers) {
+        let id = self.view.text_id();
+        self.view.apply(&Action::Key { id, press: KeyPress::new(key).with_mods(mods) }, &mut self.clipboard);
+    }
+
+    fn ctrl(&mut self, c: char) {
+        self.key(KeyName::Char(c), Modifiers { ctrl: true, shift: false, alt: false });
+    }
+
+    fn typed(&mut self, text: &str) {
+        let id = self.view.text_id();
+        self.view.apply(&Action::Type { id, text: text.to_string().into() }, &mut self.clipboard);
+    }
+
+    /// What is selected, as text, each selection apart.
+    fn selected(&self) -> Vec<String> {
+        let text = self.view.buffer().text();
+        self.view.editor().spans().iter().map(|s| text.chunks_in(s.range()).collect()).collect()
+    }
+
+    fn heads(&self) -> Vec<usize> {
+        self.view.editor().spans().iter().map(|s| s.head).collect()
+    }
+
+    /// What the find bar says, as drawn, and how many matches are marked.
+    fn bar(&self) -> (Vec<String>, usize) {
+        let size = Size::new(400.0, 300.0);
+        let said = drawn(&self.view, size).into_iter().map(|(_, t)| t).filter(|t| t.starts_with(FIND) || t.contains("of") || t.contains("match")).collect();
+        let marked = list(&self.view, size)
+            .cmds
+            .iter()
+            .filter(|c| matches!(c, Cmd::Rect { finish, .. } if *finish == self.view.look().found))
+            .count();
+        (said, marked)
+    }
+}
+
+const SHIFT: Modifiers = Modifiers { ctrl: false, shift: true, alt: false };
+const ALT: Modifiers = Modifiers { ctrl: false, shift: false, alt: true };
+
+#[allow(clippy::single_range_in_vec_init)]
+#[test]
+fn what_is_typed_into_the_find_bar_is_found_as_it_is_typed_and_not_typed_into_the_text() {
+    let text = "stack { }\nrow { stack { } }\nStack\n";
+    let mut f = Finding::new(text);
+    f.ctrl('f');
+    assert_eq!(f.view.finding(), Some(""));
+    f.typed("st");
+    assert_eq!((f.selected(), f.heads()), (vec!["st".to_string()], vec![2]));
+    f.typed("ack");
+    assert_eq!(f.selected(), ["stack"]);
+    assert_eq!(f.view.buffer().text().to_string(), text, "the text as it was");
+    // In any case, as the query has no capital.
+    assert_eq!(f.view.matches(), [0..5, 16..21, 28..33]);
+    assert_eq!(f.bar(), (vec!["find: stack".to_string(), "1 of 3".to_string()], 3));
+
+    // Enter goes on, Shift+Enter back, both round.
+    f.key(KeyName::Enter, Modifiers::default());
+    assert_eq!(f.heads(), [21]);
+    f.key(KeyName::Enter, Modifiers::default());
+    f.key(KeyName::Enter, Modifiers::default());
+    assert_eq!(f.heads(), [5], "round to the first");
+    f.key(KeyName::Enter, SHIFT);
+    assert_eq!(f.heads(), [33], "back round to the last");
+    assert_eq!(f.bar().0[1], "3 of 3");
+
+    // A capital makes it the case written.
+    f.key(KeyName::Backspace, Modifiers { ctrl: true, shift: false, alt: false });
+    f.typed("Stack");
+    assert_eq!(f.view.matches(), [28..33]);
+
+    // Escape closes it, leaving the match selected and nothing marked.
+    f.key(KeyName::Escape, Modifiers::default());
+    assert_eq!(f.view.finding(), None);
+    assert_eq!(f.selected(), ["Stack"]);
+    assert_eq!(f.bar(), (vec![], 0));
+    // And what is typed now is the text's.
+    f.typed("x");
+    assert_eq!(f.view.buffer().text().to_string(), "stack { }\nrow { stack { } }\nx\n");
+}
+
+// A list of one match is a list of one range, which is what is meant.
+#[allow(clippy::single_range_in_vec_init)]
+#[test]
+fn the_selection_is_looked_for_and_the_last_query_goes_on_with_the_bar_closed() {
+    let mut f = Finding::new("ab x ab x ab");
+    f.view.editor.select(&[3..4]);
+    f.ctrl('f');
+    assert_eq!(f.view.finding(), Some("x"));
+    f.key(KeyName::Escape, Modifiers::default());
+    f.view.editor.select(&[0..2]);
+    f.ctrl('f');
+    assert_eq!(f.view.finding(), Some("ab"));
+    f.key(KeyName::Escape, Modifiers::default());
+    // Ctrl+G and Ctrl+Shift+G with it closed.
+    f.ctrl('g');
+    assert_eq!(f.heads(), [7]);
+    f.key(KeyName::Char('g'), Modifiers { ctrl: true, shift: true, alt: false });
+    assert_eq!(f.heads(), [2]);
+    // Alt+Enter selects every match.
+    f.ctrl('f');
+    f.key(KeyName::Enter, ALT);
+    assert_eq!(f.selected(), ["ab", "ab", "ab"]);
+    assert_eq!(f.view.finding(), None);
+}
+
+#[test]
+fn a_key_not_of_the_search_closes_it_and_is_the_texts() {
+    let mut f = Finding::new("one two\n");
+    f.ctrl('f');
+    f.typed("two");
+    // The bar takes from the text's height while it is open.
+    let rows = f.view.viewport().rows(f.view.buffer());
+    f.key(KeyName::Right, Modifiers::default());
+    assert_eq!(f.view.finding(), None);
+    assert_eq!(f.heads(), [7], "the selection collapsed to its end");
+    assert!(f.view.viewport().rows(f.view.buffer()).end >= rows.end);
+    // Nothing found leaves the selection where it was.
+    f.ctrl('f');
+    f.key(KeyName::Backspace, Modifiers { ctrl: true, shift: false, alt: false });
+    f.typed("zz");
+    assert_eq!(f.heads(), [7]);
+    assert_eq!(f.bar().0, ["find: zz", "no matches"]);
+}

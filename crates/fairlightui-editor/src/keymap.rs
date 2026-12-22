@@ -1,4 +1,4 @@
-//! Which command a key is.
+//! Which command a key is, and what a key does to a search.
 
 use fairlightui_core::interact::{KeyName, KeyPress};
 
@@ -42,5 +42,45 @@ pub fn command(press: KeyPress) -> Option<Command> {
             _ => None,
         },
         KeyName::Char(_) => None,
+    }
+}
+
+/// What a key does to a search.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Find {
+    /// Open the find bar, or look for what is selected in it.
+    Open,
+    /// Select the next match, or the one before, going round.
+    Next,
+    Previous,
+    /// A caret on every match, as a selection of it.
+    All,
+    /// Close the find bar, leaving the match selected.
+    Close,
+    /// Take the query's last char back, or all of it.
+    Erase { all: bool },
+    /// Paste the clipboard's first line into the query.
+    Paste,
+}
+
+/// What `press` does to a search, while the find bar is `open` or not.
+///
+/// While it is open, Enter goes to the next match, and the keys that edit
+/// the query edit it; while it is closed, only Ctrl+F, which opens it, and
+/// Ctrl+G, which goes on looking for what it last looked for.
+pub fn find(press: KeyPress, open: bool) -> Option<Find> {
+    let m = press.mods;
+    match press.key {
+        KeyName::Char('f') if m.ctrl => Some(Find::Open),
+        KeyName::Char('g') if m.ctrl && m.shift => Some(Find::Previous),
+        KeyName::Char('g') if m.ctrl => Some(Find::Next),
+        _ if !open => None,
+        KeyName::Enter if m.alt => Some(Find::All),
+        KeyName::Enter if m.shift => Some(Find::Previous),
+        KeyName::Enter => Some(Find::Next),
+        KeyName::Escape => Some(Find::Close),
+        KeyName::Backspace => Some(Find::Erase { all: m.ctrl || m.alt }),
+        KeyName::Char('v') if m.ctrl => Some(Find::Paste),
+        _ => None,
     }
 }

@@ -354,7 +354,8 @@ expose a window of text around the caret, as AccessKit's text ranges allow.
    [colouring](#colouring-1).
 7. **In the inspector**, editing the document beside its scene. Done;
    see [in the inspector](#in-the-inspector).
-8. **Soft wrap, folding, search, composition.**
+8. **Soft wrap, folding, search, composition.** Search done; see
+   [search](#search).
 9. **synth4's language**, then the relay client and proportional text.
 
 ## The glyph bench
@@ -574,6 +575,41 @@ Not yet, or rough:
   work where the system composes them and an input method does not.
 - **A caret more is Ctrl+Alt+Up or Down**, which some Linux desktops
   take for themselves.
+
+## Search
+
+Ctrl+F opens a find bar along the view's foot, with what is selected in
+it if that is some of one line, and otherwise what was last looked for.
+What is typed into it is looked for as it is typed, from where the
+search began: the first match there or after it is selected, and the
+selection stays where it was while there is none. Enter and Shift+Enter
+go to the next match and the one before, round the ends; Alt+Enter puts
+a selection on every match and closes the bar; Escape closes it with the
+match selected; any other key, or a click in the text, closes it and is
+the text's. With it closed, Ctrl+G and Ctrl+Shift+G go on looking for
+what it last looked for. While it is open every match in view is marked,
+and it says which of them is selected: `2 of 17`.
+
+A query (`Query`) is a line of text, matched as written, in any case
+unless it has a capital letter in it. The rope is searched a chunk at a
+time, each with as much of what came before as a match not yet found
+could start in, which is four bytes a char of the query, since a char
+matched in another case can be longer (the Kelvin sign is a `k`). The
+model test, the same search of the whole text as one `String`, caught
+the first cut, which kept only as much as a match is long and so lost a
+match that ended past the cut but began before it.
+
+Not yet, or rough:
+
+- **Every match is found again** after each edit while the bar is open,
+  for the count and the marks: a full scan, which for a million lines
+  is tens of milliseconds a keystroke. Only the matches in view and the
+  count need be, and the count could be kept by the edits.
+- **No replace, no regular expressions, no whole words.** The query is a
+  regex already, escaped.
+- **The query is edited only at its end**: no caret in it, no selecting
+  in it, no undo of it.
+- **No F3**: `KeyName` has no function keys.
 
 ## Colouring
 
