@@ -1044,7 +1044,19 @@ the plain ones, which the theorems are of, holds it to saying something
 just where `checkAt` does or `sureAt` is not sure -- `keySays` or
 `Ty.unsure` of a key. Silence where the model is not sure is a hole in
 what a complete load promises; something said where it is sure and says
-nothing, a false alarm of a complete check. The law tests run in `just test`; one,
+nothing, a false alarm of a complete check.
+
+What a suite skips or answers alike in every case it holds to nothing, so
+the tests that skip or that a generator could make one-sided fail on too
+little, each floor well under what was measured: `expressions_agree`
+fails where under 30% make a value, or under a quarter are refused or not
+refused (about 52% and 40% are); `checks_agree` where under 1% of checks
+say nothing (about 4% do, which are where a hole would be);
+`complete_checks_agree` where under half the expressions written are of
+names a complete load gives (about 88%), under half its checks are plain
+(about 77%), or under 1% of the plain ones say nothing (about 4%). The
+derivation, places and binding tests fail the same way on too few values,
+uses and documents loaded. The law tests run in `just test`; one,
 `what_an_expression_makes_is_of_its_type`, is `expr_sound` of the Rust
 alone, of every expression the generator writes, joins as often as not, not
 only the plain ones:

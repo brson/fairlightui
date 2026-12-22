@@ -276,20 +276,29 @@ fn expressions_agree() {
         println!("Skipping the oracle tests (set FORMAL_ORACLE_TEST=1 to run)");
         return;
     }
-    let mut failures = Failures::default();
+    let (mut valued, mut refusals, mut failures) = (0, 0, Failures::default());
     let of = |seed| random_expressions(seed).into_iter().chain(colour_calls(seed)).collect();
     let asked = ask_seeds(env_seeds("FORMAL_ORACLE", 0, 200), of, |Question { what, rust, .. }, model| {
         let ((t, refused, outcome), textual) = rust;
         let text = |j: Json| if textual { blank_text(j) } else { j };
         let outcome = text(outcome.as_ref().map_or(Json::Null, value_to_json));
+        valued += !outcome.is_null() as usize;
+        refusals += refused as usize;
         let typed = json!([ty_to_json(&t), refused]);
         let outcomes: Vec<Json> = model[2].as_array().expect("outcomes").iter().cloned().map(text).collect();
         if json!([model[0], model[1]]) != typed || !outcomes.contains(&outcome) {
             failures.push(fmt!("{what}\n  rust:  {typed} {outcome}\n  model: {model}"));
         }
     });
-    println!("{asked} expressions asked");
+    println!("{asked} expressions asked, {valued} of which made a value, {refusals} refused");
     assert!(failures.count == 0, "{} of {asked} disagree:\n{}", failures.count, failures.shown());
+    // A generator that wrote only what fails to run, or only what the check
+    // pass refuses, or nothing it does, would agree and hold little to the
+    // model. Over a thousand seeds in five runs about 52% made a value and
+    // 40% were refused, and of a few seeds no fewer than 42% and 40%.
+    assert!(valued * 10 > asked * 3, "only {valued} of {asked} made a value");
+    assert!(refusals * 4 > asked, "only {refusals} of {asked} refused");
+    assert!((asked - refusals) * 4 > asked, "only {} of {asked} not refused", asked - refusals);
 }
 
 /// Whether the expression's JSON has a node of kind `k` anywhere in it.
@@ -374,14 +383,21 @@ fn checks_agree() {
         }
         asked
     };
-    let mut failures = Failures::default();
+    let (mut said, mut failures) = (0, Failures::default());
     let asked = ask_seeds(env_seeds("FORMAL_ORACLE", 0, 200), of, |Question { what, rust, .. }, model| {
+        said += rust as usize;
         if model != json!(rust) {
             failures.push(fmt!("{what}\n  rust:  {rust}\n  model: {model}"));
         }
     });
-    println!("{asked} checks asked");
+    println!("{asked} checks asked, {said} of which said something");
     assert!(failures.count == 0, "{} of {asked} disagree:\n{}", failures.count, failures.shown());
+    // Most expressions are asked at wants they are not of, so most checks
+    // say something; those that say nothing, about 4% over a thousand seeds
+    // and no fewer than 2.9% of a single seed's, are where the check pass
+    // takes what the model may not, and a generator that wrote none of
+    // them would agree vacuously.
+    assert!((asked - said) * 100 > asked, "only {} of {asked} checks said nothing", asked - said);
 }
 
 /// Whether a type has an unknown or a number of unknown unit in it, which a
@@ -411,14 +427,17 @@ fn complete_checks_agree() {
         return;
     }
     let wants = wants();
+    let (mut writings, mut kept) = (0, 0);
     let of = |seed| {
         let mut asked = Vec::new();
         let mut g = Gen::new(seed);
         for _ in 0..PER_SEED {
             let Written { src, ast, vars, env } = written(&mut g);
+            writings += 1;
             if vars.iter().any(|(_, t)| undecided(t)) {
                 continue;
             }
+            kept += 1;
             let with = Json::Array(env.clone());
             for &w in &wants {
                 let wj = want_to_json(w);
@@ -433,20 +452,21 @@ fn complete_checks_agree() {
         }
         asked
     };
-    let (mut plain, mut holes, mut alarms) = (0, Failures::default(), Failures::default());
+    let (mut plain, mut said, mut holes, mut alarms) = (0, 0, Failures::default(), Failures::default());
     let asked = ask_seeds(env_seeds("FORMAL_ORACLE", 0, 200), of, |Question { what, rust, .. }, model| {
         let [is_plain, says] = [&model[0], &model[1]].map(|j| j.as_bool().expect("the oracle answers two booleans"));
         if !is_plain {
             return;
         }
         plain += 1;
+        said += rust as usize;
         match (rust, says) {
             (false, true) => holes.push(fmt!("{what}\n  rust says nothing, and the model is not sure or says something")),
             (true, false) => alarms.push(fmt!("{what}\n  rust says something, and the model is sure and says nothing")),
             _ => {}
         }
     });
-    println!("{asked} complete checks asked, {plain} of plain expressions");
+    println!("{kept} of {writings} expressions of names a complete load gives, {asked} complete checks asked of them, {plain} of plain expressions, {said} of which said something");
     assert!(
         holes.count == 0 && alarms.count == 0,
         "{} holes and {} alarms of {plain}:\n{}\n{}",
@@ -455,4 +475,13 @@ fn complete_checks_agree() {
         holes.shown(),
         alarms.shown()
     );
+    // What is not of names a complete load gives, or not plain, is asked
+    // and not held to anything, so a generator that drifted toward either
+    // would pass having checked little. Over a thousand seeds in five runs
+    // about 88% of what was written was of such names, 77% of the checks
+    // asked of it were plain and 4% of those said nothing; of a few
+    // seeds, no fewer than 87%, 67% and 2.2%.
+    assert!(kept * 2 > writings, "only {kept} of {writings} expressions were of names a complete load gives");
+    assert!(plain * 2 > asked, "only {plain} of {asked} complete checks were of plain expressions");
+    assert!((plain - said) * 100 > plain, "only {} of {plain} plain complete checks said nothing", plain - said);
 }
