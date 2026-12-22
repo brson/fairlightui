@@ -709,6 +709,35 @@ a page is shown, on the overlay's thread. Moving what is held by the
 edit, as the trees already are, rather than finding it again, would
 take it away; not done.
 
+**What saying sources costs the viewed app.** With any panel open the
+viewed app says on every scene where everything was written and how
+each value was made. On `stress.fui` that took a frame from about 4.5 ms
+to 28 ms (`crates/fairlightui-inspector/examples/frame_cost.rs`; give it
+`on` or `off` to count one alone with `perf stat -e instructions:u`).
+Saying sources had turned reuse off, every element was explained again
+however little changed, explaining an expression evaluated each part
+once for every expression around it, and most of what was made was
+dropped again as the same as the last frame's. Now:
+
+- A frame that says sources reuses what it can of the last. A kept
+  element says again what it said: its finishes, its part of the outline
+  and its uses are copied with its other lists. A name it read carries
+  how the binding was made, so it is kept only where that is as it was,
+  and `Reuse::Verify` holds what was said to the frame built whole (the
+  generated documents are exercised saying sources). Most swatches cost
+  2-6x fewer instructions with sources on.
+- A constant (literals, and lists, records, negations and tagged values
+  of them) is explained once a reading; each expression's text is taken
+  once; an explanation evaluates each part once (`Env::remembering`);
+  and a list's or record's text is made once a pass.
+
+`stress.fui` is built to defeat reuse (a wave changes every cell every
+frame), so it gains only from the second: about 10.3 G instructions for
+40 frames saying sources to 5.9 G, roughly 28 ms a frame to under 20. What is left is making
+and dropping each frame's `Derived` and field text. Explaining less often
+than every frame would take most of it, at the cost of panels' values
+lagging the picture; not done.
+
 **What a keystroke costs, and where.** `crates/fairlightui-inspector/
 examples/keystroke_cost.rs` times one on `swatches/stress.fui` (114
 lines, a grid of 288 animated cells), on a loaded host, so roughly:

@@ -150,6 +150,12 @@ struct Program {
     /// first time a pass explains, so a document nothing inspects never pays
     /// for it; see [`Program::prelude_explained`].
     prelude_explained: [OnceCell<PreludeExplained>; 2],
+    /// Each expression asked to be explained, by where it is in the
+    /// program and which module's it is: see [`Program::expression`].
+    expressions: RefCell<rmx::rustc_hash::FxHashMap<(*const ast::Expr, usize), Rc<Expression>>>,
+    /// Each list, tuple and record explained this pass, by what it holds,
+    /// and what it is as an explanation says: see [`Program::described`].
+    described: RefCell<rmx::rustc_hash::FxHashMap<(u8, *const u8), (Value, Arc<str>)>>,
     /// The prelude's rig, which the document's `lighting` block overrides.
     prelude_rig: [Lighting; 2],
     /// The prelude's table plus the document's own. Static, unlike the rig:
@@ -172,7 +178,62 @@ struct PreludeExplained {
     lighting: Vec<(Arc<str>, Arc<Derived>)>,
 }
 
+/// What every frame that explains an expression says of it alike.
+struct Expression {
+    /// The expression as written.
+    written: Arc<str>,
+    /// Where it is made of nothing but what is written in it, how it was
+    /// made and what it came to as a field shows it: see
+    /// [`explain::constant`].
+    constant: Option<Constant>,
+}
+
+struct Constant {
+    derived: Arc<Derived>,
+    /// What it came to, or nothing where that is what is written.
+    shown: Arc<str>,
+}
+
 impl Program {
+    /// What `v` is as an explanation says, remembered for a list, tuple or
+    /// record until the pass is over: each read of a name bound to one says
+    /// all of it.
+    ///
+    /// Each is held as long as it is remembered, so what it holds is not
+    /// another's.
+    fn described(&self, v: &Value) -> Arc<str> {
+        let key = match v {
+            Value::List(xs) => (0, xs.as_ptr() as *const u8),
+            Value::Tuple(xs) => (1, xs.as_ptr() as *const u8),
+            Value::Record(fs) => (2, fs.as_ptr() as *const u8),
+            _ => return Arc::from(explain::described(v)),
+        };
+        if let Some((_, d)) = self.described.borrow().get(&key) {
+            return d.clone();
+        }
+        let d: Arc<str> = Arc::from(explain::described(v));
+        self.described.borrow_mut().insert(key, (v.clone(), d.clone()));
+        d
+    }
+
+    /// What explaining `e`, written in the module `env` is in, says alike
+    /// every time, worked out the first time anything asks.
+    fn expression(&self, e: &ast::Expr, env: &Env<'_>) -> Rc<Expression> {
+        let key = (e as *const ast::Expr, env.instance.module);
+        if let Some(x) = self.expressions.borrow().get(&key) {
+            return x.clone();
+        }
+        let src = &self.modules[env.instance.module].src;
+        let written: Arc<str> = Arc::from(src.get(e.span.start..e.span.end).unwrap_or_default());
+        let constant = explain::constant(e).then(|| {
+            let value = eval(e, env).map(|v| shown(&v)).unwrap_or_else(|d| format!("will not read: {}", d.message));
+            Constant { derived: explain::made(self, e, written.clone(), env), shown: Arc::from(same_or(&written, value)) }
+        });
+        let x = Rc::new(Expression { written, constant });
+        self.expressions.borrow_mut().insert(key, x.clone());
+        x
+    }
+
     /// How the prelude's theme, palette and rig were made under `scheme`,
     /// explained the first time anything asks.
     ///
@@ -694,6 +755,8 @@ impl Document {
                 prelude_theme: Default::default(),
                 prelude_palette: Default::default(),
                 prelude_explained: Default::default(),
+                expressions: RefCell::default(),
+                described: RefCell::default(),
                 // Both rigs are set by `prepare` before anything reads them,
                 // from a prelude that must give every field.
                 prelude_rig: Default::default(),
@@ -881,6 +944,7 @@ impl Document {
     /// The same, for a frame checking what `last` could have given it.
     fn pass_after<R>(&self, reuse: Reuse, last: Option<&Memo>, f: impl FnOnce(&Pass<'_>) -> R) -> (R, Said) {
         let said = Said::new(self.prog.modules.len());
+        self.prog.described.borrow_mut().clear();
         if let Some(last) = last {
             // About as many elements as the last frame had.
             let mut memo = said.memo.borrow_mut();
@@ -3429,15 +3493,26 @@ impl<'p> Pass<'p> {
 
     /// A property as written in module `m`, and what it came to in `env`.
     fn field(&self, m: usize, name: &str, e: &ast::Expr, env: &Env<'_>) -> Field {
-        let written = self.written(m, e.span);
-        let value = eval(e, env).map(|v| shown(&v)).unwrap_or_else(|d| format!("will not read: {}", d.message));
-        Field {
-            name: Arc::from(name),
-            value: Arc::from(same_or(&written, value)),
-            written: Arc::from(written),
-            derived: self.explain(e, env),
-            declared: None,
+        if !self.said.sources.get() {
+            let written = self.written(m, e.span);
+            let value = eval(e, env).map(|v| shown(&v)).unwrap_or_else(|d| format!("will not read: {}", d.message));
+            return Field {
+                name: Arc::from(name),
+                value: Arc::from(same_or(&written, value)),
+                written: Arc::from(written),
+                derived: None,
+                declared: None,
+            };
         }
+        let x = self.prog.expression(e, env);
+        let (value, derived) = match &x.constant {
+            Some(c) => (c.shown.clone(), c.derived.clone()),
+            None => env.remembering(|| {
+                let value = eval(e, env).map(|v| shown(&v)).unwrap_or_else(|d| format!("will not read: {}", d.message));
+                (Arc::from(same_or(&x.written, value)), explain::explain(self.prog, e, env))
+            }),
+        };
+        Field { name: Arc::from(name), value, written: x.written.clone(), derived: Some(derived), declared: None }
     }
 
     /// Module `m`'s model slots and `let`s, as `env`, its scope, holds them.

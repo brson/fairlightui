@@ -22,7 +22,7 @@ use fairlightui_core::source::{Derived, How, Site};
 
 use crate::ast::{Expr, ExprKind};
 use crate::diag::Span;
-use crate::env::{Env, Inputs, Instance, Model, eval};
+use crate::env::{Env, FUNCTIONS, Inputs, Instance, Model, eval};
 
 use crate::value::Value;
 
@@ -90,13 +90,36 @@ fn site(prog: &Program, m: usize, span: Span) -> Site {
 
 /// How `e`, evaluated in `env`, was made.
 pub(super) fn explain(prog: &Program, e: &Expr, env: &Env<'_>) -> Arc<Derived> {
+    let x = prog.expression(e, env);
+    match &x.constant {
+        Some(c) => c.derived.clone(),
+        None => env.remembering(|| made(prog, e, x.written.clone(), env)),
+    }
+}
+
+/// Whether `e` is made of nothing but what is written in it: a literal, or
+/// a list, tuple or record of them, one negated, or a tagged value of them,
+/// `bevel(2px)`. It is explained the same in any scope, so once a reading.
+pub(super) fn constant(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Num(..) | ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Hex(_) => true,
+        ExprKind::Str { holes, .. } => holes.is_empty(),
+        ExprKind::List(xs) | ExprKind::Tuple(xs) => xs.iter().all(constant),
+        ExprKind::Record(fs) => fs.iter().all(|(_, x)| constant(x)),
+        ExprKind::Unary(_, x) => constant(x),
+        ExprKind::Call(f, args) => !FUNCTIONS.contains(&f.as_str()) && args.iter().all(constant),
+        _ => false,
+    }
+}
+
+/// How `e`, `written` and evaluated in `env`, was made, explained now.
+pub(super) fn made(prog: &Program, e: &Expr, written: Arc<str>, env: &Env<'_>) -> Arc<Derived> {
     let m = env.instance.module;
-    let written: Arc<str> = Arc::from(prog.modules[m].src.get(e.span.start..e.span.end).unwrap_or_default());
     let made = eval(e, env);
-    let value: Arc<str> = Arc::from(match &made {
-        Ok(v) => described(v),
-        Err(d) => format!("will not read: {}", d.message),
-    });
+    let value: Arc<str> = match &made {
+        Ok(v) => prog.described(v),
+        Err(d) => Arc::from(format!("will not read: {}", d.message)),
+    };
     let bare = made.as_ref().is_ok_and(Value::is_bare);
     let chose = |parts: Vec<Arc<Derived>>, untaken: Vec<Arc<Derived>>| {
         Arc::new(Derived { written: written.clone(), value: value.clone(), bare, how: How::Decided, parts, untaken })

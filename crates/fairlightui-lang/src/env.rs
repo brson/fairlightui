@@ -272,6 +272,21 @@ pub struct Repairs<'a> {
     pub warnings: &'a RefCell<Vec<(usize, Diag)>>,
 }
 
+/// What each expression evaluated in a scope came to, for as long as
+/// something asks the same of one expression and its parts again and
+/// again; a scope copied remembers nothing.
+#[derive(Default)]
+struct Remembered {
+    on: Cell<bool>,
+    values: RefCell<rmx::rustc_hash::FxHashMap<*const Expr, Result<Value, Diag>>>,
+}
+
+impl Clone for Remembered {
+    fn clone(&self) -> Self {
+        Remembered::default()
+    }
+}
+
 /// Lexical scope: a file's bindings, and whatever a `for` or `let` has
 /// pushed in a block since.
 #[derive(Clone)]
@@ -327,6 +342,8 @@ pub struct Env<'a> {
     /// Where a value repaired is said; `None` where what is evaluated was
     /// said already, as by a frame, and is evaluated again to be explained.
     repairs: Option<Repairs<'a>>,
+    /// What each expression came to, while [`Env::remembering`].
+    remembered: Remembered,
 }
 
 /// What the elements a pass is building have read from outside themselves.
@@ -848,10 +865,28 @@ impl<'a> Env<'a> {
             trace: None,
             scope: 0,
             repairs: None,
+            remembered: Remembered::default(),
         }
     }
 
     /// This scope, saying each value it repairs in `repairs`.
+    /// Run `f`, every expression evaluated here in it evaluated once: an
+    /// expression binds nothing, so in one scope it comes to one thing.
+    ///
+    /// For what evaluates an expression and then each of its parts, as an
+    /// explanation does, which is otherwise as many evaluations of a part
+    /// as there are expressions around it.
+    pub fn remembering<R>(&self, f: impl FnOnce() -> R) -> R {
+        if self.remembered.on.get() {
+            return f();
+        }
+        self.remembered.on.set(true);
+        let r = f();
+        self.remembered.on.set(false);
+        self.remembered.values.borrow_mut().clear();
+        r
+    }
+
     pub fn repairing(self, repairs: Repairs<'a>) -> Self {
         Env { repairs: Some(repairs), ..self }
     }
@@ -1143,6 +1178,7 @@ impl<'a> Env<'a> {
             trace: self.trace,
             scope: self.trace.map_or(0, |t| t.fresh()),
             repairs: self.repairs,
+            remembered: Remembered::default(),
         }
     }
 
@@ -1607,8 +1643,19 @@ pub fn eval(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
         ExprKind::Bool(b) => Ok(Value::Bool(*b)),
         ExprKind::Hex(v) => Ok(Value::Colour(Color::hex(*v), Some(Lit::at(env.instance.module, e.span)))),
         ExprKind::Str { parts, holes } if holes.is_empty() => Ok(Value::Str(Str::Shared(parts[0].clone()))),
+        _ if env.remembered.on.get() => remembered(e, env),
         _ => compound(e, env),
     }
+}
+
+#[inline(never)]
+fn remembered(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
+    if let Some(v) = env.remembered.values.borrow().get(&(e as *const Expr)) {
+        return v.clone();
+    }
+    let v = compound(e, env);
+    env.remembered.values.borrow_mut().insert(e, v.clone());
+    v
 }
 
 #[inline(never)]
