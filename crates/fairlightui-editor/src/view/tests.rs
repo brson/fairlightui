@@ -131,7 +131,10 @@ fn a_click_types_and_selects_where_it_landed() {
     let mut ui = Ui::new();
     let mut clipboard = LocalClipboard::default();
     let l = list(&view, size);
-    let text = l.semantics.iter().find(|e| e.id == Some(view.text_id())).expect("the text").rect;
+    let view_at = l.semantics.iter().find(|e| e.id == Some(view.text_id())).expect("the text").rect;
+    // The text is after the gutter, of two advances for three lines, and
+    // two more.
+    let text = Rect::new(view_at.x + 4.0 * advance, view_at.y, view_at.w - 4.0 * advance, view_at.h);
 
     // On line 1, nearest column 4, before `body`.
     let at = DevicePoint::new(text.x + 4.2 * advance, text.y + 1.5 * line);
@@ -253,9 +256,14 @@ impl Finding {
         self.key(KeyName::Char(c), Modifiers { ctrl: true, shift: false, alt: false });
     }
 
+    /// Type `text` as a desktop host does: each key, then what it types.
     fn typed(&mut self, text: &str) {
         let id = self.view.text_id();
-        self.view.apply(&Action::Type { id, text: text.to_string().into() }, &mut self.clipboard);
+        for c in text.chars() {
+            let mods = Modifiers { shift: c.is_uppercase(), ..Modifiers::default() };
+            self.key(KeyName::Char(c.to_ascii_lowercase()), mods);
+            self.view.apply(&Action::Type { id, text: c.to_string().into() }, &mut self.clipboard);
+        }
     }
 
     /// What is selected, as text, each selection apart.
@@ -367,4 +375,52 @@ fn a_key_not_of_the_search_closes_it_and_is_the_texts() {
     f.typed("zz");
     assert_eq!(f.heads(), [7]);
     assert_eq!(f.bar().0, ["find: zz", "no matches"]);
+}
+
+/// Through the router, as a window sends them: a press on the find bar
+/// keeps the keys, typed letters are the query's, and once it closes they
+/// are the text's again.
+#[test]
+fn the_find_bar_keeps_the_keys_through_the_router() {
+    let size = Size::new(400.0, 300.0);
+    let mut view = View::new(Buffer::new("stack\nrow\nstack\n"), look(), Id::new("code"));
+    view.resize(size);
+    let mut ui = Ui::new();
+    let mut clipboard = LocalClipboard::default();
+    fn send(view: &mut View, clipboard: &mut LocalClipboard, actions: Vec<Action>) {
+        for action in actions {
+            view.apply(&action, clipboard);
+        }
+    }
+    let click = |ui: &mut Ui, view: &mut View, clipboard: &mut LocalClipboard, at: DevicePoint| {
+        let l = list(view, size);
+        for event in [Event::down(at, 0.0), Event::up(at, 0.05)] {
+            let actions = ui.event(event, &l);
+            send(view, clipboard, actions);
+        }
+    };
+    let press = |ui: &mut Ui, view: &mut View, clipboard: &mut LocalClipboard, key: KeyName, mods: Modifiers, typed: Option<&str>| {
+        let l = list(view, size);
+        let actions = ui.key(KeyPress::new(key).with_mods(mods), &l, &mut LocalClipboard::default());
+        send(view, clipboard, actions);
+        if let Some(t) = typed {
+            let actions = ui.text(t);
+            send(view, clipboard, actions);
+        }
+    };
+
+    click(&mut ui, &mut view, &mut clipboard, DevicePoint::new(100.0, 10.0));
+    press(&mut ui, &mut view, &mut clipboard, KeyName::Char('f'), Modifiers { ctrl: true, ..Modifiers::default() }, None);
+    assert_eq!(view.finding(), Some(""));
+    click(&mut ui, &mut view, &mut clipboard, DevicePoint::new(100.0, size.h - 4.0));
+    assert_eq!(ui.keyed(), Some(view.text_id()), "the bar is the view's");
+    for c in "row".chars() {
+        press(&mut ui, &mut view, &mut clipboard, KeyName::Char(c), Modifiers::default(), Some(&c.to_string()));
+    }
+    assert_eq!(view.finding(), Some("row"));
+    assert_eq!(view.buffer().text().to_string(), "stack\nrow\nstack\n");
+    press(&mut ui, &mut view, &mut clipboard, KeyName::Escape, Modifiers::default(), None);
+    assert_eq!(view.finding(), None);
+    press(&mut ui, &mut view, &mut clipboard, KeyName::Char('x'), Modifiers::default(), Some("x"));
+    assert_eq!(view.buffer().text().to_string(), "stack\nx\nstack\n", "over the match, still selected");
 }

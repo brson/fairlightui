@@ -4,6 +4,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use fairlightui_buffer::{Buffer, Rope};
+use fairlightui_core::interact::KeyName;
 use fairlightui_core::node::Paint;
 use fairlightui_core::prelude::*;
 use fairlightui_core::ui::Clipboard;
@@ -16,6 +17,9 @@ use crate::viewport::Viewport;
 
 /// How many lines a wheel notch scrolls.
 const NOTCH_LINES: f32 = 3.0;
+
+/// How many advances part the gutter from the text.
+const GAP_ADVANCES: f32 = 2.0;
 
 /// A caret's width.
 const CARET: f32 = 2.0;
@@ -201,7 +205,8 @@ impl View {
         self.viewport.scroll_by(self.editor.buffer(), dy);
     }
 
-    /// The text's id, which takes the keys and the wheel.
+    /// The text's id, which takes the keys and the wheel: the whole view's,
+    /// so a press on the find bar keeps the keys.
     pub fn text_id(&self) -> Id {
         self.id.indexed(0)
     }
@@ -233,6 +238,10 @@ impl View {
                 self.finding.as_mut().expect("open").typed.push_str(&typed);
                 self.look_again();
             }
+            // A key that types, as a host says it before what it types,
+            // waits for that.
+            Action::Key { id, press } if *id == text && self.finding.is_some() && matches!(press.key, KeyName::Char(_)) && !press.mods.ctrl => {}
+            Action::Caret { id, at, .. } if *id == text && self.finding.is_some() && at.y >= self.text_h() => {}
             // Any other key, or a click in the text, closes it and is the
             // text's.
             Action::Key { id, .. } | Action::Caret { id, .. } if *id == text && self.finding.is_some() => {
@@ -259,7 +268,8 @@ impl View {
                 let s = self.editor.buffer();
                 let y = self.viewport.y(s) + f64::from(at.y);
                 let row = (y / f64::from(self.look.line)).floor().max(0.0) as usize;
-                let column = (at.x / self.look.advance).round().max(0.0) as usize;
+                let x = at.x - self.gutter() - GAP_ADVANCES * self.look.advance;
+                let column = (x / self.look.advance).round().max(0.0) as usize;
                 let offset = self.editor.offset_at(row, column);
                 match clicks {
                     2 => self.editor.select_word(offset),
@@ -400,7 +410,18 @@ impl View {
     /// The view, filling its parent: the gutter, the text and the
     /// scrollbar, in a row, and below them the find bar while it is open.
     pub fn build(&self, b: &mut Builder) {
-        b.child(Node::fill(Style::column().fill(), self.look.ground), |b| {
+        let s = &**self.editor.buffer();
+        let v = &self.viewport;
+        let max = v.max_y(s) as f32;
+        let wheel = if max == 0.0 { 0.0 } else { (NOTCH_LINES * self.look.line / max).min(1.0) };
+        let view = Node::fill(Style::column().fill(), self.look.ground).id(self.text_id()).semantics(
+            Semantics::new(Role::ScrollArea)
+                .label("TEXT")
+                .value(1.0 - v.fraction(s), format!("line {}", v.rows(s).start + 1))
+                .actions(Actions::SET_VALUE | Actions::KEYS)
+                .control(Control { travel: Travel::None, wheel, stroke: false }),
+        );
+        b.child(view, |b| {
             self.text_row(b);
             if let Some(f) = &self.finding {
                 self.find_bar(b, f);
@@ -418,7 +439,7 @@ impl View {
         let text_h = self.text_h();
         let top = v.first_top(s);
         let gutter = self.gutter();
-        let gap = 2.0 * look.advance;
+        let gap = GAP_ADVANCES * look.advance;
         let columns = ((self.size.w - gutter - gap - BAR) / look.advance).ceil().max(0.0) as usize;
 
         let numbers: Arc<[Str]> = rows.clone().map(|r| Str::from((r + 1).to_string())).collect();
@@ -450,14 +471,7 @@ impl View {
                 ..Default::default()
             });
             // The selections behind the text, and the carets in front.
-            let text = Node::new(Style::stack().grow(1.0).clip()).id(self.text_id()).semantics(
-                Semantics::new(Role::ScrollArea)
-                    .label("TEXT")
-                    .value(value, display.clone())
-                    .actions(Actions::SET_VALUE | Actions::KEYS)
-                    .control(Control { travel: Travel::None, wheel, stroke: false }),
-            );
-            b.child(text, |b| {
+            b.child(Node::new(Style::stack().grow(1.0).clip()), |b| {
                 for r in found {
                     b.leaf(Node::fill(Style::stack().at(r.x, r.y).size(r.w, r.h), look.found));
                 }
