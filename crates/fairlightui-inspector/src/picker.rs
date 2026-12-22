@@ -283,8 +283,15 @@ impl Picker {
     /// was drawn there, or what holds it and drew nothing there (see
     /// [`element_at`]); read from `scene` unless it was built before the
     /// last of the `sent` revisions arrived.
+    ///
+    /// A scene that says only its text, while it is typed into, has nothing
+    /// to pick from, and the pick is kept.
     pub fn pick(&mut self, scene: &Scene, p: Point, sent: u64) {
-        let o = &scene.sources.as_deref().expect("a scene picked in says where it was written").outline;
+        let sources = scene.sources.as_deref().expect("a scene picked in says where it was written");
+        if !sources.explained {
+            return;
+        }
+        let o = &sources.outline;
         let picked = element_at(o, &scene.display, p).and_then(|i| {
             let w = &o.written[i];
             Some((o.key(w)?, w.name.clone()))
@@ -328,7 +335,7 @@ impl Picker {
     /// scene read last did, or was built before the last of the `sent`
     /// revisions arrived.
     pub fn observe(&mut self, scene: &Scene, sent: u64) {
-        let Some(sources) = scene.sources.as_ref() else { return };
+        let Some(sources) = scene.sources.as_ref().filter(|s| s.explained) else { return };
         if self.read.as_ref().is_some_and(|r| Arc::ptr_eq(r, sources)) {
             return;
         }
@@ -338,7 +345,7 @@ impl Picker {
     /// Read what `scene` says of the pick, unless it was built before the
     /// last of the `sent` revisions arrived.
     fn read(&mut self, scene: &Scene, sent: u64) {
-        let Some(sources) = scene.sources.as_ref() else { return };
+        let Some(sources) = scene.sources.as_ref().filter(|s| s.explained) else { return };
         if sources.edits < sent {
             return;
         }

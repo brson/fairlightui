@@ -80,7 +80,9 @@ struct Host {
 
 impl Host {
     fn open(path: &PathBuf) -> Host {
-        let mut app = DocumentApp::open(path).unwrap();
+        // Every scene as it is once typing pauses, which is when the pages
+        // read one: what they do with it is what is tested here.
+        let mut app = DocumentApp::open(path).unwrap().typing_pause(std::time::Duration::ZERO);
         app.scheme(fairlightui_core::ui::Scheme::Dark);
         app.sources(true);
         let mut metrics = bundled::shaper();

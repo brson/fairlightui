@@ -723,8 +723,22 @@ a page is shown, on the overlay's thread. Since:
   solved again (they stay still while dragged), and the "in N more"
   counts are as the branches taken when it was found said.
 
-Typing still has it found again: about 15 ms a keystroke while a page is
-shown.
+Typing then still had it found again, about 15 ms a keystroke while a
+page is shown, and the viewed app explained the whole document again for
+every keystroke, which is most of the first frame of a reading (about
+30 ms on `stress.fui`). So a scene says only its text while the text is
+typed into: `Sources::explained` is false, the outline and the rest are
+empty, and the text and the counts are as ever, which is all the source
+panel and the drafts counter read. Typing is any revision but one that
+rewrites a literal as another (`literal::is_literal` of both sides, as a
+slider's) or changes no text. Once `Hosted::set_typing_pause` has passed
+since the last keystroke the next scene says everything, and a
+`DocumentApp` (whose pause is `TYPING_PAUSE`, 250 ms) asks for a frame
+then even for a still document. The pages, the browser and a click to
+pick skip a scene that says only its text, so they catch up once a pause.
+A keystroke's scene now costs about 6 ms where it cost 30 (4 where it
+cost 14 for one that does not draw), and the pages' analysis is paid
+once a pause instead of once a key (`keystroke_cost` times both).
 
 **What saying sources costs the viewed app.** With any panel open the
 viewed app says on every scene where everything was written and how

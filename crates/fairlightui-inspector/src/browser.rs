@@ -201,7 +201,7 @@ impl Tree {
     /// Take the outline of the scene just built, if it has one, and say
     /// whether it is another than the one it has.
     fn observe(&mut self, scene: &Scene) -> bool {
-        let Some(sources) = scene.sources.as_ref() else { return false };
+        let Some(sources) = scene.sources.as_ref().filter(|s| s.explained) else { return false };
         if self.sources.as_ref().is_some_and(|s| Arc::ptr_eq(s, sources)) {
             return false;
         }
@@ -540,7 +540,7 @@ impl Browser {
 
     /// Take the outline of the scene just built, if it has one.
     pub fn observe(&mut self, scene: &Scene) {
-        let Some(sources) = scene.sources.as_ref() else { return };
+        let Some(sources) = scene.sources.as_ref().filter(|s| s.explained) else { return };
         if self.tree().sources.as_ref().is_some_and(|s| Arc::ptr_eq(s, sources)) {
             return;
         }

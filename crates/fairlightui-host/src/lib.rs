@@ -483,6 +483,12 @@ pub const RELOAD_POLL: Duration = Duration::from_millis(250);
 /// nothing.
 pub const FEED_POLL: Duration = Duration::from_micros(16_667);
 
+/// How long after the last keystroke in a document's text a
+/// [`DocumentApp`]'s scenes say again where everything was written, while
+/// an inspector asks: a little longer than the gap between keys in a word,
+/// so a word typed costs a keystroke's frame a key and that only once.
+pub const TYPING_PAUSE: Duration = Duration::from_millis(250);
+
 /// The router, the animator and the glyphs for one scene drawn frame after
 /// frame.
 ///

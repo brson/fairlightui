@@ -17,6 +17,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use fairlightui_core::edit::TextEdit;
 use fairlightui_core::geom::Size;
@@ -67,6 +68,9 @@ struct Built {
     inset: Edges,
     scheme: Scheme,
     sources: bool,
+    /// Whether the scene says everything, or only its text while the
+    /// document is typed into; see [`Hosted::set_typing_pause`].
+    explained: bool,
     pointer: (Option<Id>, Vec<Id>),
     focus: Option<(Id, TextEdit)>,
 }
@@ -173,6 +177,7 @@ impl DocumentView {
             inset: doc.inset(),
             scheme: doc.scheme(),
             sources: self.hosted.sources(),
+            explained: self.hosted.explained_in().is_none_or(|left| left.is_zero()),
             pointer: self.pointer.clone(),
             focus: self.focus.clone(),
         }
@@ -203,20 +208,29 @@ impl DocumentView {
     /// reads the clock or a controller writes what moves with it, to look
     /// in the feeds while there are any, to look for a save while it can
     /// change, and otherwise not.
+    ///
+    /// And once the document has not been typed into for long enough that
+    /// its scene says everything again, if that is sooner.
     pub fn next_frame(&self) -> NextFrame {
         let doc = &self.hosted.doc;
-        match (self.hosted.reads_clock(), !self.feeds.is_empty(), doc.can_change()) {
+        let next = match (self.hosted.reads_clock(), !self.feeds.is_empty(), doc.can_change()) {
             (true, _, _) => NextFrame::Now,
             (false, true, _) => NextFrame::After(crate::FEED_POLL),
             (false, false, true) => NextFrame::After(crate::RELOAD_POLL),
             (false, false, false) => NextFrame::Idle,
+        };
+        match (next, self.hosted.explained_in()) {
+            (NextFrame::Now, _) | (_, None) => next,
+            (NextFrame::After(wait), Some(left)) => NextFrame::After(wait.min(left)),
+            (NextFrame::Idle, Some(left)) => NextFrame::After(left),
         }
     }
 
-    /// Whether a feed holds something, or a file the document was read
-    /// from has been saved since it was last read.
+    /// Whether a feed holds something, a file the document was read from
+    /// has been saved since it was last read, or its scene is due to say
+    /// everything again after it was typed into.
     pub fn wake(&self) -> bool {
-        self.feeds.iter().any(|feed| feed.fresh()) || self.hosted.changed()
+        self.feeds.iter().any(|feed| feed.fresh()) || self.hosted.changed() || self.hosted.explained_in() == Some(Duration::ZERO)
     }
 }
 
@@ -252,7 +266,12 @@ impl DocumentApp {
     }
 
     /// Host a document with its controllers set, titled by its file.
-    pub fn hosting(hosted: Hosted) -> DocumentApp {
+    ///
+    /// Its scenes say only their text while it is typed into, until
+    /// [`TYPING_PAUSE`](crate::TYPING_PAUSE) has passed; see
+    /// [`Hosted::set_typing_pause`].
+    pub fn hosting(mut hosted: Hosted) -> DocumentApp {
+        hosted.set_typing_pause(crate::TYPING_PAUSE);
         let title = format!("fairlightui - {}", hosted.doc.files().next().expect("a document is read from a file"));
         DocumentApp { view: RefCell::new(DocumentView::new(hosted)), title, said: RefCell::default() }
     }
@@ -260,6 +279,14 @@ impl DocumentApp {
     /// Title the window `title` rather than by the file.
     pub fn titled(mut self, title: impl Into<String>) -> DocumentApp {
         self.title = title.into();
+        self
+    }
+
+    /// Say everything on each scene only once `pause` has passed since the
+    /// document was last typed into, rather than [`TYPING_PAUSE`](crate::TYPING_PAUSE);
+    /// none says everything on every scene.
+    pub fn typing_pause(self, pause: Duration) -> DocumentApp {
+        self.view.borrow_mut().hosted_mut().set_typing_pause(pause);
         self
     }
 
@@ -487,6 +514,41 @@ mod tests {
         let app = DocumentApp::new(ticking);
         app.scene(0.0, &mut FixedMetrics::default());
         assert_eq!(app.next_frame(0.0), NextFrame::Now);
+    }
+
+    /// A still document typed into is built once more when the typing
+    /// pauses, to say everything again, and not before: sooner than it
+    /// would look for a save.
+    #[test]
+    fn a_still_document_typed_into_is_built_again_when_the_typing_pauses() {
+        use fairlightui_core::source::SourceEdit;
+        let dir = std::env::temp_dir().join(format!("fairlightui-host-typed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("typed.fui");
+        std::fs::write(&path, GOOD).unwrap();
+        let doc = Document::open(&path).unwrap();
+        let mut view = DocumentView::new(Hosted::new(doc));
+        let pause = Duration::from_millis(60);
+        view.hosted_mut().set_typing_pause(pause);
+        view.hosted_mut().set_sources(true);
+        let m = &mut FixedMetrics::default();
+        let first = view.scene(0.0, m);
+        let file = first.sources.as_ref().unwrap().text.as_ref().expect("its text").file.clone();
+        // A file that may be saved elsewhere is looked at now and then.
+        assert_eq!(view.next_frame(), NextFrame::After(crate::RELOAD_POLL));
+
+        let typed = SourceEdit { file, start: 0, end: 0, was: "".into(), now: "// typed\n".into() };
+        view.hosted_mut().revise(Revision::Edit(typed)).unwrap();
+        let scene = view.scene(0.0, m);
+        assert!(!scene.sources.as_ref().unwrap().explained);
+        assert!(matches!(view.next_frame(), NextFrame::After(left) if left <= pause), "{:?}", view.next_frame());
+        assert!(!view.wake() && !view.stale());
+
+        std::thread::sleep(pause);
+        assert!(view.wake() && view.stale());
+        assert!(view.scene(0.0, m).sources.as_ref().unwrap().explained);
+        assert_eq!(view.next_frame(), NextFrame::After(crate::RELOAD_POLL));
+        assert!(!view.wake());
     }
 
     /// A document with a controller of its own is hosted as any is, and

@@ -7,11 +7,13 @@
 //! the text as drafted. The panel's side, on the overlay's: the edit found
 //! and the scene's text taken. Each for a keystroke that leaves the
 //! document drawing (typed in a comment) and one that does not (typed into
-//! an element's name), since most of typing is the second.
+//! an element's name), since most of typing is the second; and each with
+//! every scene saying everything, and saying only its text until the
+//! typing pauses, as a `DocumentApp`'s do.
 
 use std::hint::black_box;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use fairlightui_core::source::{Revision, SourceEdit};
 use fairlightui_core::text::Str;
@@ -49,16 +51,21 @@ fn main() {
         println!("{:<24} {:>34.2} ms", format!("no edit, sources {}", if sources { "on" } else { "off" }), median(times));
     }
 
-    for (name, at) in [
+    for ((name, at), (said, pause)) in [
         ("in a comment, drawing", src.find("//").map(|i| i + 2)),
         ("in a name, not drawing", src.find("stack").map(|i| i + 2)),
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|typed| [(typed, ("all", Duration::ZERO)), (typed, ("text", fairlightui_host::TYPING_PAUSE))])
+    {
         let Some(at) = at else {
             println!("{name}: nowhere to type in this document");
             continue;
         };
         let mut hosted = Hosted::new(Document::open(&path).unwrap_or_else(|e| panic!("{e}")));
         hosted.set_sources(true);
+        hosted.set_typing_pause(pause);
+        let name = format!("{name}, {said}");
         let file = hosted.frame(0.0, &mut metrics).sources.as_ref().unwrap().text.as_ref().unwrap().file.clone();
         let (mut revise, mut frame) = (Vec::new(), Vec::new());
         for i in 0..KEYS {
@@ -70,7 +77,7 @@ fn main() {
             black_box(hosted.frame(0.0, &mut metrics));
             frame.push(t.elapsed().as_secs_f64() * 1e3);
         }
-        println!("{name:<24} edit and read again {:>7.2} ms   scene {:>7.2} ms", median(revise), median(frame));
+        println!("{name:<30} edit and read again {:>7.2} ms   scene {:>7.2} ms", median(revise), median(frame));
     }
 
     // The panel: a keystroke typed and its edit found, and a scene's text

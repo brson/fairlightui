@@ -287,3 +287,27 @@ fn a_scene_after_a_pages_edit_but_before_what_was_typed_is_left_alone() {
     v.caught_up();
     assert_eq!(v.text(), Some(format!("xy{}", DOC.replace("#335577", "#808080"))));
 }
+
+#[test]
+fn a_scene_that_says_only_its_text_is_the_panels_and_no_pages() {
+    let mut v = Viewed::open("text_only");
+    v.hosted.set_typing_pause(std::time::Duration::from_secs(60));
+    let mut page = crate::lighting_page::LightingPage::default();
+    let scene = v.frame();
+    page.observe(&scene, v.sent);
+    page.read();
+    let before = page.view().fields.len();
+    assert!(before > 0, "the page read the rig");
+
+    let r = v.typed("x");
+    v.make(r);
+    let scene = v.frame();
+    assert!(!scene.sources.as_ref().unwrap().explained);
+    v.observe(&scene);
+    assert_eq!(v.text(), Some(format!("x{DOC}")), "the panel follows the text");
+    // The page waits for a scene that says where the rig is written.
+    let mut fresh = crate::lighting_page::LightingPage::default();
+    fresh.observe(&scene, v.sent);
+    fresh.read();
+    assert_eq!(fresh.view().fields.len(), 0);
+}

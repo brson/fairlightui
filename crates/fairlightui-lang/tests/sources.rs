@@ -583,3 +583,48 @@ fn a_reading_made_by_edits_alone_keeps_the_origin_of_the_one_before() {
     let (after, from) = read(&mut hosted);
     assert_eq!(from, after, "a batch with an edit refused");
 }
+
+#[test]
+fn while_the_text_is_typed_into_a_scene_says_only_the_text() {
+    let path = dir("typing").join("doc.fui");
+    std::fs::write(&path, DOC).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    hosted.set_sources(true);
+    let pause = std::time::Duration::from_millis(100);
+    hosted.set_typing_pause(pause);
+    let scene = frame(&mut hosted);
+    assert!(sources(&scene).explained);
+    assert_eq!(hosted.explained_in(), None);
+
+    // Typed: the text, counted, and nothing else, until the pause is over.
+    let file = sources(&scene).text.as_ref().unwrap().file.clone();
+    hosted.revise(Revision::Edit(SourceEdit { file, start: 0, end: 0, was: "".into(), now: "// typed\n".into() })).unwrap();
+    assert!(hosted.explained_in().is_some_and(|left| left > std::time::Duration::ZERO && left <= pause));
+    let typed = frame(&mut hosted);
+    let s = sources(&typed);
+    assert!(!s.explained, "typed into");
+    assert!(s.outline.written.is_empty() && s.picked.is_empty());
+    assert!(s.text.as_ref().unwrap().text.starts_with("// typed\n"));
+    assert_eq!(s.edits, 1);
+    assert_eq!(s.drafted.uncommitted, 1);
+
+    // A literal rewritten as another, as a slider does, is not typing,
+    // but the pause still has to pass.
+    let site = sources(&scene).get(fills(&scene)[0].0).unwrap().albedo.clone().unwrap();
+    let moved = site.after(&SourceEdit { file: site.file.clone(), start: 0, end: 0, was: "".into(), now: "// typed\n".into() });
+    hosted.revise(Revision::Edit(moved.edit("#808080"))).unwrap();
+    assert!(!sources(&frame(&mut hosted)).explained);
+
+    std::thread::sleep(pause);
+    assert_eq!(hosted.explained_in(), Some(std::time::Duration::ZERO), "due");
+    let paused = frame(&mut hosted);
+    assert!(sources(&paused).explained, "paused");
+    assert!(!sources(&paused).outline.written.is_empty());
+    assert_eq!(hosted.explained_in(), None);
+
+    // And a slider's edit alone is said in full at once.
+    let site = sources(&paused).get(fills(&paused)[0].0).unwrap().albedo.clone().unwrap();
+    hosted.revise(Revision::Edit(site.edit("#909090"))).unwrap();
+    assert_eq!(hosted.explained_in(), None);
+    assert!(sources(&frame(&mut hosted)).explained);
+}

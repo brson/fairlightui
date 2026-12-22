@@ -89,7 +89,7 @@ impl LightingPage {
     /// A scene comes with every frame the viewed app builds, as while the
     /// window is resized, and the page may not be shown.
     pub fn observe(&mut self, scene: &Scene, sent: u64) {
-        let Some(sources) = scene.sources.as_ref() else { return };
+        let Some(sources) = scene.sources.as_ref().filter(|s| s.explained) else { return };
         if sources.edits < sent || self.taken.as_ref().is_some_and(|t| Arc::ptr_eq(t, sources)) {
             return;
         }

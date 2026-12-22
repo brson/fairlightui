@@ -213,6 +213,14 @@ pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
     p.out
 }
 
+/// Whether `text` is one literal, a number, a colour or a boolean, on one
+/// line: what an edit that rewrites a literal as another writes, as a
+/// slider does, and typing mostly does not.
+pub fn is_literal(text: &str) -> bool {
+    !text.contains('\n')
+        && matches!(parse_expr(text).map(|e| e.kind), Ok(ExprKind::Num(..) | ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Hex(_)))
+}
+
 /// Where each literal the properties and uses of `o` were made of is
 /// usefully moved, of those written for a place that says ([`schema::Bounds`]):
 /// a rig field's span, a material field's fraction, a colour function's

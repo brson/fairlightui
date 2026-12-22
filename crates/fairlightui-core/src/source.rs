@@ -218,6 +218,12 @@ pub struct Sources {
     pub origin: u64,
     /// Where the producer's drafted edits stood when it built the scene.
     pub drafted: Drafted,
+    /// Whether the producer said where everything was written and how each
+    /// value was made: `picked`, `outline` and `rig`. While its text is
+    /// being typed it says only the text and the counts above, and says the
+    /// rest once the typing pauses, so a keystroke costs what a frame that
+    /// says nothing does.
+    pub explained: bool,
     pub picked: Vec<(Key, Picked)>,
     /// The elements the scene was built from, as written; shared with the
     /// producer, whose next frame copies what it keeps of it.

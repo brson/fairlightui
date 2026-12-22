@@ -24,7 +24,7 @@ use std::sync::Arc;
 use fairlightui_core::color::Color;
 use fairlightui_core::paint_kind::Albedo;
 use fairlightui_core::source::{Derived, How, Outline, Revision, Site, SourceEdit, Sources, Written};
-use fairlightui_lang::literal::{Literal, Place, placed, read_as_is, spans_of};
+use fairlightui_lang::literal::{Literal, Place, is_literal, placed, read_as_is, spans_of};
 use fairlightui_lang::ast::ExprKind;
 use fairlightui_lang::parse::parse_expr;
 use fairlightui_lang::replay;
@@ -345,15 +345,8 @@ impl Known {
     /// Whether `edit` rewrites a literal placed, and only it, as another
     /// literal on the same line.
     fn rewrites(&self, edit: &SourceEdit) -> bool {
-        let literal = |text: &str| {
-            !text.contains('\n')
-                && matches!(
-                    parse_expr(text).map(|e| e.kind),
-                    Ok(ExprKind::Num(..) | ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Hex(_))
-                )
-        };
         let placed = self.placed.iter().any(|(s, _)| s.file == edit.file && (s.start, s.end) == (edit.start, edit.end));
-        placed && literal(&edit.was) && literal(&edit.now)
+        placed && is_literal(&edit.was) && is_literal(&edit.now)
     }
 
     /// Every literal known of, moved by `edit`.

@@ -5,6 +5,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use fairlightui_core::build::Builder;
 use fairlightui_core::color::Color;
@@ -1523,6 +1524,7 @@ impl Document {
             edits: 0,
             reading: self.reading,
             origin: self.origin,
+            explained: true,
             drafted: Drafted::default(),
             picked,
             outline,
@@ -4484,6 +4486,11 @@ pub struct Hosted {
     /// Whether the document is read from the files beneath the drafts, to
     /// compare them; see [`Revision::Compare`].
     comparing: bool,
+    /// How long after its text was last typed into the frames say where
+    /// everything was written again: see [`Hosted::set_typing_pause`].
+    pause: Duration,
+    /// When its text was last typed into, until the frames say again.
+    typed: Option<Instant>,
 }
 
 impl Hosted {
@@ -4500,6 +4507,8 @@ impl Hosted {
             reported: None,
             notices: Vec::new(),
             sources: false,
+            pause: Duration::ZERO,
+            typed: None,
             edits: 0,
             read: 0,
             drafts: Arc::new(DraftFs::new(doc.source.clone())),
@@ -4519,6 +4528,28 @@ impl Hosted {
     /// Whether each scene says where its finishes were written.
     pub fn sources(&self) -> bool {
         self.sources
+    }
+
+    /// Say only the text on the scenes built while the document's text is
+    /// typed into, until `pause` has passed since the last keystroke: see
+    /// [`Sources::explained`]. None by default, so every scene says
+    /// everything.
+    ///
+    /// Typing is any revision but one that rewrites a literal as another,
+    /// as a slider does, or that changes no text. Saying where everything
+    /// was written is most of what a frame costs, and a keystroke reads the
+    /// document again, so every scene after it is built whole; and nothing
+    /// that reads where things are written can keep up with typing anyway.
+    pub fn set_typing_pause(&mut self, pause: Duration) {
+        self.pause = pause;
+    }
+
+    /// How long until a scene says everything again, while it says only
+    /// the text: none once that is due, for a host to build one then even
+    /// for a document that does not move.
+    pub fn explained_in(&self) -> Option<Duration> {
+        let typed = self.typed.filter(|_| self.sources)?;
+        Some(self.pause.saturating_sub(typed.elapsed()))
     }
 
     /// Make `revision`, and read the document again from what it leaves,
@@ -4561,6 +4592,14 @@ impl Hosted {
         let mut edited = !self.comparing;
         for revision in revisions {
             edited &= matches!(revision, Revision::Edit(_) | Revision::Close | Revision::Commit);
+            let typing = match &revision {
+                Revision::Edit(e) => !(crate::literal::is_literal(&e.was) && crate::literal::is_literal(&e.now)),
+                Revision::Undo | Revision::Redo | Revision::Revert | Revision::Abandon => true,
+                Revision::Close | Revision::Commit | Revision::Compare(_) => false,
+            };
+            if typing && !self.pause.is_zero() {
+                self.typed = Some(Instant::now());
+            }
             // Any revision but a comparison is of the drafts, which are
             // shown again before it is made.
             if self.comparing && !matches!(revision, Revision::Compare(_)) {
@@ -4979,6 +5018,13 @@ impl Hosted {
         // -- and nothing is said about it either: the first pass complains
         // of slots the controller had not yet stored, which under `--strict`
         // fails the frame, so what it said is forgotten.
+        let explain = self.sources && self.explained_in().is_none_or(|left| left.is_zero());
+        if explain {
+            self.typed = None;
+        }
+        if self.doc.sources != explain {
+            self.doc.set_sources(explain);
+        }
         self.tick(t);
         let mark = self.doc.warnings.borrow().mark();
         let mut scene = self.doc.scene(t, metrics);
@@ -4998,6 +5044,20 @@ impl Hosted {
         let text = self.sources.then(|| self.text());
         match scene {
             Ok(mut s) => {
+                // While the text is typed into, the text alone.
+                if self.sources && !explain {
+                    s.sources = Some(Arc::new(Sources {
+                        edits: 0,
+                        reading: self.doc.reading,
+                        origin: self.doc.origin,
+                        explained: false,
+                        drafted: Drafted::default(),
+                        picked: Vec::new(),
+                        outline: Arc::default(),
+                        rig: self.doc.rig_sources(),
+                        text: None,
+                    }));
+                }
                 if let Some(sources) = &mut s.sources {
                     let made = Arc::get_mut(sources).expect("made by this frame");
                     made.edits = self.read;
