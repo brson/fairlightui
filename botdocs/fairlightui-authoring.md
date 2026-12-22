@@ -1048,7 +1048,7 @@ as a light, a hex, L*, C* and hue, eight-bit sRGB and linear; its emission;
 its material; and what the finish was made of, as a tree down to every
 literal that fed it, through every `let`, `defs` entry, list, loop, prop and
 theme role, each literal a switch. So a patch of `swatches/colors.fui` drawn
-with `colors.gray3_dark` leads to `gray3_static = #4b4b4b`, not the alias,
+with `colors.gray3_dark` leads to `gray3_baseline = #4b4b4b`, not the alias,
 and `albedo = base * 1.4` to `base` and to `1.4`. The first sliders rewrite
 the chosen literal, which reloads and redraws: a colour by CIE L*, C* and
 hue, held to what reflectance allows; a number across where its place says

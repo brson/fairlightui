@@ -332,6 +332,15 @@ let pink_light = darken(pink_static, 0.0)
 let brown_light = darken(brown_static, 0.0)
 ```
 
+Using FairlightUI's built-in editor I adjusted all these terms
+visually until I was satisfied with them.
+I am leaning toward a pastel palatte.
+This took several iterations.
+I found that within about 10 minutes of closely scrutinizing colors
+that my perceptual judgement shifted and I didn't trust myself to continue.
+I ended up doing quick passes over every color then setting the project aside overnight.
+There is a similar phenomenon in audio mixing.
+
 
 
 

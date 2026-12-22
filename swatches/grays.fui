@@ -2,7 +2,7 @@
 //
 // `colors.fui` without its hues, black and white: every patch is a flat square
 // of paint, read from `palette/colors.fui`. The sheet is drawn three times,
-// left to right: the static grays on black, then dark mode and light mode,
+// left to right: the baseline grays on black, then dark mode and light mode,
 // each on its own `gray1`, so the first patch of those two is lost in its
 // ground.
 
@@ -17,8 +17,8 @@ let sheets = [
   {
     bg = colors.black
     rows = [
-      [colors.gray1_static, colors.gray2_static, colors.gray3_static, colors.gray4_static],
-      [colors.gray5_static, colors.gray6_static, colors.gray7_static, colors.gray8_static],
+      [colors.gray1_baseline, colors.gray2_baseline, colors.gray3_baseline, colors.gray4_baseline],
+      [colors.gray5_baseline, colors.gray6_baseline, colors.gray7_baseline, colors.gray8_baseline],
     ]
   },
   {

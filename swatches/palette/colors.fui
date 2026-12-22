@@ -1,79 +1,81 @@
-// The baseline colours: grays and hues, static and per mode.
+// The palette's colours: grays and hues, a baseline and a variant per mode.
 //
 // Definitions only, read as `colors.x` by the sheets that `use` this file:
-// `swatches/colors.fui` draws them as paint, `swatches/emissives.fui` as
-// lights.
+// `swatches/colors.fui` and `swatches/grays.fui` draw them as paint,
+// `swatches/emissives.fui` as lights.
 //
 // Each is written in OKLCH: a lightness from 0 to 1, a chroma, and a hue.
-// The comment beside one is the sRGB it comes to, which is what it was
-// written as before. Each hue's variant for a mode moves its lightness from
-// the static one, by nothing until someone moves it: `lighten` in the dark
-// scheme and `darken` in the light, each its own number to try on the
-// finish page.
+// The comment beside a gray, black or white is the sRGB it comes to. A hue
+// is written as offsets from the lightness and chroma all the hues share,
+// `luminance_baseline` and `chroma_baseline`.
+//
+// Each hue's variant for a mode moves its lightness from the baseline one:
+// `lighten` in the dark scheme and `darken` in the light, each its own
+// number to try on the finish page.
 //
 // No channel goes over #f3, the most a surface reflects. The dark scheme's
 // hues but brown are lightened up to that, which takes some of their chroma:
 // `desaturate` is how much.
 
-let luminance_static = 0.7402
-let chroma_static = 0.1673
+let luminance_baseline = 0.7402
+let chroma_baseline = 0.1673
 
-let gray1_static = oklch(0.231, 0, 0deg)  // #1d1d1d
-let gray2_static = oklch(0.321, 0, 0deg)  // #333333
-let gray3_static = oklch(0.413, 0, 0deg)  // #4b4b4b
-let gray4_static = oklch(0.507, 0, 0deg)  // #656565
-let gray5_static = oklch(0.596, 0, 0deg)  // #7f7f7f
-let gray6_static = oklch(0.689, 0, 0deg)  // #9b9b9b
-let gray7_static = oklch(0.783, 0, 0deg)  // #b8b8b8
-let gray8_static = oklch(0.873, 0, 0deg)  // #d5d5d5
+let gray1_baseline = oklch(0.231, 0, 0deg)  // #1d1d1d
+let gray2_baseline = oklch(0.321, 0, 0deg)  // #333333
+let gray3_baseline = oklch(0.413, 0, 0deg)  // #4b4b4b
+let gray4_baseline = oklch(0.507, 0, 0deg)  // #656565
+let gray5_baseline = oklch(0.596, 0, 0deg)  // #7f7f7f
+let gray6_baseline = oklch(0.689, 0, 0deg)  // #9b9b9b
+let gray7_baseline = oklch(0.783, 0, 0deg)  // #b8b8b8
+let gray8_baseline = oklch(0.873, 0, 0deg)  // #d5d5d5
 
-let red_static = oklch(luminance_static + -0.156, chroma_static + 0.033, 23.0deg)
-let orange_static = oklch(luminance_static + -0.015, chroma_static + 0.005, 58.7deg)
-let yellow_static = oklch(luminance_static + 0.119, chroma_static + 0.177, 101.1deg)
-let green_static = oklch(luminance_static + 0.026, chroma_static + 0.066, 144.2deg)
-let cyan_static = oklch(luminance_static + 0.061, chroma_static + -0.027, 212.5deg)
-let blue_static = oklch(luminance_static + -0.061, chroma_static + -0.013, 250.8deg)
-let purple_static = oklch(luminance_static + -0.082, chroma_static + 0.055, 310.8deg)
-let pink_static = oklch(luminance_static + -0.073, chroma_static + 0.044, 358.4deg)
-let brown_static = oklch(luminance_static + -0.136, chroma_static + -0.0773, 54.3deg)
+let red_baseline = oklch(luminance_baseline + -0.156, chroma_baseline + 0.033, 23.0deg)
+let orange_baseline = oklch(luminance_baseline + -0.015, chroma_baseline + 0.005, 58.7deg)
+let yellow_baseline = oklch(luminance_baseline + 0.119, chroma_baseline + 0.177, 101.1deg)
+let green_baseline = oklch(luminance_baseline + 0.026, chroma_baseline + 0.066, 144.2deg)
+let cyan_baseline = oklch(luminance_baseline + 0.061, chroma_baseline + -0.027, 212.5deg)
+let blue_baseline = oklch(luminance_baseline + -0.061, chroma_baseline + -0.013, 250.8deg)
+let purple_baseline = oklch(luminance_baseline + -0.082, chroma_baseline + 0.055, 310.8deg)
+let pink_baseline = oklch(luminance_baseline + -0.073, chroma_baseline + 0.044, 358.4deg)
+let brown_baseline = oklch(luminance_baseline + -0.136, chroma_baseline + -0.0773, 54.3deg)
 
-let gray1_dark = gray1_static
-let gray2_dark = gray2_static
-let gray3_dark = gray3_static
-let gray4_dark = gray4_static
-let gray5_dark = gray5_static
-let gray6_dark = gray6_static
-let gray7_dark = gray7_static
-let gray8_dark = gray8_static
+let gray1_dark = gray1_baseline
+let gray2_dark = gray2_baseline
+let gray3_dark = gray3_baseline
+let gray4_dark = gray4_baseline
+let gray5_dark = gray5_baseline
+let gray6_dark = gray6_baseline
+let gray7_dark = gray7_baseline
+let gray8_dark = gray8_baseline
 
-let red_dark = desaturate(lighten(red_static, 0.077), 0.006)
-let orange_dark = desaturate(lighten(orange_static, 0.018), 0.014)
-let yellow_dark = desaturate(lighten(yellow_static, 0.02), 0.01)
-let green_dark = desaturate(lighten(green_static, 0.092), 0.014)
-let cyan_dark = desaturate(lighten(cyan_static, 0.077), 0.038)
-let blue_dark = desaturate(lighten(blue_static, 0.052), 0.02)
-let purple_dark = desaturate(lighten(purple_static, 0.079), 0.03)
-let pink_dark = desaturate(lighten(pink_static, 0.038), 0.03)
-let brown_dark = lighten(brown_static, 0.079)
+let red_dark = desaturate(lighten(red_baseline, 0.077), 0.006)
+let orange_dark = desaturate(lighten(orange_baseline, 0.018), 0.014)
+let yellow_dark = desaturate(lighten(yellow_baseline, 0.02), 0.01)
+let green_dark = desaturate(lighten(green_baseline, 0.092), 0.014)
+let cyan_dark = desaturate(lighten(cyan_baseline, 0.077), 0.038)
+let blue_dark = desaturate(lighten(blue_baseline, 0.052), 0.02)
+let purple_dark = desaturate(lighten(purple_baseline, 0.079), 0.03)
+let pink_dark = desaturate(lighten(pink_baseline, 0.038), 0.03)
+let brown_dark = lighten(brown_baseline, 0.079)
 
-let gray1_light = gray8_static
-let gray2_light = gray7_static
-let gray3_light = gray6_static
-let gray4_light = gray5_static
-let gray5_light = gray4_static
-let gray6_light = gray3_static
-let gray7_light = gray2_static
-let gray8_light = gray1_static
+let gray1_light = gray8_baseline
+let gray2_light = gray7_baseline
+let gray3_light = gray6_baseline
+let gray4_light = gray5_baseline
+let gray5_light = gray4_baseline
+let gray6_light = gray3_baseline
+let gray7_light = gray2_baseline
+let gray8_light = gray1_baseline
 
-let red_light = darken(red_static, 0.027)
-let orange_light = darken(orange_static, 0.021)
-let yellow_light = darken(yellow_static, 0.035)
-let green_light = darken(green_static, 0.03)
-let cyan_light = darken(cyan_static, 0.02)
-let blue_light = darken(blue_static, 0.008)
-let purple_light = darken(purple_static, 0.008)
-let pink_light = darken(pink_static, 0.007)
-let brown_light = darken(brown_static, 0.038)
+let red_light = darken(red_baseline, 0.027)
+let orange_light = darken(orange_baseline, 0.021)
+let yellow_light = darken(yellow_baseline, 0.035)
+let green_light = darken(green_baseline, 0.03)
+let cyan_light = darken(cyan_baseline, 0.02)
+let blue_light = darken(blue_baseline, 0.008)
+let purple_light = darken(purple_baseline, 0.008)
+let pink_light = darken(pink_baseline, 0.007)
+let brown_light = darken(brown_baseline, 0.038)
 
 let black = oklch(0, 0, 0deg)  // #000000
 let white = oklch(0.964, 0, 0deg)  // #f3f3f3

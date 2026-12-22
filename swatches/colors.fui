@@ -2,16 +2,16 @@
 //
 // Every patch is a flat square of paint, read from `palette/colors.fui`, so a
 // value is changed in one place and seen here and in `emissives.fui`. The
-// sheet is drawn three times, left to right: the static colours on black, then
+// sheet is drawn three times, left to right: the baseline colours on black, then
 // dark mode and light mode, each on its own `gray1`.
 //
-// The static grays are eight even steps of lightness, L*, between black and
+// The baseline grays are eight even steps of lightness, L*, between black and
 // the lightest paint there is: an albedo of 0.9 linear, #f3f3f3, at L* 96.
 // Black and that ceiling are the ends and are not among them. The hues are
 // held under the same ceiling, each channel #f3 or less, and white is the
 // ceiling itself.
 //
-// Dark mode and light mode are made from the static colours. Light mode's
+// Dark mode and light mode are made from the baseline colours. Light mode's
 // grays run the other way, so its `gray1` is the lightest.
 
 use "palette/colors.fui" as colors
@@ -25,11 +25,11 @@ let sheets = [
   {
     bg = colors.black
     rows = [
-      [colors.gray1_static, colors.gray2_static, colors.gray3_static, colors.gray4_static],
-      [colors.gray5_static, colors.gray6_static, colors.gray7_static, colors.gray8_static],
-      [colors.red_static, colors.orange_static, colors.yellow_static, colors.green_static],
-      [colors.cyan_static, colors.blue_static, colors.purple_static, colors.pink_static],
-      [colors.black, colors.white, colors.brown_static],
+      [colors.gray1_baseline, colors.gray2_baseline, colors.gray3_baseline, colors.gray4_baseline],
+      [colors.gray5_baseline, colors.gray6_baseline, colors.gray7_baseline, colors.gray8_baseline],
+      [colors.red_baseline, colors.orange_baseline, colors.yellow_baseline, colors.green_baseline],
+      [colors.cyan_baseline, colors.blue_baseline, colors.purple_baseline, colors.pink_baseline],
+      [colors.black, colors.white, colors.brown_baseline],
     ]
   },
   {
