@@ -155,7 +155,7 @@ struct Program {
     expressions: RefCell<rmx::rustc_hash::FxHashMap<(*const ast::Expr, usize), Rc<Expression>>>,
     /// Each list, tuple and record explained this pass, by what it holds,
     /// and what it is as an explanation says: see [`Program::described`].
-    described: RefCell<rmx::rustc_hash::FxHashMap<(u8, *const u8), (Value, Arc<str>)>>,
+    described: RefCell<rmx::rustc_hash::FxHashMap<Held, (Value, Arc<str>)>>,
     /// The prelude's rig, which the document's `lighting` block overrides.
     prelude_rig: [Lighting; 2],
     /// The prelude's table plus the document's own. Static, unlike the rig:
@@ -177,6 +177,9 @@ struct PreludeExplained {
     /// By the name a `lighting` block gives the field.
     lighting: Vec<(Arc<str>, Arc<Derived>)>,
 }
+
+/// A list, tuple or record, by its kind and where what it holds is.
+type Held = (u8, *const u8);
 
 /// What every frame that explains an expression says of it alike.
 struct Expression {

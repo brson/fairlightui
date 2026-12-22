@@ -18,6 +18,7 @@
 //! ([`crate::lighting_page`]) are both made of these.
 
 use rmx::rustc_hash::FxHashMap as HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use fairlightui_core::color::Color;
@@ -276,17 +277,22 @@ impl Known {
         if read_again {
             self.reading = sources.reading;
             self.placed = placed(o);
-            self.users = HashMap::default();
+            let mut sets = LiteralSets::default();
+            let mut users: Vec<Vec<usize>> = Vec::new();
             for (i, w) in o.written.iter().enumerate() {
                 for d in w.props.iter().filter_map(|f| f.derived.as_deref()) {
-                    for site in d.literals() {
-                        let users = self.users.entry((site.file.clone(), site.start)).or_default();
-                        if users.last() != Some(&i) {
-                            users.push(i);
+                    for &id in sets.of(d).iter() {
+                        let id = id as usize;
+                        if users.len() <= id {
+                            users.resize_with(id + 1, Vec::new);
+                        }
+                        if users[id].last() != Some(&i) {
+                            users[id].push(i);
                         }
                     }
                 }
             }
+            self.users = sets.sites.into_iter().zip(users).collect();
         }
         if read_again || self.asked != asked {
             self.spans = spans_of(o, literals);
@@ -308,6 +314,53 @@ impl Known {
                 users.map_or(0, |users| users.iter().filter(|i| !inside.contains(i)).count())
             })
             .collect()
+    }
+}
+
+/// The literals each part of a document's derivations can be changed by,
+/// as [`Derived::literals`] finds them, worked out once a part: a part
+/// shared by many, a palette's colour or a list a loop reads from, is
+/// shared by every property made of it, and walking it again for each
+/// would cost as much as the document is big for every one of them.
+#[derive(Default)]
+struct LiteralSets {
+    /// Each literal met, by where it is written, numbered as `sites` lists it.
+    ids: HashMap<(Arc<str>, u32), u32>,
+    sites: Vec<(Arc<str>, u32)>,
+    /// Each part's literals, by number, ascending.
+    of: HashMap<*const Derived, Rc<[u32]>>,
+}
+
+impl LiteralSets {
+    fn of(&mut self, d: &Derived) -> Rc<[u32]> {
+        if let Some(set) = self.of.get(&(d as *const Derived)) {
+            return set.clone();
+        }
+        let set: Rc<[u32]> = match &d.how {
+            How::Literal(site) => {
+                let next = self.sites.len() as u32;
+                let id = *self.ids.entry((site.file.clone(), site.start)).or_insert_with(|| {
+                    self.sites.push((site.file.clone(), site.start));
+                    next
+                });
+                Rc::from([id])
+            }
+            _ => {
+                let parts: Vec<Rc<[u32]>> = d.parts.iter().map(|p| self.of(p)).filter(|s| !s.is_empty()).collect();
+                match parts.len() {
+                    0 => Rc::from([]),
+                    1 => parts[0].clone(),
+                    _ => {
+                        let mut all: Vec<u32> = parts.iter().flat_map(|s| s.iter().copied()).collect();
+                        all.sort_unstable();
+                        all.dedup();
+                        Rc::from(all)
+                    }
+                }
+            }
+        };
+        self.of.insert(d, set.clone());
+        set
     }
 }
 

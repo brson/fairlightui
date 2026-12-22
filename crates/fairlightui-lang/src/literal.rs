@@ -147,20 +147,18 @@ pub enum Place {
 /// A `let` something does read is held there, through the name, which
 /// holds everything in it that could refuse.
 pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
-    let mut p = Placing::default();
+    let parts = parts_in(o);
+    let mut p = Placing { walked: HashSet::with_capacity_and_hasher(parts, Default::default()), ..Placing::default() };
     let mut declared_as: HashMap<&str, At> = HashMap::default();
     for w in &o.written {
-        let spec = match w.component {
+        let table = match w.component {
             Some(_) => None,
-            None => Some(schema::element_spec(&w.name).unwrap_or_else(|| panic!("`{}` is a built-in element", w.name)).props()),
+            None => Some(table_of(&w.name)),
         };
         for f in &w.props {
             let Some(d) = &f.derived else { continue };
-            let at = match (&spec, &f.declared) {
-                (Some(s), _) => {
-                    let want = s.iter().find(|p| p.name.name() == &*f.name).map(|p| p.want);
-                    want.map_or(At::Nothing, At::Want)
-                }
+            let at = match (table, &f.declared) {
+                (Some(t), _) => prop_of(t, &f.name).map_or(At::Nothing, |p| At::Want(p.want)),
                 (None, Some(t)) => *declared_as.entry(t).or_insert_with(|| declared(t)),
                 // A property of the instance's own box, `pin` or `w`; or one
                 // misspelt, which the check refuses and a lenient load keeps,
@@ -176,7 +174,7 @@ pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
     // What every property and every other use walks, through names, so a
     // `let` none of them reaches is known: all of it but the elements of the
     // list a `for` walks, which its binding's uses hold.
-    let mut read: HashSet<*const Derived> = HashSet::default();
+    let mut read: HashSet<*const Derived> = HashSet::with_capacity_and_hasher(parts, Default::default());
     let mut stack: Vec<(&Arc<Derived>, bool)> =
         o.written.iter().flat_map(|w| &w.props).filter_map(|f| f.derived.as_ref()).map(|d| (d, false)).collect();
     for u in &o.uses {
@@ -245,7 +243,14 @@ pub fn spans_of(o: &Outline, of: &[&Site]) -> Vec<(Site, (f32, f32))> {
 }
 
 fn spans_where(o: &Outline, wanted: &dyn Fn(&Site) -> bool) -> Vec<(Site, (f32, f32))> {
-    let mut s = Spanning { wanted, walked: HashSet::default(), units: HashMap::default(), out: Vec::new() };
+    let parts = parts_in(o);
+    let mut s = Spanning {
+        wanted,
+        walked: HashSet::with_capacity_and_hasher(parts, Default::default()),
+        reaches: HashMap::with_capacity_and_hasher(parts, Default::default()),
+        units: HashMap::default(),
+        out: Vec::new(),
+    };
     for (i, w) in o.written.iter().enumerate() {
         for f in &w.props {
             if let Some(d) = &f.derived {
@@ -278,6 +283,10 @@ struct Spanning<'a> {
     /// are joined; so it is walked once. A palette's colour, read by every
     /// patch drawn in it, is solved for once rather than once a patch.
     walked: HashSet<(*const Derived, IntoKey)>,
+    /// Whether each part walked holds a literal wanted, in its parts or
+    /// what it did not take: one that does not is not walked into, which is
+    /// most of a document when a page asks after a few literals.
+    reaches: HashMap<*const Derived, bool>,
     /// The unit of each value text read as a length, by its text: the
     /// same few are written for every element, and reading one parses it.
     units: HashMap<Arc<str>, Option<Unit>>,
@@ -285,6 +294,19 @@ struct Spanning<'a> {
 }
 
 impl Spanning<'_> {
+    /// Whether `d` holds a literal wanted, anywhere a walk of it reaches.
+    fn reaches(&mut self, d: &Derived) -> bool {
+        if let Some(&r) = self.reaches.get(&(d as *const Derived)) {
+            return r;
+        }
+        let r = match &d.how {
+            How::Literal(site) => (self.wanted)(site),
+            _ => d.parts.iter().chain(&d.untaken).any(|p| self.reaches(p)),
+        };
+        self.reaches.insert(d, r);
+        r
+    }
+
     /// `site` is usefully moved across `lo` to `hi` too.
     fn add(&mut self, site: &Site, (lo, hi): (f32, f32)) {
         match self.out.iter_mut().find(|(s, _)| s.same_literal(site)) {
@@ -317,16 +339,26 @@ pub fn own_spans(o: &Outline, i: usize, f: &Field) -> Vec<(String, Arc<Derived>,
     }
 }
 
+/// The schema's table of the built-in element `name`.
+fn table_of(name: &str) -> &'static schema::Table {
+    schema::element_table(name).unwrap_or_else(|| panic!("`{name}` is a built-in element"))
+}
+
+/// What `table` says its element's property `name` is, if it has one.
+fn prop_of(table: &schema::Table, name: &str) -> Option<schema::PropSpec> {
+    table.prop(schema::Prop::from_name(name)?)
+}
+
 /// What the property `f` of the element `o.written[i]` is made for.
 fn into_field(o: &Outline, i: usize, f: &Field) -> Into {
     let w = &o.written[i];
     let room = room(o, i);
-    let spec = match w.component {
+    let table = match w.component {
         Some(_) => None,
-        None => Some(schema::element_spec(&w.name).unwrap_or_else(|| panic!("`{}` is a built-in element", w.name))),
+        None => Some(table_of(&w.name)),
     };
-    match (spec, &f.declared) {
-        (Some(s), _) => s.props().into_iter().find(|p| p.name.name() == &*f.name).map_or(Into::Nothing, |p| into_spec(&p, room)),
+    match (table, &f.declared) {
+        (Some(t), _) => prop_of(t, &f.name).map_or(Into::Nothing, |p| into_spec(&p, room)),
         (None, Some(t)) => into_declared(t),
         (None, None) => schema::COMMON.iter().find(|p| p.name.name() == &*f.name).map_or(Into::Nothing, |p| into_spec(p, room)),
     }
@@ -438,7 +470,7 @@ fn into_declared(text: &str) -> Into {
 }
 
 fn spanned(d: &Arc<Derived>, into: Into, s: &mut Spanning<'_>) {
-    if !s.walked.insert((Arc::as_ptr(d), into.key())) {
+    if !s.reaches(d) || !s.walked.insert((Arc::as_ptr(d), into.key())) {
         return;
     }
     match into {
@@ -603,6 +635,14 @@ pub fn places(d: &Derived, want: &Want) -> Vec<(Site, Place)> {
     let mut p = Placing::default();
     walk(d, At::Want(*want), &mut p);
     p.out
+}
+
+/// About how many parts the derivations of `o` are made of, for a walk of
+/// them all to make room for at once rather than grow into: a property is
+/// a handful of parts, many of them shared, about three a property on
+/// `stress.fui`.
+fn parts_in(o: &Outline) -> usize {
+    3 * (o.written.iter().map(|w| w.props.len()).sum::<usize>() + o.uses.len())
 }
 
 /// What a walk has placed so far.
