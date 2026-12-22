@@ -268,6 +268,74 @@ These will be responsive to light/dark mode.
 - swatches/emissives.fui
   - 8 colors plus white at three intensity levels
 
+I started with a color swatch,
+in three sections, baseline, dark mode, light mode.
+Each section has 8 gray levels,
+8 colors, pure black and white, and brown.
+
+They grays were easy to define.
+I gave them equal spacing in linear RGB from black to (perceptual) white.
+(White in this system is not #ffffff. A tone-mapping curve bends bright
+colors up into brighter than white territory).
+
+In light-mode I swapped the order the grays are defined in,
+the idea being that a UI that uses grays to progressively indicate
+different depths or layers of the UI will naturally get a similar
+progression when switching modes.
+Apple does this as well.
+
+<!-- todo put a gray swatch here -->
+
+The colors I defined through formulas over built-in color transformation functions,
+such that the dark mode and light mode are defined
+as transformations on the baseline colors,
+and the baseline colors defined as a hue and offsets
+from baseline luminance and chroma in the
+[OKLCH](https://oklch.com) color space.
+I initialized these transformations and offsets to no-op
+in preparation for choosing them visually.
+
+```fairlightui
+// todo rename to "baseline"
+let luminance_static = 0.74
+let chroma_static = 0.16
+
+// todo initialize these hues algorithmically
+let red_static = oklch(luminance_static + 0, chroma_static + 0, 23.0deg)
+let orange_static = oklch(luminance_static + 0, chroma_static + 0, 58.0deg)
+let yellow_static = oklch(luminance_static + 0, chroma_static + 0, 101.1deg)
+let green_static = oklch(luminance_static + 0, chroma_static + 0, 144.2deg)
+let cyan_static = oklch(luminance_static + 0, chroma_static + 0, 210.2deg)
+let blue_static = oklch(luminance_static + 0, chroma_static + 0, 253.743deg)
+let purple_static = oklch(luminance_static + 0, chroma_static + 0, 310.8deg)
+let pink_static = oklch(luminance_static + 0, chroma_static + 0, 359.8deg)
+let brown_static = oklch(luminance_static + 0, chroma_static + -0, 54.3deg)
+
+let red_dark = lighten(red_static, 0.0)
+let orange_dark = lighten(orange_static, 0.0)
+let yellow_dark = lighten(yellow_static, 0.0)
+let green_dark = lighten(green_static, 0.0)
+let cyan_dark = lighten(cyan_static, 0.0)
+let blue_dark = lighten(blue_static, 0.0)
+let purple_dark = lighten(purple_static, 0.0)
+let pink_dark = lighten(pink_static, 0.0)
+let brown_dark = lighten(brown_static, 0.0)
+
+let red_light = darken(red_static, 0.0)
+let orange_light = darken(orange_static, 0.0)
+let yellow_light = darken(yellow_static, 0.0)
+let green_light = darken(green_static, 0.0)
+let cyan_light = darken(cyan_static, 0.0)
+let blue_light = darken(blue_static, 0.0)
+let purple_light = darken(purple_static, 0.0)
+let pink_light = darken(pink_static, 0.0)
+let brown_light = darken(brown_static, 0.0)
+```
+
+
+
+
+
 
 
 ## My chosen palette and some example controls

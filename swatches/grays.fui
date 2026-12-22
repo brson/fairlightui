@@ -1,0 +1,63 @@
+// The grays alone, for choosing the steps a theme's depths are made from.
+//
+// `colors.fui` without its hues, black and white: every patch is a flat square
+// of paint, read from `palette/colors.fui`. The sheet is drawn three times,
+// left to right: the static grays on black, then dark mode and light mode,
+// each on its own `gray1`, so the first patch of those two is lost in its
+// ground.
+
+use "palette/colors.fui" as colors
+
+// Paint with no highlight, so each patch is its albedo and black is black.
+materials {
+  paint = { roughness = 1, metallic = 0, specular = 0 }
+}
+
+let sheets = [
+  {
+    bg = colors.black
+    rows = [
+      [colors.gray1_static, colors.gray2_static, colors.gray3_static, colors.gray4_static],
+      [colors.gray5_static, colors.gray6_static, colors.gray7_static, colors.gray8_static],
+    ]
+  },
+  {
+    bg = colors.gray1_dark
+    rows = [
+      [colors.gray1_dark, colors.gray2_dark, colors.gray3_dark, colors.gray4_dark],
+      [colors.gray5_dark, colors.gray6_dark, colors.gray7_dark, colors.gray8_dark],
+    ]
+  },
+  {
+    bg = colors.gray1_light
+    rows = [
+      [colors.gray1_light, colors.gray2_light, colors.gray3_light, colors.gray4_light],
+      [colors.gray5_light, colors.gray6_light, colors.gray7_light, colors.gray8_light],
+    ]
+  },
+]
+
+// Each sheet's margin is three gaps, so the patches of one sheet sit closer to
+// each other than to the next sheet's.
+scene {
+  size = (936px, 176px)
+  finish = { albedo = colors.black, material = paint }
+
+  row {
+    pin = 0px
+    for sheet in sheets {
+      column {
+        w = 312px; padding = 24px; gap = 8px; align = center
+        finish = { albedo = sheet.bg, material = paint }
+        for line in sheet.rows {
+          row {
+            gap = 8px
+            for c in line {
+              stack { size = (60px, 60px); finish = { albedo = c, material = paint } }
+            }
+          }
+        }
+      }
+    }
+  }
+}

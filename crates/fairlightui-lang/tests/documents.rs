@@ -21,7 +21,7 @@ use fairlightui_lang::{Document, Value};
 const SHOWCASE: &str = "../../fairlightui-view/examples/showcase/showcase.fui";
 
 /// The sheets under `swatches/` at the top of the tree, reached the same way.
-const SHEETS: [&str; 12] = [
+const SHEETS: [&str; 13] = [
     "../../../swatches/controls.fui",
     "../../../swatches/cylinders.fui",
     "../../../swatches/edges.fui",
@@ -33,6 +33,7 @@ const SHEETS: [&str; 12] = [
     "../../../swatches/mobile.fui",
     "../../../swatches/fields.fui",
     "../../../swatches/colors.fui",
+    "../../../swatches/grays.fui",
     "../../../swatches/emissives.fui",
 ];
 
