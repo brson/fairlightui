@@ -4217,6 +4217,8 @@ fn a_complete_load_refuses_a_word_prop_where_only_some_words_go() {
     for (decl, body) in [
         ("p: word = flat", "stack { w = 4px; h = 4px; profile = p }"),
         ("d: word = auto", "stack { w = d; h = 4px }"),
+        // A pair held in a binding, each element where a pair's is.
+        ("s: (word, px) = (auto, 4px)", "stack { size = s }"),
     ] {
         let said = completely(&src(decl, body));
         assert!(said.contains("takes only some, and this could be any word"), "`{decl}`: {said}");

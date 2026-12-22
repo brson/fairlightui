@@ -1441,6 +1441,22 @@ fn could_be(scope: &Scope<'_>, want: &Want, ty: &Ty, subject: &str, span: Span) 
             return Some(d);
         }
     }
+    // A pair's, edges' or corners' tuple, held in its type, each element
+    // where `satisfies` holds it: the model's `Ty.sure` under `Want.each`.
+    let each = match want {
+        Want::Pair => Some(Want::Dim),
+        Want::Edges | Want::Corners => Some(Want::Length),
+        _ => None,
+    };
+    if let Some(each) = each {
+        for m in &members {
+            if let Ty::Tuple(ts) = m
+                && let Some(d) = ts.iter().find_map(|t| could_be(scope, &each, t, subject, span))
+            {
+                return Some(d);
+            }
+        }
+    }
     // A carve's fields, held in its type, each where its want is; a list's
     // carves are each of its members.
     if *want == Want::Carve {

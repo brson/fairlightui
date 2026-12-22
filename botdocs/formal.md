@@ -972,6 +972,14 @@ those documents also found the evaluator hanging, before any of this ran:
 gamut mapping halving an endless range for ever. Such a chroma is refused
 now, and `Color::oklch` panics on one rather than hang.
 
+The nightly run found a hole in a complete check (seed 87077, December
+2026). A binding typed `(word, either[px])` loaded clean where a pair is
+wanted, though a pair's element takes only some words: `could_be` looked
+at a tuple's elements only where the tuple was written out, while the
+model's `Ty.sure` holds each element of a held one to `Want.each` too. A
+held tuple's elements are now held where a pair's, edges' or corners' are;
+`a_complete_load_refuses_a_word_prop_where_only_some_words_go` holds it.
+
 ## Running it
 
 Lean comes through elan; `formal/lean-toolchain` pins the version, which
