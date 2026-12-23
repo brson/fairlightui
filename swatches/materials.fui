@@ -1,7 +1,8 @@
 // Materials, for choosing what a theme's surfaces are made of.
 //
-// Eight materials a UI might use, four to a row, each on a low dome so its
-// highlight, grain and texture have a curve to show on. Under them is the
+// Eight materials a UI might use, four to a row, each on a slab with a
+// different edge on each side, so its highlight, grain and texture show on a
+// range of curves and slopes. Under them is the
 // baseline sheet of `colors.fui`: clicking a colour paints every material in
 // it, so one substance can be judged at several colours and several substances
 // at one. Until a colour is picked each material wears its own.
@@ -62,6 +63,14 @@ let rows = [
   [16, 17, 18],
 ]
 
+// The slabs' four edges: a soft round on top, an ogee at the right, a straight
+// chamfer at the bottom and a wide flared cove at the left.
+let rise = 6px
+let round_edge = { cove = 0px, round = 12px, meet = 0pct }
+let ogee = { cove = 4px, round = 6px, meet = 40pct }
+let chamfer = { cove = 5px, round = 5px, meet = 50pct, angle = 45deg }
+let flare = { cove = 12px, round = 3px, meet = 70pct }
+
 let label = { albedo = colors.gray6_baseline, material = paint }
 
 scene {
@@ -81,7 +90,7 @@ scene {
               gap = 4px; align = center
               stack {
                 size = (60px, 60px); radius = 6px
-                elevation = 4px; profile = dome(60deg)
+                elevation = rise; profile = edge(round_edge, ogee, chamfer, flare)
                 finish = {
                   albedo = if model.pick < 0 { s.albedo } else { baseline[model.pick] }
                   material = s.material
