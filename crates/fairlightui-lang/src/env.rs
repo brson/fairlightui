@@ -1568,7 +1568,7 @@ const ENABLED: &str = "\0enabled";
 /// The closed set of functions a document may call.
 pub const FUNCTIONS: &[&str] = &[
     "lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "fill", "fixed",
-    "signed", "oklch", "linear_rgb", "mix", "lighten", "darken", "saturate", "desaturate",
+    "signed", "oklch", "linear_rgb", "mix", "lighten", "darken", "saturate", "desaturate", "metal",
 ];
 
 /// One argument of a colour function.
@@ -1593,11 +1593,13 @@ pub fn colour_function(name: &str) -> Option<&'static [ColourArg]> {
     const MIX: &[ColourArg] =
         &[arg(Want::Colour, "first colour", false), arg(Want::Colour, "second colour", false), arg(Want::Ratio, "fraction", true)];
     const SHIFT: &[ColourArg] = &[arg(Want::Colour, "colour", false), arg(Want::Ratio, "amount", true)];
+    const METAL: &[ColourArg] = &[arg(Want::Colour, "colour", false)];
     match name {
         "oklch" => Some(OKLCH),
         "linear_rgb" => Some(LINEAR_RGB),
         "mix" => Some(MIX),
         "lighten" | "darken" | "saturate" | "desaturate" => Some(SHIFT),
+        "metal" => Some(METAL),
         _ => None,
     }
 }
@@ -1895,9 +1897,10 @@ pub fn not_whole(what: &str, this: &str) -> String {
 /// h)` of a lightness from 0 to 1, a chroma and a hue in degrees, `mix(a,
 /// b, t)` of two colours and a fraction, `lighten(c, by)` and `darken(c,
 /// by)` of a colour and how far to move its lightness, and `saturate(c, by)`
-/// and `desaturate(c, by)` of one and how far to move its chroma. All are in
+/// and `desaturate(c, by)` of one and how far to move its chroma, and
+/// `metal(c)` of one made as light or dark as a metal can be. All are in
 /// OKLCH and give the nearest colour the display shows: see
-/// [`Color::oklch`].
+/// [`Color::oklch`] and [`Color::as_metal`].
 ///
 /// `linear_rgb(r, g, b)` is the colour of those amounts of red, green and
 /// blue light, linear, as the renderer has them, none below 0 and any above
@@ -1985,6 +1988,7 @@ fn colour_call(name: &str, vs: &[Value], args: &[Expr], span: Span, env: &Env<'_
         "darken" => colour(0)?.lightened(-number(1, "amount")?),
         "saturate" => colour(0)?.saturated(finite(1, "amount", number(1, "amount")?)?),
         "desaturate" => colour(0)?.saturated(-finite(1, "amount", number(1, "amount")?)?),
+        "metal" => colour(0)?.as_metal(),
         _ => unreachable!("every colour function is answered"),
     })
 }
@@ -2490,6 +2494,22 @@ mod tests {
             assert!(err(&format!("{f}(#b67c55, 4px)")).message.contains("amount is a bare number"));
             assert!(err(&format!("{f}(#b67c55 * 6, 0.1)")).message.contains("brighter than white"));
         }
+    }
+
+    /// `metal` makes a colour one a metal can be, and leaves one that is.
+    #[test]
+    fn metal_makes_a_colour_a_metals() {
+        let brightest = |src: &str| match ev(src) {
+            Value::Colour(c, _) => c.r.max(c.g).max(c.b),
+            v => panic!("{src} is {}", v.kind()),
+        };
+        assert!(brightest("metal(#202840)") >= fairlightui_core::lighting::METAL_BASE_FLOOR);
+        assert!(brightest("metal(#ffffff)") <= fairlightui_core::lighting::ALBEDO_CEILING);
+        assert!(matches!(ev("metal(#d4d6d8) == #d4d6d8"), Value::Bool(true)));
+        assert!(matches!(ev("metal(#000000) == #bcbcbc"), Value::Bool(true)));
+        assert!(err("metal(#8090f0 * 6)").message.contains("brighter than white"));
+        assert!(err("metal(0.5)").message.contains("expected a colour"));
+        assert!(err("metal(#202840, 1)").message.contains("takes 1 arguments"));
     }
 
     /// Digits alone are a whole number, worked out whole; a point, an

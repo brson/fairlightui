@@ -543,7 +543,7 @@ The concrete `==` (`CVal.equals`) is a structural definition, not a
 equality, `==` of lists and records included.
 
 The colour functions, `oklch`, `linear_rgb`, `mix`, `lighten`, `darken`,
-`saturate` and `desaturate`, are in the model as the Rust has them: `colourArgs` is
+`saturate`, `desaturate` and `metal`, are in the model as the Rust has them: `colourArgs` is
 `env::colour_function`'s wants, which `funTy` holds each argument to with
 `satisfies`, as `check::call` does, and `colourVal` is `env::colour_call` in
 the order it reads its arguments. A lightness or a fraction outside 0 to 1,

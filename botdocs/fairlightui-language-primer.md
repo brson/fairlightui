@@ -496,6 +496,7 @@ The list is closed, and every call is arity-checked:
 | `mix(a, b, f)` | the colour `f` (0 to 1) of the way from `a` to `b`, in OKLab, where halfway looks halfway |
 | `lighten(c, by)`, `darken(c, by)` | `c` with its OKLCH lightness moved by `by`, a bare number: `lighten(c, 0.1)` |
 | `saturate(c, by)`, `desaturate(c, by)` | `c` with its OKLCH chroma moved by `by`, a bare number: `saturate(c, 0.05)`. Chroma runs from 0, a grey, to about 0.3, the most a display shows, and a grey stays a grey |
+| `metal(c)` | `c` as a metal can be: its OKLCH lightness moved as little as will do until its brightest channel is from 0.5 to 0.9 linear, about `#bcbcbc` to `#f3f3f3`, keeping its hue. A colour already so is `c`, and black is `#bcbcbc` |
 
 The colour functions give the nearest colour the display shows, as eight-bit
 sRGB: one it cannot show gives up chroma, keeping its lightness and hue, by

@@ -40,7 +40,7 @@ namespace Fairlight
 other name a tagged value. -/
 def functions : List String :=
   ["lerp", "clamp", "min", "max", "abs", "floor", "round", "sin", "cos", "sqrt", "fill", "fixed", "signed",
-    "oklch", "linear_rgb", "mix", "lighten", "darken", "saturate", "desaturate"]
+    "oklch", "linear_rgb", "mix", "lighten", "darken", "saturate", "desaturate", "metal"]
 
 /-- `env::colour_function`: the wants of the arguments of a function that
 makes a colour, if `f` is one. -/
@@ -48,6 +48,7 @@ def colourArgs (f : String) : Option (List Want) :=
   if f == "oklch" then some [.ratio, .ratio, .angle]
   else if f == "linear_rgb" then some [.ratio, .ratio, .ratio]
   else if f == "mix" then some [.colour, .colour, .ratio]
+  else if f == "metal" then some [.colour]
   else if f == "lighten" || f == "darken" || f == "saturate" || f == "desaturate" then some [.colour, .ratio]
   else none
 
@@ -478,6 +479,9 @@ def colourVal (f : String) (vs : List Value) : List (Outcome Value) :=
     | _ => [.refused]
   else if f == "mix" then match vs with
     | [a, b, t] => if !t.isFactor then [.refused] else .past :: colourGiven a (colourGiven b [.ok .colour])
+    | _ => [.refused]
+  else if f == "metal" then match vs with
+    | [c] => colourGiven c [.ok .colour]
     | _ => [.refused]
   else match vs with
     | [c, by_] => colourGiven c (if by_.isFactor then [.ok .colour] else [.refused])

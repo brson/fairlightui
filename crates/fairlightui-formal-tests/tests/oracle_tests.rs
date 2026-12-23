@@ -243,6 +243,7 @@ fn colour_calls(seed: u64) -> Vec<Question<Evaluated>> {
             ("darken", &["colour", "ratio"][..]),
             ("saturate", &["colour", "ratio"][..]),
             ("desaturate", &["colour", "ratio"][..]),
+            ("metal", &["colour"][..]),
         ]);
         let (srcs, asts): (Vec<String>, Vec<Json>) = wants
             .iter()

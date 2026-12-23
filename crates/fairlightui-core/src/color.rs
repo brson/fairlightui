@@ -225,6 +225,48 @@ impl Color {
         Color::oklch(l, if c < GREY { 0.0 } else { c + by }, h)
     }
 
+    /// This colour as a metal can be: its OKLCH lightness moved, as little as
+    /// will do, until its brightest channel is from [`METAL_BASE_FLOOR`] to
+    /// [`ALBEDO_CEILING`], of the same hue and as much of its chroma as the
+    /// display shows at that lightness. See [`Color::oklch`].
+    ///
+    /// A colour already in that range is returned as it is. Black, having no
+    /// hue, is the grey at the floor.
+    ///
+    /// [`METAL_BASE_FLOOR`]: crate::lighting::METAL_BASE_FLOOR
+    /// [`ALBEDO_CEILING`]: crate::lighting::ALBEDO_CEILING
+    pub fn as_metal(self) -> Color {
+        use crate::lighting::{ALBEDO_CEILING, METAL_BASE_FLOOR};
+        let brightest = |c: Color| c.r.max(c.g).max(c.b);
+        let m = brightest(self);
+        if (METAL_BASE_FLOOR..=ALBEDO_CEILING).contains(&m) {
+            return self;
+        }
+        let [l, c, h] = self.to_oklch();
+        // A grey is built as one, since OKLCH's rounding would tint it.
+        let at = |l: f32| {
+            if c < GREY {
+                let [v, ..] = Color::linear(l * l * l, 0.0, 0.0, 1.0).to_srgb8();
+                Color::hex((v as u32) * 0x010101)
+            } else {
+                Color::oklch(l, c, h)
+            }
+        };
+        // The brightest channel rises with the lightness, so a bisection
+        // finds where it crosses the bound. The end kept is always on the
+        // right side of it, rounding to eight bits included.
+        let (mut lo, mut hi) = if m < METAL_BASE_FLOOR { (l, 1.0) } else { (0.0, l) };
+        let fits = |c: Color| if m < METAL_BASE_FLOOR { brightest(c) >= METAL_BASE_FLOOR } else { brightest(c) <= ALBEDO_CEILING };
+        for _ in 0..32 {
+            let mid = (lo + hi) / 2.0;
+            match (fits(at(mid)), m < METAL_BASE_FLOOR) {
+                (true, true) | (false, false) => hi = mid,
+                (false, true) | (true, false) => lo = mid,
+            }
+        }
+        if m < METAL_BASE_FLOOR { at(hi) } else { at(lo) }
+    }
+
     /// The colour `t` of the way from this one to `other`, in OKLab, where
     /// halfway looks halfway. See [`Color::oklch`].
     pub fn mixed(self, other: Color, t: f32) -> Color {
@@ -461,6 +503,40 @@ mod tests {
         let most = brown.saturated(1.0);
         assert!((most.to_oklch()[0] - l).abs() < 0.02);
         assert!(most.to_oklch()[1] > c + 0.05);
+    }
+
+    /// Every eight-bit colour comes out as a metal can be, one already so
+    /// unchanged, and none further than it had to go.
+    #[test]
+    fn as_metal_brings_every_colour_into_a_metals_range() {
+        use crate::lighting::{ALBEDO_CEILING, METAL_BASE_FLOOR};
+        let brightest = |c: Color| c.r.max(c.g).max(c.b);
+        for hex in (0..=0xffffffu32).step_by(0x010307) {
+            let c = Color::hex(hex);
+            let m = c.as_metal();
+            let b = brightest(m);
+            assert!((METAL_BASE_FLOOR..=ALBEDO_CEILING).contains(&b), "#{hex:06x} gives {b}");
+            if (METAL_BASE_FLOOR..=ALBEDO_CEILING).contains(&brightest(c)) {
+                assert_eq!(m, c, "#{hex:06x} was a metal already");
+            } else {
+                // Within a few eight-bit steps of the bound it was held to.
+                let bound = if brightest(c) < METAL_BASE_FLOOR { METAL_BASE_FLOOR } else { ALBEDO_CEILING };
+                assert!((b - bound).abs() < 0.03, "#{hex:06x} gives {b}, far past {bound}");
+            }
+        }
+    }
+
+    #[test]
+    fn as_metal_keeps_the_hue_and_makes_black_a_grey() {
+        let [r, g, b, _] = Color::hex(0x000000).as_metal().to_srgb8();
+        assert_eq!([r, g, b], [0xbc; 3]);
+        let blue = Color::hex(0x1a3a8a);
+        let h = blue.to_oklch()[2];
+        let [_, c2, h2] = blue.as_metal().to_oklch();
+        assert!(c2 > 0.05, "{c2}");
+        assert!((h2 - h).abs() < 5.0, "{h} became {h2}");
+        let [r, g, b, _] = Color::hex(0xffffff).as_metal().to_srgb8();
+        assert!(r == g && g == b && r <= 0xf3, "{r} {g} {b}");
     }
 
     /// A grey has no hue, so more chroma would be of a hue nobody chose.

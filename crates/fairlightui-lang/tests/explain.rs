@@ -360,6 +360,7 @@ scene {
     stack { size = (10px, 10px); finish = { albedo = darken(#335577, amount) * gain, material = paint } }
     stack { size = (10px, 10px); finish = { albedo = lighten(#101010, 0) * (2 * 3) } }
     stack { size = (10px, 10px); finish = { albedo = saturate(desaturate(#101810, 0), 0) } }
+    stack { size = (10px, 10px); finish = { albedo = metal(#101010) } }
     stack { size = (10px, 10px); finish = { albedo = 2 * oklch(0, 0, 30deg) } }
     stack { size = (10px, 10px); finish = { albedo = if warm { mix(#000000, #404040, 1) } else { #aa5522 } } }
     stack { size = (10px, 10px); finish = { albedo = linear(90deg, #000000, #404040 * 1), emission = #010101 * (3 - 2) } }

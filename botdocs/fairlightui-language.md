@@ -383,6 +383,7 @@ by a `let` and interpolated, or joined with `+`.
 | `mix(a, b, t)` | the colour `t` (0 to 1) of the way from `a` to `b`, in OKLab |
 | `lighten(c, by)`, `darken(c, by)` | `c` with its OKLCH lightness moved by `by`, a bare number: `lighten(c, 0.1)` |
 | `saturate(c, by)`, `desaturate(c, by)` | `c` with its OKLCH chroma moved by `by`, a bare number: `saturate(c, 0.05)`. Chroma runs from 0, a grey, to about 0.3, the most a display shows, and a grey stays a grey |
+| `metal(c)` | `c` as a metal can be: its OKLCH lightness moved as little as will do until its brightest channel is from 0.5 to 0.9 linear, about `#bcbcbc` to `#f3f3f3`, keeping its hue. A colour already so is `c`, and black is `#bcbcbc` |
 
 The colour functions give the nearest eight-bit sRGB colour, one the display
 cannot show giving up chroma, and take colours no brighter than white;

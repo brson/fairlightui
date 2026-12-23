@@ -520,6 +520,12 @@ Warning: #424648 is darker than any metal: a metal's colour is what it reflects,
 dielectric: `anodised_aluminium`, or a material of your own with
 `metallic = 0`. That is what the knob is.
 
+**A colour chosen for something else is made a metal's with `metal(c)`**,
+which moves its OKLCH lightness as little as will bring its brightest channel
+to between the floor and the albedo ceiling, keeping its hue: a navy becomes a
+blue steel, black a plain grey. A colour already in range is unchanged.
+`swatches/materials.fui` paints its metals so with whatever colour is clicked.
+
 ### Coat and sheen
 
 ```fui

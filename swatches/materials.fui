@@ -8,9 +8,9 @@
 // at one. Until a colour is picked each material wears its own.
 //
 // The first two rows are dielectrics, which take any colour. The third is
-// metals, whose colour is their reflectance: most of the sheet is darker than
-// any metal, so a metal painted with it is reported. Each metal starts in a
-// colour a metal can be.
+// metals, whose colour is their reflectance, and no metal is as dark as most
+// of the sheet: a colour picked is made one a metal can be, by `metal`, which
+// moves its lightness as little as will do.
 
 use "palette/colors.fui" as colors
 
@@ -40,22 +40,22 @@ model {
 
 let samples = [
   [
-    { name = "MATTE", material = matte, albedo = colors.gray5_baseline },
-    { name = "SATIN", material = satin, albedo = colors.blue_baseline },
-    { name = "GLOSS", material = gloss, albedo = colors.red_baseline },
-    { name = "LACQUER", material = lacquer, albedo = colors.gray2_baseline },
+    { name = "MATTE", material = matte, albedo = colors.gray5_baseline, metal = false },
+    { name = "SATIN", material = satin, albedo = colors.blue_baseline, metal = false },
+    { name = "GLOSS", material = gloss, albedo = colors.red_baseline, metal = false },
+    { name = "LACQUER", material = lacquer, albedo = colors.gray2_baseline, metal = false },
   ],
   [
-    { name = "SOFT TOUCH", material = soft_touch, albedo = colors.gray3_baseline },
-    { name = "POWDER", material = powder_coat, albedo = colors.green_baseline },
-    { name = "BRUSHED", material = brushed, albedo = colors.gray6_baseline },
-    { name = "LEATHER", material = leather, albedo = colors.brown_baseline },
+    { name = "SOFT TOUCH", material = soft_touch, albedo = colors.gray3_baseline, metal = false },
+    { name = "POWDER", material = powder_coat, albedo = colors.green_baseline, metal = false },
+    { name = "BRUSHED", material = brushed, albedo = colors.gray6_baseline, metal = false },
+    { name = "LEATHER", material = leather, albedo = colors.brown_baseline, metal = false },
   ],
   [
-    { name = "ALUMINIUM", material = brushed_metal, albedo = #d4d6d8 },
-    { name = "STEEL", material = turned_metal, albedo = #c4c6c8 },
-    { name = "CHROME", material = polished_metal, albedo = #dcdcdc },
-    { name = "BRASS", material = hammered_metal, albedo = #e0c070 },
+    { name = "ALUMINIUM", material = brushed_metal, albedo = #d4d6d8, metal = true },
+    { name = "STEEL", material = turned_metal, albedo = #c4c6c8, metal = true },
+    { name = "CHROME", material = polished_metal, albedo = #dcdcdc, metal = true },
+    { name = "BRASS", material = hammered_metal, albedo = #e0c070, metal = true },
   ],
 ]
 
@@ -104,7 +104,9 @@ scene {
                 size = (60px, 60px); radius = 6px
                 elevation = rise; profile = edge(round_edge, ogee, chamfer, flare)
                 finish = {
-                  albedo = if model.pick < 0 { s.albedo } else { baseline[model.pick] }
+                  albedo = if model.pick < 0 { s.albedo } else {
+                    if s.metal { metal(baseline[model.pick]) } else { baseline[model.pick] }
+                  }
                   material = s.material
                 }
               }

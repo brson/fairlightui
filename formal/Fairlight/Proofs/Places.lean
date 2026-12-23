@@ -516,7 +516,7 @@ theorem argAt_formed (a : At) (f : String) (j : Nat) : (argAt a f j).formed = fa
   · rename_i ws hc
     unfold wantAt; split
     · rename_i wi hwi
-      rcases colourArgs_cases hc with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;>
+      rcases colourArgs_cases hc with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;>
         have := List.mem_of_getElem? hwi <;> simp at this <;> rcases this with rfl | rfl | rfl <;> rfl
     · rfl
   · split
@@ -543,6 +543,8 @@ theorem colourVal_wid (f : String) (xs xs' : List Value) (h : Wids xs xs') : col
        simp_all [colourVal, colourGiven])
     | (obtain ⟨ha, hb⟩ := h
        have := wid_preds ha; have := wid_preds hb
+       simp_all [colourVal, colourGiven])
+    | (have := wid_preds h
        simp_all [colourVal, colourGiven])
 
 /-- A function's arguments, each related as what it is made for, make what

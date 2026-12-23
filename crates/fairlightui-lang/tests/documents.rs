@@ -3000,13 +3000,23 @@ fn clicking_a_colour_on_the_materials_sheet_paints_every_material_in_it() {
     let mut doc = open(path);
     let mut ui = Ui::new();
     assert_eq!(slot(&doc, "pick"), -1.0);
-    assert!(materials_sheet_paints(&doc)[0] < 13, "the materials start in their own colours");
+    assert!(materials_sheet_paints(&doc)[0] < 9, "the materials start in their own colours");
 
-    let p = centre_of(&doc, Id::new("color").indexed(11));
+    // The darkest gray: the eight dielectrics and the patch wear it, and the
+    // four metals a lighter one, since no metal is that dark.
+    let p = centre_of(&doc, Id::new("color").indexed(0));
     gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::up(p, 0.1)]);
-    assert_eq!(slot(&doc, "pick"), 11.0);
-    // Twelve materials and the patch that was clicked.
-    assert_eq!(materials_sheet_paints(&doc)[0], 13);
+    assert_eq!(slot(&doc, "pick"), 0.0);
+    assert_eq!(materials_sheet_paints(&doc)[..2], [9, 4]);
+
+    // No colour on the sheet makes a metal nothing could be made of.
+    for i in 0..19 {
+        let p = centre_of(&doc, Id::new("color").indexed(i));
+        gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::up(p, 0.1)]);
+        assert_eq!(slot(&doc, "pick"), i as f32);
+        scene(&doc, 0.0);
+        assert_eq!(doc.take_warnings(), Vec::<String>::new(), "colour {i}");
+    }
 }
 
 #[test]
