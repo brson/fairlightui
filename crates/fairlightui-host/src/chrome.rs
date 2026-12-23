@@ -83,6 +83,10 @@ pub trait Chrome {
     /// Draw in `scheme`, which is in force for the app's scene too.
     fn set_scheme(&mut self, scheme: Scheme);
 
+    /// The text scale the chrome has chosen for the app's scene, or `None`
+    /// to leave it to the host.
+    fn text_scale(&self) -> Option<f32>;
+
     /// Whether the app has to say where its elements, finishes and rig were
     /// written, which costs every element built every frame.
     fn sources(&self) -> bool;

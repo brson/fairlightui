@@ -272,6 +272,8 @@ impl Writes for Bar {
         scope.set("disk", Value::int(i64::from(self.shared.disk.get())));
         scope.set("zoom", text(&format!("{:.0}%", insp.zoom * 100.0)));
         scope.set("panel_zoom", text(&format!("{:.0}%", insp.panel_zoom * 100.0)));
+        scope.set("panel_text", text(&format!("TEXT {:.0}%", insp.panel_text * 100.0)));
+        scope.set("scene_text", text(&format!("SCENE {:.0}%", insp.scene_text * 100.0)));
         scope.set("scheme", index_of(&SCHEMES, &insp.scheme));
     }
 }
@@ -793,6 +795,12 @@ fn momentary(name: &str) -> Command {
         "panel_zoom_out" => Command::PanelZoom(false),
         "panel_zoom_in" => Command::PanelZoom(true),
         "panel_one" => Command::PanelZoomOne,
+        "panel_text_down" => Command::PanelText(false),
+        "panel_text_up" => Command::PanelText(true),
+        "panel_text_one" => Command::PanelTextOne,
+        "scene_text_down" => Command::SceneText(false),
+        "scene_text_up" => Command::SceneText(true),
+        "scene_text_one" => Command::SceneTextOne,
         other => panic!("the sidebar names a momentary switch `{other}` that nothing answers"),
     }
 }

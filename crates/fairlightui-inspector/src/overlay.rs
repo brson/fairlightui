@@ -171,7 +171,7 @@ impl Overlay {
             outbox: Vec::new(),
             wants_sources: None,
         };
-        o.read_at(o.inspector.text_scale);
+        o.read_at(o.inspector.text_scale());
         Ok(o)
     }
 
@@ -254,17 +254,17 @@ impl App for Overlay {
         match view {
             MARK => self.mark.borrow_mut().scene(metrics),
             BAR => {
-                let (ui, zoom, text) = (self.inspector.ui, self.inspector.panel_zoom, self.inspector.text_scale);
+                let (ui, zoom, text) = (self.inspector.ui, self.inspector.panel_zoom, self.inspector.text_scale());
                 let left = self.browser.borrow().panel_w(ui, zoom, text) + self.source.borrow().panel_w(ui);
                 self.sidebar.borrow_mut().bar_scene(self.window, ScaleFactor::ONE, left, metrics).0
             }
             SIDEBAR => self.sidebar.borrow_mut().scene(self.window, ScaleFactor::ONE, metrics).0,
             BROWSER => {
-                let (ui, zoom, text) = (self.inspector.ui, self.inspector.panel_zoom, self.inspector.text_scale);
+                let (ui, zoom, text) = (self.inspector.ui, self.inspector.panel_zoom, self.inspector.text_scale());
                 self.browser.borrow_mut().scene(self.window, ScaleFactor::ONE, ui, zoom, text, metrics).0
             }
             SOURCE => {
-                let (ui, zoom, text) = (self.inspector.ui, self.inspector.panel_zoom, self.inspector.text_scale);
+                let (ui, zoom, text) = (self.inspector.ui, self.inspector.panel_zoom, self.inspector.text_scale());
                 self.source.borrow_mut().scene(self.window, ui, zoom, text, metrics)
             }
             _ => unreachable!("five views"),
@@ -419,14 +419,14 @@ impl App for Overlay {
             ToOverlay::Inspector(inspector) => {
                 let sidebar = self.sidebar.get_mut();
                 sidebar.inspect(&inspector);
-                if inspector.text_scale != self.inspector.text_scale {
-                    self.read_at(inspector.text_scale);
+                if inspector.text_scale() != self.inspector.text_scale() {
+                    self.read_at(inspector.text_scale());
                 }
                 let sidebar = self.sidebar.get_mut();
                 let shown = sidebar.stale()
                     || inspector.ui != self.inspector.ui
                     || inspector.panel_zoom != self.inspector.panel_zoom
-                    || inspector.text_scale != self.inspector.text_scale
+                    || inspector.text_scale() != self.inspector.text_scale()
                     || inspector.is_picking() != self.inspector.is_picking();
                 self.inspector = *inspector;
                 self.changed();
@@ -549,8 +549,8 @@ impl Panels {
     /// It is granted the `viewed` app's scenes and clicks, and the right to
     /// edit its source.
     ///
-    /// The panels are read, so they are drawn at the host's `text_scale`,
-    /// which becomes the inspector's.
+    /// The panels and the scene start at the host's `text_scale`, which
+    /// becomes the inspector's `host_text`.
     ///
     /// `wake` is called on its thread whenever there is something to take,
     /// and must ask the window system for a frame.
@@ -562,7 +562,7 @@ impl Panels {
         text_scale: f32,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Panels, String> {
-        inspector.text_scale = text_scale;
+        inspector.host_text = text_scale;
         let rewriter = viewed.rewriter();
         let fronts = Front::try_spawn_views(
             {
@@ -713,6 +713,11 @@ impl Chrome for Panels {
         self.overlay().scheme(scheme);
     }
 
+    /// The scene's, as the top bar sets it.
+    fn text_scale(&self) -> Option<f32> {
+        Some(self.inspector.scene_text_scale())
+    }
+
     fn sources(&self) -> bool {
         matches!(self.inspector.mode, Mode::Finish | Mode::Lighting) || self.wants_sources
     }
@@ -832,7 +837,7 @@ mod tests {
                 let (mut viewed, scene) = viewed();
                 let mut o = overlay(&mut viewed, &scene, mode == Mode::Finish);
                 o.window(Some(Size::new(1600.0, 900.0)));
-                let told = Inspector { mode, text_scale: text, ..o.inspector.clone() };
+                let told = Inspector { mode, panel_text: text, ..o.inspector.clone() };
                 o.message(Box::new(ToOverlay::Inspector(Box::new(told))));
                 o.message(Box::new(ToOverlay::ToggleBrowser));
                 o.message(Box::new(Clicked(centre(&scene, "lib_knob"))));
@@ -922,7 +927,7 @@ mod tests {
         assert!((w - (1600.0 - o.inspector.sidebar_w())).abs() < 0.01, "{w}");
         // The browser opened narrows it from the left.
         o.message(Box::new(ToOverlay::ToggleBrowser));
-        let browser = o.browser.borrow().panel_w(ui, o.inspector.panel_zoom, o.inspector.text_scale);
+        let browser = o.browser.borrow().panel_w(ui, o.inspector.panel_zoom, o.inspector.text_scale());
         assert!(browser > 0.0);
         let (w, _) = bar(&o);
         assert!((w - (1600.0 - browser - o.inspector.sidebar_w())).abs() < 0.01, "{w}");
@@ -992,7 +997,7 @@ mod tests {
         o.window(Some(Size::new(1600.0, 900.0)));
         let mut widths = Vec::new();
         for text in [1.0, 1.3, 2.0] {
-            let told = Inspector { text_scale: text, ..o.inspector.clone() };
+            let told = Inspector { panel_text: text, ..o.inspector.clone() };
             o.message(Box::new(ToOverlay::Inspector(Box::new(told))));
             let mut m = bundled::shaper();
             o.view_scene(BAR, 0.0, &mut m);
@@ -1051,6 +1056,25 @@ mod tests {
         // what was typed.
         o.message(Box::new(Watched(scene.clone())));
         assert_eq!(o.source.get_mut().text(), Some(format!("x{text}")));
+    }
+
+    /// The host's text scale is where the panels and the scene start, and
+    /// each is a share of it from then on.
+    #[test]
+    fn the_panels_and_the_scene_take_their_text_scales_from_the_hosts() {
+        let (mut viewed, _) = viewed();
+        let inspector = Inspector { collapsed: false, ..Inspector::default() };
+        let mut panels = Panels::spawn(inspector, &mut viewed, Instant::now(), Scheme::Dark, 1.25, || {}).unwrap_or_else(|e| panic!("{e}"));
+        let window = LogicalSize::new(1200.0, 700.0);
+        let natural = Size::new(600.0, 400.0);
+        assert_eq!((panels.inspector().text_scale(), panels.text_scale()), (1.25, Some(1.25)));
+        panels.command(Command::SceneText(true), natural, window);
+        assert_eq!(panels.text_scale(), Some(1.25 * 1.15));
+        assert_eq!(panels.inspector().text_scale(), 1.25, "the panels' is their own");
+        panels.command(Command::PanelText(false), natural, window);
+        assert_eq!(panels.inspector().text_scale(), 1.25 * 0.85);
+        panels.command(Command::SceneTextOne, natural, window);
+        assert_eq!(panels.text_scale(), Some(1.25));
     }
 
     /// Through the host, as the window drives it: the source opened by its

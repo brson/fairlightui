@@ -129,14 +129,20 @@ and needs nothing: layout measures the larger text and the box grows.
      own captions, the materials' and roles' names, are the sheet's and in
      pixels.
 
-4. **The inspector.** A panel text scale in the top bar, beside the panel
-   zoom, multiplying the host's into `Inspector::text_scale`; and the viewed
-   scene's text scale, to see a design at a reader's larger text, told
-   through `Front::text_scale`. A host's text scale that changes while the
-   window is open reaches the panels through the chrome, as the scheme
-   does (`Chrome::set_scheme`), not through the overlay's
-   `App::text_scale`.
-5. **The system's text size.** Where the platform says: GNOME's
+4. **The inspector.** Done. The top bar's third row: TEXT, the panels'
+   text, and SCENE, the viewed scene's, each stepping `TEXT_SCALES`, 85% to
+   200% (Android's font sizes), as a share of the host's text scale; the
+   percentage between each pair puts it back. `Inspector` keeps the host's
+   (`host_text`, seeded by `Panels::spawn`) and the two shares;
+   `text_scale()` is the panels', and `scene_text_scale()` the scene's,
+   which `Chrome::text_scale` hands the window and the window tells the
+   viewed app through `Front::text_scale`, as it does the scheme. The panel
+   zoom's switches took the zoom icons, so that the A-arrows are the
+   text's.
+
+5. **The system's text size.** Where the platform says, into the host's
+   text scale -- and, while the window is open, into the inspector's
+   `host_text` through the chrome: GNOME's
    `text-scaling-factor`, Windows' `TextScaleFactor`, Android's
    `Configuration.fontScale` (the activity passes one), a page's root font
    size (the web host never tells one). Baseview has nothing to read.

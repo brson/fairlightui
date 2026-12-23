@@ -72,11 +72,17 @@ at 100% one scene pixel is one screen pixel, and on a desktop scaled past
 display's own scale factor already contributes -- the sidebar is laid out
 in logical pixels, so system scaling applies to it either way. The
 startup report says what the window's scale factor turned out to be.
-The panel zoom, the top bar's A- and A+, is the other half: --ui-scale
-makes the panels bigger, and the panel zoom makes what is in them bigger
-in the room they already take, so their text and controls grow and the
-canvas stays as it was. A panel widens only once its contents would no
-longer fit in it.
+The panel zoom, the top bar's zoom-out and zoom-in, is the other half:
+--ui-scale makes the panels bigger, and the panel zoom makes what is in
+them bigger in the room they already take, so their text and controls
+grow and the canvas stays as it was. A panel widens only once its
+contents would no longer fit in it.
+
+The top bar's last row sizes text alone, as a reader's text size setting
+does: TEXT the panels', SCENE the viewed scene's, each a share of
+--text-scale, from 85% to 200%. Rows grow to hold their larger words,
+and the panels widen; pressing the percentage puts it back. The scene's
+follows only where it multiplies by `text_scale`.
 
 --no-inspector opens without any of it: the whole window is the scene
 and resizing scales it, which is what the viewer did before.

@@ -60,6 +60,13 @@ pub const ZOOMS: [f32; 11] = [0.25, 0.33, 0.5, 0.67, 1.0, 1.5, 2.0, 3.0, 4.0, 6.
 /// counted in pixels, and a tenth larger is often all a tired eye asks.
 pub const PANEL_ZOOMS: [f32; 13] = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
 
+/// The text sizes the top bar's text switches step between, the panels'
+/// and the scene's, as shares of the host's.
+///
+/// Android's own font sizes, 85% to 200%: the sizes a reader of an app is
+/// likely to have chosen, which is what previewing a design at them is for.
+pub const TEXT_SCALES: [f32; 7] = [0.85, 1.0, 1.15, 1.3, 1.5, 1.8, 2.0];
+
 /// What the sidebar is for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Mode {
@@ -103,6 +110,14 @@ pub enum Command {
     PanelZoom(bool),
     /// The panels at the size they were designed at.
     PanelZoomOne,
+    /// The panels' text a rung up [`TEXT_SCALES`], or with `false` down.
+    PanelText(bool),
+    /// The panels' text at the host's size.
+    PanelTextOne,
+    /// The viewed scene's text a rung up [`TEXT_SCALES`], or down.
+    SceneText(bool),
+    /// The viewed scene's text at the host's size.
+    SceneTextOne,
     Pixels,
     /// Write the rig as a `lighting` block for the host to print.
     PrintRig,
@@ -178,12 +193,16 @@ pub struct Inspector {
     /// bigger. A panel grows only where its contents would otherwise be
     /// narrower than their narrowest; see [`panel::across`].
     pub panel_zoom: f32,
-    /// How much larger than written the panels' type is drawn: what their
-    /// documents' `text_scale` reads.
-    ///
-    /// Their rows grow with it, and their narrowest widths, so the panels
-    /// are wider and the top bar taller at a larger one.
-    pub text_scale: f32,
+    /// The host's text scale: the reader's text size, as `--text-scale`
+    /// says it, which the panels and the scene start at.
+    pub host_text: f32,
+    /// How much larger than the host's the panels' text is drawn: see
+    /// [`text_scale`](Self::text_scale).
+    pub panel_text: f32,
+    /// How much larger than the host's the viewed scene's text is drawn, to
+    /// see it as a reader who chose another size would: see
+    /// [`scene_text_scale`](Self::scene_text_scale).
+    pub scene_text: f32,
     /// Light or dark, for the scene and the sidebar both, or `None` for
     /// whatever the window system asks for.
     pub scheme: Option<Scheme>,
@@ -207,7 +226,9 @@ impl Default for Inspector {
             width: crate::sidebar::design(1.0).w,
             ui: DEFAULT_UI_SCALE,
             panel_zoom: 1.0,
-            text_scale: 1.0,
+            host_text: 1.0,
+            panel_text: 1.0,
+            scene_text: 1.0,
             scheme: None,
         }
     }
@@ -261,7 +282,21 @@ impl Inspector {
     /// Logical pixels the top bar takes from the canvas's top, which is
     /// none when it is hidden or collapsed.
     pub fn top(&self) -> f32 {
-        if self.bar_open() { crate::sidebar::bar_design(self.text_scale).h * self.content_scale() } else { 0.0 }
+        if self.bar_open() { crate::sidebar::bar_design(self.text_scale()).h * self.content_scale() } else { 0.0 }
+    }
+
+    /// How much larger than written the panels' type is drawn: what their
+    /// documents' `text_scale` reads.
+    ///
+    /// Their rows grow with it, and their narrowest widths, so the panels
+    /// are wider and the top bar taller at a larger one.
+    pub fn text_scale(&self) -> f32 {
+        self.host_text * self.panel_text
+    }
+
+    /// What the viewed scene's `text_scale` reads.
+    pub fn scene_text_scale(&self) -> f32 {
+        self.host_text * self.scene_text
     }
 
     /// Logical pixels per unit of a panel's document: the UI scale and the
@@ -285,7 +320,7 @@ impl Inspector {
     /// not, so the switch that opens it stays where the one that closed it
     /// was.
     pub fn panel_w(&self) -> f32 {
-        panel::across(self.width, crate::sidebar::design(self.text_scale).w, self.ui, self.panel_zoom)
+        panel::across(self.width, crate::sidebar::design(self.text_scale()).w, self.ui, self.panel_zoom)
     }
 
     /// The narrowest and widest the sidebar is, in `inspector.fui`'s units at
@@ -308,7 +343,7 @@ impl Inspector {
     /// The shortest window the sidebar's contents fit in, so it cannot be
     /// dragged into a shape it was not laid out for.
     pub fn min_h(&self) -> f32 {
-        if self.open() { crate::sidebar::design(self.text_scale).h * self.content_scale() } else { 0.0 }
+        if self.open() { crate::sidebar::design(self.text_scale()).h * self.content_scale() } else { 0.0 }
     }
 
     /// What is left of a `window` for the scene.
@@ -349,7 +384,7 @@ impl Inspector {
 
     /// The smallest window the sidebar and the top bar can be drawn in.
     pub fn min_window(&self) -> LogicalSize {
-        let bar = if self.bar_open() { crate::sidebar::bar_design(self.text_scale).w * self.content_scale() } else { 0.0 };
+        let bar = if self.bar_open() { crate::sidebar::bar_design(self.text_scale()).w * self.content_scale() } else { 0.0 };
         let w = self.left + self.sidebar_w() + MIN_CANVAS_W.max(bar);
         LogicalSize::new(w.ceil(), self.min_h().max(self.top() + 1.0).ceil())
     }
@@ -391,6 +426,10 @@ impl Inspector {
             }
             Command::PanelZoom(up) => self.panel_zoom = step(&PANEL_ZOOMS, self.panel_zoom, up),
             Command::PanelZoomOne => self.panel_zoom = 1.0,
+            Command::PanelText(up) => self.panel_text = step(&TEXT_SCALES, self.panel_text, up),
+            Command::PanelTextOne => self.panel_text = 1.0,
+            Command::SceneText(up) => self.scene_text = step(&TEXT_SCALES, self.scene_text, up),
+            Command::SceneTextOne => self.scene_text = 1.0,
             Command::Pixels => self.pixels = !self.pixels,
             Command::PrintRig => return Some(rig::print(&self.rig)),
             Command::Scheme(scheme) => self.scheme = scheme,
@@ -622,6 +661,23 @@ mod tests {
         // And the sash is drawn where that edge is, not where the narrower
         // width stored would put it.
         assert!(Inspector::edge(more.panel_w() / panel::scale(more.ui)) < Inspector::edge(more.width));
+    }
+
+    #[test]
+    fn the_text_scales_step_their_ladder_apart_and_go_back_to_the_hosts() {
+        let mut i = Inspector { host_text: 1.5, ..opened() };
+        assert_eq!((i.text_scale(), i.scene_text_scale()), (1.5, 1.5));
+        press(&mut i, Command::PanelText(true));
+        press(&mut i, Command::SceneText(false));
+        assert_eq!((i.panel_text, i.scene_text), (1.15, 0.85));
+        assert_eq!((i.text_scale(), i.scene_text_scale()), (1.5 * 1.15, 1.5 * 0.85));
+        for _ in 0..TEXT_SCALES.len() {
+            press(&mut i, Command::PanelText(true));
+        }
+        assert_eq!(i.panel_text, 2.0, "it stops at the top");
+        press(&mut i, Command::PanelTextOne);
+        press(&mut i, Command::SceneTextOne);
+        assert_eq!((i.text_scale(), i.scene_text_scale()), (1.5, 1.5));
     }
 
     #[test]

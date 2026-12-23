@@ -1,6 +1,7 @@
 // The viewer's top bar: what the viewer does whichever page the sidebar
 // shows -- the drafts of the viewed document, the canvas's zoom, the
-// panels' zoom and the scheme.
+// panels' zoom, the scheme, and the text size of the panels and of the
+// scene.
 //
 // It spans what the browser and the sidebar leave between them at the top
 // of the window, and grows down from there: the two sidebars keep the
@@ -42,13 +43,17 @@ model {
   // How much larger every panel's contents are drawn in the room it takes,
   // this bar's own among them.
   panel_zoom: str = "100%"
+  // How much larger than the host's text size the panels' text is, and the
+  // viewed scene's.
+  panel_text: str = "TEXT 100%"
+  scene_text: str = "SCENE 100%"
   pixels: bool = false
   // 0 follows the window system, 1 is light and 2 dark.
   scheme: int = 0
 }
 
 // What its momentary switches say, which the Rust behind it answers.
-events { undo(); redo(); revert(); commit(); zoom_out(); zoom_in(); fit(); one(); panel_zoom_out(); panel_zoom_in(); panel_one() }
+events { undo(); redo(); revert(); commit(); zoom_out(); zoom_in(); fit(); one(); panel_zoom_out(); panel_zoom_in(); panel_one(); panel_text_down(); panel_text_up(); panel_text_one(); scene_text_down(); scene_text_up(); scene_text_one() }
 
 let pad = style.pad
 let gap = style.gap
@@ -60,7 +65,7 @@ let label = style.label
 // at least this much wider than the sidebars; wider as their words are.
 let min_w = 440px * text_scale
 let width = max(model.w * 1px, min_w)
-let open_h = 2 * pad + 2 * row + tight
+let open_h = 2 * pad + 3 * row + 2 * tight
 // Room at either end for a folded sidebar's switch, at both ends alike so
 // the switch that folds the bar is in the middle, where the one that opens
 // it is.
@@ -118,7 +123,8 @@ scene {
           label = "HIDE TOOLBAR"; icon = "panel-top-close"
         }
 
-        // The canvas's zoom above the panels', and the scheme.
+        // The canvas's zoom above the panels', and the scheme; and the
+        // panels' text size and the scene's.
         column {
           w = 0px; grow = 1; gap = tight
 
@@ -139,15 +145,27 @@ scene {
           row {
             h = row; gap = tight; align = stretch
 
-            lib_switch { id = panel_zoom_out; w = row; h = row; says = panel_zoom_out(); label = "PANELS SMALLER"; icon = "a-arrow-down" }
+            lib_switch { id = panel_zoom_out; w = row; h = row; says = panel_zoom_out(); label = "PANELS SMALLER"; icon = "zoom-out" }
             // Pressed, the panels go back to the size they were designed at.
             lib_switch {
               id = panel_one; w = 2 * row; h = row; shrink = 0; says = panel_one(); label = model.panel_zoom
             }
-            lib_switch { id = panel_zoom_in; w = row; h = row; says = panel_zoom_in(); label = "PANELS LARGER"; icon = "a-arrow-up" }
+            lib_switch { id = panel_zoom_in; w = row; h = row; says = panel_zoom_in(); label = "PANELS LARGER"; icon = "zoom-in" }
             lib_switch { id = system; w = 0px; grow = 1; h = row; slot = model.scheme; value = 0; label = "SYSTEM" }
             lib_switch { id = light; w = 0px; grow = 1; h = row; slot = model.scheme; value = 1; label = "LIGHT" }
             lib_switch { id = dark; w = 0px; grow = 1; h = row; slot = model.scheme; value = 2; label = "DARK" }
+          }
+          // Each a share of the host's text size, the middle switch saying
+          // which and putting it back.
+          row {
+            h = row; gap = tight; align = stretch
+
+            lib_switch { id = panel_text_down; w = row; h = row; says = panel_text_down(); label = "SMALLER TEXT"; icon = "a-arrow-down" }
+            lib_switch { id = panel_text_one; w = 0px; grow = 1; h = row; says = panel_text_one(); label = model.panel_text }
+            lib_switch { id = panel_text_up; w = row; h = row; says = panel_text_up(); label = "LARGER TEXT"; icon = "a-arrow-up" }
+            lib_switch { id = scene_text_down; w = row; h = row; says = scene_text_down(); label = "SMALLER SCENE TEXT"; icon = "a-arrow-down" }
+            lib_switch { id = scene_text_one; w = 0px; grow = 1; h = row; says = scene_text_one(); label = model.scene_text }
+            lib_switch { id = scene_text_up; w = row; h = row; says = scene_text_up(); label = "LARGER SCENE TEXT"; icon = "a-arrow-up" }
           }
         }
 

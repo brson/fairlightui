@@ -592,6 +592,19 @@ fn the_top_bar_zooms_the_panels_and_puts_them_back() {
 }
 
 #[test]
+fn the_top_bar_sets_the_panels_text_and_the_scenes_apart() {
+    let size = LogicalSize::new(1600.0, H as f32);
+    let mut insp = Inspector { bar_collapsed: false, ..opened() };
+    assert_eq!(click_bar(&mut insp, "LARGER TEXT", size), [Command::PanelText(true)]);
+    click_bar(&mut insp, "SMALLER SCENE TEXT", size);
+    assert_eq!((insp.panel_text, insp.scene_text), (1.15, 0.85));
+    // The switch between each pair says it, and puts it back.
+    assert_eq!(click_bar(&mut insp, "TEXT 115%", size), [Command::PanelTextOne]);
+    assert_eq!(click_bar(&mut insp, "SCENE 85%", size), [Command::SceneTextOne]);
+    assert_eq!((insp.panel_text, insp.scene_text), (1.0, 1.0));
+}
+
+#[test]
 fn a_wider_sidebar_lays_its_controls_out_across_its_width() {
     let size = LogicalSize::new(1600.0, H as f32);
     let narrow = opened();

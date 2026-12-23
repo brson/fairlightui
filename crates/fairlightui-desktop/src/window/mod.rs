@@ -252,6 +252,16 @@ impl Host {
         }
     }
 
+    /// Tell the scene the text scale in force: the chrome's choice where it
+    /// made one, and otherwise the host's.
+    ///
+    /// Called after anything that may have changed it; the same one again
+    /// is not sent.
+    fn choose_text_scale(&mut self) {
+        let chosen = self.chrome.as_ref().and_then(|c| c.text_scale());
+        self.front.text_scale(chosen.unwrap_or(self.args.text_scale()));
+    }
+
     /// One pointer event: route it, then apply whatever the user asked for,
     /// and show the cursor of what it is over.
     ///
@@ -477,6 +487,7 @@ impl Host {
         let (logical, _) = logical(state);
         if c.key(KeyPress { key, mods: self.mods }, natural(&self.front), logical) {
             self.choose_scheme();
+            self.choose_text_scale();
         }
     }
 
@@ -505,6 +516,7 @@ impl Host {
         if c.take(natural(&self.front), logical) {
             self.answering = true;
             self.choose_scheme();
+            self.choose_text_scale();
         }
     }
 

@@ -665,6 +665,36 @@ mod tests {
         assert!(!link.send(Box::new(Level(6.0))), "the app is gone");
     }
 
+    /// The text scale a front is spawned with is the first scene's, and one
+    /// told after is the next.
+    #[test]
+    fn a_document_behind_a_front_is_drawn_at_the_text_scale_it_is_told() {
+        use fairlightui_core::display::Cmd;
+        use fairlightui_lang::Bundle;
+        let src = "scene { size = (60px, 20px); text { content = \"A\"; size = 10px * text_scale } }";
+        let size = |front: &crate::Front| {
+            let scene = front.scene().expect("drawn");
+            scene.display.cmds.iter().find_map(|c| match c {
+                Cmd::Text { spec, .. } => Some(spec.font.size),
+                _ => None,
+            })
+        };
+        let mut front = crate::Front::spawn(
+            move |_| DocumentApp::new(Document::parse_in(Bundle::new().fs(), "scaled.fui", src).unwrap()),
+            crate::Instant::now(),
+            Scheme::Dark,
+            1.5,
+            || {},
+            |_| {},
+        );
+        front.wait();
+        assert_eq!(size(&front), Some(15.0));
+        assert!(front.text_scale(2.0));
+        assert!(!front.text_scale(2.0), "the same again is not sent");
+        front.settle();
+        assert_eq!(size(&front), Some(20.0));
+    }
+
     fn n(app: &DocumentApp) -> Option<f32> {
         app.hosted().doc.model.get("n").and_then(Value::as_num)
     }
