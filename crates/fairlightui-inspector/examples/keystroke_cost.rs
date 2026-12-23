@@ -88,7 +88,7 @@ fn main() {
     source.set_open(true);
     let scene = hosted.frame(0.0, &mut metrics);
     source.observe(&scene, 0);
-    source.scene(LogicalSize::new(1200.0, 800.0), 1.0, 1.0, &mut metrics);
+    source.scene(LogicalSize::new(1200.0, 800.0), 1.0, 1.0, 1.0, &mut metrics);
     let id = source.view().unwrap().text_id();
     let mut sent = 0;
     let (mut typed, mut observed, mut built) = (Vec::new(), Vec::new(), Vec::new());
@@ -103,7 +103,7 @@ fn main() {
         source.observe(&scene, sent);
         observed.push(t.elapsed().as_secs_f64() * 1e3);
         let t = Instant::now();
-        black_box(source.scene(LogicalSize::new(1200.0, 800.0), 1.0, 1.0, &mut metrics));
+        black_box(source.scene(LogicalSize::new(1200.0, 800.0), 1.0, 1.0, 1.0, &mut metrics));
         built.push(t.elapsed().as_secs_f64() * 1e3);
     }
     println!(

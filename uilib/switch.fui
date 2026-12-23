@@ -43,12 +43,12 @@ model {
 }
 
 scene {
-  size = (58px, 20px)
+  size = (58px, 20px * text_scale)
 
   stack {
     dim = if enabled { 1 } else { style.disabled }
     id = hit; bind = model.slot; value = value; says = says; role = button; label = label
-    size = (58px, 20px); radius = 3px; profile = bevel(1.5px)
+    size = (58px, 20px * text_scale); radius = 3px; profile = bevel(1.5px)
     // It sinks and lights rather than jumping: quick enough to feel like the
     // press, with the label riding along inside it. Only those: moved by the
     // layout, it is where it now is at once.

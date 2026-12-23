@@ -40,7 +40,7 @@ let side = 2 * style.label_size
 let pad = 2px
 
 scene {
-  size = (18px, 18px)
+  size = (side + 2 * pad, side + 2 * pad)
 
   // As big as the icon and the room around it, and a caller's size centres
   // the icon in a bigger box.

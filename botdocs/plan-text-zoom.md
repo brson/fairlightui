@@ -94,16 +94,48 @@ and needs nothing: layout measures the larger text and the box grows.
    What it shows, at 1.5: the type and the rows grow as they should, and the
    top bar, whose `min_w` does not, packs its switches until the words run
    into each other. Widths are step 3's.
-3. **The library and the panels.** The thirteen uilib components that draw
-   text and the browser's own lengths, each fixed height classified: one line
-   of type (follows), or content-sized (made `auto`). Two type sizes written
-   in pixels alone: `response_slider.fui`'s captions and `tree_row.fui`'s
-   chevron. The narrowest widths of what holds a row of words, as the top
-   bar's `min_w`. Lengths written in Rust follow too: the editor's
-   `Font::new(12.0)` in `source.rs`, and the scroll lists' line heights.
+3. **The library and the panels.** Done.
+   - **Library.** A box's default height follows wherever it holds a line
+     of type: `button`, `switch`, `toggle`, `float_switch`, `field_row`,
+     `tree_row` (and its chevron), `heading`, `cell`'s caption, the caption
+     rows of `stacked_slider` and `response_slider`. A caller's size still
+     wins. So do the widths kept for a word: `slider`'s label and readout
+     columns, `stacked_slider`'s readout. The knob's value and name follow
+     as fractions of its diameter did. Widths otherwise stay in pixels.
+   - **Panels.** Their narrowest widths follow: the sidebar's and the
+     browser's 224 units and the top bar's 440, so a larger text scale
+     widens them, as the panel zoom does when their contents no longer fit.
+     The sashes still travel in units at text scale one, which is what the
+     Rust keeps the widths in. The browser's rows and labels follow, and its
+     lists' line heights, which `browser.rs` writes, since a `scroll_list`
+     reads its line height from its model. The editor's type follows
+     (`View::set_look`, keeping the line at the top); its width does not,
+     since its lines scroll.
+   - **The inspector.** `Inspector::text_scale` is the panels' text scale,
+     which the window's thread sizes the window, the canvas and the docks
+     by, from `sidebar::design` and `bar_design` drawn at it; `Panels::spawn`
+     seeds it from the host's, and the overlay hands it to the documents.
+     So the overlay's `App::text_scale` does nothing: the window's thread is
+     where the panels' size is decided.
+   - **Held by** `Audit::spills` (`fairlightui-test`): no text taller than
+     its box, or wider without eliding, measured by the shaper that draws
+     it. Every uilib component and the library sheet at 1, 1.3 and 2
+     (`tests/uilib.rs`); the top bar, the sidebar on each page and the
+     browser with an element selected (`overlay.rs`); and the docks agree
+     with what the window is sized by.
+   - **Not done.** `stereo_meter`'s scale labels follow, at fixed places on
+     the scale, and at 2 run into each other: the audit measures a text
+     against its own box, not against its neighbours. The library sheet's
+     own captions, the materials' and roles' names, are the sheet's and in
+     pixels.
+
 4. **The inspector.** A panel text scale in the top bar, beside the panel
-   zoom, multiplying the host's; and the viewed scene's text scale, to see a
-   design at a reader's larger text, told through `Front::text_scale`.
+   zoom, multiplying the host's into `Inspector::text_scale`; and the viewed
+   scene's text scale, to see a design at a reader's larger text, told
+   through `Front::text_scale`. A host's text scale that changes while the
+   window is open reaches the panels through the chrome, as the scheme
+   does (`Chrome::set_scheme`), not through the overlay's
+   `App::text_scale`.
 5. **The system's text size.** Where the platform says: GNOME's
    `text-scaling-factor`, Windows' `TextScaleFactor`, Android's
    `Configuration.fontScale` (the activity passes one), a page's root font
@@ -124,9 +156,6 @@ and needs nothing: layout measures the larger text and the box grows.
 
 ## Open questions
 
-- **The narrowest widths.** At a text scale of 2 the sidebar's 224 units are
-  mostly ellipses. Its `min_w` could follow the scale too, widening the panel
-  as the panel zoom does when the contents no longer fit.
 - **Nonlinear scaling.** Android 14 grows large text less than small. A
   curve applied to `text_scale` would bend the heights that follow it as
   well, which are not type sizes; linear until a heading at 200% says

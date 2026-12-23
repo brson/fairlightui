@@ -178,6 +178,12 @@ pub struct Inspector {
     /// bigger. A panel grows only where its contents would otherwise be
     /// narrower than their narrowest; see [`panel::across`].
     pub panel_zoom: f32,
+    /// How much larger than written the panels' type is drawn: what their
+    /// documents' `text_scale` reads.
+    ///
+    /// Their rows grow with it, and their narrowest widths, so the panels
+    /// are wider and the top bar taller at a larger one.
+    pub text_scale: f32,
     /// Light or dark, for the scene and the sidebar both, or `None` for
     /// whatever the window system asks for.
     pub scheme: Option<Scheme>,
@@ -198,9 +204,10 @@ impl Default for Inspector {
             collapsed: true,
             bar_collapsed: true,
             left: 0.0,
-            width: crate::sidebar::design().w,
+            width: crate::sidebar::design(1.0).w,
             ui: DEFAULT_UI_SCALE,
             panel_zoom: 1.0,
+            text_scale: 1.0,
             scheme: None,
         }
     }
@@ -254,7 +261,7 @@ impl Inspector {
     /// Logical pixels the top bar takes from the canvas's top, which is
     /// none when it is hidden or collapsed.
     pub fn top(&self) -> f32 {
-        if self.bar_open() { crate::sidebar::bar_design().h * self.content_scale() } else { 0.0 }
+        if self.bar_open() { crate::sidebar::bar_design(self.text_scale).h * self.content_scale() } else { 0.0 }
     }
 
     /// Logical pixels per unit of a panel's document: the UI scale and the
@@ -278,12 +285,15 @@ impl Inspector {
     /// not, so the switch that opens it stays where the one that closed it
     /// was.
     pub fn panel_w(&self) -> f32 {
-        panel::across(self.width, crate::sidebar::design().w, self.ui, self.panel_zoom)
+        panel::across(self.width, crate::sidebar::design(self.text_scale).w, self.ui, self.panel_zoom)
     }
 
-    /// The narrowest and widest the sidebar is, in `inspector.fui`'s units.
+    /// The narrowest and widest the sidebar is, in `inspector.fui`'s units at
+    /// text scale one, which [`width`](Self::width) is kept in: the sash's
+    /// range, which a larger text scale narrows from the left as it widens
+    /// the narrowest; see [`panel_w`](Self::panel_w).
     pub fn widths() -> (f32, f32) {
-        let narrowest = crate::sidebar::design().w;
+        let narrowest = crate::sidebar::design(1.0).w;
         (narrowest, narrowest * WIDEST)
     }
 
@@ -298,7 +308,7 @@ impl Inspector {
     /// The shortest window the sidebar's contents fit in, so it cannot be
     /// dragged into a shape it was not laid out for.
     pub fn min_h(&self) -> f32 {
-        if self.open() { crate::sidebar::design().h * self.content_scale() } else { 0.0 }
+        if self.open() { crate::sidebar::design(self.text_scale).h * self.content_scale() } else { 0.0 }
     }
 
     /// What is left of a `window` for the scene.
@@ -339,7 +349,7 @@ impl Inspector {
 
     /// The smallest window the sidebar and the top bar can be drawn in.
     pub fn min_window(&self) -> LogicalSize {
-        let bar = if self.bar_open() { crate::sidebar::bar_design().w * self.content_scale() } else { 0.0 };
+        let bar = if self.bar_open() { crate::sidebar::bar_design(self.text_scale).w * self.content_scale() } else { 0.0 };
         let w = self.left + self.sidebar_w() + MIN_CANVAS_W.max(bar);
         LogicalSize::new(w.ceil(), self.min_h().max(self.top() + 1.0).ceil())
     }
@@ -483,7 +493,7 @@ mod tests {
         let c = i.canvas(window);
         assert_eq!((c.y, c.h), (top, 700.0 - top));
         assert_eq!(c.w, 1200.0 - i.sidebar_w(), "the sidebar keeps the window's whole height beside it");
-        let bar = crate::sidebar::bar_design().w * panel::scale(i.ui);
+        let bar = crate::sidebar::bar_design(1.0).w * panel::scale(i.ui);
         assert!(i.min_window().w >= (i.sidebar_w() + bar).floor());
         assert_eq!(i.window(LogicalSize::new(400.0, 400.0)).h, (400.0 + top).max(i.min_h()).ceil());
         // Hiding the panels hides the bar too.

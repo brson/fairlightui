@@ -203,3 +203,19 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn taller_lines_keep_the_line_at_the_top() {
+    let b = Buffer::new(&lines(100));
+    let mut v = Viewport::new(LINE, 100.0);
+    // A quarter of the way into line 20.
+    v.scroll_to(&b, 20.0 * f64::from(LINE) + 4.0);
+    v.set_line(&b, 2.0 * LINE);
+    assert_eq!(v.line(), 2.0 * LINE);
+    assert_eq!(v.rows(&b).start, 20);
+    assert_eq!(v.y(&b), 20.0 * f64::from(2.0 * LINE) + 8.0);
+    // Near the end, as far down as the taller text now goes.
+    v.scroll_by(&b, 1e9);
+    v.set_line(&b, LINE);
+    assert_eq!(v.y(&b), v.max_y(&b));
+}

@@ -32,6 +32,9 @@ use fairlightui_lang::highlight::{Class, highlight};
 /// How wide the panel is, in its own units.
 const WIDTH: f32 = 560.0;
 
+/// The size of its type at text scale one.
+const TYPE: f32 = 12.0;
+
 /// `.fui`, coloured by the classes its highlighter gives it.
 pub struct Fui;
 
@@ -186,22 +189,27 @@ impl Source {
     }
 
     /// The panel for a `window` this big, at `ui` times its size and its
-    /// text `zoom` times larger in that: against the window's left edge,
-    /// taking from the canvas what it covers, which is nothing while it is
-    /// closed.
+    /// text `zoom` times larger in that, its type at text scale `text`:
+    /// against the window's left edge, taking from the canvas what it
+    /// covers, which is nothing while it is closed.
     ///
     /// The editor has no narrowest, since its lines scroll, so the room it
-    /// takes is the same at any zoom.
-    pub fn scene(&mut self, window: LogicalSize, ui: f32, zoom: f32, metrics: &mut dyn TextMeasure) -> Arc<Scene> {
+    /// takes is the same at any zoom and any text scale.
+    pub fn scene(&mut self, window: LogicalSize, ui: f32, zoom: f32, text: f32, metrics: &mut dyn TextMeasure) -> Arc<Scene> {
         let across = self.panel_w(ui);
         let scale = ui * zoom;
         self.dock = Some(Dock { edge: Edge::Left, scale, across, takes: across });
         let size = Size::new(WIDTH / zoom, window.h / scale);
         if self.open
             && self.editing.is_none()
-            && let Some(text) = self.told.take()
+            && let Some(told) = self.told.take()
         {
-            self.editing = Some(self.editing_of(text, metrics));
+            self.editing = Some(self.editing_of(told, text, metrics));
+        }
+        if let Some(e) = &mut self.editing
+            && e.view.look().font.size != TYPE * text
+        {
+            e.view.set_look(look(text, metrics));
         }
         let mut b = Builder::new();
         let tree = b.build(Node::new(Style::stack().fill()), |b| match (&mut self.editing, self.open) {
@@ -221,10 +229,9 @@ impl Source {
     }
 
     /// A view of `text`, coloured on a thread of its own.
-    fn editing_of(&mut self, text: SourceText, metrics: &mut dyn TextMeasure) -> Editing {
+    fn editing_of(&mut self, text: SourceText, scale: f32, metrics: &mut dyn TextMeasure) -> Editing {
         self.made += 1;
-        let look = Look::new(Font::new(12.0).face(Face::Mono), metrics);
-        let mut view = View::new(Buffer::new(&text.text), look, Id::new("source"));
+        let mut view = View::new(Buffer::new(&text.text), look(scale, metrics), Id::new("source"));
         let (link, made) = (self.link.clone(), self.made);
         view.set_colours(Colours::of(&Fui, view.buffer()));
         view.colour_by(Colourer::new(Fui, move |colours| {
@@ -238,6 +245,11 @@ impl Source {
     pub fn last(&self) -> Option<(&Arc<Scene>, Dock)> {
         Some((self.last.as_ref()?, self.dock?))
     }
+}
+
+/// How the editor looks at text scale `text`: its type that much larger.
+fn look(text: f32, metrics: &mut dyn TextMeasure) -> Look {
+    Look::new(Font::new(TYPE * text).face(Face::Mono), metrics)
 }
 
 impl Editing {

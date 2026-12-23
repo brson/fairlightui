@@ -36,7 +36,7 @@ scene {
     dim = if enabled { 1 } else { style.disabled }
     h = 18px; gap = 4px; align = center
 
-    text { content = label; w = 30px; size = style.label_size; valign = center }
+    text { content = label; w = 30px * text_scale; size = style.label_size; valign = center }
 
     stack {
       grow = 1; h = 18px
@@ -68,6 +68,6 @@ scene {
       }
     }
 
-    text { content = shown; w = 40px; size = style.label_size; align = right; valign = center }
+    text { content = shown; w = 40px * text_scale; size = style.label_size; align = right; valign = center }
   }
 }

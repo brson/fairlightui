@@ -26,4 +26,5 @@ fairlightui-vio.workspace = true
 # The tests draw the sidebar over a scene to look at its pixels.
 fairlightui-gpu.workspace = true
 pollster = "1.0"
+fairlightui-test.workspace = true
 wgpu = "30"

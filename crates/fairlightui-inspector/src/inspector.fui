@@ -60,10 +60,13 @@ let label = style.label
 // the lighting page does.
 let page_h = 5 * style.slider_h + 4 * gap + 2 * style.inner
 let min_h = 2 * pad + 2 * row + page_h + 2 * gap
-// The narrowest it is, which is what it opens at, and how much wider the
-// sash makes it: `WIDEST` in `inspector.rs`.
-let min_w = 224px
-let travel = 1.5 * min_w
+// The narrowest it is at a text scale of one, which is what it opens at,
+// and how much wider the sash makes it: `WIDEST` in `inspector.rs`, which
+// keeps the width in these units.
+let base_w = 224px
+let travel = 1.5 * base_w
+// Its words grow with the text scale, and so does the room they need.
+let min_w = base_w * text_scale
 let width = max(model.w * 1px, min_w)
 
 scene {

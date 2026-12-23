@@ -57,8 +57,8 @@ let row = style.row
 let label = style.label
 
 // The narrowest the bar's controls are legible at, which keeps the window
-// at least this much wider than the sidebars.
-let min_w = 440px
+// at least this much wider than the sidebars; wider as their words are.
+let min_w = 440px * text_scale
 let width = max(model.w * 1px, min_w)
 let open_h = 2 * pad + 2 * row + tight
 // Room at either end for a folded sidebar's switch, at both ends alike so

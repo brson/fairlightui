@@ -10,6 +10,7 @@
 use fairlightui_core::display::{Cmd, DisplayList};
 use fairlightui_core::geom::Rect;
 use fairlightui_core::semantics::Role;
+use fairlightui_core::text::{Available, Overflow, TextMeasure};
 
 /// The smallest a control or a label may be, in logical pixels.
 #[derive(Clone, Copy, Debug)]
@@ -155,6 +156,35 @@ impl Audit {
             }
         }
 
+        out
+    }
+
+    /// Every text in `list` that does not fit the box it was given, as
+    /// `metrics` sets it: taller than its box, or wider without eliding.
+    ///
+    /// What a box fixed in pixels around a line of type does at a larger
+    /// text scale, so it is how a library is held to following one.
+    pub fn spills(list: &DisplayList, metrics: &mut dyn TextMeasure) -> Vec<Finding> {
+        // Less than this is rounding, not a word running out of its box.
+        const SLACK: f32 = 0.5;
+        let mut out = Vec::new();
+        for c in &list.cmds {
+            let Cmd::Text { rect, spec, .. } = c else { continue };
+            if spec.text.is_empty() {
+                continue;
+            }
+            let offered = if spec.wrap { Available::Definite(rect.w) } else { Available::MaxContent };
+            let set = metrics.measure(spec, offered);
+            let tall = set.h > rect.h + SLACK;
+            let wide = spec.overflow != Overflow::Elide && set.w > rect.w + SLACK;
+            if tall || wide {
+                out.push(Finding {
+                    what: format!("text {:?}", &*spec.text),
+                    rect: *rect,
+                    detail: format!("at {:.1}px it is set {:.1}x{:.1}", spec.font.size, set.w, set.h),
+                });
+            }
+        }
         out
     }
 

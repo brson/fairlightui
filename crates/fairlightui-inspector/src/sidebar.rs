@@ -29,7 +29,7 @@
 use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use fairlightui_core::fit::Fit;
 use fairlightui_core::geom::{Point, Size};
@@ -56,15 +56,16 @@ pub fn path() -> PathBuf {
     panel::path("inspector.fui")
 }
 
-/// The document's width and its shortest height, in its own units.
+/// The document's width and its shortest height, in its own units, at
+/// text scale `text`: both grow with its type.
 ///
 /// What the window is sized from, so it is asked of the document rather than
-/// written down a second time here: evaluated once, with no height asked for,
-/// which leaves the scene as tall as its contents need. Drawn as written,
-/// with no Rust behind it, since the Rust asks this.
-pub fn design() -> Size {
-    static DESIGN: OnceLock<Size> = OnceLock::new();
-    *DESIGN.get_or_init(|| designed(path()))
+/// written down a second time here: evaluated once for each text scale, with
+/// no height asked for, which leaves the scene as tall as its contents need.
+/// Drawn as written, with no Rust behind it, since the Rust asks this.
+pub fn design(text: f32) -> Size {
+    static DESIGNS: Designs = Designs::new(Vec::new());
+    designed_at(&DESIGNS, path, text)
 }
 
 /// Where the top bar's document is.
@@ -72,17 +73,34 @@ pub fn bar_path() -> PathBuf {
     panel::path("topbar.fui")
 }
 
-/// The top bar's narrowest width and its height open, in its own units.
+/// The top bar's narrowest width and its height open, in its own units, at
+/// text scale `text`.
 ///
 /// Asked of the document, as [`design`] is.
-pub fn bar_design() -> Size {
-    static DESIGN: OnceLock<Size> = OnceLock::new();
-    *DESIGN.get_or_init(|| designed(bar_path()))
+pub fn bar_design(text: f32) -> Size {
+    static DESIGNS: Designs = Designs::new(Vec::new());
+    designed_at(&DESIGNS, bar_path, text)
+}
+
+/// A document's sizes, by the text scale they were drawn at.
+type Designs = Mutex<Vec<(f32, Size)>>;
+
+/// The size the document at `path()` draws itself at text scale `text`,
+/// from `designs` once it has been drawn at it.
+fn designed_at(designs: &Designs, path: fn() -> PathBuf, text: f32) -> Size {
+    let mut designs = designs.lock().expect("no panic while it was held");
+    if let Some((_, size)) = designs.iter().find(|(k, _)| *k == text) {
+        return *size;
+    }
+    let size = designed(path(), text);
+    designs.push((text, size));
+    size
 }
 
 /// The size the document at `path` draws itself, drawn alone.
-fn designed(path: PathBuf) -> Size {
-    let doc = Document::open_in(panel::files().unwrap_or_else(|e| panic!("{e}")), path).unwrap_or_else(|e| panic!("{e}"));
+fn designed(path: PathBuf, text: f32) -> Size {
+    let mut doc = Document::open_in(panel::files().unwrap_or_else(|e| panic!("{e}")), path).unwrap_or_else(|e| panic!("{e}"));
+    doc.set_text_scale(text);
     let mut m = fairlightui_text::bundled::shaper();
     doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}")).display.viewport
 }

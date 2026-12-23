@@ -40,7 +40,7 @@ scene {
 
     // `+ 0` so that a value just under zero reads `+0`, not `-0`.
     text {
-      content = "{signed(round(db) + 0, 0)} dB"; size = diameter * 0.14; weight = 500
+      content = "{signed(round(db) + 0, 0)} dB"; size = diameter * 0.14 * text_scale; weight = 500
       align = center; finish = accent * 0.5
     }
 
@@ -58,7 +58,7 @@ scene {
     }
 
     text {
-      content = label; size = diameter * 0.12; weight = 700; tracking = diameter * 0.02
+      content = label; size = diameter * 0.12 * text_scale; weight = 700; tracking = diameter * 0.02
       align = center
     }
   }

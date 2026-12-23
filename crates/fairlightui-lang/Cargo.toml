@@ -32,3 +32,4 @@ fairlightui-vio.workspace = true
 
 [dev-dependencies]
 fairlightui-test.workspace = true
+fairlightui-text.workspace = true

@@ -10,13 +10,13 @@
 
 props {
   content: str = "HEADING"
-  type_size: px = 9px
+  type_size: px = 9px * text_scale
   tracking: px = 1px
   finish: finish = theme.text_label
 }
 
 scene {
-  size = (120px, 20px)
+  size = (120px, 20px * text_scale)
   finish = theme.bg_backdrop
 
   text {

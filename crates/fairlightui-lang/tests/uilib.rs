@@ -588,3 +588,37 @@ fn every_control_turned_off_is_dimmed_and_takes_nothing() {
         assert!(max > 0.4 + 1e-6, "{name}: not dimmed when on, {max}");
     }
 }
+
+/// Every component, and the sheet that places them all, at a reader's larger
+/// text: no text taller than its box, or wider without eliding.
+///
+/// Opened alone, a component shows its own default label; `switch_face` is
+/// left out, as a part of `switch` and `toggle` that is only placed inside
+/// them, and the two definitions modules draw nothing.
+#[test]
+fn no_component_spills_its_text_at_a_larger_text_scale() {
+    use fairlightui_test::Audit;
+    let dir = uilib("");
+    let mut paths: Vec<String> = std::fs::read_dir(&dir)
+        .expect("uilib")
+        .map(|e| e.expect("an entry").file_name().into_string().expect("a name"))
+        .filter(|n| n.ends_with(".fui") && !["prelude.fui", "style.fui", "switch_face.fui"].contains(&n.as_str()))
+        .map(|n| uilib(&n))
+        .collect();
+    paths.sort();
+    assert!(paths.len() >= 15, "{paths:?}");
+    paths.push(format!("{}/../../swatches/library.fui", env!("CARGO_MANIFEST_DIR")));
+    let mut spilt = Vec::new();
+    for path in &paths {
+        for text in [1.0, 1.3, 2.0] {
+            let mut doc = Document::open_strict(path).unwrap_or_else(|e| panic!("{e}"));
+            doc.set_text_scale(text);
+            let mut m = fairlightui_text::bundled::shaper();
+            let scene = doc.scene(0.0, &mut m).unwrap_or_else(|e| panic!("{e}"));
+            for f in Audit::spills(&scene.display, &mut m) {
+                spilt.push(format!("{path} at {text}: {f}"));
+            }
+        }
+    }
+    assert!(spilt.is_empty(), "{}", spilt.join("\n"));
+}

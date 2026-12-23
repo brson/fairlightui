@@ -19,11 +19,11 @@ model {
 }
 
 scene {
-  size = (200px, 40px)
+  size = (200px, 30px + 10px * text_scale)
 
   column {
     dim = if enabled { 1 } else { style.disabled }
-    h = 40px; gap = 2px; padding = (20px, 0px, 20px, 0px); justify = center
+    h = 30px + 10px * text_scale; gap = 2px; padding = (20px, 0px, 20px, 0px); justify = center
 
     stack {
       h = 16px
@@ -66,9 +66,9 @@ scene {
     }
 
     row {
-      h = 10px; justify = space_between; align = start
-      text { content = "FAST"; size = 6px; weight = 700 }
-      text { content = "SLOW"; size = 6px; weight = 700 }
+      h = 10px * text_scale; justify = space_between; align = start
+      text { content = "FAST"; size = 6px * text_scale; weight = 700 }
+      text { content = "SLOW"; size = 6px * text_scale; weight = 700 }
     }
   }
 }

@@ -185,6 +185,14 @@ impl View {
         self.find_all();
     }
 
+    /// Draw it in `look` from now on, as from a larger font: the line at
+    /// the top stays at the top.
+    pub fn set_look(&mut self, look: Look) {
+        self.viewport.set_line(self.editor.buffer(), look.line);
+        self.look = look;
+        self.resize(self.size);
+    }
+
     /// Draw it `size`, gutter, scrollbar and find bar included.
     pub fn resize(&mut self, size: Size) {
         self.size = size;

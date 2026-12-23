@@ -41,6 +41,16 @@ impl Viewport {
         self.height as f32
     }
 
+    /// Make every line `line` tall, as a larger font does, keeping the same
+    /// line at the top and as far into it, as a share of it.
+    pub fn set_line(&mut self, s: &Snapshot, line: f32) {
+        assert!(line > 0.0, "lines have height");
+        let line = f64::from(line);
+        self.into = self.into / self.line * line;
+        self.line = line;
+        self.scroll_to(s, self.y(s));
+    }
+
     /// Make the view `height` tall, keeping its top where it is if it can.
     pub fn set_height(&mut self, s: &Snapshot, height: f32) {
         self.height = f64::from(height.max(0.0));

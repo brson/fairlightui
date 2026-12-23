@@ -27,12 +27,12 @@ model {
 }
 
 scene {
-  size = (58px, 20px)
+  size = (58px, 20px * text_scale)
 
   stack {
     dim = if enabled { 1 } else { style.disabled }
     id = hit; bind = model.slot; role = checkbox; label = label
-    size = (58px, 20px); radius = 3px; profile = bevel(1.5px)
+    size = (58px, 20px * text_scale); radius = 3px; profile = bevel(1.5px)
     // As `switch.fui`'s: it sinks and lights rather than jumping.
     transition = style.press; animates = [elevation, finish, dim]
     elevation = if pressed { style.down } else { style.up }

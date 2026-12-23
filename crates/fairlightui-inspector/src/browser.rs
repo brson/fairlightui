@@ -43,7 +43,13 @@ use crate::scroll_list::{self, ScrollList};
 /// How much wider than its narrowest the browser can be dragged.
 pub const WIDEST: f32 = 2.5;
 
-/// Its narrowest, in its own units: `min_w` in `browser.fui`.
+/// How tall a line of the tree and of the info panel is, in its own units
+/// at text scale one: each a line of type, which grows with it.
+const TREE_LINE: f32 = 16.0;
+const INFO_LINE: f32 = 14.0;
+
+/// Its narrowest, in its own units at text scale one: `base_w` in
+/// `browser.fui`.
 pub const NARROWEST: f32 = 224.0;
 
 /// Where the document is.
@@ -516,10 +522,11 @@ impl Browser {
         self.model("split").as_num().expect("a number")
     }
 
-    /// Logical pixels it takes from the window's left at UI scale `ui` and
-    /// panel zoom `zoom`, which is none while collapsed.
-    pub fn panel_w(&self, ui: f32, zoom: f32) -> f32 {
-        if self.is_open() { panel::across(self.width(), NARROWEST, ui, zoom) } else { 0.0 }
+    /// Logical pixels it takes from the window's left at UI scale `ui`,
+    /// panel zoom `zoom` and text scale `text`, which is none while
+    /// collapsed.
+    pub fn panel_w(&self, ui: f32, zoom: f32, text: f32) -> f32 {
+        if self.is_open() { panel::across(self.width(), NARROWEST * text, ui, zoom) } else { 0.0 }
     }
 
     /// The narrowest and widest it is, in its own units.
@@ -596,21 +603,24 @@ impl Browser {
 
     /// The browser for a `window` this big, at `unit` device pixels per
     /// logical one, `ui` times its size and its contents `zoom` times
-    /// larger in that, and where it goes: at the window's left edge.
+    /// larger in that, at text scale `text`, which its document reads as it
+    /// was last told; and where it goes: at the window's left edge.
     ///
     /// The scene is in the document's own units and the fit is separate, as
     /// the sidebar's is, for the router. Built again only when something it
     /// shows has changed.
-    pub fn scene(&mut self, window: LogicalSize, unit: ScaleFactor, ui: f32, zoom: f32, metrics: &mut dyn TextMeasure) -> (Arc<Scene>, Fit) {
+    pub fn scene(&mut self, window: LogicalSize, unit: ScaleFactor, ui: f32, zoom: f32, text: f32, metrics: &mut dyn TextMeasure) -> (Arc<Scene>, Fit) {
         // Against the window's left edge, taking from the canvas what it
         // covers, which is nothing while it is folded to its switch.
-        let w = self.panel_w(ui, zoom);
+        let w = self.panel_w(ui, zoom, text);
         let scale = panel::scale(ui) * zoom;
         let dock = Dock { edge: Edge::Left, scale, across: w, takes: w };
         self.dock = Some(dock);
         let model = &mut self.view.hosted_mut().doc.model;
         model.set("h", Value::num(window.h / scale));
         model.set("zoom", Value::num(zoom));
+        model.set("tree_line", Value::num(TREE_LINE * text));
+        model.set("info_line", Value::num(INFO_LINE * text));
         (self.view.scene(0.0, metrics), dock.fit(window, unit, Taken::default()))
     }
 

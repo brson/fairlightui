@@ -55,7 +55,7 @@ impl Viewed {
     }
 
     fn build(&mut self) -> Arc<Scene> {
-        self.source.scene(LogicalSize::new(1200.0, 700.0), 1.0, 1.0, &mut bundled::shaper())
+        self.source.scene(LogicalSize::new(1200.0, 700.0), 1.0, 1.0, 1.0, &mut bundled::shaper())
     }
 
     fn file(&mut self) -> Arc<str> {
@@ -310,4 +310,30 @@ fn a_scene_that_says_only_its_text_is_the_panels_and_no_pages() {
     fresh.observe(&scene, v.sent);
     fresh.read();
     assert_eq!(fresh.view().fields.len(), 0);
+}
+
+#[test]
+fn the_editors_type_follows_the_text_scale_and_its_room_does_not() {
+    let mut v = Viewed::open("text-scale");
+    let sizes = |scene: &Scene| -> Vec<f32> {
+        let mut out: Vec<f32> = scene
+            .display
+            .cmds
+            .iter()
+            .filter_map(|c| match c {
+                fairlightui_core::display::Cmd::Text { spec, .. } => Some(spec.font.size),
+                _ => None,
+            })
+            .collect();
+        out.dedup();
+        out
+    };
+    let window = LogicalSize::new(1200.0, 700.0);
+    let one = v.source.scene(window, 1.0, 1.0, 1.0, &mut bundled::shaper());
+    let across = v.source.panel_w(1.0);
+    let larger = v.source.scene(window, 1.0, 1.0, 1.5, &mut bundled::shaper());
+    assert_eq!(sizes(&one), [TYPE]);
+    assert_eq!(sizes(&larger), [TYPE * 1.5]);
+    assert_eq!(v.source.view().expect("a view").viewport().line(), v.source.view().unwrap().look().line);
+    assert_eq!(v.source.panel_w(1.0), across, "its lines scroll rather than widen it");
 }
