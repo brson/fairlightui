@@ -24,12 +24,19 @@ pub enum Unit {
     Deg,
     /// A time, in milliseconds, the one unit a time has.
     Ms,
+    /// A length that follows the reader's text size: `7sp` is
+    /// `7px * text_scale`.
+    ///
+    /// Only ever written. The parser makes it that product, so no value
+    /// and no type is in it: it is pixels by the time anything reads it,
+    /// and a literal is written back in it, which is all it is kept for.
+    Sp,
 }
 
 impl Unit {
     /// Every unit a number can be written in, in the order a list of them is
     /// shown.
-    pub const WRITTEN: [Unit; 5] = [Unit::Px, Unit::Pct, Unit::Db, Unit::Deg, Unit::Ms];
+    pub const WRITTEN: [Unit; 6] = [Unit::Px, Unit::Pct, Unit::Db, Unit::Deg, Unit::Ms, Unit::Sp];
 
     /// The suffix a literal was written with, or `None` for a word that is not
     /// a unit this language knows.
@@ -54,6 +61,7 @@ impl Unit {
             Unit::Db => "a level in dB",
             Unit::Deg => "an angle",
             Unit::Ms => "a time",
+            Unit::Sp => "a length",
         }
     }
 
@@ -65,6 +73,16 @@ impl Unit {
             Unit::Db => "db",
             Unit::Deg => "deg",
             Unit::Ms => "ms",
+            Unit::Sp => "sp",
+        }
+    }
+
+    /// The unit of what a number written in this one comes to: itself, but
+    /// for `sp`, which comes to pixels.
+    pub fn valued(self) -> Unit {
+        match self {
+            Unit::Sp => Unit::Px,
+            u => u,
         }
     }
 
@@ -89,6 +107,6 @@ mod tests {
         for u in Unit::WRITTEN {
             assert_eq!(Unit::from_suffix(u.as_str()), Some(u));
         }
-        assert_eq!(Unit::suffixes(), "px pct db deg ms");
+        assert_eq!(Unit::suffixes(), "px pct db deg ms sp");
     }
 }

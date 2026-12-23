@@ -37,20 +37,20 @@ model {
 let lift = { albedo = theme.bg_panel.albedo * 1.2, material = matte_plastic }
 
 scene {
-  size = (160px, 16px * text_scale)
+  size = (160px, 16sp)
 
   // Indented by padding, so the line still lights from edge to edge.
   row {
     dim = if enabled { 1 } else { style.disabled }
     id = hit; bind = model.select; value = index; role = button; label = label
-    h = 16px * text_scale; padding = (depth * indent, 0px, 2px, 0px); gap = 2px; align = center; radius = 2px
+    h = 16sp; padding = (depth * indent, 0px, 2px, 0px); gap = 2px; align = center; radius = 2px
     finish = if selected { theme.accent * (0.55 / 6) } else { if hovered { lift } else { theme.bg_panel } }
     transition = style.press; animates = [finish, dim]
 
     // The chevron's room, kept on a line with nothing under it too, so
     // names at one depth line up.
     row {
-      size = (12px * text_scale, 12px * text_scale)
+      size = (12sp, 12sp)
 
       if open > 0 {
         column {
@@ -60,7 +60,7 @@ scene {
           finish = if hovered { lift } else { if selected { theme.accent * (0.55 / 6) } else { theme.bg_panel } }
 
           icon {
-            name = if open == 2 { "chevron-down" } else { "chevron-right" }; size = 10px * text_scale; weight = 2.5
+            name = if open == 2 { "chevron-down" } else { "chevron-right" }; size = 10sp; weight = 2.5
             finish = if selected { theme.text_on_lit } else { theme.text_label }
           }
         }

@@ -8,13 +8,14 @@
 // caller that wants a control to look otherwise passes it a prop, or changes
 // the theme these are made from; nothing reaches in to change these.
 
-// The sizes of the type follow the reader's text size, `text_scale`, which
-// is one unless the host says otherwise; so does whatever is made from them.
+// The sizes of the type are in `sp`, so they follow the reader's text size,
+// `text_scale`, which is one unless the host says otherwise; so does
+// whatever is made from them.
 
 // A control's name, in capitals.
-let label_size = 7px * text_scale
+let label_size = 7sp
 // A readout, and a button's word.
-let text_size = 8px * text_scale
+let text_size = 8sp
 
 // Standing on the panel, and held down.
 let up = 1px

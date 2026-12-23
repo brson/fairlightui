@@ -31,7 +31,8 @@ let label_size = 7px * text_scale
 let row = 18.2px * text_scale
 ```
 
-and into nothing else. `size = 10px` is ten pixels at any text scale.
+and into nothing else. `size = 10px` is ten pixels at any text scale. The
+same is written `7sp` and `18.2sp` since `sp` was added: see below.
 
 ### Why a name and not a unit
 
@@ -53,10 +54,24 @@ The name was chosen instead, for what the rest of the language already does:
   host whatever it was written in would scale twice when it was made from a
   length that already follows the scale, `size = row * 0.5`.
 
-What it costs is brevity: `* text_scale` written where `sp` would have been.
-In practice that is a few lines of a style file -- the sizes a library
-defines once -- and a unit can be added later as shorthand for exactly this
-product, if the product turns out to be written often.
+What it cost was brevity: `* text_scale` written where `sp` would have
+been, 38 times by the end of step 3.
+
+### `sp`, as shorthand
+
+Added after step 5, as shorthand for exactly that product rather than as a
+unit of its own: the parser reads `7sp` as `7px * text_scale`, the `7px`
+and the name each spanning the whole of what was written. So no value or
+type is ever in `sp` -- it is pixels by the time anything reads it, and
+`sp` is refused as a type -- and the reasons above still hold: the literal
+is a number in pixels and the scale an input, so solving and replaying are
+as they were. What `sp` adds is that a literal is read and written back in
+it: `Literal::read` knows the product by its parts spanning the whole, and
+`Unit::Sp` is kept only for writing, `Unit::valued` turning it to pixels
+wherever a literal's unit becomes a value's. The formal model needs
+nothing: the oracle writes `2sp` in the source and gives the model the
+product. 34 of the 38 products became `sp`; the rest multiply a variable,
+as the knob's diameter. There is no lint for a type size written in `px`.
 
 ## What follows the text scale
 

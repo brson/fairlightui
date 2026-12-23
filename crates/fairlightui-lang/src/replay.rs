@@ -311,7 +311,7 @@ fn number(at: &Site) -> Option<(f32, bool, crate::unit::Unit)> {
 fn value(x: f32, whole: bool, unit: crate::unit::Unit) -> Value {
     match whole {
         true => Value::Int(x.round() as i64),
-        false => Value::Num(x, unit),
+        false => Value::Num(x, unit.valued()),
     }
 }
 

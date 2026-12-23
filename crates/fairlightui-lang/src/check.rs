@@ -2300,6 +2300,7 @@ pub fn declared(t: &ast::TypeExpr) -> Ty {
             "int" => Ty::Int,
             "word" => Ty::Word,
             n => match Unit::from_suffix(n) {
+                Some(Unit::Sp) => unreachable!("the parser refuses `sp` as a type"),
                 Some(u) => Ty::num(u),
                 None => Ty::Ident(n.to_string()),
             },

@@ -368,6 +368,11 @@ fn type_atom(s: &mut Stream<'_>) -> Result<TypeExpr, Diag> {
         if name.starts_with(|c: char| c.is_ascii_uppercase()) {
             return Ok(TypeExpr { kind: TypeKind::Var(name), span });
         }
+        if name == "sp" {
+            return Err(Diag::new(span, "`sp` is not a type")
+                .note("a number in `sp` is a length in pixels, `7sp` being `7px * text_scale`")
+                .help("declare it `px`, which `7sp` is"));
+        }
         if let Some(inner) = s.glued_branch(Sigil::ParenOpen) {
             if name == "number" || name == "int" || crate::unit::Unit::from_suffix(&name).is_some() {
                 let of = TypeExpr { kind: TypeKind::Name(name), span };
@@ -1355,6 +1360,9 @@ impl<'db> Stream<'db> {
             .parse()
             .map_err(|_| Diag::new(span, format!("`{text}` is not a number")))?;
         let _ = start;
+        if unit == Unit::Sp {
+            return Ok(Some(text_scaled(value, span)));
+        }
         Ok(Some(Expr::new(ExprKind::Num(value, unit), span)))
     }
 
@@ -1395,6 +1403,17 @@ fn not_enabled(p: &Prop, what: &str) -> Result<(), Diag> {
             .help("call it something else, `lit` or `armed`")),
         false => Ok(()),
     }
+}
+
+
+/// `value` written in `sp`, as what it means: `value` pixels times
+/// `text_scale`, each part spanning the whole of what was written, so the
+/// literal is the number and its unit together and the scale an input read
+/// where it is written. [`crate::literal::Literal::read`] knows it by that.
+fn text_scaled(value: f32, span: Span) -> Expr {
+    let px = Expr::new(ExprKind::Num(value, Unit::Px), span);
+    let scale = Expr::new(ExprKind::Name(crate::ast::Word::from("text_scale".to_string())), span);
+    Expr::new(ExprKind::Binary("*", Box::new(px), Box::new(scale)), span)
 }
 
 #[cfg(test)]
@@ -1518,7 +1537,7 @@ mod tests {
     fn an_unknown_unit_lists_every_unit() {
         let d = parse_expr("3em").unwrap_err();
         assert_eq!(d.message, "`em` is not a unit");
-        assert_eq!(d.notes, ["available: px pct db deg ms"]);
+        assert_eq!(d.notes, ["available: px pct db deg ms sp"]);
     }
 
     #[test]

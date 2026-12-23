@@ -80,11 +80,11 @@ let pad = 8.4px
 let inner = 7px
 let gap = 7px
 let tight = 3.5px
-// A row of switches and a label, each a line of type, follow the reader's
-// text size, `text_scale`, as the lines of the lists do; the spacing does
-// not.
-let row = 18.2px * text_scale
-let label = 10px * text_scale
+// A row of switches and a label, each a line of type, are in `sp`, so
+// they follow the reader's text size, `text_scale`, as the lines of the
+// lists do; the spacing, in `px`, does not.
+let row = 18.2sp
+let label = 10sp
 let line_h = model.info_line * 1px
 let tree_row_h = model.tree_line * 1px
 let sash_h = 7px

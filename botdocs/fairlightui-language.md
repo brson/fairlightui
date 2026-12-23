@@ -150,9 +150,13 @@ list      := '[' (expr sep)* ']'
 record    := '{' (IDENT '=' expr sep)* '}'
 cond      := 'if' expr '{' expr '}' 'else' '{' expr '}'
 number    := DIGITS ('.' DIGITS)? EXPONENT? unit?
-unit      := 'px' | 'pct' | 'db' | 'deg' | 'ms'
+unit      := 'px' | 'pct' | 'db' | 'deg' | 'ms' | 'sp'
 colour    := '#' HEX HEX HEX HEX HEX HEX
 ```
+
+A number in `sp` is shorthand, read as the product it means: `7sp` is
+`7px * text_scale`, so it is a length in pixels that follows the reader's
+text size. It is no type; a prop that takes one is declared `px`.
 
 | binding, loosest first | operators |
 | --- | --- |
@@ -365,10 +369,11 @@ size its user picked, through `App::text_scale` and
 `Document::set_text_scale`; the viewer's is `--text-scale`. Nothing follows it
 unless the document multiplies it in -- a type size, and the height of a box
 that holds a line of type -- so a `size = 10px` stays ten pixels at any text
-scale, and a library makes its type follow it by defining its sizes once,
-`let label_size = 7px * text_scale`. Because the scale is read from the host
-and the literal is written in pixels, a tool that moves the literal to make a
-size it is asked for moves `7px`, and leaves the scale as it reads. See
+scale, and a library makes its type follow it by defining its sizes once in
+`sp`, `let label_size = 7sp`, which is `7px * text_scale`. Because the scale
+is read from the host and the literal is the number and its unit, a tool
+that moves the literal to make a size it is asked for writes another number
+in `sp`, `8sp`, and leaves the scale as it reads. See
 [the plan](plan-text-zoom.md).
 
 ### Functions

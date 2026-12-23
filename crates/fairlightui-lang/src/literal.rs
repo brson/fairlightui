@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use fairlightui_core::source::{Derived, Field, How, MaterialSource, Outline, Site, UseOf};
 
-use crate::ast::ExprKind;
+use crate::ast::{Expr, ExprKind};
 use crate::check::form_wants;
 use crate::env::{colour_function, measured_args};
 use crate::check::{Ty, UnitOf};
@@ -41,14 +41,31 @@ impl Literal {
     /// Panics when it is not one: a site an explanation calls a literal is.
     pub fn read(text: &str) -> Literal {
         let e = parse_expr(text).unwrap_or_else(|d| panic!("`{text}` is not a literal: {}", d.message));
-        match e.kind {
+        Literal::of(e).unwrap_or_else(|e| panic!("`{text}` is not a literal: {:?}", e.kind))
+    }
+
+    /// The literal `e` is, or `e` back where it is none.
+    ///
+    /// A number in `sp` is parsed as the product it means, which is a
+    /// literal all the same: known by its two parts spanning the whole of
+    /// it, which no product written out does.
+    fn of(e: Expr) -> Result<Literal, Expr> {
+        Ok(match e.kind {
             ExprKind::Int(n) => Literal::Int(n),
             ExprKind::Num(v, u) => Literal::Num(v, u),
             ExprKind::Hex(h) => Literal::Colour(h),
             ExprKind::Bool(b) => Literal::Bool(b),
             ExprKind::Str { parts, holes } if holes.is_empty() => Literal::Str(parts[0].to_string()),
-            other => panic!("`{text}` is not a literal: {other:?}"),
-        }
+            ExprKind::Binary("*", ref px, ref scale)
+                if let (ExprKind::Num(v, Unit::Px), ExprKind::Name(n)) = (&px.kind, &scale.kind)
+                    && *n == "text_scale"
+                    && px.span == e.span
+                    && scale.span == e.span =>
+            {
+                Literal::Num(*v, Unit::Sp)
+            }
+            _ => return Err(e),
+        })
     }
 
     /// The literal written as `like` was, where the language lets it be
@@ -218,7 +235,10 @@ pub fn placed(o: &Outline) -> Vec<(Site, Place)> {
 /// slider does, and typing mostly does not.
 pub fn is_literal(text: &str) -> bool {
     !text.contains('\n')
-        && matches!(parse_expr(text).map(|e| e.kind), Ok(ExprKind::Num(..) | ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Hex(_)))
+        && parse_expr(text)
+            .ok()
+            .and_then(|e| Literal::of(e).ok())
+            .is_some_and(|l| matches!(l, Literal::Num(..) | Literal::Int(_) | Literal::Bool(_) | Literal::Colour(_)))
 }
 
 /// Where each literal the properties and uses of `o` were made of is
@@ -582,6 +602,7 @@ fn declared(text: &str) -> At {
             Unit::Deg => At::Want(Want::Angle),
             Unit::Ms => At::Want(Want::Duration),
             Unit::Pct | Unit::Db => At::Nothing,
+            Unit::Sp => unreachable!("the parser refuses `sp` as a type"),
         },
         Ty::Colour => At::Want(Want::Colour),
         Ty::Bool => At::Want(Want::Bool),
@@ -839,7 +860,7 @@ mod tests {
     #[test]
     fn every_literal_reads_back_as_written() {
         let mut rng = Pcg64::seed_from_u64(7);
-        let units = [Unit::None, Unit::Px, Unit::Pct, Unit::Db, Unit::Deg, Unit::Ms];
+        let units = [Unit::None, Unit::Px, Unit::Pct, Unit::Db, Unit::Deg, Unit::Ms, Unit::Sp];
         for _ in 0..5_000 {
             let n: i64 = match rng.random_range(0..3) {
                 0 => rng.random_range(-10..10),

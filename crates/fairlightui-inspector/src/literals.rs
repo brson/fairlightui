@@ -757,7 +757,7 @@ pub fn solve_edit(d: &Derived, site: &Site, (lo, hi): (f32, f32), normalized: f3
     let new = match Literal::read(&site.text) {
         Literal::Int(_) => Literal::Int(x.round() as i64),
         Literal::Num(_, unit) => {
-            let made = |v: f32| replay::replay(d, site, &Value::Num(v, unit)).and_then(|v| v.quantity()).map(|(y, _)| y);
+            let made = |v: f32| replay::replay(d, site, &Value::Num(v, unit.valued())).and_then(|v| v.quantity()).map(|(y, _)| y);
             let solved = made(x).expect("a solve lands where the replay makes a number");
             let fine = (Literal::decimals(&site.text).max(3)..=9)
                 .map(|n| to_places(x, n))

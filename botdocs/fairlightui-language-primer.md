@@ -412,7 +412,7 @@ so it is placed by wrapping it.
 | --- | --- |
 | whole number | `4`, `-1`, `0` |
 | number | `0.85`, `4.0` |
-| measurement | `200px`, `50pct`, `-36db`, `55deg`, `120ms` |
+| measurement | `200px`, `50pct`, `-36db`, `55deg`, `120ms`, `7sp` |
 | string | `"ATK"`, `"{model.gain} dB"` |
 | bool | `true`, `false` |
 | colour | `#3f3f3f`, always six hex digits |
@@ -433,7 +433,7 @@ escape.
 ### Units
 
 A measurement writes its unit, and a bare number does not take one: `w = 200`
-and `grow = 1px` are both reported, naming the property. The five units, and
+and `grow = 1px` are both reported, naming the property. The six units, and
 this is the list:
 
 | unit | is | taken by |
@@ -443,6 +443,7 @@ this is the list:
 | `db` | decibels | no property: a level carried to a readout; a `range`'s ends are bare numbers |
 | `deg` | an angle, the only unit of one | rig angles, a `dome`, `cylinder` or `edge` profile's angle, gradients, grain, `sin`, `cos` |
 | `ms` | a time, the only unit of one | `spring(time)` |
+| `sp` | pixels that follow the reader's text size: `7sp` is `7px * text_scale` | every length; for type sizes, and the heights of boxes that hold a line of type |
 
 ### Arithmetic
 
@@ -524,7 +525,7 @@ interprets. These are all of them:
 | --- | --- |
 | `t` | seconds since the host started |
 | `window` | the viewport, `window.w` and `window.h`: the window, for a scene that says `fill`; and `window.inset`, what the system draws over |
-| `text_scale` | how much larger the reader wants text, a bare number: `size = 7px * text_scale` follows it, `size = 7px` does not |
+| `text_scale` | how much larger the reader wants text, a bare number: `size = 7sp`, which is `7px * text_scale`, follows it, `size = 7px` does not |
 | `pressed`, `hovered` | whether the pointer holds or is over the enclosing control (§6) |
 | `model` | the model's slots, `model.gain` or `model["gain"]` |
 | `theme` | the theme's roles, `theme.bg_panel` |

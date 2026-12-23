@@ -5,22 +5,22 @@
 // times `--ui-scale`: the uilib controls are written against a seven-pixel
 // label and the sidebar's labels are ten.
 //
-// What holds a line of type follows the reader's text size, `text_scale`,
-// with the type: a row of switches, a line of a tree, the labels. The
-// spacing does not.
+// What holds a line of type is in `sp`, so it follows the reader's text
+// size, `text_scale`, with the type: a row of switches, a line of a tree,
+// the labels. The spacing, in `px`, does not.
 
 let pad = 8.4px
 let inner = 7px
 let gap = 7px
 let tight = 3.5px
 // A row of switches, each one line of type.
-let row = 18.2px * text_scale
+let row = 18.2sp
 // A line of the tree of what a finish or a field was made of.
-let line = 13px * text_scale
+let line = 13sp
 // The most of a tree shown at once: a longer one scrolls in its own box,
 // so it does not push the sliders below it out of reach.
 let tree_h = 16 * (line + tight)
 // The sidebar's own text, larger than the controls', for reading at a
 // glance.
-let label = 10px * text_scale
+let label = 10sp
 let slider_h = 23px

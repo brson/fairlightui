@@ -31,7 +31,7 @@ scene {
     gap = 6px
 
     text {
-      content = caption; h = 10px * text_scale; size = style.label_size; weight = 700
+      content = caption; h = 10sp; size = style.label_size; weight = 700
       tracking = 0.8px
     }
     lib_panel {

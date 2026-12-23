@@ -835,10 +835,12 @@ impl Gen {
         ("1".into(), json!("int"))
     }
 
-    /// A number written: whole, or of some unit.
+    /// A number written: whole, or of some unit, or in `sp`, which the
+    /// model is given as the product the parser makes it.
     pub fn number(&mut self) -> (String, Json) {
-        match self.rng.random_range(0..UNITS.len() + 1) {
+        match self.rng.random_range(0..UNITS.len() + 2) {
             0 => ("1".into(), json!("int")),
+            i if i == UNITS.len() + 1 => ("2sp".into(), json!({ "binary": ["*", { "num": "px" }, { "var": "text_scale" }] })),
             i => {
                 let u = UNITS[i - 1];
                 let src = match u {

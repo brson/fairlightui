@@ -26,14 +26,14 @@ model {
 let shown = "{round((range.lo + model.slot * (range.hi - range.lo)) * 10) / 10}{unit}"
 
 scene {
-  size = (200px, 9px * text_scale + 14px)
+  size = (200px, 9sp + 14px)
 
   column {
     dim = if enabled { 1 } else { style.disabled }
     gap = 2px
 
     row {
-      h = 9px * text_scale; gap = 4px; align = center
+      h = 9sp; gap = 4px; align = center
 
       // The default material, as every label is.
       text {
@@ -44,7 +44,7 @@ scene {
       // A point larger than the name: it is what is read while the thumb
       // moves, and a minus sign at seven points is a hairline.
       text {
-        content = shown; w = 48px * text_scale; size = style.text_size; align = right; valign = center
+        content = shown; w = 48sp; size = style.text_size; align = right; valign = center
         finish = style.ink
       }
     }

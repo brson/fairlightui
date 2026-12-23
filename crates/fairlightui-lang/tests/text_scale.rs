@@ -47,6 +47,43 @@ fn text_scale_is_one_until_the_host_says_otherwise() {
 }
 
 #[test]
+fn a_length_in_sp_is_pixels_times_the_text_scale() {
+    let mut doc = strict(
+        r#"
+scene {
+  size = (100px, 200px)
+  column {
+    text { content = "SP"; size = 10sp }
+    text { content = "PRODUCT"; size = 10px * text_scale }
+    text { content = "MIXED"; size = 2px + 4sp }
+    text { content = "NEGATED"; size = -(-1.5sp) * 4 }
+  }
+}
+"#,
+    );
+    assert_eq!(sizes(&doc), [10.0, 10.0, 6.0, 6.0]);
+    doc.set_text_scale(2.0);
+    assert_eq!(sizes(&doc), [20.0, 20.0, 10.0, 12.0]);
+    // It is a length: as a width, and not as a bare number.
+    strict("scene { size = (10px, 10px); stack { w = 4sp; h = 1sp + 1px } }");
+    let e = match Document::parse_strict("t.fui", "scene { size = (10px, 10px); stack { grow = 2sp } }") {
+        Ok(_) => panic!("a length was taken for a share"),
+        Err(e) => e,
+    };
+    assert!(e.contains("a number in px"), "{e}");
+}
+
+#[test]
+fn sp_is_no_type() {
+    let e = match Document::parse_strict("t.fui", "component c {\n  props { s: sp = 7sp }\n  scene { size = (1px, 1px) }\n}\nscene { size = (1px, 1px) }") {
+        Ok(_) => panic!("`sp` was taken for a type"),
+        Err(e) => e,
+    };
+    assert!(e.contains("`sp` is not a type") && e.contains("declare it `px`"), "{e}");
+    strict("component c {\n  props { s: px = 7sp }\n  scene { size = (1px, 1px) }\n}\nscene { size = (1px, 1px); c { s = 3sp } }");
+}
+
+#[test]
 fn text_scale_is_a_bare_number_to_the_check_pass() {
     // It scales a length; it is not one.
     let e = match Document::parse_strict("t.fui", "scene { size = (10px, 10px); stack { w = text_scale } }") {
@@ -120,6 +157,39 @@ fn a_reload_keeps_the_text_scale() {
     h.reload(Document::open(&path).unwrap_or_else(|e| panic!("{e}"))).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(h.doc.text_scale(), 1.25);
     assert_eq!(sizes(&h.doc), [12.5, 10.0]);
+}
+
+#[test]
+fn a_literal_in_sp_is_read_solved_and_written_back_in_sp() {
+    use fairlightui_lang::literal::{Literal, is_literal};
+    use fairlightui_lang::unit::Unit;
+    assert_eq!(Literal::read("7sp"), Literal::Num(7.0, Unit::Sp));
+    assert_eq!(Literal::read("-1.5sp"), Literal::Num(-1.5, Unit::Sp));
+    assert_eq!(Literal::Num(8.0, Unit::Sp).write("7sp"), "8sp");
+    assert!(is_literal("7sp") && is_literal("-0.5sp"));
+    // The product written out is two things, not one literal.
+    assert!(!is_literal("7px * text_scale"));
+
+    let path = dir("solve-sp").join("doc.fui");
+    std::fs::write(&path, "lighting { ao_radius = 4sp }\nscene { size = (10px, 10px) }\n").unwrap();
+    let mut h = Hosted::new(Document::open(&path).unwrap_or_else(|e| panic!("{e}")));
+    h.set_text_scale(1.5);
+    h.set_sources(true);
+    let scene: Scene = h.frame(0.0, &mut FixedMetrics::default());
+    assert_eq!(scene.lighting.ao_radius, 6.0);
+    let sources = scene.sources.expect("asked for");
+    let d = sources
+        .outline
+        .uses
+        .iter()
+        .find_map(|u| matches!(&u.of, UseOf::Rig(n) if &**n == "ao_radius").then(|| u.derived.clone()))
+        .expect("the rig's ao_radius");
+    let literals = d.literals();
+    assert_eq!(literals.iter().map(|s| &*s.text).collect::<Vec<_>>(), ["4sp"], "one literal, the number and its unit");
+    let site = literals[0].clone();
+    assert_eq!(replay::solve(&d, &site, 9.0), Some(6.0));
+    let edit = Literal::Num(6.0, Unit::Sp).write(&site.text);
+    assert_eq!(edit, "6sp");
 }
 
 #[test]
