@@ -7,9 +7,10 @@
 // it, so one substance can be judged at several colours and several substances
 // at one. Until a colour is picked each material wears its own.
 //
-// Every material is a dielectric. A metal's colour is its reflectance, and most
-// of the sheet is darker than any metal, so a metal here would be reported for
-// half the colours it was handed.
+// The first two rows are dielectrics, which take any colour. The third is
+// metals, whose colour is their reflectance: most of the sheet is darker than
+// any metal, so a metal painted with it is reported. Each metal starts in a
+// colour a metal can be.
 
 use "palette/colors.fui" as colors
 
@@ -25,6 +26,11 @@ materials {
   powder_coat = { roughness = 0.6, texture = noise, texture_scale = 3px, texture_relief = 0.3px }
   brushed = { roughness = 0.35, anisotropy = 0.7, grain = linear(0deg), texture = streaks, texture_tone = 0.1 }
   leather = { roughness = 0.7, sheen = 0.2, texture = pebbles, texture_scale = 7px, texture_relief = 0.6px }
+
+  brushed_metal = { roughness = 0.3, metallic = 1, anisotropy = 0.85, grain = linear(0deg), texture = streaks, texture_tone = 0.1 }
+  turned_metal = { roughness = 0.3, metallic = 1, anisotropy = 0.6, grain = radial, texture = streaks, texture_tone = 0.08 }
+  polished_metal = { roughness = 0.08, metallic = 1 }
+  hammered_metal = { roughness = 0.35, metallic = 1, texture = dimples, texture_scale = 12px, texture_relief = 1px, texture_detail = 0.2 }
 }
 
 model {
@@ -44,6 +50,12 @@ let samples = [
     { name = "POWDER", material = powder_coat, albedo = colors.green_baseline },
     { name = "BRUSHED", material = brushed, albedo = colors.gray6_baseline },
     { name = "LEATHER", material = leather, albedo = colors.brown_baseline },
+  ],
+  [
+    { name = "ALUMINIUM", material = brushed_metal, albedo = #d4d6d8 },
+    { name = "STEEL", material = turned_metal, albedo = #c4c6c8 },
+    { name = "CHROME", material = polished_metal, albedo = #dcdcdc },
+    { name = "BRASS", material = hammered_metal, albedo = #e0c070 },
   ],
 ]
 
@@ -69,12 +81,12 @@ let rise = 6px
 let round_edge = { cove = 0px, round = 12px, meet = 0pct }
 let ogee = { cove = 4px, round = 6px, meet = 40pct }
 let chamfer = { cove = 5px, round = 5px, meet = 50pct, angle = 45deg }
-let flare = { cove = 12px, round = 3px, meet = 70pct }
+let flare = { cove = 5px, round = 5px, meet = 20pct, angle = 20deg }
 
 let label = { albedo = colors.gray6_baseline, material = paint }
 
 scene {
-  size = (312px, 556px)
+  size = (312px, 636px)
   finish = { albedo = colors.black, material = paint }
 
   column {
