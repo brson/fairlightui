@@ -88,6 +88,7 @@ pub async fn start<A: App + 'static>(
 
     let mut editor = Editor::new(app);
     editor.scheme(scheme.unwrap_or_else(|| scheme_of(&dark)));
+    editor.text_scale(text_scale());
 
     let host = Rc::new_cyclic(|me: &Weak<Host<A>>| Host {
         gpu: RefCell::new(gpu),
@@ -157,6 +158,16 @@ pub async fn start<A: App + 'static>(
 
     host.redraw_at(Instant::now());
     Ok(Running { host, listeners, resize, _on_resize: on_resize })
+}
+
+/// The reader's text size, as the page's root font size has it, where the
+/// app may ask; one where it may not.
+fn text_scale() -> f32 {
+    #[cfg(feature = "system")]
+    let said = fairlightui_system::text_scale();
+    #[cfg(not(feature = "system"))]
+    let said = None;
+    said.unwrap_or(1.0)
 }
 
 fn scheme_of(dark: &MediaQueryList) -> Scheme {

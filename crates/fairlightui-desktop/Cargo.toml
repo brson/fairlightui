@@ -19,6 +19,15 @@ web-time = "1.1"
 wgpu = "30"
 winit = "0.30"
 
+# What the system says of its reader: the text size. Off, a window is
+# drawn at the text scale `--text-scale` or `FAIRLIGHTUI_TEXT_SCALE` says, or
+# one, and none of the platforms' ways of asking is built.
+fairlightui-system = { workspace = true, optional = true }
+
+[features]
+default = ["system"]
+system = ["dep:fairlightui-system"]
+
 [dev-dependencies]
 # The tests and the bench drive the compressor, a document.
 fairlightui-lang.workspace = true

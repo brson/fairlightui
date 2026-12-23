@@ -181,6 +181,9 @@ fn the_text_scale_flag_is_read() {
     assert_eq!(args(&["--text-scale", "0"]).text_scale(), 1.0);
     assert!(try_args(&["--text-scale", "big"]).is_err());
     assert!(fairlightui_view::help().contains("--text-scale"));
+    // Asked for, it is what a window is drawn at too, whatever the system
+    // says; and off a window the system is never asked.
+    assert_eq!(args(&["--text-scale", "1.5"]).window_text_scale(), 1.5);
 }
 
 #[test]

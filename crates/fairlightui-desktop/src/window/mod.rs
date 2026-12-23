@@ -58,6 +58,7 @@ pub fn run<A: App + 'static>(args: Args, make: impl FnOnce(Link) -> A + Send + '
     // A scene that fills the window is laid out in what `--size` asks for
     // until the window opens and says again.
     let window = args.window();
+    let text_scale = args.window_text_scale();
     let wake_chrome = {
         let proxy = proxy.clone();
         move || {
@@ -74,7 +75,7 @@ pub fn run<A: App + 'static>(args: Args, make: impl FnOnce(Link) -> A + Send + '
         },
         start,
         args.scheme.unwrap_or_default(),
-        args.text_scale(),
+        text_scale,
         // Closed is the window going, and with it the need for frames.
         move || {
             let _ = proxy.send_event(Built);
@@ -87,7 +88,7 @@ pub fn run<A: App + 'static>(args: Args, make: impl FnOnce(Link) -> A + Send + '
             viewed: &mut front,
             start,
             scheme: args.scheme.unwrap_or_default(),
-            text_scale: args.text_scale(),
+            text_scale,
             wake: Box::new(wake_chrome),
         })
     });
@@ -114,6 +115,7 @@ pub fn run<A: App + 'static>(args: Args, make: impl FnOnce(Link) -> A + Send + '
         drawn: 0,
         hold: Hold::default(),
         answering: false,
+        text_scale,
     };
     event_loop.run_app(&mut host).expect("run");
 }
@@ -173,6 +175,9 @@ struct Host {
     /// The chrome was asked for something since the last frame, so the
     /// frame shows its answer.
     answering: bool,
+    /// The reader's text scale, as the flags or the system say: what the
+    /// app is drawn at unless the chrome says otherwise.
+    text_scale: f32,
 }
 
 /// The window in logical pixels, and how many device pixels each is.
@@ -259,7 +264,29 @@ impl Host {
     /// is not sent.
     fn choose_text_scale(&mut self) {
         let chosen = self.chrome.as_ref().and_then(|c| c.text_scale());
-        self.front.text_scale(chosen.unwrap_or(self.args.text_scale()));
+        self.front.text_scale(chosen.unwrap_or(self.text_scale));
+    }
+
+    /// Ask the system for its text size again, unless the flags fixed one:
+    /// the reader may have changed it while another window had the focus,
+    /// which is when it is changed, in the system's settings.
+    ///
+    /// Asked on the focus rather than told by each system's own notice of
+    /// a change, which every system has a different way of sending.
+    fn follow_text_scale(&mut self) {
+        if self.args.text_scale.is_some() {
+            return;
+        }
+        let said = crate::system::text_scale().unwrap_or(1.0);
+        if said == self.text_scale {
+            return;
+        }
+        self.text_scale = said;
+        if let Some(c) = self.chrome.as_mut() {
+            c.set_host_text_scale(said);
+        }
+        self.choose_text_scale();
+        self.redraw_later();
     }
 
     /// One pointer event: route it, then apply whatever the user asked for,
@@ -792,6 +819,7 @@ impl ApplicationHandler<Built> for Host {
             WindowEvent::CursorEntered { .. } => self.held.enter(),
             // Whatever took the focus may have taken the pointer, and the
             // release with it, so a drag is abandoned rather than left held.
+            WindowEvent::Focused(true) => self.follow_text_scale(),
             WindowEvent::Focused(false) => {
                 if self.held.blur() {
                     self.panning = false;

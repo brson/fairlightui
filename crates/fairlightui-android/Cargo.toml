@@ -21,9 +21,16 @@ android_logger = "0.15.1"
 fairlightui-gpu.workspace = true
 # For what the NDK does not say, or does not say right: the scheme.
 jni = "0.22.4"
+# What the system says of its reader: Settings' font size. Off, the app is
+# drawn at a text scale of one, and does not ask.
+fairlightui-system = { workspace = true, optional = true }
 pollster = "1.0"
 wgpu = "30"
 winit = { version = "0.30", features = ["android-native-activity"] }
+
+[features]
+default = ["system"]
+system = ["dep:fairlightui-system"]
 
 # A NativeActivity loads its code from a shared library, so the demo is one.
 # Built for the host it is empty, and builds with the suite.

@@ -1523,6 +1523,9 @@ crates/
   fairlightui-android/   the Android host: a NativeActivity's window, and the
                          swatch library as an APK.
   fairlightui-mobile/    a phone-sized test app, swatches/mobile.fui, as an APK.
+  fairlightui-system/    what the system says of its reader, asked of each
+                         platform: the text size. The hosts' `system`
+                         feature, on by default, is how they depend on it.
   fairlightui-test/      snapshot harness, UX audit.
   fairlightui-gen/       .fui documents grown from a seed, for benchmarks and
                          testing the language.

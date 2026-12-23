@@ -85,9 +85,7 @@ pub fn run<A: App + 'static>(android: AndroidApp, make: impl FnOnce(Link) -> A +
         make,
         start,
         scheme_of(&android),
-        // The system's font scale is Java's, `Configuration.fontScale`, which
-        // nothing here reads yet.
-        1.0,
+        text_scale_of(&android),
         // Closed is the activity going, and with it the need for frames.
         move || {
             let _ = proxy.send_event(Built);
@@ -142,6 +140,17 @@ fn scheme_of(android: &AndroidApp) -> Scheme {
         UI_MODE_NIGHT_YES => Scheme::Dark,
         _ => Scheme::Light,
     }
+}
+
+/// The reader's font size, as Settings has it, where the app may ask; one
+/// where it may not.
+fn text_scale_of(android: &AndroidApp) -> f32 {
+    #[cfg(feature = "system")]
+    // SAFETY: android-activity's VM and activity, alive as long as `android`.
+    let said = unsafe { fairlightui_system::android::text_scale(android.vm_as_ptr(), android.activity_as_ptr()) };
+    #[cfg(not(feature = "system"))]
+    let said = None;
+    said.unwrap_or(1.0)
 }
 
 /// Put the activity's task in the background, as the system does on back
@@ -416,8 +425,10 @@ impl ApplicationHandler<Built> for Host {
             }
         };
         self.attach(window);
-        // The scheme may have changed while there was no window to say so.
+        // The scheme and the font size may have changed while there was no
+        // window to say so.
         self.front.scheme(scheme_of(&self.android));
+        self.front.text_scale(text_scale_of(&self.android));
         self.redraw();
     }
 
@@ -454,11 +465,12 @@ impl ApplicationHandler<Built> for Host {
                 self.redraw();
             }
             // winit's word for any change of configuration, which is also
-            // how a change of dark mode arrives.
+            // how a change of dark mode or of the font size arrives.
             WindowEvent::ScaleFactorChanged { .. } => {
-                let scheme = scheme_of(&self.android);
-                rmx::log::info!("configuration changed: {scheme:?}");
+                let (scheme, text_scale) = (scheme_of(&self.android), text_scale_of(&self.android));
+                rmx::log::info!("configuration changed: {scheme:?}, text scale {text_scale}");
                 self.front.scheme(scheme);
+                self.front.text_scale(text_scale);
                 self.redraw();
             }
             WindowEvent::Touch(touch) => {

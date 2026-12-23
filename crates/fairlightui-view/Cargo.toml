@@ -15,6 +15,11 @@ fairlightui-inspector.workspace = true
 fairlightui-lang.workspace = true
 fairlightui-text.workspace = true
 
+[features]
+default = ["system"]
+# The window follows the system's text size: see `fairlightui-desktop`'s.
+system = ["fairlightui-desktop/system"]
+
 [dev-dependencies]
 fairlightui-gpu.workspace = true
 # For `examples/glyphs/main.rs`; the viewer itself draws no icons.

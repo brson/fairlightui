@@ -87,6 +87,10 @@ pub trait Chrome {
     /// to leave it to the host.
     fn text_scale(&self) -> Option<f32>;
 
+    /// The host's text scale changed to `scale`: the reader chose another
+    /// text size, which the chrome's own text follows too.
+    fn set_host_text_scale(&mut self, scale: f32);
+
     /// Whether the app has to say where its elements, finishes and rig were
     /// written, which costs every element built every frame.
     fn sources(&self) -> bool;

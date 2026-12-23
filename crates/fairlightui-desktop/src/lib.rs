@@ -65,6 +65,7 @@ pub mod gpu;
 mod headless;
 pub mod placement;
 pub mod scenefile;
+mod system;
 mod window;
 
 pub use fairlightui_host::{App, Link, Message, NextFrame, Notice, Scene, Scheme, check, document, layout, text};

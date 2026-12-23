@@ -664,14 +664,19 @@ window library: the `App` trait, the `Front` that builds an app's scenes on
 a thread of its own only when something they are built from changed and
 routes input to it, the scheduling of frames an app asks for, the animator
 and the glyph atlas. The web page, with no threads, uses the `Editor`,
-which does the same on one. What differs is the window around it:
+which does the same on one. What differs is the window around it.
+
+What the system says of its reader -- the text size -- each host asks
+through `fairlightui-system`, behind a `system` feature on by default: an
+app that will not follow it turns the feature off and builds none of the
+platforms' ways of asking.
 
 | | `fairlightui-desktop` | `fairlightui-baseview` | `fairlightui-web` |
 | --- | --- | --- | --- |
 | window | owned, with winit's event loop | a child of `parent`, or its own, driven by baseview's callbacks | a canvas the page owns, driven by animation frames |
 | a frame asked for by time | the build thread's timer, then a user event | the build thread's timer, then a `WindowWaker` | a timer, then an animation frame |
 | `scheme` | the window system's, or `--scheme`, or the sidebar's | `Options::with_scheme`, dark by default: neither CLAP nor baseview reports one | the page's `prefers-color-scheme`, or what the page fixes |
-| `text_scale` | `--text-scale`, or `FAIRLIGHTUI_TEXT_SCALE`, or one; the system's is not read yet | one: neither CLAP nor baseview reports one | never told, so one |
+| `text_scale` | `--text-scale`, or `FAIRLIGHTUI_TEXT_SCALE`, or the system's text size, asked again whenever the window gets the focus back; a PNG is one without the flag | one: a plugin is a guest in a host that may want its own size | the page's root font size against 16 pixels |
 | `title` | the window's | unused: `Options::with_title`, which a parented window does not show | unused |
 | `wake` | asked, so a still document costs a file's timestamp | asked | asked |
 | `notices` | stderr; `--check` fails on a fault | `Options::with_log`, stderr by default | the browser's console |

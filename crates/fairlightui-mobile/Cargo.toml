@@ -14,7 +14,7 @@ crate-type = ["cdylib"]
 
 # Only on Android: built for the host the library is empty.
 [target.'cfg(target_os = "android")'.dependencies]
-fairlightui-android.workspace = true
+fairlightui-android = { workspace = true, features = ["system"] }
 fairlightui-host = { workspace = true, features = ["document"] }
 fairlightui-lang.workspace = true
 rmx.workspace = true

@@ -140,12 +140,49 @@ and needs nothing: layout measures the larger text and the box grows.
    zoom's switches took the zoom icons, so that the A-arrows are the
    text's.
 
-5. **The system's text size.** Where the platform says, into the host's
-   text scale -- and, while the window is open, into the inspector's
-   `host_text` through the chrome: GNOME's
-   `text-scaling-factor`, Windows' `TextScaleFactor`, Android's
-   `Configuration.fontScale` (the activity passes one), a page's root font
-   size (the web host never tells one). Baseview has nothing to read.
+5. **The system's text size.** Done. `fairlightui-system` asks each
+   platform, and nothing else in the toolkit knows how:
+
+   | platform | where | one is |
+   | --- | --- | --- |
+   | Linux and the BSDs | the settings portal's `org.gnome.desktop.interface` `text-scaling-factor`, over D-Bus (zbus) | 1.0 |
+   | Windows | `TextScaleFactor` in `HKCU\Software\Microsoft\Accessibility` | 100 |
+   | macOS | `NSFont`'s body text style's size | 13 points |
+   | iOS | `UIFont`'s body text style's size, which Dynamic Type sets | 17 points |
+   | Android | `Configuration.fontScale`, through JNI | 1.0 |
+   | the web | the root element's computed font size | 16 pixels |
+
+   - **Optional.** The desktop, Android and web hosts depend on it through a
+     `system` feature, on by default, and the viewer passes its own to the
+     desktop's. The workspace takes the hosts without their defaults, so a
+     crate says which it wants. Off, nothing of it is built -- no zbus, no
+     Objective-C -- and the app is drawn at `--text-scale`, or
+     `FAIRLIGHTUI_TEXT_SCALE`, or one. An app that keeps the feature and
+     still wants its own size has `--text-scale`, or ignores
+     `App::text_scale`.
+   - **When it is asked.** A window asks as it opens, and again each time it
+     gets the focus back, which is when a reader who changed the setting in
+     the system's settings returns to it: one way for every desktop, rather
+     than each system's own notice of a change. A change goes to the app
+     through `Front::text_scale` and to the inspector through
+     `Chrome::set_host_text_scale`. Android asks as the window comes and on
+     every change of configuration, which `fontScale` is one of in both
+     manifests. The web asks once, as the canvas opens. A PNG or a dump is
+     never drawn at the system's, so it is the same on every machine.
+   - **Held by** a portal of the tests' own on a bus of their own
+     (`dbus-daemon`): the factor read through the variant `Read` wraps it in,
+     nothing where the setting or the portal is not, and the public
+     `text_scale()` finding the session's bus as an app does. The other
+     platforms are checked to compile here -- Windows by the gnu target, the
+     Apple ones by `just check-apple`, Android and the web by their targets
+     -- and each one's reader runs, where CI runs the suite, only as far as
+     "a plausible scale or nothing". Nothing here has run them against a
+     setting moved.
+   - **Not done.** The plugin host, baseview, is still drawn at one: a
+     plugin is a guest in a host that may want its own size. The system's
+     scheme is still each host's own business (winit's theme on the desktop,
+     `uiMode` on Android, `prefers-color-scheme` on the web), not this
+     crate's.
 
 ## Tests
 

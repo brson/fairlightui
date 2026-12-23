@@ -1,0 +1,36 @@
+[package]
+name = "fairlightui-system"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "What the system says of its reader's preferences, asked of each platform: the text size"
+
+# Each platform's way of asking, and only that platform's. A host depends on
+# this crate through a `system` feature of its own, so an app that will not
+# follow the system builds none of it.
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))'.dependencies]
+# The settings portal, which is where a desktop publishes its settings to
+# any app, sandboxed or not.
+zbus = "5.14"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# For a portal of the tests' own, on a bus of their own.
+zbus = "5.14"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSFont", "NSFontDescriptor", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSDictionary"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "UIFont", "UIFontDescriptor", "objc2-core-foundation"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22.4"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys = { version = "0.3.107", features = ["CssStyleDeclaration", "Document", "Element", "Window"] }

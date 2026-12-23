@@ -39,7 +39,9 @@ rmx.features = [
 # publish a dependency that has only a path, and a release bumps them here
 # with `[workspace.package]`'s version. Only the crates another depends on
 # are here, since cargo warns of one nothing uses; see botdocs/release.md.
-fairlightui-android = { version = "0.1.0", path = "crates/fairlightui-android" }
+# The hosts without their defaults, so a crate that depends on one says
+# whether it follows the system's settings: see `fairlightui-system`.
+fairlightui-android = { version = "0.1.0", path = "crates/fairlightui-android", default-features = false }
 fairlightui-buffer = { version = "0.1.0", path = "crates/fairlightui-buffer" }
 fairlightui-core = { version = "0.1.0", path = "crates/fairlightui-core" }
 fairlightui-editor = { version = "0.1.0", path = "crates/fairlightui-editor" }
@@ -51,7 +53,8 @@ fairlightui-lang = { version = "0.1.0", path = "crates/fairlightui-lang" }
 fairlightui-rt = { version = "0.1.0", path = "crates/fairlightui-rt" }
 fairlightui-sumtree = { version = "0.1.0", path = "crates/fairlightui-sumtree" }
 fairlightui-derive = { version = "0.1.0", path = "crates/fairlightui-derive" }
-fairlightui-desktop = { version = "0.1.0", path = "crates/fairlightui-desktop" }
+fairlightui-desktop = { version = "0.1.0", path = "crates/fairlightui-desktop", default-features = false }
+fairlightui-system = { version = "0.1.0", path = "crates/fairlightui-system" }
 fairlightui-test = { version = "0.1.0", path = "crates/fairlightui-test" }
 fairlightui-text = { version = "0.1.0", path = "crates/fairlightui-text" }
 fairlightui-uilib = { version = "0.1.0", path = "uilib" }

@@ -718,6 +718,12 @@ impl Chrome for Panels {
         Some(self.inspector.scene_text_scale())
     }
 
+    /// The panels' and the scene's are shares of it, and the overlay is
+    /// told with the rest of the inspector.
+    fn set_host_text_scale(&mut self, scale: f32) {
+        self.inspector.host_text = scale;
+    }
+
     fn sources(&self) -> bool {
         matches!(self.inspector.mode, Mode::Finish | Mode::Lighting) || self.wants_sources
     }
@@ -1075,6 +1081,10 @@ mod tests {
         assert_eq!(panels.inspector().text_scale(), 1.25 * 0.85);
         panels.command(Command::SceneTextOne, natural, window);
         assert_eq!(panels.text_scale(), Some(1.25));
+        // The reader chose another size: both shares are of it.
+        panels.set_host_text_scale(1.5);
+        assert_eq!(panels.text_scale(), Some(1.5));
+        assert_eq!(panels.inspector().text_scale(), 1.5 * 0.85);
     }
 
     /// Through the host, as the window drives it: the source opened by its

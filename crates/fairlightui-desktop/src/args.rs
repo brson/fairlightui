@@ -93,7 +93,9 @@ pub struct Args {
     /// `--text-scale N`: how much larger than written the reader wants
     /// text, which a document's `text_scale` reads.
     ///
-    /// Without it, `FAIRLIGHTUI_TEXT_SCALE`; without that, one.
+    /// Without it, `FAIRLIGHTUI_TEXT_SCALE`. Without that a window follows
+    /// the system's text size, with the `system` feature, and a PNG or a
+    /// dump, which should be the same on every machine, is drawn at one.
     pub text_scale: Option<f32>,
     /// `--view lit|height`: what the scene is drawn as, in the window and in a
     /// PNG.
@@ -242,10 +244,16 @@ impl Args {
         Ok(a)
     }
 
-    /// How much larger than written the reader wants text: what was asked
-    /// for, or one.
+    /// How much larger than written the reader wants text, off a window:
+    /// what was asked for, or one.
     pub fn text_scale(&self) -> f32 {
         self.text_scale.unwrap_or(1.0)
+    }
+
+    /// How much larger than written the reader wants text, in a window:
+    /// what was asked for, or what the system says, or one.
+    pub fn window_text_scale(&self) -> f32 {
+        self.text_scale.or_else(crate::system::text_scale).unwrap_or(1.0)
     }
 
     /// What a scene that fills the window is laid out in before the window
