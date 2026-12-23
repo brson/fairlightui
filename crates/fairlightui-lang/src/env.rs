@@ -545,6 +545,7 @@ enum Question<'q> {
     Host,
     Pointer(Id),
     Scheme,
+    TextScale,
     Theme,
 }
 
@@ -574,7 +575,12 @@ impl<'q> Question<'q> {
             | Question::Held(n) => n.hash(&mut h),
             Question::Element(n, i) => (n, i).hash(&mut h),
             Question::Pointer(id) => id.hash(&mut h),
-            Question::Clock | Question::Viewport | Question::Host | Question::Scheme | Question::Theme => {}
+            Question::Clock
+            | Question::Viewport
+            | Question::Host
+            | Question::Scheme
+            | Question::TextScale
+            | Question::Theme => {}
         }
         h.finish()
     }
@@ -630,6 +636,7 @@ pub enum Read {
     Host(Option<(Size, Edges)>),
     Pointer(Id, (bool, bool)),
     Scheme(Scheme),
+    TextScale(f32),
     /// The theme, and how each of its entries was made, where that was
     /// explained.
     Theme(Rc<Vec<(String, Value)>>, Rc<Vec<Option<Arc<Derived>>>>),
@@ -664,6 +671,7 @@ impl Read {
             Read::Host(_) => Question::Host,
             Read::Pointer(id, _) => Question::Pointer(*id),
             Read::Scheme(_) => Question::Scheme,
+            Read::TextScale(_) => Question::TextScale,
             Read::Theme(..) => Question::Theme,
         }
     }
@@ -828,6 +836,10 @@ pub struct Inputs<'a> {
     /// Seconds since the host started. See [`eval`]'s reading of `t`.
     pub t: f64,
     pub scheme: Scheme,
+    /// How much larger than written the reader wants text: what
+    /// `text_scale` reads. One unless the host says otherwise; see
+    /// [`Env::text_scale`].
+    pub text_scale: f32,
     /// The host's window, in the scene's pixels, and how far in from each
     /// edge the system draws over it, if the host has a window.
     pub host: Option<(Size, Edges)>,
@@ -841,7 +853,7 @@ impl<'a> Inputs<'a> {
     /// `model` at `t`, in the default scheme, with no window and no pointer:
     /// what a document is evaluated against at load.
     pub fn at(model: &'a Model, t: f64) -> Self {
-        Inputs { model, t, scheme: Scheme::default(), host: None, hover: None, pressed: &[] }
+        Inputs { model, t, scheme: Scheme::default(), text_scale: 1.0, host: None, hover: None, pressed: &[] }
     }
 }
 
@@ -997,6 +1009,7 @@ impl<'a> Env<'a> {
             Read::Host(h) => self.inputs.host == *h,
             Read::Pointer(id, at) => (self.inputs.hover == Some(*id), self.inputs.pressed.contains(id)) == *at,
             Read::Scheme(s) => self.inputs.scheme == *s,
+            Read::TextScale(k) => self.inputs.text_scale.to_bits() == k.to_bits(),
             Read::Theme(t, how) => {
                 (Rc::ptr_eq(t, &self.theme) || **t == *self.theme)
                     && (Rc::ptr_eq(how, &self.explained.theme) || **how == *self.explained.theme)
@@ -1080,6 +1093,9 @@ impl<'a> Env<'a> {
                 }
                 Read::Scheme(_) => {
                     let _ = self.scheme();
+                }
+                Read::TextScale(_) => {
+                    let _ = self.text_scale();
                 }
                 Read::Theme(..) => {
                     let _ = self.theme();
@@ -1251,6 +1267,17 @@ impl<'a> Env<'a> {
     pub fn scheme(&self) -> Scheme {
         self.read_everywhere(Question::Scheme, || Read::Scheme(self.inputs.scheme));
         self.inputs.scheme
+    }
+
+    /// How much larger than written the reader wants text, as the host
+    /// says: the system's text size setting, or the user's choice.
+    ///
+    /// A bare number, which a document multiplies into what should follow
+    /// it -- its type sizes, and the heights of the boxes that hold one line
+    /// of type -- and into nothing else: `7px * text_scale`.
+    pub fn text_scale(&self) -> f32 {
+        self.read_everywhere(Question::TextScale, || Read::TextScale(self.inputs.text_scale));
+        self.inputs.text_scale
     }
 
     /// The host's window and its insets, if it has one, which marks the
@@ -1684,6 +1711,9 @@ fn compound(e: &Expr, env: &Env<'_>) -> Result<Value, Diag> {
                 // move, which is what `t` is for; anything that has to keep
                 // time is Rust, computed into the model.
                 return Ok(Value::num(env.t() as f32));
+            }
+            if n == "text_scale" {
+                return Ok(Value::num(env.text_scale()));
             }
             // The viewport, in the scene's pixels: the host's window when the
             // scene says `fill`, and its `size` otherwise; and what of it the

@@ -524,6 +524,7 @@ interprets. These are all of them:
 | --- | --- |
 | `t` | seconds since the host started |
 | `window` | the viewport, `window.w` and `window.h`: the window, for a scene that says `fill`; and `window.inset`, what the system draws over |
+| `text_scale` | how much larger the reader wants text, a bare number: `size = 7px * text_scale` follows it, `size = 7px` does not |
 | `pressed`, `hovered` | whether the pointer holds or is over the enclosing control (§6) |
 | `model` | the model's slots, `model.gain` or `model["gain"]` |
 | `theme` | the theme's roles, `theme.bg_panel` |
@@ -1190,7 +1191,7 @@ scene {
 | the component's palette, materials, props and `let`s | go with it |
 | the caller's names | do not reach in, except through an argument |
 | the theme | is the document's, and reaches every component |
-| `t` and `window` | are everyone's |
+| `t`, `window` and `text_scale` | are everyone's |
 | the component's `lighting`, `theme` and its `scene`'s own properties | are for opening it alone, and ignored when it is used |
 | its materials | join the one table; two files defining one name is reported, and the first loaded wins |
 
@@ -1268,7 +1269,7 @@ collide, and renaming one is a search. A component written in a file reads the
 `defs` above it, as it uses the components above it.
 
 Definitions hold `let`, `palette` (for a scheme too), `materials`, `use` and
-`defs`. They read the theme, `t`, `window` and their own `use`s, and nothing of
+`defs`. They read the theme, `t`, `window`, `text_scale` and their own `use`s, and nothing of
 whoever reads them: no model, no props, so they are the same wherever they are
 read. A caller that should be able to change a value is passed a prop, or
 changes the theme the value is made from. Each is evaluated once a frame.

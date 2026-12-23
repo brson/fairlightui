@@ -604,6 +604,8 @@ pub struct Document {
     source: DynFs,
     /// Which of each file's schemed blocks are in force.
     scheme: Scheme,
+    /// What `text_scale` reads.
+    text_scale: f32,
     /// The last frame's instances' own slots and their defaults, those
     /// not stored yet stored before the next intent is applied so it finds
     /// them.
@@ -780,6 +782,7 @@ impl Document {
             host_read: Cell::new(true),
             source: files,
             scheme: Scheme::default(),
+            text_scale: 1.0,
             lighting: Lighting::default(),
             model: Model::new(),
             bindings: RefCell::new(Vec::new()),
@@ -935,6 +938,24 @@ impl Document {
         Ok(())
     }
 
+    /// What `text_scale` reads.
+    pub fn text_scale(&self) -> f32 {
+        self.text_scale
+    }
+
+    /// Have `text_scale` read `scale` from the next frame on.
+    ///
+    /// The host's to say, as the scheme is: the system's text size, or what
+    /// its user picked. Only what the document multiplies by it changes;
+    /// see [`Env::text_scale`](crate::env::Env::text_scale).
+    ///
+    /// Panics unless `scale` is a positive number: a host that measured no
+    /// text size has the default, one, to say.
+    pub fn set_text_scale(&mut self, scale: f32) {
+        assert!(scale.is_finite() && scale > 0.0, "a text scale of {scale}");
+        self.text_scale = scale;
+    }
+
     /// Keep what module `module` said was repaired, to be offered once.
     fn warn_in(&self, module: usize, d: Diag) {
         let m = &self.prog.modules[module];
@@ -972,7 +993,7 @@ impl Document {
     /// as it stands at `t`, in the scheme in force, with no window or
     /// pointer.
     fn inputs_at(&self, t: f64) -> Inputs<'_> {
-        Inputs { scheme: self.scheme, ..Inputs::at(&self.model, t) }
+        Inputs { scheme: self.scheme, text_scale: self.text_scale, ..Inputs::at(&self.model, t) }
     }
 
     /// Rendered warnings raised since the last call.
@@ -1429,6 +1450,7 @@ impl Document {
             model: &self.model,
             t,
             scheme: self.scheme,
+            text_scale: self.text_scale,
             host: self.window.map(|w| (w, self.inset)),
             hover: pointer.0,
             pressed: &pointer.1,
@@ -4846,6 +4868,7 @@ impl Hosted {
         doc.set_sources(self.sources);
         doc.set_window(self.doc.window());
         doc.set_inset(self.doc.inset());
+        doc.set_text_scale(self.doc.text_scale());
         self.stamp = stamp;
         self.doc = doc;
         self.read = self.edits;
@@ -4952,6 +4975,12 @@ impl Hosted {
     /// [`Document::set_inset`].
     pub fn set_inset(&mut self, inset: Edges) {
         self.doc.set_inset(inset);
+    }
+
+    /// Have `text_scale` read `scale` from the next frame; see
+    /// [`Document::set_text_scale`].
+    pub fn set_text_scale(&mut self, scale: f32) {
+        self.doc.set_text_scale(scale);
     }
 
     /// Draw in `scheme` from the next frame, or say why it cannot.

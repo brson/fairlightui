@@ -67,6 +67,7 @@ struct Built {
     window: Option<Size>,
     inset: Edges,
     scheme: Scheme,
+    text_scale: f32,
     sources: bool,
     /// Whether the scene says everything, or only its text while the
     /// document is typed into; see [`Hosted::set_typing_pause`].
@@ -176,6 +177,7 @@ impl DocumentView {
             window: doc.window(),
             inset: doc.inset(),
             scheme: doc.scheme(),
+            text_scale: doc.text_scale(),
             sources: self.hosted.sources(),
             explained: self.hosted.explained_in().is_none_or(|left| left.is_zero()),
             pointer: self.pointer.clone(),
@@ -476,7 +478,7 @@ mod tests {
     /// frames until it reads the clock.
     /// A view gives the scene it last built, the same `Arc`, until
     /// something it is built from changes: a write that changes the model,
-    /// whoever makes it, the pointer, the scheme.
+    /// whoever makes it, the pointer, the scheme, the text scale.
     #[test]
     fn a_view_keeps_its_scene_until_what_it_is_built_from_changes() {
         use fairlightui_lang::Bundle;
@@ -499,6 +501,11 @@ mod tests {
 
         view.hosted_mut().set_scheme(Scheme::Light);
         assert!(view.stale(), "the scheme was not seen");
+        let schemed = view.scene(0.0, m);
+
+        view.hosted_mut().set_text_scale(1.5);
+        assert!(view.stale(), "the text scale was not seen");
+        assert!(!Arc::ptr_eq(&schemed, &view.scene(0.0, m)));
     }
 
     #[test]

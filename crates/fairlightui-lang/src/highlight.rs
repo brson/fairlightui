@@ -82,8 +82,9 @@ const BLOCKS: &[&str] = &["lighting", "materials", "palette", "theme", "model", 
 /// Words that are grammar wherever they appear.
 const KEYWORDS: &[&str] = &["if", "else", "for", "in", "and", "or", "not", "let", "use", "as", "children", "component", "defs", "self"];
 
-/// Names in scope everywhere: the time, and the state of the control around them.
-const AMBIENT: &[&str] = &["t", "window", "pressed", "hovered", "enabled"];
+/// Names in scope everywhere: the time, the window, the text scale, and the
+/// state of the control around them.
+const AMBIENT: &[&str] = &["t", "window", "text_scale", "pressed", "hovered", "enabled"];
 
 /// Classify `src`.
 ///

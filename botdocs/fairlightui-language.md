@@ -345,6 +345,7 @@ takes, and its condition must be a boolean -- there is no truthiness.
 | --- | --- | --- |
 | `t` | seconds since the host started | in scope everywhere; `id = t` is a number and refused as an id |
 | `window` | the viewport, `window.w` and `window.h` in `px`, and `window.inset`, a record of `left`, `top`, `right` and `bottom` in `px` | in scope everywhere; the host's window when the scene says `fill`, its `size` otherwise |
+| `text_scale` | how much larger than written the reader wants text: a bare number, one unless the host says otherwise | in scope everywhere; multiplied into what should follow it, `7px * text_scale` |
 | `pressed` | a pointer holds this control down: the mouse, or any of the fingers | bound by any built-in element with an `id`, for it and everything inside; `false` elsewhere |
 | `hovered` | the pointer is over this control | as `pressed` |
 | `enabled` | what is being built is turned on: false inside an element or instance given `enabled = false` | `true` where nothing turned it off |
@@ -358,6 +359,16 @@ day: enough for `sin(t)` to move a meter, and nothing to keep time with.
 `pressed` and `hovered` are not model state: the host's router hands them over
 before the scene is built, through `App::pointer`, and no controller hears of them.
 `enabled` is the document's own: see [Turned off](#turned-off).
+
+`text_scale` is the host's, as the scheme is: the system's text size, or a
+size its user picked, through `Document::set_text_scale`. Nothing follows it
+unless the document multiplies it in -- a type size, and the height of a box
+that holds a line of type -- so a `size = 10px` stays ten pixels at any text
+scale, and a library makes its type follow it by defining its sizes once,
+`let label_size = 7px * text_scale`. Because the scale is read from the host
+and the literal is written in pixels, a tool that moves the literal to make a
+size it is asked for moves `7px`, and leaves the scale as it reads. See
+[the plan](plan-text-zoom.md).
 
 ### Functions
 
@@ -1550,7 +1561,7 @@ be put behind one yet.
 `model`, `props`, a `scene`, a `theme`, `lighting` or a `component`, is
 refused at load, and one used as an element is reported and drawn as a
 placeholder. Their scope is an instance's with no slots: the theme, the
-prelude's palette, `t`, `window` and their own definitions, and nothing of the
+prelude's palette, `t`, `window`, `text_scale` and their own definitions, and nothing of the
 reader, so a value is the same wherever it is read, and one a caller should
 vary is a prop or a theme role instead. They are evaluated once per pass over
 the document, the first time anything reads them, and bound as a record by

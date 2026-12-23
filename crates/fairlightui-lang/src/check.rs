@@ -539,7 +539,7 @@ fn synth_inner(scope: &Scope<'_>, e: &Expr, out: &mut Vec<Diag>) -> Ty {
 
         ExprKind::Name(n) => match scope.get(n) {
             Some(t) => inherited(scope, t),
-            None if n == "t" => Ty::num(Unit::None),
+            None if n == "t" || n == "text_scale" => Ty::num(Unit::None),
             None if n == "window" => {
                 let px = || Ty::num(Unit::Px);
                 let inset = ["left", "top", "right", "bottom"].map(|e| (e.into(), px()));

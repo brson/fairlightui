@@ -92,17 +92,18 @@ def windowFields : Fields :=
     (.cons "left" (.num (.known .px)) (.cons "top" (.num (.known .px)) (.cons "right" (.num (.known .px))
       (.cons "bottom" (.num (.known .px)) .nil))))) .nil))
 
-/-- The type of a name no binding has: the time, the viewport, whether what
-is around is pressed, hovered or turned on, or a bare word. -/
+/-- The type of a name no binding has: the time, the text scale, the
+viewport, whether what is around is pressed, hovered or turned on, or a bare
+word. -/
 def boundTy (n : String) : Ty :=
-  if n == "t" then .num (.known .none)
+  if n == "t" || n == "text_scale" then .num (.known .none)
   else if n == "window" then .record windowFields
   else if n == "pressed" || n == "hovered" || n == "enabled" then .bool
   else .ident n
 
 /-- What the evaluator makes of a name no binding has. -/
 def boundVal (n : String) : Value :=
-  if n == "t" then .num .none
+  if n == "t" || n == "text_scale" then .num .none
   else if n == "window" then .record [("w", .num .px), ("h", .num .px), ("inset", .record
     [("left", .num .px), ("top", .num .px), ("right", .num .px), ("bottom", .num .px)])]
   else if n == "pressed" || n == "hovered" || n == "enabled" then .bool
