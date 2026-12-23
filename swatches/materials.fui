@@ -1,0 +1,115 @@
+// Materials, for choosing what a theme's surfaces are made of.
+//
+// Eight materials a UI might use, four to a row, each on a low dome so its
+// highlight, grain and texture have a curve to show on. Under them is the
+// baseline sheet of `colors.fui`: clicking a colour paints every material in
+// it, so one substance can be judged at several colours and several substances
+// at one. Until a colour is picked each material wears its own.
+//
+// Every material is a dielectric. A metal's colour is its reflectance, and most
+// of the sheet is darker than any metal, so a metal here would be reported for
+// half the colours it was handed.
+
+use "palette/colors.fui" as colors
+
+materials {
+  // Paint with no highlight, so each colour patch is its albedo.
+  paint = { roughness = 1, metallic = 0, specular = 0 }
+
+  matte = { roughness = 0.9, specular = 0.4 }
+  satin = { roughness = 0.45 }
+  gloss = { roughness = 0.12, specular = 0.6 }
+  lacquer = { roughness = 0.7, clearcoat = 1, clearcoat_roughness = 0.05 }
+  soft_touch = { roughness = 0.85, specular = 0.4, sheen = 0.5, sheen_roughness = 0.6 }
+  powder_coat = { roughness = 0.6, texture = noise, texture_scale = 3px, texture_relief = 0.3px }
+  brushed = { roughness = 0.35, anisotropy = 0.7, grain = linear(0deg), texture = streaks, texture_tone = 0.1 }
+  leather = { roughness = 0.7, sheen = 0.2, texture = pebbles, texture_scale = 7px, texture_relief = 0.6px }
+}
+
+model {
+  // The index into `baseline` of the colour picked, or -1 for none yet.
+  pick: int = -1
+}
+
+let samples = [
+  [
+    { name = "MATTE", material = matte, albedo = colors.gray5_baseline },
+    { name = "SATIN", material = satin, albedo = colors.blue_baseline },
+    { name = "GLOSS", material = gloss, albedo = colors.red_baseline },
+    { name = "LACQUER", material = lacquer, albedo = colors.gray2_baseline },
+  ],
+  [
+    { name = "SOFT TOUCH", material = soft_touch, albedo = colors.gray3_baseline },
+    { name = "POWDER", material = powder_coat, albedo = colors.green_baseline },
+    { name = "BRUSHED", material = brushed, albedo = colors.gray6_baseline },
+    { name = "LEATHER", material = leather, albedo = colors.brown_baseline },
+  ],
+]
+
+// The baseline sheet of `colors.fui`, flattened so a click can write an index.
+let baseline = [
+  colors.gray1_baseline, colors.gray2_baseline, colors.gray3_baseline, colors.gray4_baseline,
+  colors.gray5_baseline, colors.gray6_baseline, colors.gray7_baseline, colors.gray8_baseline,
+  colors.red_baseline, colors.orange_baseline, colors.yellow_baseline, colors.green_baseline,
+  colors.cyan_baseline, colors.blue_baseline, colors.purple_baseline, colors.pink_baseline,
+  colors.black, colors.white, colors.brown_baseline,
+]
+let rows = [
+  [0, 1, 2, 3],
+  [4, 5, 6, 7],
+  [8, 9, 10, 11],
+  [12, 13, 14, 15],
+  [16, 17, 18],
+]
+
+let label = { albedo = colors.gray6_baseline, material = paint }
+
+scene {
+  size = (312px, 556px)
+  finish = { albedo = colors.black, material = paint }
+
+  column {
+    pin = 0px; padding = 24px; gap = 24px; align = center
+
+    column {
+      gap = 8px; align = center
+      for line in samples {
+        row {
+          gap = 8px
+          for s in line {
+            column {
+              gap = 4px; align = center
+              stack {
+                size = (60px, 60px); radius = 6px
+                elevation = 4px; profile = dome(60deg)
+                finish = {
+                  albedo = if model.pick < 0 { s.albedo } else { baseline[model.pick] }
+                  material = s.material
+                }
+              }
+              text { content = s.name; size = 6px; tracking = 0.5px; finish = label }
+            }
+          }
+        }
+      }
+    }
+
+    // The picked colour is sunk, so the sheet says which the materials wear.
+    column {
+      gap = 8px; align = center
+      for line in rows {
+        row {
+          gap = 8px
+          for i in line {
+            stack {
+              size = (60px, 60px)
+              id = (color, i); bind = model.pick; value = i; role = button
+              elevation = if model.pick == i { -2px } else { 0px }; profile = bevel(3px)
+              finish = { albedo = baseline[i], material = paint }
+            }
+          }
+        }
+      }
+    }
+  }
+}

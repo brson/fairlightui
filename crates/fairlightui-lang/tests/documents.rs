@@ -21,7 +21,7 @@ use fairlightui_lang::{Document, Value};
 const SHOWCASE: &str = "../../fairlightui-view/examples/showcase/showcase.fui";
 
 /// The sheets under `swatches/` at the top of the tree, reached the same way.
-const SHEETS: [&str; 13] = [
+const SHEETS: [&str; 14] = [
     "../../../swatches/controls.fui",
     "../../../swatches/cylinders.fui",
     "../../../swatches/edges.fui",
@@ -35,6 +35,7 @@ const SHEETS: [&str; 13] = [
     "../../../swatches/colors.fui",
     "../../../swatches/grays.fui",
     "../../../swatches/emissives.fui",
+    "../../../swatches/materials.fui",
 ];
 
 fn open(name: &str) -> Document {
@@ -2971,6 +2972,41 @@ fn list_slot(doc: &Document, name: &str, i: usize) -> f32 {
         Some(Value::List(l)) => l[i].as_num().unwrap_or_else(|| panic!("{name}[{i}] is not a number")),
         v => panic!("{name} is not a list: {v:?}"),
     }
+}
+
+/// How many rects of the materials sheet are painted each solid colour, most
+/// first.
+fn materials_sheet_paints(doc: &Document) -> Vec<usize> {
+    let s = scene(doc, 0.0);
+    let mut seen: Vec<(Color, usize)> = Vec::new();
+    for c in &s.display.cmds {
+        if let fairlightui_core::display::Cmd::Rect { finish, .. } = c {
+            if let Brush::Solid(col) = finish.albedo {
+                match seen.iter_mut().find(|(k, _)| *k == col) {
+                    Some((_, n)) => *n += 1,
+                    None => seen.push((col, 1)),
+                }
+            }
+        }
+    }
+    let mut counts: Vec<usize> = seen.into_iter().map(|(_, n)| n).collect();
+    counts.sort_unstable_by(|a, b| b.cmp(a));
+    counts
+}
+
+#[test]
+fn clicking_a_colour_on_the_materials_sheet_paints_every_material_in_it() {
+    let path = "../../../swatches/materials.fui";
+    let mut doc = open(path);
+    let mut ui = Ui::new();
+    assert_eq!(slot(&doc, "pick"), -1.0);
+    assert!(materials_sheet_paints(&doc)[0] < 9, "the materials start in their own colours");
+
+    let p = centre_of(&doc, Id::new("color").indexed(11));
+    gesture(&mut doc, &mut ui, &[Event::down(p, 0.0), Event::up(p, 0.1)]);
+    assert_eq!(slot(&doc, "pick"), 11.0);
+    // Eight materials and the patch that was clicked.
+    assert_eq!(materials_sheet_paints(&doc)[0], 9);
 }
 
 #[test]
