@@ -47,7 +47,7 @@ fn scene_fit(scene: &Scene, left: f32) -> Fit {
 }
 
 fn browser_scene(b: &mut Browser, _scene: &Scene) -> (Scene, Fit) {
-    let (s, f) = b.scene(window(), ScaleFactor::ONE, 1.0, &mut bundled::shaper());
+    let (s, f) = b.scene(window(), ScaleFactor::ONE, 1.0, 1.0, &mut bundled::shaper());
     ((*s).clone(), f)
 }
 
@@ -100,7 +100,7 @@ fn opened() -> (Browser, Scene) {
 fn the_browser_starts_collapsed_to_a_switch_at_the_top_left() {
     let scene = scene();
     let mut b = Browser::open().unwrap_or_else(|e| panic!("{e}"));
-    assert!(!b.is_open() && !b.is_open() && b.panel_w(1.0) == 0.0);
+    assert!(!b.is_open() && !b.is_open() && b.panel_w(1.0, 1.0) == 0.0);
     assert_eq!(labels(&mut b, &scene), ["SHOW BROWSER"]);
     let at = centre_of(&mut b, &scene, "SHOW BROWSER", 0);
     assert!(at.x < 40.0 && at.y < 40.0, "{at:?}");
@@ -237,10 +237,10 @@ fn the_tree_scrolls_by_its_scrollbar_and_shows_only_what_fits() {
 fn the_browser_draws_over_the_scene_and_marks_the_selection() {
     let (mut b, scene) = opened();
     click(&mut b, &scene, "lib_knob", 0);
-    let fit = scene_fit(&scene, b.panel_w(1.0));
+    let fit = scene_fit(&scene, b.panel_w(1.0, 1.0));
     let (chrome, cfit) = browser_scene(&mut b, &scene);
     let r = fit.rect(b.mark().expect("a box"));
-    assert!(r.x >= b.panel_w(1.0), "the mark is under the browser: {r:?}");
+    assert!(r.x >= b.panel_w(1.0, 1.0), "the mark is under the browser: {r:?}");
     // The mark is in the scene's units, drawn with the scene's fit.
     let mut marker = fairlightui_inspector::mark::Mark::open().unwrap_or_else(|e| panic!("{e}"));
     marker.rect = b.mark();

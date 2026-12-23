@@ -185,13 +185,18 @@ impl Source {
         }
     }
 
-    /// The panel for a `window` this big, at `ui` times its size: against
-    /// the window's left edge, taking from the canvas what it covers, which
-    /// is nothing while it is closed.
-    pub fn scene(&mut self, window: LogicalSize, ui: f32, metrics: &mut dyn TextMeasure) -> Arc<Scene> {
+    /// The panel for a `window` this big, at `ui` times its size and its
+    /// text `zoom` times larger in that: against the window's left edge,
+    /// taking from the canvas what it covers, which is nothing while it is
+    /// closed.
+    ///
+    /// The editor has no narrowest, since its lines scroll, so the room it
+    /// takes is the same at any zoom.
+    pub fn scene(&mut self, window: LogicalSize, ui: f32, zoom: f32, metrics: &mut dyn TextMeasure) -> Arc<Scene> {
         let across = self.panel_w(ui);
-        self.dock = Some(Dock { edge: Edge::Left, scale: ui, across, takes: across });
-        let size = Size::new(WIDTH, window.h / ui);
+        let scale = ui * zoom;
+        self.dock = Some(Dock { edge: Edge::Left, scale, across, takes: across });
+        let size = Size::new(WIDTH / zoom, window.h / scale);
         if self.open
             && self.editing.is_none()
             && let Some(text) = self.told.take()

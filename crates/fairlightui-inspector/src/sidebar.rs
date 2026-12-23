@@ -202,8 +202,13 @@ impl Writes for Frame {
     fn write(&mut self, scope: &mut Scope<'_>) {
         let insp = self.shared.insp.borrow();
         scope.set("hidden", Value::Bool(!insp.shown));
-        scope.set("w", Value::num(insp.width));
-        scope.set("edge", Value::num(Inspector::edge(insp.width)));
+        // What it takes, in its units drawn at the panel zoom; and the sash
+        // where that is, which is further left than the width stored where
+        // the zoom has widened the sidebar, so a drag starts from where the
+        // edge is drawn.
+        scope.set("w", Value::num(insp.panel_w() / insp.content_scale()));
+        scope.set("edge", Value::num(Inspector::edge(insp.panel_w() / panel::scale(insp.ui))));
+        scope.set("zoom", Value::num(insp.panel_zoom));
         scope.set("collapsed", Value::Bool(insp.collapsed));
         scope.set("mode", index_of(&MODES, &insp.mode));
     }
@@ -248,6 +253,7 @@ impl Writes for Bar {
         scope.set("drafted", text(&drafted(self.shared.drafted.get())));
         scope.set("disk", Value::int(i64::from(self.shared.disk.get())));
         scope.set("zoom", text(&format!("{:.0}%", insp.zoom * 100.0)));
+        scope.set("panel_zoom", text(&format!("{:.0}%", insp.panel_zoom * 100.0)));
         scope.set("scheme", index_of(&SCHEMES, &insp.scheme));
     }
 }
@@ -665,13 +671,13 @@ impl Sidebar {
     /// is the scene the last call built, which is what lets a frame that only
     /// pans the canvas leave the sidebar's documents unevaluated.
     pub fn scene(&mut self, window: LogicalSize, unit: ScaleFactor, metrics: &mut dyn TextMeasure) -> (Arc<Scene>, Fit) {
-        let (ui, across, takes) = {
+        let (scale, across, takes) = {
             let insp = self.shared.insp.borrow();
-            (insp.ui, insp.panel_w(), insp.sidebar_w())
+            (insp.content_scale(), insp.panel_w(), insp.sidebar_w())
         };
-        let dock = Dock { edge: Edge::Right, scale: panel::scale(ui), across, takes };
+        let dock = Dock { edge: Edge::Right, scale, across, takes };
         self.dock = Some(dock);
-        self.view.hosted_mut().doc.model.set("h", Value::num(window.h / panel::scale(ui)));
+        self.view.hosted_mut().doc.model.set("h", Value::num(window.h / scale));
         (self.view.scene(0.0, metrics), dock.fit(window, unit, Taken::default()))
     }
 
@@ -686,7 +692,7 @@ impl Sidebar {
     pub fn bar_scene(&mut self, window: LogicalSize, unit: ScaleFactor, left: f32, metrics: &mut dyn TextMeasure) -> (Arc<Scene>, Fit) {
         let (scale, right, right_switch, open) = {
             let insp = self.shared.insp.borrow();
-            (panel::scale(insp.ui), insp.sidebar_w(), insp.shown && insp.collapsed, insp.bar_open())
+            (insp.content_scale(), insp.sidebar_w(), insp.shown && insp.collapsed, insp.bar_open())
         };
         let model = &mut self.bar.hosted_mut().doc.model;
         model.set("w", Value::num((window.w - left - right).max(0.0) / scale));
@@ -766,6 +772,9 @@ fn momentary(name: &str) -> Command {
         "zoom_in" => Command::Zoom(true),
         "fit" => Command::ZoomFit,
         "one" => Command::ZoomOne,
+        "panel_zoom_out" => Command::PanelZoom(false),
+        "panel_zoom_in" => Command::PanelZoom(true),
+        "panel_one" => Command::PanelZoomOne,
         other => panic!("the sidebar names a momentary switch `{other}` that nothing answers"),
     }
 }

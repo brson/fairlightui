@@ -36,6 +36,11 @@ model {
   // The left edge, as the sash holds it: 0 at the widest and 1 at the
   // narrowest.
   edge: number = 1
+  // How much larger than this file's units it is drawn than at a panel
+  // zoom of one, which `w` and `h` already allow for. Only the sash needs
+  // it: the room the sidebar takes is the same at any zoom, so a drag of
+  // the edge moves less of these units the larger they are drawn.
+  zoom: number = 1
   // Collapsed to the one switch that opens it again, drawn over the scene.
   collapsed: bool = false
   // Not drawn at all, so the whole window is the scene's.
@@ -113,7 +118,7 @@ scene {
       // The left edge, dragged to make the sidebar wider or narrower. Last,
       // so it is over the column's edge rather than under it.
       lib_sash {
-        id = edge; slot = model.edge; travel = travel; label = "WIDTH"
+        id = edge; slot = model.edge; travel = travel / model.zoom; label = "WIDTH"
         at = (0px, 0px); w = 5px; h = 100pct
       }
     }

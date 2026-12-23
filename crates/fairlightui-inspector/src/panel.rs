@@ -21,6 +21,17 @@ pub fn scale(ui: f32) -> f32 {
     SCALE * ui
 }
 
+/// Logical pixels across a panel takes that is `width` of its units wide at
+/// panel zoom one, at UI scale `ui` and panel zoom `zoom`.
+///
+/// The panel zoom leaves the room a panel takes alone and draws its contents
+/// larger in it, so they are laid out in less of their own units -- but
+/// never fewer than `narrowest`, below which they no longer fit. Past that
+/// the panel grows instead.
+pub fn across(width: f32, narrowest: f32, ui: f32, zoom: f32) -> f32 {
+    width.max(narrowest * zoom) * scale(ui)
+}
+
 /// The panels' documents, embedded, as `crates/fairlightui-inspector/src/<name>`.
 pub static FILES: fairlightui_vio::Table = include!(concat!(env!("OUT_DIR"), "/panels.rs"));
 

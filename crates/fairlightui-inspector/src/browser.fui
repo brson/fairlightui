@@ -9,8 +9,8 @@
 // elements costs a screenful. The viewer writes `h`, and reads whether the
 // browser is open and how wide it is from here.
 //
-// Drawn at ten sevenths of its size, times `--ui-scale`, in the sidebar's
-// units, and lit by the prelude's rig and in its theme.
+// Drawn at ten sevenths of its size, times `--ui-scale` and the panel
+// zoom, in the sidebar's units, and lit by the prelude's rig and in its theme.
 
 use uilib/panel as lib_panel
 use uilib/switch as lib_switch
@@ -30,6 +30,11 @@ model {
   // The right edge, as the sash holds it: 0 at the narrowest and 1 at the
   // widest.
   edge: number = 0
+  // How much larger than this file's units it is drawn than at a panel
+  // zoom of one, which the viewer writes. The room the browser takes is
+  // the same at any zoom, unless its contents no longer fit in it, so its
+  // width in these units is that much less.
+  zoom: number = 1
   // The info panel's share of the height the two panels split, as the sash
   // between them holds it, rising as it is dragged up.
   split: number = 0.5
@@ -85,7 +90,7 @@ let min_w = 224px
 let travel = 1.5 * min_w
 // The shortest it is drawn: a few lines of each list.
 let min_h = 2 * pad + row + gap + sash_h + 2 * (4 * tree_row_h + 2 * inner) + 2 * row
-let width = min_w + model.edge * travel
+let width = max(min_w + model.edge * travel, min_w * model.zoom) / model.zoom
 let height = max(model.h * 1px, min_h)
 // What the two panels split between them, and the tree's share.
 let shared = height - 2 * pad - row - gap - sash_h
@@ -180,7 +185,7 @@ scene {
 
       // The right edge, dragged to make the browser wider or narrower.
       lib_sash {
-        id = edge; slot = model.edge; travel = travel; label = "WIDTH"
+        id = edge; slot = model.edge; travel = travel / model.zoom; label = "WIDTH"
         at = (width - 5px, 0px); w = 5px; h = 100pct
       }
     }

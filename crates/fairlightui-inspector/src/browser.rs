@@ -516,10 +516,10 @@ impl Browser {
         self.model("split").as_num().expect("a number")
     }
 
-    /// Logical pixels it takes from the window's left at UI scale `ui`, which
-    /// is none while collapsed.
-    pub fn panel_w(&self, ui: f32) -> f32 {
-        if self.is_open() { self.width() * panel::scale(ui) } else { 0.0 }
+    /// Logical pixels it takes from the window's left at UI scale `ui` and
+    /// panel zoom `zoom`, which is none while collapsed.
+    pub fn panel_w(&self, ui: f32, zoom: f32) -> f32 {
+        if self.is_open() { panel::across(self.width(), NARROWEST, ui, zoom) } else { 0.0 }
     }
 
     /// The narrowest and widest it is, in its own units.
@@ -595,19 +595,22 @@ impl Browser {
     }
 
     /// The browser for a `window` this big, at `unit` device pixels per
-    /// logical one and `ui` times its size, and where it goes: at the
-    /// window's left edge.
+    /// logical one, `ui` times its size and its contents `zoom` times
+    /// larger in that, and where it goes: at the window's left edge.
     ///
     /// The scene is in the document's own units and the fit is separate, as
     /// the sidebar's is, for the router. Built again only when something it
     /// shows has changed.
-    pub fn scene(&mut self, window: LogicalSize, unit: ScaleFactor, ui: f32, metrics: &mut dyn TextMeasure) -> (Arc<Scene>, Fit) {
+    pub fn scene(&mut self, window: LogicalSize, unit: ScaleFactor, ui: f32, zoom: f32, metrics: &mut dyn TextMeasure) -> (Arc<Scene>, Fit) {
         // Against the window's left edge, taking from the canvas what it
         // covers, which is nothing while it is folded to its switch.
-        let w = self.panel_w(ui);
-        let dock = Dock { edge: Edge::Left, scale: panel::scale(ui), across: w, takes: w };
+        let w = self.panel_w(ui, zoom);
+        let scale = panel::scale(ui) * zoom;
+        let dock = Dock { edge: Edge::Left, scale, across: w, takes: w };
         self.dock = Some(dock);
-        self.view.hosted_mut().doc.model.set("h", Value::num(window.h / panel::scale(ui)));
+        let model = &mut self.view.hosted_mut().doc.model;
+        model.set("h", Value::num(window.h / scale));
+        model.set("zoom", Value::num(zoom));
         (self.view.scene(0.0, metrics), dock.fit(window, unit, Taken::default()))
     }
 

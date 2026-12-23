@@ -560,6 +560,38 @@ fn dragging_the_left_edge_resizes_the_sidebar_by_as_much_as_the_pointer_moved() 
 }
 
 #[test]
+fn dragging_the_left_edge_of_a_zoomed_sidebar_still_follows_the_pointer() {
+    // Its contents are drawn larger but the edge is where the room it takes
+    // ends, so the drag moves that by as much as the pointer did.
+    let unit = ScaleFactor(1.5);
+    let size = LogicalSize::new(W as f32, H as f32);
+    let mut insp = Inspector { panel_zoom: 1.5, ..opened() };
+    // Widened by the zoom, which is where a drag starts from.
+    let start = insp.sidebar_w();
+    assert!(start > opened().sidebar_w());
+    drag_by(&mut insp, "WIDTH", size, unit, &[-30.0, -90.0, -150.0]);
+    let wider = insp.sidebar_w();
+    assert!((wider - (start + 100.0)).abs() < 0.5, "150 device pixels left made {start} {wider}");
+    // Back, and past where the zoomed contents still fit, which holds.
+    drag_by(&mut insp, "WIDTH", size, unit, &[60.0, 600.0]);
+    assert!((insp.sidebar_w() - start).abs() < 0.01, "{}", insp.sidebar_w());
+}
+
+#[test]
+fn the_top_bar_zooms_the_panels_and_puts_them_back() {
+    let size = LogicalSize::new(1600.0, H as f32);
+    let mut insp = Inspector { bar_collapsed: false, ..opened() };
+    assert_eq!(click_bar(&mut insp, "PANELS LARGER", size), [Command::PanelZoom(true)]);
+    assert_eq!(insp.panel_zoom, 1.1);
+    click_bar(&mut insp, "PANELS SMALLER", size);
+    click_bar(&mut insp, "PANELS SMALLER", size);
+    assert_eq!(insp.panel_zoom, 0.9);
+    // The switch between them says the zoom, and puts it back.
+    assert_eq!(click_bar(&mut insp, "90%", size), [Command::PanelZoomOne]);
+    assert_eq!(insp.panel_zoom, 1.0);
+}
+
+#[test]
 fn a_wider_sidebar_lays_its_controls_out_across_its_width() {
     let size = LogicalSize::new(1600.0, H as f32);
     let narrow = opened();

@@ -247,12 +247,16 @@ impl App for Overlay {
         match view {
             MARK => self.mark.borrow_mut().scene(metrics),
             BAR => {
-                let left = self.browser.borrow().panel_w(self.inspector.ui) + self.source.borrow().panel_w(self.inspector.ui);
+                let (ui, zoom) = (self.inspector.ui, self.inspector.panel_zoom);
+                let left = self.browser.borrow().panel_w(ui, zoom) + self.source.borrow().panel_w(ui);
                 self.sidebar.borrow_mut().bar_scene(self.window, ScaleFactor::ONE, left, metrics).0
             }
             SIDEBAR => self.sidebar.borrow_mut().scene(self.window, ScaleFactor::ONE, metrics).0,
-            BROWSER => self.browser.borrow_mut().scene(self.window, ScaleFactor::ONE, self.inspector.ui, metrics).0,
-            SOURCE => self.source.borrow_mut().scene(self.window, self.inspector.ui, metrics),
+            BROWSER => {
+                let (ui, zoom) = (self.inspector.ui, self.inspector.panel_zoom);
+                self.browser.borrow_mut().scene(self.window, ScaleFactor::ONE, ui, zoom, metrics).0
+            }
+            SOURCE => self.source.borrow_mut().scene(self.window, self.inspector.ui, self.inspector.panel_zoom, metrics),
             _ => unreachable!("five views"),
         }
     }
@@ -402,6 +406,7 @@ impl App for Overlay {
                 sidebar.inspect(&inspector);
                 let shown = sidebar.stale()
                     || inspector.ui != self.inspector.ui
+                    || inspector.panel_zoom != self.inspector.panel_zoom
                     || inspector.is_picking() != self.inspector.is_picking();
                 self.inspector = *inspector;
                 self.changed();
@@ -483,6 +488,19 @@ pub fn keyed(key: KeyPress) -> Option<Keyed> {
         KeyName::Char(c) => c.to_ascii_lowercase(),
         _ => return None,
     };
+    // The panels' zoom is the canvas's keys held with Ctrl, as an editor's
+    // or a browser's is.
+    let panels = match c {
+        '-' | '_' => Some(Command::PanelZoom(false)),
+        '=' | '+' => Some(Command::PanelZoom(true)),
+        '0' => Some(Command::PanelZoomOne),
+        _ => None,
+    };
+    if key.mods.ctrl
+        && let Some(command) = panels
+    {
+        return Some(Keyed::Command(command));
+    }
     let command = match c {
         'b' => return Some(Keyed::Browser),
         'e' => return Some(Keyed::Source),
@@ -850,7 +868,7 @@ mod tests {
         assert!((w - (1600.0 - o.inspector.sidebar_w())).abs() < 0.01, "{w}");
         // The browser opened narrows it from the left.
         o.message(Box::new(ToOverlay::ToggleBrowser));
-        let browser = o.browser.borrow().panel_w(ui);
+        let browser = o.browser.borrow().panel_w(ui, o.inspector.panel_zoom);
         assert!(browser > 0.0);
         let (w, _) = bar(&o);
         assert!((w - (1600.0 - browser - o.inspector.sidebar_w())).abs() < 0.01, "{w}");
@@ -863,6 +881,50 @@ mod tests {
         let e = scene.display.semantics.iter().find(|e| e.semantics.label.as_deref() == Some("SHOW TOOLBAR")).expect("its switch");
         let middle = scene.display.viewport.w / 2.0;
         assert!((e.rect.center().x - middle).abs() < 0.5, "{} is not the middle, {middle}", e.rect.center().x);
+    }
+
+    #[test]
+    fn the_panel_zoom_draws_every_panel_smaller_in_the_room_it_takes() {
+        let (mut viewed, scene) = viewed();
+        let mut o = overlay(&mut viewed, &scene, false);
+        o.window(Some(Size::new(1600.0, 700.0)));
+        let docks = |o: &mut Overlay| {
+            let views = [BAR, SIDEBAR, BROWSER, SOURCE];
+            for v in views {
+                o.view_scene(v, 0.0, &mut bundled::shaper());
+            }
+            views.map(|v| match o.view_anchor(v) {
+                Anchor::Dock(d) => d,
+                Anchor::Canvas => panic!("docked"),
+            })
+        };
+        let zoom = |o: &mut Overlay, panel_zoom| {
+            let zoomed = Inspector { panel_zoom, ..o.inspector.clone() };
+            o.message(Box::new(ToOverlay::Inspector(Box::new(zoomed))));
+        };
+        // The browser open, and then the editor in its place.
+        o.message(Box::new(ToOverlay::ToggleBrowser));
+        let browser = docks(&mut o);
+        zoom(&mut o, 0.8);
+        let browser_small = docks(&mut o);
+        o.message(Box::new(ToOverlay::ToggleSource));
+        let source_small = docks(&mut o);
+        zoom(&mut o, 1.0);
+        let source = docks(&mut o);
+        assert!(source[3].takes > 0.0 && source_small[3].takes > 0.0, "the editor was open");
+
+        for (one, small) in [(browser, browser_small), (source, source_small)] {
+            for (a, b) in one.iter().zip(&small) {
+                assert!((b.scale - a.scale * 0.8).abs() < 1e-4, "{a:?} against {b:?}");
+            }
+            // The sidebar keeps its room; the bar is as tall as what is in
+            // it.
+            assert_eq!(small[1].takes, one[1].takes);
+            assert!((small[0].takes - one[0].takes * 0.8).abs() < 1e-3);
+        }
+        assert!(browser[2].takes > 0.0);
+        assert_eq!(browser_small[2].takes, browser[2].takes, "the browser keeps its room");
+        assert_eq!(source_small[3].takes, source[3].takes, "the editor keeps its room");
     }
 
     #[test]
@@ -951,6 +1013,10 @@ mod tests {
     fn the_inspectors_keys_are_its_commands_and_the_browser() {
         assert_eq!(press(KeyName::Char('S')), Some(Keyed::Command(Command::Hide)));
         assert_eq!(press(KeyName::Char('+')), Some(Keyed::Command(Command::Zoom(true))));
+        let ctrl = |c| keyed(KeyPress { key: KeyName::Char(c), mods: Modifiers { ctrl: true, ..Modifiers::default() } });
+        assert_eq!(ctrl('='), Some(Keyed::Command(Command::PanelZoom(true))));
+        assert_eq!(ctrl('-'), Some(Keyed::Command(Command::PanelZoom(false))));
+        assert_eq!(ctrl('0'), Some(Keyed::Command(Command::PanelZoomOne)));
         assert_eq!(press(KeyName::Char('b')), Some(Keyed::Browser));
         assert_eq!(press(KeyName::Char('D')), Some(Keyed::Compare));
         assert_eq!(press(KeyName::Char('e')), Some(Keyed::Source));

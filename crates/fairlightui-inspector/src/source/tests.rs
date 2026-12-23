@@ -55,7 +55,7 @@ impl Viewed {
     }
 
     fn build(&mut self) -> Arc<Scene> {
-        self.source.scene(LogicalSize::new(1200.0, 700.0), 1.0, &mut bundled::shaper())
+        self.source.scene(LogicalSize::new(1200.0, 700.0), 1.0, 1.0, &mut bundled::shaper())
     }
 
     fn file(&mut self) -> Arc<str> {

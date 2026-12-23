@@ -54,6 +54,12 @@ pub const WIDEST: f32 = 2.5;
 /// and says nothing about it.
 pub const ZOOMS: [f32; 11] = [0.25, 0.33, 0.5, 0.67, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0];
 
+/// The panel zooms the top bar's `-` and `+` step between.
+///
+/// Finer than [`ZOOMS`] near one, as a browser's are: a panel is read, not
+/// counted in pixels, and a tenth larger is often all a tired eye asks.
+pub const PANEL_ZOOMS: [f32; 13] = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+
 /// What the sidebar is for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Mode {
@@ -93,6 +99,10 @@ pub enum Command {
     Zoom(bool),
     ZoomFit,
     ZoomOne,
+    /// One rung up [`PANEL_ZOOMS`], or with `false` down.
+    PanelZoom(bool),
+    /// The panels at the size they were designed at.
+    PanelZoomOne,
     Pixels,
     /// Write the rig as a `lighting` block for the host to print.
     PrintRig,
@@ -160,6 +170,14 @@ pub struct Inspector {
     /// How much bigger than its designed size the sidebar is drawn. See
     /// [`DEFAULT_UI_SCALE`].
     pub ui: f32,
+    /// How much bigger the panels' contents are drawn inside the room they
+    /// take, which this leaves alone: every panel, the editor too, laid out
+    /// again in that much less of its own units and drawn up to fill it.
+    ///
+    /// Where `ui` makes the panels bigger, this makes what is in them
+    /// bigger. A panel grows only where its contents would otherwise be
+    /// narrower than their narrowest; see [`panel::across`].
+    pub panel_zoom: f32,
     /// Light or dark, for the scene and the sidebar both, or `None` for
     /// whatever the window system asks for.
     pub scheme: Option<Scheme>,
@@ -182,6 +200,7 @@ impl Default for Inspector {
             left: 0.0,
             width: crate::sidebar::design().w,
             ui: DEFAULT_UI_SCALE,
+            panel_zoom: 1.0,
             scheme: None,
         }
     }
@@ -235,7 +254,13 @@ impl Inspector {
     /// Logical pixels the top bar takes from the canvas's top, which is
     /// none when it is hidden or collapsed.
     pub fn top(&self) -> f32 {
-        if self.bar_open() { crate::sidebar::bar_design().h * panel::scale(self.ui) } else { 0.0 }
+        if self.bar_open() { crate::sidebar::bar_design().h * self.content_scale() } else { 0.0 }
+    }
+
+    /// Logical pixels per unit of a panel's document: the UI scale and the
+    /// panel zoom together.
+    pub fn content_scale(&self) -> f32 {
+        panel::scale(self.ui) * self.panel_zoom
     }
 
     /// Whether a click on the scene picks an element for the finish page.
@@ -253,7 +278,7 @@ impl Inspector {
     /// not, so the switch that opens it stays where the one that closed it
     /// was.
     pub fn panel_w(&self) -> f32 {
-        self.width * panel::scale(self.ui)
+        panel::across(self.width, crate::sidebar::design().w, self.ui, self.panel_zoom)
     }
 
     /// The narrowest and widest the sidebar is, in `inspector.fui`'s units.
@@ -273,7 +298,7 @@ impl Inspector {
     /// The shortest window the sidebar's contents fit in, so it cannot be
     /// dragged into a shape it was not laid out for.
     pub fn min_h(&self) -> f32 {
-        if self.open() { crate::sidebar::design().h * panel::scale(self.ui) } else { 0.0 }
+        if self.open() { crate::sidebar::design().h * self.content_scale() } else { 0.0 }
     }
 
     /// What is left of a `window` for the scene.
@@ -314,7 +339,7 @@ impl Inspector {
 
     /// The smallest window the sidebar and the top bar can be drawn in.
     pub fn min_window(&self) -> LogicalSize {
-        let bar = if self.bar_open() { crate::sidebar::bar_design().w * panel::scale(self.ui) } else { 0.0 };
+        let bar = if self.bar_open() { crate::sidebar::bar_design().w * self.content_scale() } else { 0.0 };
         let w = self.left + self.sidebar_w() + MIN_CANVAS_W.max(bar);
         LogicalSize::new(w.ceil(), self.min_h().max(self.top() + 1.0).ceil())
     }
@@ -354,6 +379,8 @@ impl Inspector {
                 self.zoom = 1.0;
                 self.pan = LogicalPoint::ZERO;
             }
+            Command::PanelZoom(up) => self.panel_zoom = step(&PANEL_ZOOMS, self.panel_zoom, up),
+            Command::PanelZoomOne => self.panel_zoom = 1.0,
             Command::Pixels => self.pixels = !self.pixels,
             Command::PrintRig => return Some(rig::print(&self.rig)),
             Command::Scheme(scheme) => self.scheme = scheme,
@@ -377,14 +404,7 @@ impl Inspector {
     /// to the next rung past it rather than to the nearest, so a press always
     /// moves in the direction it was pressed.
     pub fn zoom_step(&mut self, up: bool) {
-        let next = if up {
-            ZOOMS.iter().copied().find(|z| *z > self.zoom * 1.001)
-        } else {
-            ZOOMS.iter().rev().copied().find(|z| *z < self.zoom * 0.999)
-        };
-        if let Some(z) = next {
-            self.zoom = z;
-        }
+        self.zoom = step(&ZOOMS, self.zoom, up);
     }
 
     /// Move the scene as far as the pointer moved `from` one place `to`
@@ -414,6 +434,20 @@ impl Inspector {
         let ly = limit(natural.h * shown, canvas.h);
         self.pan = LogicalPoint::new(self.pan.x.clamp(-lx, lx), self.pan.y.clamp(-ly, ly));
     }
+}
+
+/// The rung of `ladder` past `from`, up or down, or `from` at either end.
+///
+/// A value that is not on the ladder steps to the next rung past it rather
+/// than to the nearest, so a press always moves in the direction it was
+/// pressed.
+fn step(ladder: &[f32], from: f32, up: bool) -> f32 {
+    let next = if up {
+        ladder.iter().copied().find(|z| *z > from * 1.001)
+    } else {
+        ladder.iter().rev().copied().find(|z| *z < from * 0.999)
+    };
+    next.unwrap_or(from)
 }
 
 #[cfg(test)]
@@ -486,7 +520,11 @@ mod tests {
 
     /// Every font size the sidebar draws, at a given scale.
     fn font_sizes(ui: f32) -> Vec<f32> {
-        let i = Inspector { ui, ..opened() };
+        drawn_sizes(Inspector { ui, ..opened() })
+    }
+
+    /// Every font size the sidebar draws for `i`, in logical pixels.
+    fn drawn_sizes(i: Inspector) -> Vec<f32> {
         let window = i.window(LogicalSize::new(400.0, 200.0));
         let mut sidebar = crate::sidebar::Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
         sidebar.inspect(&i);
@@ -522,6 +560,55 @@ mod tests {
         for (a, b) in small.iter().zip(&large) {
             assert!((b - a * 2.0).abs() < 1e-3, "{a} did not double: {small:?} {large:?}");
         }
+    }
+
+    #[test]
+    fn the_panel_zoom_draws_the_contents_larger_in_the_room_the_sidebar_takes() {
+        // Dragged out to its widest, so there is room to zoom into.
+        let (_, widest) = Inspector::widths();
+        let wide = |panel_zoom| Inspector { width: widest, panel_zoom, ..opened() };
+        let (one, more, less) = (wide(1.0), wide(1.5), wide(0.8));
+        assert_eq!(more.sidebar_w(), one.sidebar_w());
+        assert_eq!(less.sidebar_w(), one.sidebar_w());
+
+        let (at_one, at_more, at_less) = (drawn_sizes(one.clone()), drawn_sizes(more.clone()), drawn_sizes(less));
+        assert_eq!(at_one.len(), at_more.len(), "{at_one:?} against {at_more:?}");
+        for ((a, b), c) in at_one.iter().zip(&at_more).zip(&at_less) {
+            assert!((b - a * 1.5).abs() < 1e-3, "{a} did not grow by half: {at_one:?} {at_more:?}");
+            assert!((c - a * 0.8).abs() < 1e-3, "{a} did not shrink by a fifth: {at_one:?} {at_less:?}");
+        }
+        // What is laid out against the window's height grows with it.
+        assert!((more.min_h() - 1.5 * one.min_h()).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_sidebar_too_narrow_for_its_zoomed_contents_widens_to_fit_them() {
+        // At its narrowest, which is where it opens, there is no less of its
+        // own units to lay the contents out in.
+        let one = opened();
+        let more = Inspector { panel_zoom: 1.5, ..opened() };
+        assert!((more.sidebar_w() - 1.5 * one.sidebar_w()).abs() < 1e-3);
+        // And the sash is drawn where that edge is, not where the narrower
+        // width stored would put it.
+        assert!(Inspector::edge(more.panel_w() / panel::scale(more.ui)) < Inspector::edge(more.width));
+    }
+
+    #[test]
+    fn the_panel_zoom_steps_its_ladder_and_goes_back_to_one() {
+        let mut i = opened();
+        press(&mut i, Command::PanelZoom(true));
+        assert_eq!(i.panel_zoom, 1.1);
+        press(&mut i, Command::PanelZoom(false));
+        press(&mut i, Command::PanelZoom(false));
+        assert_eq!(i.panel_zoom, 0.9);
+        for _ in 0..PANEL_ZOOMS.len() {
+            press(&mut i, Command::PanelZoom(true));
+        }
+        assert_eq!(i.panel_zoom, PANEL_ZOOMS[PANEL_ZOOMS.len() - 1], "it stops at the top");
+        press(&mut i, Command::PanelZoomOne);
+        assert_eq!(i.panel_zoom, 1.0);
+        // The canvas's zoom is a separate thing.
+        assert_eq!(i.zoom, 1.0);
     }
 
     #[test]

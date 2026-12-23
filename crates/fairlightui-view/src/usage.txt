@@ -48,6 +48,8 @@ at 100% one scene pixel is one screen pixel, and on a desktop scaled past
 100% the scene is smaller than it is without.
 
   -/=   zoom out/in one step     0   fit      1   one to one
+  Ctrl+-/=  every panel's contents, the editor's too, smaller/larger
+        in the room the panel takes       Ctrl+0  as designed
   S     hide the sidebar and the top bar
   drag the sidebar's left edge to widen or narrow it
   the switch at its top right folds it away to that switch alone, over
@@ -70,6 +72,11 @@ at 100% one scene pixel is one screen pixel, and on a desktop scaled past
 display's own scale factor already contributes -- the sidebar is laid out
 in logical pixels, so system scaling applies to it either way. The
 startup report says what the window's scale factor turned out to be.
+The panel zoom, the top bar's A- and A+, is the other half: --ui-scale
+makes the panels bigger, and the panel zoom makes what is in them bigger
+in the room they already take, so their text and controls grow and the
+canvas stays as it was. A panel widens only once its contents would no
+longer fit in it.
 
 --no-inspector opens without any of it: the whole window is the scene
 and resizing scales it, which is what the viewer did before.

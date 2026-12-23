@@ -1,5 +1,6 @@
 // The viewer's top bar: what the viewer does whichever page the sidebar
-// shows -- the drafts of the viewed document, the zoom and the scheme.
+// shows -- the drafts of the viewed document, the canvas's zoom, the
+// panels' zoom and the scheme.
 //
 // It spans what the browser and the sidebar leave between them at the top
 // of the window, and grows down from there: the two sidebars keep the
@@ -11,8 +12,8 @@
 // sidebar's does; and `Sidebar::bar_scene`, which writes its width and
 // where the folded sidebars' switches are.
 //
-// Drawn at ten sevenths of its size, times `--ui-scale`, in the sidebar's
-// units, and lit by the prelude's rig and in its theme.
+// Drawn at ten sevenths of its size, times `--ui-scale` and the panel
+// zoom, in the sidebar's units, and lit by the prelude's rig and in its theme.
 
 use uilib/switch as lib_switch
 use uilib/toggle as lib_toggle
@@ -38,13 +39,16 @@ model {
   // 0 shows the drafts, 1 the files beneath them, as last saved.
   disk: int = 0
   zoom: str = "100%"
+  // How much larger every panel's contents are drawn in the room it takes,
+  // this bar's own among them.
+  panel_zoom: str = "100%"
   pixels: bool = false
   // 0 follows the window system, 1 is light and 2 dark.
   scheme: int = 0
 }
 
 // What its momentary switches say, which the Rust behind it answers.
-events { undo(); redo(); revert(); commit(); zoom_out(); zoom_in(); fit(); one() }
+events { undo(); redo(); revert(); commit(); zoom_out(); zoom_in(); fit(); one(); panel_zoom_out(); panel_zoom_in(); panel_one() }
 
 let pad = style.pad
 let gap = style.gap
@@ -114,7 +118,7 @@ scene {
           label = "HIDE TOOLBAR"; icon = "panel-top-close"
         }
 
-        // The zoom, and the scheme.
+        // The canvas's zoom above the panels', and the scheme.
         column {
           w = 0px; grow = 1; gap = tight
 
@@ -135,6 +139,12 @@ scene {
           row {
             h = row; gap = tight; align = stretch
 
+            lib_switch { id = panel_zoom_out; w = row; h = row; says = panel_zoom_out(); label = "PANELS SMALLER"; icon = "a-arrow-down" }
+            // Pressed, the panels go back to the size they were designed at.
+            lib_switch {
+              id = panel_one; w = 2 * row; h = row; shrink = 0; says = panel_one(); label = model.panel_zoom
+            }
+            lib_switch { id = panel_zoom_in; w = row; h = row; says = panel_zoom_in(); label = "PANELS LARGER"; icon = "a-arrow-up" }
             lib_switch { id = system; w = 0px; grow = 1; h = row; slot = model.scheme; value = 0; label = "SYSTEM" }
             lib_switch { id = light; w = 0px; grow = 1; h = row; slot = model.scheme; value = 1; label = "LIGHT" }
             lib_switch { id = dark; w = 0px; grow = 1; h = row; slot = model.scheme; value = 2; label = "DARK" }
