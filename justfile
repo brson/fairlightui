@@ -100,9 +100,11 @@ test-buffer:
 # Fuzz TARGET for SECONDS: `edits`, the rope's edits against a `String`, or
 # `buffer`, the buffer's edits, undo and anchors against a stack of texts.
 # A failure leaves its input in crates/fairlightui-buffer/fuzz/artifacts/,
-# which `cargo +nightly fuzz run TARGET <file>` runs again.
+# which `cargo +nightly fuzz run TARGET <file>` runs again. The host's
+# triple is given because cargo-fuzz otherwise builds for the one it was
+# built for, and the binary CI installs is a musl one.
 fuzz-buffer TARGET='edits' SECONDS='600':
-    cd crates/fairlightui-buffer/fuzz && cargo +nightly fuzz run {{TARGET}} -- -max_total_time={{SECONDS}} -max_len=4096
+    cd crates/fairlightui-buffer/fuzz && cargo +nightly fuzz run --target "$(rustc +nightly -vV | sed -n 's/^host: //p')" {{TARGET}} -- -max_total_time={{SECONDS}} -max_len=4096
 
 # The meter scene in a plugin window. `--parented` nests it in another window,
 # which is what a DAW does to an editor.
