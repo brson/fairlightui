@@ -41,6 +41,8 @@ struct Counted {
 impl fairlightui_baseview::App for Counted {
     fn scheme(&mut self, _scheme: fairlightui_baseview::Scheme) {}
 
+    fn text_scale(&mut self, _scale: f32) {}
+
     fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
         self.frames.fetch_add(1, Ordering::SeqCst);
         common::meter_scene(0.5, metrics)
@@ -172,6 +174,8 @@ struct Sliding {
 
 impl fairlightui_baseview::App for Sliding {
     fn scheme(&mut self, _scheme: fairlightui_baseview::Scheme) {}
+
+    fn text_scale(&mut self, _scale: f32) {}
 
     fn scene(&self, _t: f64, metrics: &mut dyn TextMeasure) -> fairlightui_core::scene::Scene {
         use fairlightui_core::prelude::*;

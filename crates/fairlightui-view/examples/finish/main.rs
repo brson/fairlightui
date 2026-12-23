@@ -639,6 +639,10 @@ impl fairlightui_view::App for Editor {
         self.hosted.get_mut().set_scheme(scheme);
     }
 
+    fn text_scale(&mut self, scale: f32) {
+        self.hosted.get_mut().set_text_scale(scale);
+    }
+
     fn title(&self) -> &str {
         "fairlightui - finish"
     }

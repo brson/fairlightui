@@ -185,7 +185,7 @@ pub fn run_with<A: App + 'static>(args: Args, make: impl FnOnce(Link) -> A + Sen
         insp.seed(&rig_flags);
         dress.chrome = Some(Box::new(move |d: Dressing<'_>| -> Box<dyn Chrome> {
             // The viewer is not itself without its panels.
-            let panels = Panels::spawn(insp, d.viewed, d.start, d.scheme, d.wake).unwrap_or_else(|e| {
+            let panels = Panels::spawn(insp, d.viewed, d.start, d.scheme, d.text_scale, d.wake).unwrap_or_else(|e| {
                 eprintln!("{e}");
                 std::process::exit(1);
             });

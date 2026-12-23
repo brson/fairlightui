@@ -389,6 +389,10 @@ impl App for DocumentApp {
         self.view.get_mut().hosted_mut().set_scheme(scheme);
     }
 
+    fn text_scale(&mut self, scale: f32) {
+        self.view.get_mut().hosted_mut().set_text_scale(scale);
+    }
+
     fn window(&mut self, window: Option<Size>) {
         self.view.get_mut().hosted_mut().set_window(window);
     }
@@ -642,6 +646,7 @@ mod tests {
             },
             Instant::now(),
             Scheme::Dark,
+            1.0,
             move || {
                 let _ = woke.send(());
             },
@@ -726,6 +731,7 @@ mod tests {
             },
             Instant::now(),
             Scheme::Dark,
+            1.0,
             move || {
                 let _ = woke.send(());
             },

@@ -110,6 +110,8 @@ impl App for Mine {
     }
 
     fn scheme(&mut self, _scheme: Scheme) {}
+
+    fn text_scale(&mut self, _scale: f32) {}
 }
 
 fn main() {
@@ -421,6 +423,10 @@ impl App for Host {
         self.hosted.get_mut().set_scheme(scheme)
     }
 
+    fn text_scale(&mut self, scale: f32) {
+        self.hosted.get_mut().set_text_scale(scale)
+    }
+
     fn generation(&self) -> u64 {
         self.hosted.borrow().generation()
     }
@@ -665,6 +671,7 @@ which does the same on one. What differs is the window around it:
 | window | owned, with winit's event loop | a child of `parent`, or its own, driven by baseview's callbacks | a canvas the page owns, driven by animation frames |
 | a frame asked for by time | the build thread's timer, then a user event | the build thread's timer, then a `WindowWaker` | a timer, then an animation frame |
 | `scheme` | the window system's, or `--scheme`, or the sidebar's | `Options::with_scheme`, dark by default: neither CLAP nor baseview reports one | the page's `prefers-color-scheme`, or what the page fixes |
+| `text_scale` | `--text-scale`, or `FAIRLIGHTUI_TEXT_SCALE`, or one; the system's is not read yet | one: neither CLAP nor baseview reports one | never told, so one |
 | `title` | the window's | unused: `Options::with_title`, which a parented window does not show | unused |
 | `wake` | asked, so a still document costs a file's timestamp | asked | asked |
 | `notices` | stderr; `--check` fails on a fault | `Options::with_log`, stderr by default | the browser's console |
@@ -826,6 +833,7 @@ Every host built on `run` takes these flags:
 | `--rig K=V,...` | rig fields by their `lighting` names: `key_elevation=12deg` |
 | `--view lit\|height` | the picture, or the elevation field it is lit from |
 | `--scheme light\|dark` | override the system; a PNG or dump is dark without it |
+| `--text-scale N` | what `text_scale` reads, the reader's text size; default `FAIRLIGHTUI_TEXT_SCALE`, or one |
 | `--sdr` | present in SDR whatever the display offers |
 | `--gamma N` | scene-to-display exponent; 1 changes nothing |
 | `--display SPEC` | open on a monitor by index or name; `list` or `?` lists them |

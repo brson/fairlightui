@@ -81,22 +81,33 @@ and needs nothing: layout measures the larger text and the box grows.
    `DocumentView` builds again when it changes. Tested in
    `crates/fairlightui-lang/tests/text_scale.rs`: what follows it and what
    does not, the check, reuse, a reload, and solving a literal through it.
-2. **The style files.** `uilib/style.fui` (`label_size`, `text_size`) and the
-   inspector's `sidebar_style.fui` (`label`, `row`, `line`) multiplied by
-   `text_scale`. Most type follows from these two.
+2. **The style files, and the app path.** Done. `uilib/style.fui`
+   (`label_size`, `text_size`) and the inspector's `sidebar_style.fui`
+   (`label`, `row`, `line`) multiplied by `text_scale`; every type size on
+   every page of the sidebar follows it, which a test holds. Brought forward
+   from steps 4 and 5, so that the rest can be looked at: `App::text_scale`,
+   required as `App::scheme` is, told before the first scene by
+   `Front::spawn` and after by `Front::text_scale`; the inspector's panels
+   follow the host's; and the viewer's `--text-scale` and
+   `FAIRLIGHTUI_TEXT_SCALE`, so `--png` draws at a text scale.
+
+   What it shows, at 1.5: the type and the rows grow as they should, and the
+   top bar, whose `min_w` does not, packs its switches until the words run
+   into each other. Widths are step 3's.
 3. **The library and the panels.** The thirteen uilib components that draw
    text and the browser's own lengths, each fixed height classified: one line
-   of type (follows), or content-sized (made `auto`). Lengths written in Rust
-   follow too: the editor's `Font::new(12.0)` in `source.rs`, and the scroll
-   lists' line heights.
+   of type (follows), or content-sized (made `auto`). Two type sizes written
+   in pixels alone: `response_slider.fui`'s captions and `tree_row.fui`'s
+   chevron. The narrowest widths of what holds a row of words, as the top
+   bar's `min_w`. Lengths written in Rust follow too: the editor's
+   `Font::new(12.0)` in `source.rs`, and the scroll lists' line heights.
 4. **The inspector.** A panel text scale in the top bar, beside the panel
-   zoom; and the viewed scene's text scale, to see a design at a reader's
-   larger text, which needs the app path: an `App::text_scale` beside
-   `App::scheme`, the worker's message, and `Front`.
-5. **The system's text size.** `--text-scale` and `FAIRLIGHTUI_TEXT_SCALE`,
-   as `--ui-scale` has, and where the platform says: GNOME's
+   zoom, multiplying the host's; and the viewed scene's text scale, to see a
+   design at a reader's larger text, told through `Front::text_scale`.
+5. **The system's text size.** Where the platform says: GNOME's
    `text-scaling-factor`, Windows' `TextScaleFactor`, Android's
-   `Configuration.fontScale`, a page's root font size.
+   `Configuration.fontScale` (the activity passes one), a page's root font
+   size (the web host never tells one). Baseview has nothing to read.
 
 ## Tests
 

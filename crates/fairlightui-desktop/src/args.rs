@@ -90,6 +90,11 @@ pub struct Args {
     /// Without it a window follows the system, and a PNG or a dump, which has
     /// no system to ask, is dark.
     pub scheme: Option<Scheme>,
+    /// `--text-scale N`: how much larger than written the reader wants
+    /// text, which a document's `text_scale` reads.
+    ///
+    /// Without it, `FAIRLIGHTUI_TEXT_SCALE`; without that, one.
+    pub text_scale: Option<f32>,
     /// `--view lit|height`: what the scene is drawn as, in the window and in a
     /// PNG.
     ///
@@ -122,6 +127,7 @@ impl Default for Args {
             pixels: false,
             timing: false,
             scheme: None,
+            text_scale: None,
             view: View::Lit,
         }
     }
@@ -144,6 +150,9 @@ impl Args {
     pub fn from_environment(mut self) -> Args {
         if self.display.is_none() {
             self.display = std::env::var("FAIRLIGHTUI_DISPLAY").ok().filter(|s| !s.is_empty());
+        }
+        if self.text_scale.is_none() {
+            self.text_scale = std::env::var("FAIRLIGHTUI_TEXT_SCALE").ok().and_then(|v| v.parse().ok()).filter(|v: &f32| *v > 0.0);
         }
         self
     }
@@ -202,6 +211,12 @@ impl Args {
                 }
                 "--display" => a.display = Some(value(&arg, &mut it)?),
                 "--frames" => a.frames = Some(number(&arg, &mut it)?),
+                "--text-scale" => {
+                    let k: f32 = number(&arg, &mut it)?;
+                    if k > 0.0 {
+                        a.text_scale = Some(k);
+                    }
+                }
                 "--zoom" => {
                     let z: f32 = number(&arg, &mut it)?;
                     if z > 0.0 {
@@ -225,6 +240,12 @@ impl Args {
             }
         }
         Ok(a)
+    }
+
+    /// How much larger than written the reader wants text: what was asked
+    /// for, or one.
+    pub fn text_scale(&self) -> f32 {
+        self.text_scale.unwrap_or(1.0)
     }
 
     /// What a scene that fills the window is laid out in before the window

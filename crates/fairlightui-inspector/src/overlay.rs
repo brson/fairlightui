@@ -331,6 +331,12 @@ impl App for Overlay {
         self.each(|view| view.hosted_mut().set_scheme(scheme));
     }
 
+    /// The panels are read, so their documents follow the reader's text
+    /// size as any document does.
+    fn text_scale(&mut self, scale: f32) {
+        self.each(|view| view.hosted_mut().set_text_scale(scale));
+    }
+
     fn window(&mut self, window: Option<Size>) {
         self.window = told(window);
     }
@@ -523,7 +529,7 @@ pub fn keyed(key: KeyPress) -> Option<Keyed> {
 
 impl Panels {
     /// Start the overlay showing `inspector` on a thread of its own, drawing
-    /// in `scheme` and counting time from `start`, and return once its
+    /// in `scheme` at `text_scale` and counting time from `start`, and return once its
     /// documents have opened, or say why one did not.
     ///
     /// It is granted the `viewed` app's scenes and clicks, and the right to
@@ -536,6 +542,7 @@ impl Panels {
         viewed: &mut Front,
         start: Instant,
         scheme: Scheme,
+        text_scale: f32,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Panels, String> {
         let rewriter = viewed.rewriter();
@@ -546,6 +553,7 @@ impl Panels {
             },
             start,
             scheme,
+            text_scale,
             wake,
             |notice: &Notice| eprint!("{notice}"),
         )?;
@@ -734,7 +742,7 @@ mod tests {
     /// overlay.
     fn viewed() -> (Front, Arc<Scene>) {
         let path = compressor();
-        let front = Front::spawn(move |_| DocumentApp::open(&path).unwrap_or_else(|e| panic!("{e}")), Instant::now(), Scheme::Dark, || {}, |_| {});
+        let front = Front::spawn(move |_| DocumentApp::open(&path).unwrap_or_else(|e| panic!("{e}")), Instant::now(), Scheme::Dark, 1.0, || {}, |_| {});
         let mut hosted = Hosted::new(Document::open(compressor()).unwrap_or_else(|e| panic!("{e}")));
         hosted.set_sources(true);
         (front, Arc::new(hosted.frame(0.0, &mut bundled::shaper())))
@@ -980,7 +988,7 @@ mod tests {
         use fairlightui_core::window::DevicePoint;
         let (mut viewed, _) = viewed();
         let inspector = Inspector { collapsed: false, ..Inspector::default() };
-        let mut panels = Panels::spawn(inspector, &mut viewed, Instant::now(), Scheme::Dark, || {}).unwrap_or_else(|e| panic!("{e}"));
+        let mut panels = Panels::spawn(inspector, &mut viewed, Instant::now(), Scheme::Dark, 1.0, || {}).unwrap_or_else(|e| panic!("{e}"));
         let window = LogicalSize::new(1200.0, 700.0);
         panels.layers_mut().lay_out(window, ScaleFactor::ONE);
         panels.settle();

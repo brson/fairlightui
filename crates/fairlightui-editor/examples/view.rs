@@ -126,6 +126,8 @@ impl App for Viewer {
 
     fn scheme(&mut self, _scheme: Scheme) {}
 
+    fn text_scale(&mut self, _scale: f32) {}
+
     fn window(&mut self, window: Option<Size>) {
         self.size = window.unwrap_or(Size::new(900.0, 600.0));
         if let Some(view) = self.view.get_mut() {

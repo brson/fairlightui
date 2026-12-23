@@ -24,6 +24,7 @@
 //!     }
 //!     // One look, light or dark.
 //!     fn scheme(&mut self, _scheme: fairlightui_desktop::Scheme) {}
+//!     fn text_scale(&mut self, _scale: f32) {}
 //! }
 //!
 //! fairlightui_desktop::run(|_| Mine { gain: 0.5 });
@@ -87,6 +88,7 @@ pub struct Dressing<'a> {
     pub viewed: &'a mut Front,
     pub start: Instant,
     pub scheme: Scheme,
+    pub text_scale: f32,
     pub wake: Box<dyn Fn() + Send>,
 }
 

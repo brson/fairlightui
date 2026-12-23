@@ -44,7 +44,7 @@ fn top(layers: &mut Layers) -> f32 {
 #[test]
 fn a_layer_is_drawn_where_its_router_scrolled_it() {
     let path = file();
-    let front = Front::spawn(move |_| DocumentApp::open(&path).unwrap(), Instant::now(), Scheme::Dark, || {}, |_| {});
+    let front = Front::spawn(move |_| DocumentApp::open(&path).unwrap(), Instant::now(), Scheme::Dark, 1.0, || {}, |_| {});
     let mut layers = Layers::new();
     layers.push(Layer { front, input: true, sized: false });
     layers.front_mut(0).wait().expect("a first scene");

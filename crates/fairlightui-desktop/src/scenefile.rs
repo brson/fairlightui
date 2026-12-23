@@ -194,6 +194,9 @@ impl App for SceneFile {
     /// one look whatever is asked.
     fn scheme(&mut self, _scheme: Scheme) {}
 
+    /// Nor are its sizes, which were laid out when it was written.
+    fn text_scale(&mut self, _scale: f32) {}
+
     fn scene(&self, _t: f64, _metrics: &mut dyn TextMeasure) -> Scene {
         self.stamp.set(modified(&self.path));
         if let Ok(fresh) = read(&self.path) {

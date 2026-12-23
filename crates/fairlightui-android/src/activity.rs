@@ -85,6 +85,9 @@ pub fn run<A: App + 'static>(android: AndroidApp, make: impl FnOnce(Link) -> A +
         make,
         start,
         scheme_of(&android),
+        // The system's font scale is Java's, `Configuration.fontScale`, which
+        // nothing here reads yet.
+        1.0,
         // Closed is the activity going, and with it the need for frames.
         move || {
             let _ = proxy.send_event(Built);

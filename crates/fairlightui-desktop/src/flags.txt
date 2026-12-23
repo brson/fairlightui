@@ -13,6 +13,9 @@
                     physical pixels, ignoring the display's scaling
   --scheme S        draw light or dark rather than what the window system
                     asks for; a PNG or a dump is dark without it
+  --text-scale N    draw text N times as large as written, where the scene
+                    says it follows the reader's text size (`text_scale`);
+                    default FAIRLIGHTUI_TEXT_SCALE, or 1
   --view V          lit (default) or height: the elevation field the scene is
                     lit from, as a ramp with a contour every 0.5px of height
                     and a strong one every 2px; H switches it in the window

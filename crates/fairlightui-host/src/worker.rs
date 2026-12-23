@@ -112,6 +112,7 @@ struct Told {
     pointer: (Option<Id>, Vec<Id>),
     edits: u64,
     scheme: Option<Scheme>,
+    text_scale: Option<f32>,
     window: Option<Size>,
     inset: Edges,
 }
@@ -128,6 +129,7 @@ enum Msg {
         focus: Option<(u64, Option<(Id, TextEdit)>)>,
     },
     Scheme(Scheme),
+    TextScale(f32),
     Window(Size),
     Inset(Edges),
     /// Build again, as a frame asked for now would.
@@ -347,8 +349,8 @@ impl Front {
     /// `make` is given a [`Link`] to the thread, for the app's other threads
     /// to send it what they have for it.
     ///
-    /// `start` is the clock both threads count `t` from, and `scheme` the
-    /// one the app is told before its first scene. `wake` is called on
+    /// `start` is the clock both threads count `t` from, and `scheme` and
+    /// `text_scale` what the app is told before its first scene. `wake` is called on
     /// the build thread whenever a scene is ready to take, and must ask the
     /// window system for a frame; `say` hears each notice the app has, on
     /// the build thread, after each scene built and each change of scheme.
@@ -356,10 +358,11 @@ impl Front {
         make: impl FnOnce(Link) -> A + Send + 'static,
         start: Instant,
         scheme: Scheme,
+        text_scale: f32,
         wake: impl Fn() + Send + 'static,
         say: impl Fn(&Notice) + Send + 'static,
     ) -> Front {
-        Front::try_spawn(move |link| Ok(make(link)), start, scheme, wake, say).expect("made without fail")
+        Front::try_spawn(move |link| Ok(make(link)), start, scheme, text_scale, wake, say).expect("made without fail")
     }
 
     /// [`spawn`](Self::spawn), for an app that can fail to be made: an
@@ -368,10 +371,11 @@ impl Front {
         make: impl FnOnce(Link) -> Result<A, String> + Send + 'static,
         start: Instant,
         scheme: Scheme,
+        text_scale: f32,
         wake: impl Fn() + Send + 'static,
         say: impl Fn(&Notice) + Send + 'static,
     ) -> Result<Front, String> {
-        let mut fronts = Front::try_spawn_views(make, start, scheme, wake, say)?;
+        let mut fronts = Front::try_spawn_views(make, start, scheme, text_scale, wake, say)?;
         assert_eq!(fronts.len(), 1, "an app of several views has a front for each");
         Ok(fronts.pop().expect("one"))
     }
@@ -382,6 +386,7 @@ impl Front {
         make: impl FnOnce(Link) -> Result<A, String> + Send + 'static,
         start: Instant,
         scheme: Scheme,
+        text_scale: f32,
         wake: impl Fn() + Send + 'static,
         say: impl Fn(&Notice) + Send + 'static,
     ) -> Result<Vec<Front>, String> {
@@ -410,6 +415,7 @@ impl Front {
                     // Told directly rather than as a message, which the front
                     // did not send and so does not count.
                     back.built.scheme(&mut back.app, scheme);
+                    back.built.text_scale(&mut back.app, text_scale);
                     back.say();
                     back.serve(from);
                 }
@@ -435,7 +441,7 @@ impl Front {
                 sent: sent.clone(),
                 captures: Vec::new(),
                 shared: shared.clone(),
-                told: Told { scheme: Some(scheme), ..Told::default() },
+                told: Told { scheme: Some(scheme), text_scale: Some(text_scale), ..Told::default() },
                 drawn_heard: 0,
             })
             .collect())
@@ -661,6 +667,17 @@ impl Front {
         }
         self.told.scheme = Some(scheme);
         self.send(Msg::Scheme(scheme));
+        true
+    }
+
+    /// Tell the app how much larger than written its reader wants text, if
+    /// that is not what it was last told, and say whether it was.
+    pub fn text_scale(&mut self, scale: f32) -> bool {
+        if self.told.text_scale == Some(scale) {
+            return false;
+        }
+        self.told.text_scale = Some(scale);
+        self.send(Msg::TextScale(scale));
         true
     }
 
@@ -956,6 +973,9 @@ impl<A: App> Back<A> {
                 self.built.scheme(&mut self.app, scheme);
                 self.say();
             }
+            Msg::TextScale(scale) => {
+                self.built.text_scale(&mut self.app, scale);
+            }
             Msg::Window(window) => {
                 self.built.window(&mut self.app, window);
             }
@@ -1113,6 +1133,8 @@ mod tests {
 
         fn scheme(&mut self, _scheme: Scheme) {}
 
+        fn text_scale(&mut self, _scale: f32) {}
+
         fn title(&self) -> &str {
             "counter"
         }
@@ -1178,6 +1200,7 @@ mod tests {
             },
             Instant::now(),
             Scheme::Dark,
+            1.0,
             // The test may be done listening.
             move || {
                 let _ = woke.send(());
@@ -1417,6 +1440,7 @@ mod tests {
             |_| Err::<Counter, _>("no document".to_string()),
             Instant::now(),
             Scheme::Dark,
+            1.0,
             || {},
             |_| {},
         );
@@ -1478,6 +1502,8 @@ mod tests {
         }
 
         fn scheme(&mut self, _scheme: Scheme) {}
+
+        fn text_scale(&mut self, _scale: f32) {}
 
         fn revise_all(&mut self, revisions: Vec<Revision>) {
             self.batches.push(revisions.len());
@@ -1571,6 +1597,8 @@ mod tests {
 
         fn scheme(&mut self, _scheme: Scheme) {}
 
+        fn text_scale(&mut self, _scale: f32) {}
+
         fn next_frame(&self, _t: f64) -> NextFrame {
             NextFrame::Idle
         }
@@ -1630,6 +1658,7 @@ mod tests {
             },
             Instant::now(),
             Scheme::Dark,
+            1.0,
             move || {
                 let _ = woke.send(());
             },
@@ -1680,6 +1709,7 @@ mod tests {
             move |_| Ok(Pair { presses: 0, hovered: false, kept: Default::default(), built }),
             Instant::now(),
             Scheme::Dark,
+            1.0,
             || {},
             |_| {},
         )

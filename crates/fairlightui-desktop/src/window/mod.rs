@@ -74,6 +74,7 @@ pub fn run<A: App + 'static>(args: Args, make: impl FnOnce(Link) -> A + Send + '
         },
         start,
         args.scheme.unwrap_or_default(),
+        args.text_scale(),
         // Closed is the window going, and with it the need for frames.
         move || {
             let _ = proxy.send_event(Built);
@@ -82,7 +83,13 @@ pub fn run<A: App + 'static>(args: Args, make: impl FnOnce(Link) -> A + Send + '
     );
     // Made while the app builds its first scene rather than after it.
     let chrome = dress.chrome.take().map(|make| {
-        make(Dressing { viewed: &mut front, start, scheme: args.scheme.unwrap_or_default(), wake: Box::new(wake_chrome) })
+        make(Dressing {
+            viewed: &mut front,
+            start,
+            scheme: args.scheme.unwrap_or_default(),
+            text_scale: args.text_scale(),
+            wake: Box::new(wake_chrome),
+        })
     });
     // The first scene decides how big the window opens.
     front.wait();

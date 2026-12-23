@@ -41,6 +41,7 @@ The binary is `target/debug/fairlightui-view`; `--help` lists everything.
 | `--pixels` | with `--zoom`, enlarge the 1:1 render instead, for counting what an edge holds |
 | `--size WxH` | render at exactly this size, letterboxed |
 | `--scheme light\|dark` | a PNG is dark without it |
+| `--text-scale N` | what `text_scale` reads; one without it |
 | `--layers MASK` | the six shading switches: `100000` is the key light alone |
 | `--view height` | the elevation field as a ramp with contours, not the picture |
 | `--rig K=V,...` | rig fields by their `lighting` names, as `P` prints them |

@@ -15,6 +15,7 @@
 //!     }
 //!     // One look, whatever the host's.
 //!     fn scheme(&mut self, _scheme: fairlightui_baseview::Scheme) {}
+//!     fn text_scale(&mut self, _scale: f32) {}
 //! }
 //!
 //! # fn open(parent: &impl raw_window_handle::HasWindowHandle) {
@@ -343,6 +344,8 @@ pub fn open_with<A: App + 'static>(
             make,
             start,
             scheme,
+            // Neither CLAP nor baseview says what size the reader's text is.
+            1.0,
             move || waker.request_redraw(),
             move |notice| report(said.as_ref(), notice.text().trim_end()),
         );
@@ -865,6 +868,8 @@ mod tests {
                 unimplemented!()
             }
             fn scheme(&mut self, _scheme: Scheme) {}
+
+            fn text_scale(&mut self, _scale: f32) {}
         }
         let _ = open_with(Some(parent), Options::new(1.0, 1.0), |_| Local(std::rc::Rc::new(())));
     }

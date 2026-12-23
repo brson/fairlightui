@@ -329,6 +329,7 @@ mod tests {
             |_| mixer(path()),
             Instant::now(),
             fairlightui_lang::Scheme::Dark,
+            1.0,
             move || {
                 let _ = woke.send(());
             },

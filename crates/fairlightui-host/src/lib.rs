@@ -140,6 +140,17 @@ pub trait App {
     /// whatever the sidebar said: an application with a single look says so.
     fn scheme(&mut self, scheme: Scheme);
 
+    /// How much larger than written the reader wants text, from the next
+    /// frame on: the system's text size, or what its user picked.
+    ///
+    /// Told once before the first frame and again whenever it changes. A
+    /// document hands it to what it multiplies `text_scale` into; an app
+    /// that builds its scene in Rust multiplies its type sizes by it. No
+    /// default, for the reason [`scheme`](Self::scheme) has none: an app
+    /// whose type is not for reading, or that is drawn only at one size,
+    /// says so.
+    fn text_scale(&mut self, scale: f32);
+
     /// The area the scene is drawn in, from the next frame on, in the
     /// scene's pixels: logical pixels on a desktop, dp on a phone. `None` is
     /// no window, as for a PNG.
@@ -371,6 +382,10 @@ impl<A: App + ?Sized> App for Box<A> {
 
     fn scheme(&mut self, scheme: Scheme) {
         (**self).scheme(scheme)
+    }
+
+    fn text_scale(&mut self, scale: f32) {
+        (**self).text_scale(scale)
     }
 
     fn window(&mut self, window: Option<Size>) {
@@ -625,6 +640,12 @@ impl<A: App> Editor<A> {
         self.built.scheme(&mut self.app, scheme)
     }
 
+    /// Tell the app how much larger than written its reader wants text, if
+    /// that is not what it was last told, and say whether it was.
+    pub fn text_scale(&mut self, scale: f32) -> bool {
+        self.built.text_scale(&mut self.app, scale)
+    }
+
     /// Tell the app the area the scene is drawn in, in the scene's pixels,
     /// if that is not what it was last told, and say whether the scene is
     /// built again for it: it is not where it could not look different in
@@ -764,6 +785,7 @@ struct Built {
     views: Vec<Shown>,
     /// The scheme as the app was last told it.
     scheme: Option<Scheme>,
+    text_scale: Option<f32>,
     /// The window as the app was last told it.
     window: Option<Size>,
     /// The insets as the app was last told them, nothing until it is.
@@ -805,6 +827,7 @@ impl Built {
         Built {
             views: (0..views).map(|_| Shown::default()).collect(),
             scheme: None,
+            text_scale: None,
             window: None,
             inset: Edges::default(),
             generation: 0,
@@ -827,6 +850,16 @@ impl Built {
         self.scheme = Some(scheme);
         self.stale();
         app.scheme(scheme);
+        true
+    }
+
+    fn text_scale(&mut self, app: &mut (impl App + ?Sized), scale: f32) -> bool {
+        if self.text_scale == Some(scale) {
+            return false;
+        }
+        self.text_scale = Some(scale);
+        self.stale();
+        app.text_scale(scale);
         true
     }
 
@@ -987,6 +1020,7 @@ mod tests {
         generation: u64,
         pointers: Vec<(Option<Id>, Vec<Id>)>,
         schemes: Vec<Scheme>,
+        text_scales: Vec<f32>,
         windows: Vec<Option<Size>>,
         insets: Vec<Edges>,
         built: Cell<usize>,
@@ -1023,6 +1057,10 @@ mod tests {
 
         fn scheme(&mut self, scheme: Scheme) {
             self.schemes.push(scheme);
+        }
+
+        fn text_scale(&mut self, scale: f32) {
+            self.text_scales.push(scale);
         }
 
         fn window(&mut self, window: Option<Size>) {
@@ -1154,6 +1192,19 @@ mod tests {
         assert!(ed.input(at(EventKind::PointerMove, 300.0, 10.0)), "moved off the control");
         assert!(ed.build(0.3, now));
         assert_eq!(ed.app.pointers, [(Some(BUTTON), vec![]), (None, vec![])]);
+    }
+
+    #[test]
+    fn a_text_scale_is_told_once_and_builds_again() {
+        let now = Instant::now();
+        let mut ed = Editor::new(Springy::default());
+        assert!(ed.text_scale(1.0));
+        ed.build(0.0, now);
+        assert!(!ed.text_scale(1.0), "the same text scale again");
+        assert!(!ed.build(0.1, now));
+        assert!(ed.text_scale(1.5));
+        assert!(ed.build(0.2, now));
+        assert_eq!(ed.app.text_scales, [1.0, 1.5]);
     }
 
     #[test]

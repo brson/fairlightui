@@ -24,6 +24,7 @@ pub fn run(args: &Args, dress: &Dress, mut app: impl App) {
     }
 
     app.scheme(args.scheme.unwrap_or_default());
+    app.text_scale(args.text_scale());
     if let Some(window) = args.window() {
         app.window(Some(window));
     }

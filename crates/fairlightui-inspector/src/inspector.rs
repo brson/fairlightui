@@ -525,8 +525,14 @@ mod tests {
 
     /// Every font size the sidebar draws for `i`, in logical pixels.
     fn drawn_sizes(i: Inspector) -> Vec<f32> {
+        drawn_sizes_at(i, 1.0)
+    }
+
+    /// The same, at text scale `text`.
+    fn drawn_sizes_at(i: Inspector, text: f32) -> Vec<f32> {
         let window = i.window(LogicalSize::new(400.0, 200.0));
         let mut sidebar = crate::sidebar::Sidebar::open().unwrap_or_else(|e| panic!("{e}"));
+        sidebar.view().hosted_mut().set_text_scale(text);
         sidebar.inspect(&i);
         let (chrome, fit) = sidebar.scene(window, ScaleFactor::ONE, &mut FixedMetrics::default());
         let chrome = chrome.display.fitted(fit);
@@ -541,6 +547,21 @@ mod tests {
         out.sort_by(f32::total_cmp);
         out.dedup();
         out
+    }
+
+    #[test]
+    fn every_type_size_on_every_page_of_the_sidebar_follows_the_text_scale() {
+        // None written in pixels alone, which would stay small as the rest
+        // grew.
+        for mode in [Mode::Rig, Mode::Finish, Mode::Lighting] {
+            let i = Inspector { mode, ..opened() };
+            let (one, more) = (drawn_sizes(i.clone()), drawn_sizes_at(i, 1.5));
+            assert!(!one.is_empty(), "{mode:?} draws no text");
+            assert_eq!(one.len(), more.len(), "{mode:?}: {one:?} against {more:?}");
+            for (a, b) in one.iter().zip(&more) {
+                assert!((b - a * 1.5).abs() < 1e-3, "{mode:?}: {a} did not follow: {one:?} {more:?}");
+            }
+        }
     }
 
     #[test]

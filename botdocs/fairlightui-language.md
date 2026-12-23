@@ -361,7 +361,8 @@ before the scene is built, through `App::pointer`, and no controller hears of th
 `enabled` is the document's own: see [Turned off](#turned-off).
 
 `text_scale` is the host's, as the scheme is: the system's text size, or a
-size its user picked, through `Document::set_text_scale`. Nothing follows it
+size its user picked, through `App::text_scale` and
+`Document::set_text_scale`; the viewer's is `--text-scale`. Nothing follows it
 unless the document multiplies it in -- a type size, and the height of a box
 that holds a line of type -- so a `size = 10px` stays ten pixels at any text
 scale, and a library makes its type follow it by defining its sizes once,

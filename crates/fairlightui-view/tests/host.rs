@@ -22,7 +22,7 @@ fn try_args(list: &[&str]) -> Result<Args, String> {
 fn a_flag_without_its_value_is_refused_rather_than_skipped() {
     // `--dump` last, with no file, used to leave the dump unasked for, and the
     // viewer opened a window instead of writing one.
-    for flag in ["--png", "--dump", "--layers", "--rig", "--display", "--zoom", "--size", "--frames", "--gamma", "--ui-scale", "--scheme", "--view"] {
+    for flag in ["--png", "--dump", "--layers", "--rig", "--display", "--zoom", "--size", "--frames", "--gamma", "--ui-scale", "--scheme", "--text-scale", "--view"] {
         let e = try_args(&["panel.fui", flag]).err().unwrap_or_else(|| panic!("`{flag}` with nothing after it"));
         assert!(e.contains(flag) && e.contains("needs a value"), "{e}");
         // And another flag where its value should be is the same mistake.
@@ -171,6 +171,16 @@ fn the_scheme_flag_is_read() {
     assert_eq!(args(&[]).scheme, None);
     let e = try_args(&["--scheme", "sepia"]).expect_err("no sepia");
     assert!(e.contains("`light` or `dark`"), "{e}");
+}
+
+#[test]
+fn the_text_scale_flag_is_read() {
+    assert_eq!(args(&["--text-scale", "1.5"]).text_scale(), 1.5);
+    assert_eq!(args(&[]).text_scale(), 1.0);
+    // One that would make text vanish is ignored, like a zoom of 0.
+    assert_eq!(args(&["--text-scale", "0"]).text_scale(), 1.0);
+    assert!(try_args(&["--text-scale", "big"]).is_err());
+    assert!(fairlightui_view::help().contains("--text-scale"));
 }
 
 #[test]

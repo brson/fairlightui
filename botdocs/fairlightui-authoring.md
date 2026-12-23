@@ -1022,6 +1022,7 @@ first: never open a window there.
 | `--size WxH` | exactly this size, overriding `--zoom` |
 | `--pixels` | draw at 1:1 and enlarge nearest-neighbour, for counting what a pixel holds; the zoom is physical pixels |
 | `--scheme light`, `--scheme dark` | rather than what the window system asks; a PNG or dump is dark without it |
+| `--text-scale N` | what `text_scale` reads: draw what follows the reader's text size N times as large |
 | `--rig K=V,...` | rig fields by their `lighting` names: `key_elevation=12deg,key_color=#ffe0c0` |
 | `--layers MASK` | the six shading switches, one character each, `0` for off, in the order KEY AMB SPEC RELIEF AO BLOOM: `100000` is the key alone |
 | `--view height` | the elevation field instead of the picture; see below |
