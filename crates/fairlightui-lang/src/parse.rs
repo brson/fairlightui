@@ -681,7 +681,7 @@ fn document(members: Vec<Member>) -> Result<Document, Diag> {
                     // Each entry is `name = { … }`: a named value, written the
                     // way a palette entry is, because that is what it is.
                     for p in block_props(e)? {
-                        let span = p.name_span;
+                        let (span, record) = (p.name_span, p.value.span);
                         let ExprKind::Record(fields) = p.value.kind else {
                             return Err(Diag::new(
                                 p.value.span,
@@ -693,7 +693,7 @@ fn document(members: Vec<Member>) -> Result<Document, Diag> {
                             .into_iter()
                             .map(|(name, value)| Prop { name, value, name_span: span, flow: None, ty: None })
                             .collect();
-                        doc.materials.push((p.name, props, span));
+                        doc.materials.push((p.name, props, span, record));
                     }
                 }
                 "scene" => {

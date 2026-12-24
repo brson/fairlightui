@@ -419,7 +419,7 @@ scene {
     let mut stack: Vec<Arc<Derived>> = sources.outline.written.iter().flat_map(|w| w.props.iter().filter_map(|f| f.derived.clone())).collect();
     let mut named = 0;
     while let Some(d) = stack.pop() {
-        if let fairlightui_core::source::How::Material { at, names } = &d.how
+        if let fairlightui_core::source::How::Material { at, names, .. } = &d.how
             && at.file.ends_with("doc.fui")
         {
             named += 1;

@@ -178,6 +178,10 @@ pub struct MaterialSource {
     /// The pattern, where it is written as a word: `noise`.
     pub texture: Option<Site>,
     pub grain: Option<GrainSource>,
+    /// Every field the definition writes, as a literal or not: one it does
+    /// not is its default, and can be written at `insert`.
+    pub written: Vec<Arc<str>>,
+    pub insert: Insertion,
 }
 
 /// A material's grain as its definition writes it.
@@ -283,12 +287,13 @@ pub struct Rig {
     pub insert: Insertion,
 }
 
-/// Where a field of a block goes that the block does not write, and what
-/// goes either side of it: a line of its own below the block's last field,
-/// or a block of its own where there is none.
-#[derive(Clone, PartialEq, Debug)]
+/// Where a field of a block or a record goes that it does not write, and
+/// what goes either side of it: a line of its own below its last field, or
+/// after it on its line, or a block of its own where there is none.
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Insertion {
-    /// Where, as a site with nothing in it.
+    /// Where, as a site with nothing in it; or, of a record with no field,
+    /// the whole record, which the field is written in place of.
     pub at: Site,
     pub before: Arc<str>,
     pub after: Arc<str>,
@@ -359,8 +364,9 @@ pub enum How {
     Word { at: Site, bound: Vec<Arc<str>> },
     /// A material named where it is written, and every name of a material
     /// that could be written there instead: an editor changes which.
-    /// `parts[0]` is its definition, a record of its fields.
-    Material { at: Site, names: Vec<Arc<str>> },
+    /// `parts[0]` is its definition, a record of its fields, and `insert`
+    /// where a field the definition does not write goes.
+    Material { at: Site, names: Vec<Arc<str>>, insert: Insertion },
     /// A name, and `parts[0]` what it is bound to.
     Name,
     /// An operator of its parts, as written: `*`, or `-` of one part.

@@ -629,12 +629,20 @@ fn meet(a: Place, b: Place) -> Place {
 pub fn material(d: &Derived, name: &str) -> Option<MaterialSource> {
     let mut stack = vec![d];
     while let Some(d) = stack.pop() {
-        if let How::Material { at, .. } = &d.how
+        if let How::Material { at, insert, .. } = &d.how
             && *at.text == *name
         {
             let def = &d.parts[0];
             let How::Record(keys) = &def.how else { unreachable!("a material is defined by a record") };
-            let mut m = MaterialSource { name: at.text.clone(), at: at.clone(), fields: Vec::new(), texture: None, grain: None };
+            let mut m = MaterialSource {
+                name: at.text.clone(),
+                at: at.clone(),
+                fields: Vec::new(),
+                texture: None,
+                grain: None,
+                written: keys.clone(),
+                insert: insert.clone(),
+            };
             for (k, p) in keys.iter().zip(&def.parts) {
                 match (&**k, &p.how) {
                     ("texture", How::Word { at: site, .. }) => m.texture = Some(site.clone()),

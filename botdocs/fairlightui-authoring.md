@@ -1061,14 +1061,18 @@ the chosen literal, which reloads and redraws: a colour by CIE L*, C* and
 hue, held to what reflectance allows; a number across where its place says
 it is usefully moved, or across a range about it; a boolean by TRUE and
 FALSE; a material's name by the names in scope; a word, `align = center`,
-by the others its place takes, less any bound to something where it is written,
-which written there would read the binding. Below them are the material's own controls,
-for what its `materials` entry writes: a switch of patterns for its
+by the others its place takes, less any bound to something where it is
+written, which written there would read the binding. Below them are the
+material's own controls, one for every field: a switch of patterns for its
 `texture`, a switch of `radial` and `linear` for its `grain`, which made
 linear is written `linear(0deg)`, and a slider for each number and for a
-linear grain's angle. A field the entry does not write has no control, since
-the page rewrites and adds nothing: `swatches/materials.fui` writes every
-field for that reason. Editing a literal an
+linear grain's angle. A field the entry does not write shows its default,
+its slider labelled `default`, and is written the first time it is moved:
+on a line of its own below the entry's last field where that ends its line,
+after it on its line where something follows, as `{ sheen = 0.3 }` in place
+of an entry with none. A gesture is one step, so an undo takes the field
+back out. A field the entry writes as something other than a literal or a
+word, `roughness = k * 2`, has no control. Editing a literal an
 alias reads edits everything else that reads it, which is the point of the
 alias, and the tree says how many other elements it reaches. A theme role is
 written in the prelude, so picking an unthemed control and moving its

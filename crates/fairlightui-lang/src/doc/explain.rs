@@ -18,9 +18,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use fairlightui_core::material::MaterialId;
-use fairlightui_core::source::{Derived, How, Site};
+use fairlightui_core::source::{Derived, How, Insertion, Site};
 
-use crate::ast::{Expr, ExprKind};
+use crate::ast::{Expr, ExprKind, Prop};
 use crate::check::every_word;
 use crate::diag::Span;
 use crate::env::{Env, FUNCTIONS, Inputs, Instance, Model, eval};
@@ -138,10 +138,10 @@ pub(super) fn made(prog: &Program, e: &Expr, written: Arc<str>, env: &Env<'_>) -
         ExprKind::Name(n) => match env.get(n) {
             // A material by its name, which the materials in scope could be,
             // made of its definition.
-            Some(Value::Material(id)) if env.explained(n).is_none() => node(
-                How::Material { at: site(prog, m, e.span), names: env.materials_named() },
-                vec![definition(prog, id)],
-            ),
+            Some(Value::Material(id)) if env.explained(n).is_none() => {
+                let (definition, insert) = definition(prog, id);
+                node(How::Material { at: site(prog, m, e.span), names: env.materials_named(), insert }, vec![definition])
+            }
             // A binding nothing explained has no parts: one bound where the
             // pass was not explaining.
             Some(_) => node(How::Name, env.explained(n).into_iter().collect()),
@@ -247,22 +247,45 @@ pub(super) fn made(prog: &Program, e: &Expr, written: Arc<str>, env: &Env<'_>) -
 
 /// How the material `id` was defined: a record of the fields its entry in a
 /// `materials` block writes, each explained in the scope load evaluated it
-/// in, which binds nothing.
-fn definition(prog: &Program, id: MaterialId) -> Arc<Derived> {
+/// in, which binds nothing; and where a field it does not write goes.
+fn definition(prog: &Program, id: MaterialId) -> (Arc<Derived>, Insertion) {
     let &(_, mi, entry) =
         prog.material_defs.iter().find(|(m, ..)| *m == id).expect("every material is made by a definition");
-    let (name, props, span) = &prog.modules[mi].ast.materials[entry];
+    let (name, props, span, record) = &prog.modules[mi].ast.materials[entry];
     let empty = Model::new();
     let mut env = Env::new(Inputs::at(&empty, 0.0));
     env.instance = Rc::new(Instance { module: mi, ..Instance::default() });
-    Arc::new(Derived {
+    let derived = Arc::new(Derived {
         written: site(prog, mi, *span).text,
         value: Arc::from(name.as_str()),
         bare: false,
         how: How::Record(props.iter().map(|p| Arc::from(p.name.as_str())).collect()),
         parts: props.iter().map(|p| explain(prog, &p.value, &env)).collect(),
         untaken: Vec::new(),
-    })
+    });
+    (derived, insertion(prog, mi, props, *record))
+}
+
+/// Where a field goes that the material whose fields are `props`, its
+/// record written at `record` in module `mi`, does not write: a line of its
+/// own below the last field where that ends its line, at that line's
+/// indent; after it on its line where something follows it there; and in
+/// place of the record where it has none.
+fn insertion(prog: &Program, mi: usize, props: &[Prop], record: Span) -> Insertion {
+    let src = prog.modules[mi].src.as_str();
+    let at = |start: usize, end: usize| site(prog, mi, Span { start, end });
+    let Some(last) = props.last() else {
+        return Insertion { at: at(record.start, record.end), before: "{ ".into(), after: " }".into() };
+    };
+    let end = last.value.span.end;
+    let line_end = src[end..].find('\n').map_or(src.len(), |i| end + i);
+    let rest = src[end..line_end].trim();
+    if rest.is_empty() || rest.starts_with("//") {
+        let line = &src[src[..last.value.span.start].rfind('\n').map_or(0, |i| i + 1)..];
+        let indent = &line[..line.len() - line.trim_start().len()];
+        return Insertion { at: at(line_end, line_end), before: format!("\n{indent}").into(), after: "".into() };
+    }
+    Insertion { at: at(end, end), before: ", ".into(), after: "".into() }
 }
 
 /// Whether `base` indexed is a model slot read by a computed name, or an

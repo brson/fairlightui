@@ -60,8 +60,9 @@ pub struct Document {
     /// The same three written for one scheme, `theme light { … }`, indexed
     /// by `Scheme::index`.
     pub schemes: [Blocks; 2],
-    /// Extra materials, by name, added to the standard table.
-    pub materials: Vec<(String, Vec<Prop>, Span)>,
+    /// Extra materials, by name, added to the standard table: each name,
+    /// its fields, where its name is written and where its record is.
+    pub materials: Vec<(String, Vec<Prop>, Span, Span)>,
     /// The state the document owns, with its initial value. Used as a
     /// component, these are the slots a caller may bind, and which way each
     /// carries state. Each says its type.

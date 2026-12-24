@@ -2227,7 +2227,7 @@ pub fn document(
     for b in blocks() {
         fields(&scope, &b.lighting, schema::LIGHTING, "the rig has no", &mut out);
     }
-    for (_, props, _) in &ast.materials {
+    for (_, props, ..) in &ast.materials {
         fields(&scope, props, schema::MATERIAL, "a material has no", &mut out);
     }
 
@@ -2630,7 +2630,7 @@ fn generics(ast: &ast::Document, uses: &[(&str, &Component<'_>)]) -> Generics {
         b.palette.iter().for_each(|(_, e)| u.expr(e));
         b.lighting.iter().chain(&b.theme).for_each(|p| u.expr(&p.value));
     }
-    for (_, props, _) in &ast.materials {
+    for (_, props, ..) in &ast.materials {
         props.iter().for_each(|p| u.expr(&p.value));
     }
     if let Some(scene) = &ast.scene {

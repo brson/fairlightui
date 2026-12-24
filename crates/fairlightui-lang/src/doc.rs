@@ -1065,7 +1065,7 @@ impl Document {
             .flat_map(|mi| self.prog.modules[mi].ast.materials.iter().enumerate().map(move |(i, x)| (mi, i, x.clone())))
             .collect();
         let mut own: Vec<Vec<(String, MaterialId)>> = vec![Vec::new(); self.prog.modules.len()];
-        for (mi, entry, (name, props, _)) in &all {
+        for (mi, entry, (name, props, ..)) in &all {
             let mi = *mi;
             current.set(mi);
             let mut m = Material {

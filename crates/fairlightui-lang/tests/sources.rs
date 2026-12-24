@@ -148,6 +148,55 @@ scene {
     assert_eq!(defined(&scene, d).grain, None);
 }
 
+/// A field a material's definition does not write goes below its last
+/// field where that ends its line, at its indent; after it on its line
+/// where something follows; and in place of a record with none. Each is a
+/// document that loads with the field.
+#[test]
+fn a_field_a_material_does_not_write_goes_where_its_record_takes_it() {
+    let doc = r#"materials {
+  a = { roughness = 0.4 }
+  b = {
+    roughness = 0.4, metallic = 0 // dull
+  }
+  c = {}
+}
+
+scene {
+  size = (100px, 20px)
+  row {
+    stack { w = 20px; finish = { albedo = #808080, material = a } }
+    stack { w = 20px; finish = { albedo = #808080, material = b } }
+    stack { w = 20px; finish = { albedo = #808080, material = c } }
+  }
+}
+"#;
+    let path = dir("insert").join("doc.fui");
+    std::fs::write(&path, doc).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    hosted.set_sources(true);
+    let scene = frame(&mut hosted);
+    let keys: Vec<Key> = fills(&scene).iter().map(|(k, _)| *k).collect();
+    let [a, b, c] = keys[..] else { panic!("three patches, not {}", keys.len()) };
+    let written = [
+        (a, "  a = { roughness = 0.4, sheen = 0.3 }\n"),
+        (b, "  b = {\n    roughness = 0.4, metallic = 0 // dull\n    sheen = 0.3\n  }\n"),
+        (c, "  c = { sheen = 0.3 }\n"),
+    ];
+    for (key, now) in written {
+        let m = defined(&scene, key);
+        assert_eq!(m.written.is_empty(), m.name.as_ref() == "c", "{:?}", m.written);
+        let text = m.insert.edit("sheen", "0.3").apply(doc).expect("where it says");
+        assert!(text.contains(now), "{text}");
+        let path = dir(&format!("insert_{}", m.name)).join("doc.fui");
+        std::fs::write(&path, &text).unwrap();
+        let doc = Document::open(&path).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        let scene = doc.scene(0.0, &mut FixedMetrics::default()).unwrap();
+        let sheen = scene.materials.iter().find(|x| *x.name == *m.name).expect("the material").sheen;
+        assert_eq!(sheen, 0.3, "{text}");
+    }
+}
+
 #[test]
 fn an_edit_is_drawn_at_once_and_written_when_committed() {
     let path = dir("rewrite").join("doc.fui");

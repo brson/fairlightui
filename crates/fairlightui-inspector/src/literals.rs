@@ -166,7 +166,7 @@ fn materials_named(d: &Derived) -> Vec<(Site, Vec<Arc<str>>)> {
     let mut out = Vec::new();
     let mut stack = vec![d];
     while let Some(d) = stack.pop() {
-        if let How::Material { at, names } = &d.how {
+        if let How::Material { at, names, .. } = &d.how {
             out.push((at.clone(), names.clone()));
         }
         stack.extend(d.parts.iter().map(|p| &**p));

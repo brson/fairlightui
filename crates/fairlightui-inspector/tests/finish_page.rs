@@ -48,6 +48,11 @@ scene {
 
 /// The window, at one device pixel per logical one.
 const WINDOW: LogicalSize = LogicalSize::new(1000.0, 760.0);
+
+/// A window the whole finish page fits in, a material's every slider
+/// included: the host presses where a control is drawn, not where the page
+/// has scrolled it.
+const TALL: LogicalSize = LogicalSize::new(1000.0, 1400.0);
 const UNIT: ScaleFactor = ScaleFactor::ONE;
 
 fn file(name: &str) -> PathBuf {
@@ -245,8 +250,12 @@ fn picking_a_patch_finds_where_its_colour_and_material_are_written() {
     assert!(v.title.starts_with("STACK  doc.fui:"), "{}", v.title);
     assert!(v.albedo.contains("#4b4b4b  doc.fui:2"), "{}", v.albedo);
     assert!(v.material.contains("paint  doc.fui:"), "{}", v.material);
+    // Every field the material has, those its definition does not write
+    // at their defaults.
     let labels: Vec<&str> = v.sliders.iter().map(|s| s.label.as_str()).collect();
-    assert_eq!(labels, ["L*", "C*", "HUE", "ROUGHNESS", "METALLIC", "SPECULAR"]);
+    assert_eq!(&labels[..7], ["L*", "C*", "HUE", "ROUGHNESS", "METALLIC", "SPECULAR", "ANISOTROPY  default"]);
+    assert_eq!(labels.len(), 3 + 15 + 1, "{labels:?}");
+    assert_eq!(labels.last(), Some(&"GRAIN ANGLE  default"));
 
     // The second, and then the backdrop, whose colour is written in place.
     host.pick(Point::new(120.0, 50.0));
@@ -1182,6 +1191,7 @@ fn a_materials_pattern_and_grain_are_switched_and_its_angle_slid() {
 
     let path = file_of("grain", GRAINED);
     let mut host = Host::open(&path);
+    host.window = TALL;
     host.pick(Point::new(40.0, 50.0));
     let v = host.view();
     assert_eq!(v.textures, ["none", "noise", "streaks", "dimples", "pebbles"]);
@@ -1240,4 +1250,69 @@ fn a_word_is_not_switched_to_a_name_bound_where_it_is_written() {
     assert_eq!(v.named, Some(1));
     host.press("left");
     assert!(host.view().props.iter().any(|p| p.name == "align" && p.value == "left"), "{:?}", host.view().props);
+}
+
+/// A field the material's definition does not write is at its default,
+/// and dragged is written after its last field, once: the drags after it
+/// rewrite it, and an undo takes it back out.
+#[test]
+fn a_field_a_material_does_not_write_is_written_when_moved() {
+    let path = file("unwritten");
+    let mut host = Host::open(&path);
+    host.window = TALL;
+    host.pick(Point::new(40.0, 50.0));
+    let sheen = |host: &Host| host.view().sliders.iter().find(|s| s.label == "SHEEN" || s.label == "SHEEN  default").map(|s| (s.label.clone(), s.at)).unwrap();
+    assert_eq!(sheen(&host), ("SHEEN  default".to_string(), 0.0));
+    assert_eq!(first_material(&host).sheen, 0.0);
+
+    host.drag("SHEEN  default", 60.0);
+    let once = first_material(&host).sheen;
+    assert!(once > 0.0, "the sheen did not move: {once}");
+    let (label, at) = sheen(&host);
+    assert_eq!(label, "SHEEN");
+    assert!(at > 0.0, "{at}");
+    host.drag("SHEEN", 30.0);
+    assert!(first_material(&host).sheen > once, "the written field was not dragged on");
+
+    host.press("UNDO");
+    assert_eq!(first_material(&host).sheen, once);
+    host.press("UNDO");
+    assert_eq!(first_material(&host).sheen, 0.0, "the field taken back out");
+    assert_eq!(sheen(&host).0, "SHEEN  default");
+    host.press("REDO");
+    host.press("COMMIT");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(text.matches("sheen").count(), 1, "{text}");
+    assert!(text.contains(&format!("paint = {{ roughness = 1, metallic = 0, specular = 0, sheen = {}", once)), "{text}");
+}
+
+/// A material's pattern and grain its definition does not write are their
+/// defaults, `none` and `linear`, and switched or slid are written.
+#[test]
+fn a_pattern_and_a_grain_a_material_does_not_write_are_written_when_switched() {
+    use fairlightui_core::material::Grain;
+    use fairlightui_core::texture::Pattern;
+
+    let path = file("unwritten_words");
+    let mut host = Host::open(&path);
+    host.window = TALL;
+    host.pick(Point::new(40.0, 50.0));
+    let v = host.view();
+    assert_eq!((v.texture, v.grain), (Some(0), Some(1)));
+    assert_eq!(first_material(&host).grain, Grain::Linear(0.0));
+
+    // The default, chosen, writes nothing.
+    host.press("none");
+    assert_eq!(host.sidebar.drafted(), "nothing uncommitted");
+    host.press("noise");
+    assert_eq!(first_material(&host).texture.pattern, Pattern::Noise);
+    host.drag("GRAIN ANGLE  default", 60.0);
+    let Grain::Linear(a) = first_material(&host).grain else { panic!("the grain is linear") };
+    assert!(a > 0.0, "the angle did not move: {a}");
+    host.press("radial");
+    assert_eq!(first_material(&host).grain, Grain::Radial);
+
+    host.press("COMMIT");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("specular = 0, texture = noise, grain = radial }"), "{text}");
 }

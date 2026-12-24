@@ -11,11 +11,14 @@
 //! slider moved on the page is turned into a [`SourceEdit`] of one of those
 //! literals, which the app makes in the file and reloads, and the next
 //! scene shows. So is a switch of the material's texture's pattern or its
-//! grain, where its definition writes them.
+//! grain. A material field its definition does not write has a control at
+//! its default all the same, and moved is written where the definition
+//! takes a field ([`Insertion`]).
 //!
 //! Until that scene arrives the page holds what was sent: the literals it
 //! rewrote, moved by every edit sent, its own or another's, and the values
-//! it asked for. A scene built before the last revision sent arrived says
+//! it asked for, and a field it wrote where it knows it to be, since it
+//! wrote it. A scene built before the last revision sent arrived says
 //! nothing new and is not read for the pick.
 //!
 //! What the finish was made of is shown as a tree, down to every literal
@@ -38,7 +41,7 @@ use fairlightui_core::geom::Point;
 use fairlightui_core::hit::element_at;
 use fairlightui_core::material::Material;
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{Derived, GrainSource, MaterialSource, Revision, Site, SourceEdit, Sources};
+use fairlightui_core::source::{Derived, GrainSource, Insertion, MaterialSource, Revision, Site, SourceEdit, Sources};
 use fairlightui_lang::literal::{self, Literal};
 use fairlightui_lang::schema::{self, Prop, Want};
 use fairlightui_lang::unit::Unit;
@@ -72,8 +75,7 @@ impl Field {
 
     /// What the language says of the field.
     fn spec(&self) -> &'static schema::PropSpec {
-        let spec = schema::MATERIAL.iter().find(|p| p.name == self.prop);
-        spec.unwrap_or_else(|| panic!("`{}` is a material field", self.name()))
+        spec(self.prop)
     }
 
     /// Where the slider runs: from 0 to 1 for a fraction, and over its span
@@ -88,6 +90,24 @@ impl Field {
         self.spec().want == Want::Int
     }
 
+    /// What the field is where a definition does not write it.
+    fn default(&self) -> f32 {
+        match self.spec().default {
+            schema::Default_::Ratio(v) | schema::Default_::Length(v) => v,
+            other => unreachable!("a numeric material field's default is a number, not {other:?}"),
+        }
+    }
+
+    /// The literal that writes `v` for the field, new, where nothing was
+    /// written: a length in pixels, and a whole number whole.
+    fn literal(&self, v: f32) -> Literal {
+        match self.spec().want {
+            Want::Int => Literal::Int(v.round() as i64),
+            Want::Length => Literal::Num(step(v, ""), Unit::Px),
+            _ => Literal::Num(step(v, ""), Unit::None),
+        }
+    }
+
     /// The unit the slider shows.
     pub fn unit(&self) -> &'static str {
         match self.spec().want {
@@ -99,19 +119,32 @@ impl Field {
 
 /// The words the material field `prop` takes.
 fn words(prop: Prop) -> &'static [&'static str] {
-    let spec = schema::MATERIAL.iter().find(|p| p.name == prop).expect("a material field");
-    schema::words(spec.want)
+    schema::words(spec(prop).want)
+}
+
+/// The word the material field `prop` is where a definition does not
+/// write it.
+fn default_word(prop: Prop) -> &'static str {
+    match spec(prop).default {
+        schema::Default_::Name(w) => w,
+        other => unreachable!("`{}` defaults to a word, not {other:?}", prop.name()),
+    }
+}
+
+/// What the language says of the material field `prop`.
+fn spec(prop: Prop) -> &'static schema::PropSpec {
+    schema::MATERIAL.iter().find(|p| p.name == prop).expect("a material field")
 }
 
 /// Where a linear grain's slider runs, in degrees: a grain is an
 /// orientation, so half a turn is every one.
 const GRAIN_ANGLE: (f32, f32) = (0.0, 180.0);
 
-/// One of the material's sliders: a numeric field, by its index in the
-/// source's fields and its place in [`FIELDS`], or a linear grain's angle.
+/// One of the material's sliders: a numeric field, written or not, or a
+/// linear grain's angle.
 #[derive(Clone, Copy)]
 enum Knob {
-    Field(usize, &'static Field),
+    Field(&'static Field),
     Angle,
 }
 
@@ -221,6 +254,9 @@ struct Finished {
     albedo: Option<Site>,
     emission: Option<Site>,
     material: Option<(MaterialSource, Material)>,
+    /// Where a field the material's definition does not write goes, until
+    /// an edit across it leaves the page waiting for a scene to say.
+    insert: Option<Insertion>,
     /// What the finish was made of.
     tree: Tree,
 }
@@ -302,21 +338,78 @@ impl Finished {
                     },
                 };
             }
+            self.insert = self.insert.take().and_then(|i| inserted(m, i, edit));
         }
     }
 
-    /// The material's sliders: the fields the page can move, then a linear
-    /// grain's angle where it is written as a literal.
+    /// The material's sliders: every numeric field the definition writes as
+    /// a literal or does not write, then a linear grain's angle where it is
+    /// written as a literal, as `linear` or not at all.
     fn knobs(&self) -> Vec<Knob> {
         let Some((m, _)) = &self.material else { return Vec::new() };
-        let fields = m
-            .fields
-            .iter()
-            .enumerate()
-            .filter_map(|(i, (name, ..))| FIELDS.iter().find(|f| f.name() == &**name).map(|f| Knob::Field(i, f)));
-        let angle = matches!(m.grain, Some(GrainSource::Linear { angle: Some(_), .. })).then_some(Knob::Angle);
-        fields.chain(angle).collect()
+        let fields = FIELDS.iter().filter(|f| literal_of(m, f).is_some() || !written(m, f.name())).map(Knob::Field);
+        let angle = match &m.grain {
+            Some(GrainSource::Linear { angle: Some(_), .. }) => true,
+            Some(GrainSource::Linear { at, angle: None }) => *at.text == *"linear",
+            Some(GrainSource::Radial(_)) => false,
+            None => !written(m, "grain"),
+        };
+        fields.chain(angle.then_some(Knob::Angle)).collect()
     }
+}
+
+/// Where `m` writes the numeric field `f` as a literal, by its index in its
+/// fields.
+fn literal_of(m: &MaterialSource, f: &Field) -> Option<usize> {
+    m.fields.iter().position(|(name, ..)| **name == *f.name())
+}
+
+/// Whether `m`'s definition writes the field `name`, as a literal or not.
+fn written(m: &MaterialSource, name: &str) -> bool {
+    m.written.iter().any(|w| **w == *name)
+}
+
+/// The insertion `ins` once `edit` is made, with the field the edit wrote
+/// there, where it is one, read into `m`: a field written at the insertion
+/// is where the page knows it to be, since it wrote it, and the next goes
+/// after it. An edit across the insertion, or another written there, leaves
+/// none until a scene says where.
+fn inserted(m: &mut MaterialSource, ins: Insertion, edit: &SourceEdit) -> Option<Insertion> {
+    let at = &ins.at;
+    if edit.file != at.file {
+        return Some(ins);
+    }
+    if (edit.start, edit.end) == (at.start, at.end) {
+        let field = edit.now.strip_prefix(&*ins.before)?.strip_suffix(&*ins.after)?;
+        let (name, value) = field.split_once(" = ")?;
+        let start = edit.start + (ins.before.len() + name.len() + " = ".len()) as u32;
+        let line = at.line + ins.before.matches('\n').count() as u32;
+        let site = Site { start, end: start + value.len() as u32, line, text: Arc::from(value), ..at.clone() };
+        match name {
+            "texture" => m.texture = Some(site),
+            "grain" => m.grain = Some(regrained(site)),
+            _ if FIELDS.iter().any(|f| f.name() == name) => {
+                let v = match Literal::read(value) {
+                    Literal::Int(n) => n as f32,
+                    Literal::Num(v, _) => v,
+                    other => unreachable!("a numeric field is written a number, not {other:?}"),
+                };
+                m.fields.push((Arc::from(name), v, site));
+            }
+            _ => return None,
+        }
+        m.written.push(Arc::from(name));
+        // A record that had no field has one now, which the next follows.
+        let end = edit.start + (ins.before.len() + field.len()) as u32;
+        let before = if ins.after.is_empty() { ins.before.clone() } else { Arc::from(", ") };
+        let at = Site { start: end, end, line, text: Arc::from(""), ..at.clone() };
+        return Some(Insertion { at, before, after: Arc::from("") });
+    }
+    let across = match at.start == at.end {
+        true => edit.start < at.start && at.start < edit.end,
+        false => edit.start < at.end && at.start < edit.end,
+    };
+    (!across).then(|| Insertion { at: at.after(edit), ..ins.clone() })
 }
 
 /// The finish page's state: what is picked in the viewed scene, what its
@@ -448,6 +541,7 @@ impl Picker {
                 finish,
                 albedo: made.albedo.clone(),
                 emission: made.emission.clone(),
+                insert: material.as_ref().map(|(m, _)| m.insert.clone()),
                 material,
                 tree,
             }
@@ -509,26 +603,44 @@ impl Picker {
         } else {
             let n = normalized.clamp(0.0, 1.0);
             let i = i - literal;
-            let (at, f) = match *pick.knobs().get(i)? {
-                Knob::Field(at, f) => (at, f),
+            let f = match *pick.knobs().get(i)? {
+                Knob::Field(f) => f,
                 Knob::Angle => {
                     let (m, _) = pick.material.as_mut().expect("it has a grain");
-                    let Some(GrainSource::Linear { angle: Some((v, site)), .. }) = &mut m.grain else { unreachable!("an angle's knob") };
                     let (lo, hi) = GRAIN_ANGLE;
-                    let text = Literal::Num(step(lo + n * (hi - lo), &site.text), Unit::Deg).write(&site.text);
-                    if text == *site.text {
-                        return None;
-                    }
-                    let edit = site.edit(text);
-                    let Literal::Num(now, _) = Literal::read(&edit.now) else { unreachable!("an angle") };
-                    *v = now;
-                    return Some(edit);
+                    let angle = |like: &str| Literal::Num(step(lo + n * (hi - lo), like), Unit::Deg).write(like);
+                    return match &mut m.grain {
+                        Some(GrainSource::Linear { angle: Some((v, site)), .. }) => {
+                            let text = angle(&site.text);
+                            if text == *site.text {
+                                return None;
+                            }
+                            let edit = site.edit(text);
+                            let Literal::Num(now, _) = Literal::read(&edit.now) else { unreachable!("an angle") };
+                            *v = now;
+                            Some(edit)
+                        }
+                        // `linear`, or no grain, which is `linear`, written
+                        // with the angle, which the page then holds.
+                        Some(GrainSource::Linear { at, angle: None }) => Some(at.edit(format!("linear({})", angle("")))),
+                        None => Some(pick.insert.as_ref()?.edit("grain", &format!("linear({})", angle("")))),
+                        Some(GrainSource::Radial(_)) => unreachable!("a radial grain has no angle"),
+                    };
                 }
             };
             let (m, _) = pick.material.as_mut().expect("it has fields");
-            let site = &m.fields[at].2;
             let (lo, hi) = f.bounds();
             let v = lo + n * (hi - lo);
+            // A field the definition does not write is written at the
+            // insertion, unless it would be written as its default.
+            let Some(at) = literal_of(m, f) else {
+                let text = f.literal(v).write("");
+                if text == f.literal(f.default()).write("") {
+                    return None;
+                }
+                return Some(pick.insert.as_ref()?.edit(f.name(), &text));
+            };
+            let site = &m.fields[at].2;
             // A field is a number written as a whole one or with its unit:
             // `4px` stays in pixels, and a whole one stays whole while it is.
             let new = match Literal::read(&site.text) {
@@ -571,17 +683,29 @@ impl Picker {
     /// The material's texture's pattern set to the `i`th of
     /// [`View::textures`]: the edit, if it changes what is written.
     pub fn texture(&mut self, i: usize) -> Option<SourceEdit> {
-        let site = self.material()?.texture.as_ref()?;
+        let (m, insert) = self.material()?;
         let now = words(Prop::Texture)[i];
-        (*site.text != *now).then(|| site.edit(now.to_string()))
+        match &m.texture {
+            Some(site) => (*site.text != *now).then(|| site.edit(now.to_string())),
+            None if written(m, "texture") => None,
+            None if now == default_word(Prop::Texture) => None,
+            None => Some(insert?.edit("texture", now)),
+        }
     }
 
     /// The material's grain set to the `i`th of [`View::grains`]: the edit,
     /// if it changes what is written. A grain made linear is written with
     /// its angle, so the page has a slider for it.
     pub fn grain(&mut self, i: usize) -> Option<SourceEdit> {
-        let grain = self.material()?.grain.as_ref()?;
-        let now = match (words(Prop::Grain)[i], grain) {
+        let (m, insert) = self.material()?;
+        let now = words(Prop::Grain)[i];
+        let Some(grain) = &m.grain else {
+            return match written(m, "grain") || now == default_word(Prop::Grain) {
+                true => None,
+                false => Some(insert?.edit("grain", now)),
+            };
+        };
+        let now = match (now, grain) {
             ("radial", GrainSource::Radial(_)) | ("linear", GrainSource::Linear { .. }) => return None,
             ("radial", _) => "radial",
             ("linear", _) => "linear(0deg)",
@@ -591,13 +715,14 @@ impl Picker {
     }
 
     /// The source of the material the picked finish was made with, while
-    /// the finish is shown.
-    fn material(&self) -> Option<&MaterialSource> {
+    /// the finish is shown, and where a field it does not write goes.
+    fn material(&self) -> Option<(&MaterialSource, Option<&Insertion>)> {
         let pick = self.pick.as_ref()?;
         if property(pick, self.prop.as_ref()).is_some() {
             return None;
         }
-        pick.finish.as_ref()?.material.as_ref().map(|(m, _)| m)
+        let f = pick.finish.as_ref()?;
+        f.material.as_ref().map(|(m, _)| (m, f.insert.as_ref()))
     }
 
     /// `revision` was sent, the page's own or another's: everything held
@@ -695,15 +820,21 @@ impl Picker {
         let source = f.material.as_ref().map(|(m, _)| m);
         for knob in f.knobs() {
             let m = source.expect("it has knobs");
+            // A field the definition does not write is at its default, and
+            // says so.
             let (label, unit, v, (lo, hi)) = match knob {
-                Knob::Field(at, field) => (field.label, field.unit(), m.fields[at].1, field.bounds()),
-                Knob::Angle => {
-                    let Some(GrainSource::Linear { angle: Some((v, _)), .. }) = &m.grain else { unreachable!("an angle's knob") };
-                    ("GRAIN ANGLE", "deg", *v, GRAIN_ANGLE)
-                }
+                Knob::Field(f) => match literal_of(m, f) {
+                    Some(at) => (f.label.to_string(), f.unit(), m.fields[at].1, f.bounds()),
+                    None => (format!("{}  default", f.label), f.unit(), f.default(), f.bounds()),
+                },
+                Knob::Angle => match &m.grain {
+                    Some(GrainSource::Linear { angle: Some((v, _)), .. }) => ("GRAIN ANGLE".to_string(), "deg", *v, GRAIN_ANGLE),
+                    Some(GrainSource::Linear { .. }) => ("GRAIN ANGLE".to_string(), "deg", 0.0, GRAIN_ANGLE),
+                    _ => ("GRAIN ANGLE  default".to_string(), "deg", 0.0, GRAIN_ANGLE),
+                },
             };
             sliders.push(Slider {
-                label: label.to_string(),
+                label,
                 unit: unit.to_string(),
                 lo,
                 hi,
@@ -711,26 +842,25 @@ impl Picker {
                 at: ((v - lo) / (hi - lo)).clamp(0.0, 1.0),
             });
         }
-        let listed = |prop: Prop, at: Option<&Site>| match at {
-            Some(site) => {
-                let all = words(prop);
-                (all.iter().map(|w| w.to_string()).collect(), all.iter().position(|w| **w == *site.text))
+        // A switch of the words a field could be, and which it is: what is
+        // written, or its default where nothing is. A field written as
+        // something else has none.
+        let listed = |prop: Prop, is: Option<&str>| {
+            let all = words(prop);
+            let is = is.or_else(|| source.filter(|m| !written(m, prop.name())).map(|_| default_word(prop)));
+            match is {
+                Some(is) => (all.iter().map(|w| w.to_string()).collect(), all.iter().position(|w| *w == is)),
+                None => (Vec::new(), None),
             }
-            None => (Vec::new(), None),
         };
-        let (textures, texture) = listed(Prop::Texture, source.and_then(|m| m.texture.as_ref()));
-        let grain = source.and_then(|m| m.grain.as_ref());
-        let grains = match grain {
-            Some(_) => words(Prop::Grain).iter().map(|w| w.to_string()).collect(),
-            None => Vec::new(),
-        };
-        let grain = grain.map(|g| {
-            let kind = match g {
+        let (textures, texture) = listed(Prop::Texture, source.and_then(|m| m.texture.as_ref()).map(|s| &*s.text));
+        let (grains, grain) = listed(
+            Prop::Grain,
+            source.and_then(|m| m.grain.as_ref()).map(|g| match g {
                 GrainSource::Radial(_) => "radial",
                 GrainSource::Linear { .. } => "linear",
-            };
-            words(Prop::Grain).iter().position(|w| *w == kind).expect("a grain is one of its words")
-        });
+            }),
+        );
         View {
             title: format!("{}  {}", p.element.to_uppercase(), f.at.place()),
             finish: true,
@@ -770,6 +900,97 @@ fn shown<'a>(pick: &'a Pick, prop: Option<&Arc<str>>) -> Option<(&'a Tree, Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A material written `text`, where `insert` says, as a page holds it
+    /// before any field is read.
+    fn holding(text: &str, at: std::ops::Range<usize>, before: &str, after: &str) -> (MaterialSource, Insertion) {
+        let site = |r: std::ops::Range<usize>| Site {
+            file: Arc::from("doc.fui"),
+            start: r.start as u32,
+            end: r.end as u32,
+            line: 1,
+            text: Arc::from(&text[r]),
+        };
+        let m = MaterialSource {
+            name: Arc::from("m"),
+            at: site(0..1),
+            fields: Vec::new(),
+            texture: None,
+            grain: None,
+            written: Vec::new(),
+            insert: Insertion { at: site(at.clone()), before: Arc::from(before), after: Arc::from(after) },
+        };
+        let insert = m.insert.clone();
+        (m, insert)
+    }
+
+    /// `edit` made to `text`.
+    fn made(text: &str, edit: &SourceEdit) -> String {
+        edit.apply(text).expect("the edit is where it says")
+    }
+
+    /// Fields written one after another at the insertion, before any scene
+    /// says where they are, are each where the page says, and each can be
+    /// rewritten there: in a record with none, and after its last field.
+    #[test]
+    fn fields_written_where_a_material_takes_them_are_held_where_they_land() {
+        let mut text = "m = {}".to_string();
+        let (mut m, mut insert) = holding(&text, 4..6, "{ ", " }");
+        for (name, value) in [("sheen", "0.3"), ("texture", "noise"), ("grain", "linear(10deg)")] {
+            let edit = insert.edit(name, value);
+            text = made(&text, &edit);
+            insert = inserted(&mut m, insert, &edit).expect("the page's own field");
+        }
+        assert_eq!(text, "m = { sheen = 0.3, texture = noise, grain = linear(10deg) }");
+        let (_, v, sheen) = &m.fields[0];
+        assert_eq!((*v, &*sheen.text, &text[sheen.start as usize..sheen.end as usize]), (0.3, "0.3", "0.3"));
+        let texture = m.texture.as_ref().unwrap();
+        assert_eq!(&text[texture.start as usize..texture.end as usize], "noise");
+        let Some(GrainSource::Linear { angle: Some((a, angle)), .. }) = &m.grain else { panic!("{:?}", m.grain) };
+        assert_eq!((*a, &text[angle.start as usize..angle.end as usize]), (10.0, "10deg"));
+        assert_eq!(m.written, ["sheen", "texture", "grain"].map(Arc::from));
+
+        // The written field rewritten, which moves the insertion after it.
+        let edit = sheen.edit("0.75");
+        text = made(&text, &edit);
+        let insert = inserted(&mut m, insert, &edit).expect("an edit before it");
+        text = made(&text, &insert.edit("sheen_roughness", "0.2"));
+        assert_eq!(text, "m = { sheen = 0.75, texture = noise, grain = linear(10deg), sheen_roughness = 0.2 }");
+    }
+
+    /// A field written on a line of its own below the last, and the next
+    /// below it.
+    #[test]
+    fn fields_written_on_lines_of_their_own_follow_each_other() {
+        let mut text = "m = {\n    roughness = 0.4\n  }".to_string();
+        let end = text.find("0.4").unwrap() + 3;
+        let (mut m, mut insert) = holding(&text, end..end, "\n    ", "");
+        for (name, value) in [("sheen", "0.3"), ("metallic", "1")] {
+            let edit = insert.edit(name, value);
+            text = made(&text, &edit);
+            insert = inserted(&mut m, insert, &edit).expect("the page's own field");
+        }
+        assert_eq!(text, "m = {\n    roughness = 0.4\n    sheen = 0.3\n    metallic = 1\n  }");
+        assert_eq!(m.fields.iter().map(|(_, v, s)| (*v, s.line)).collect::<Vec<_>>(), [(0.3, 2), (1.0, 3)]);
+    }
+
+    /// An edit across the insertion, or another written there, leaves the
+    /// page none until a scene says where.
+    #[test]
+    fn an_edit_across_an_insertion_leaves_none() {
+        let text = "m = { roughness = 0.4 }";
+        let end = text.find("0.4").unwrap() + 3;
+        let (mut m, insert) = holding(text, end..end, ", ", "");
+        let across = SourceEdit { file: Arc::from("doc.fui"), start: 6, end: 23, was: Arc::from(&text[6..23]), now: "x".into() };
+        assert_eq!(inserted(&mut m, insert.clone(), &across), None);
+        let other = insert.at.edit(" // a note");
+        assert_eq!(inserted(&mut m, insert.clone(), &other), None);
+        assert!(m.written.is_empty() && m.fields.is_empty());
+        // One that ends where it is moves it.
+        let before = SourceEdit { file: Arc::from("doc.fui"), start: 18, end: 21, was: Arc::from("0.4"), now: "0.45".into() };
+        let moved = inserted(&mut m, insert, &before).expect("moved");
+        assert_eq!((moved.at.start, moved.at.end), (end as u32 + 1, end as u32 + 1));
+    }
 
     /// The page moves every numeric field a material has, in the order the
     /// schema has them, and each one's slider is what the language says of
