@@ -688,6 +688,19 @@ pub const LIGHTING: &[PropSpec] = &[
     prop(Prop::Normalize, Want::Bool, Default_::Bool(false)),
 ];
 
+/// The words a place wanting `want` takes, as words rather than names
+/// bound to something: a closed set's, and those of a place that takes a
+/// word or a form, `radial` or `linear(30deg)`. None for any other.
+pub fn words(want: Want) -> &'static [&'static str] {
+    match want {
+        Want::OneOf(words) => words,
+        Want::Profile => &["flat", "dome"],
+        Want::Grain => &["radial", "linear"],
+        Want::Motion | Want::Edge => &["none"],
+        _ => &[],
+    }
+}
+
 /// A material's fields. `doc.rs::prepare` reads these with a `match` today.
 ///
 /// Each number is a fraction or has a span, which the finish page's
@@ -698,7 +711,7 @@ pub const MATERIAL: &[PropSpec] = &[
     prop(Prop::Metallic, Want::Ratio, Default_::Ratio(0.0)).fraction(),
     prop(Prop::Specular, Want::Ratio, Default_::Ratio(0.5)).fraction(),
     prop(Prop::Anisotropy, Want::Ratio, Default_::Ratio(0.0)).fraction(),
-    prop(Prop::Grain, Want::Grain, Default_::Name("none")),
+    prop(Prop::Grain, Want::Grain, Default_::Name("linear")),
     prop(Prop::Clearcoat, Want::Ratio, Default_::Ratio(0.0)).fraction(),
     prop(Prop::ClearcoatRoughness, Want::Ratio, Default_::Ratio(0.08)).fraction(),
     prop(Prop::Sheen, Want::Ratio, Default_::Ratio(0.0)).fraction(),

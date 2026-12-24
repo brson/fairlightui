@@ -10,7 +10,7 @@
 use rmx::rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::sync::Arc;
 
-use fairlightui_core::source::{Derived, Field, How, MaterialSource, Outline, Site, UseOf};
+use fairlightui_core::source::{Derived, Field, GrainSource, How, MaterialSource, Outline, Site, UseOf};
 
 use crate::ast::{Expr, ExprKind};
 use crate::check::form_wants;
@@ -138,6 +138,8 @@ pub enum Place {
     Whole,
     Colour,
     Bool,
+    /// One of these words, written where a word goes.
+    Word(&'static [&'static str]),
     /// Nothing says: the literal takes what it was written as.
     Open,
 }
@@ -543,7 +545,7 @@ fn spanned(d: &Arc<Derived>, into: Into, s: &mut Spanning<'_>) {
             _ => Into::Nothing,
         }),
         How::Material { .. } => parts(s, &|_| Into::Fields(schema::MATERIAL)),
-        How::Call(name) => match colour_function(name) {
+        How::Call(name, _) => match colour_function(name) {
             Some(args) => parts(s, &|i| match args.get(i) {
                 Some(a) if a.fraction => Into::Span(0.0, 1.0),
                 _ => Into::Nothing,
@@ -588,7 +590,7 @@ pub fn read_as_is(d: &Derived, out: &mut Vec<Site>) {
 /// could have.
 fn covered(d: &Arc<Derived>, read: &HashSet<*const Derived>) -> bool {
     read.contains(&Arc::as_ptr(d))
-        || matches!(d.how, How::Literal(_) | How::List | How::Tuple | How::Record(_) | How::Name) && d.parts.iter().all(|p| covered(p, read))
+        || matches!(d.how, How::Literal(_) | How::Word(_) | How::List | How::Tuple | How::Record(_) | How::Name) && d.parts.iter().all(|p| covered(p, read))
 }
 
 /// What a prop of the type a component declares, as written there, takes.
@@ -621,8 +623,9 @@ fn meet(a: Place, b: Place) -> Place {
 }
 
 /// The material named `name` that `d` was made with, read off the tree:
-/// where the name is written, and each field its definition writes as a
-/// number, with the number and where it is written.
+/// where the name is written, each field its definition writes as a
+/// number, with the number and where it is written, and its texture's
+/// pattern and its grain, where it writes them as words or a form.
 pub fn material(d: &Derived, name: &str) -> Option<MaterialSource> {
     let mut stack = vec![d];
     while let Some(d) = stack.pop() {
@@ -631,19 +634,31 @@ pub fn material(d: &Derived, name: &str) -> Option<MaterialSource> {
         {
             let def = &d.parts[0];
             let How::Record(keys) = &def.how else { unreachable!("a material is defined by a record") };
-            let fields = keys
-                .iter()
-                .zip(&def.parts)
-                .filter_map(|(k, p)| match &p.how {
-                    How::Literal(site) => match Literal::read(&site.text) {
-                        Literal::Int(n) => Some((k.clone(), n as f32, site.clone())),
-                        Literal::Num(v, _) => Some((k.clone(), v, site.clone())),
-                        _ => None,
+            let mut m = MaterialSource { name: at.text.clone(), at: at.clone(), fields: Vec::new(), texture: None, grain: None };
+            for (k, p) in keys.iter().zip(&def.parts) {
+                match (&**k, &p.how) {
+                    ("texture", How::Word(site)) => m.texture = Some(site.clone()),
+                    ("grain", How::Word(site)) if *site.text == *"radial" => m.grain = Some(GrainSource::Radial(site.clone())),
+                    ("grain", How::Word(site)) => m.grain = Some(GrainSource::Linear { at: site.clone(), angle: None }),
+                    ("grain", How::Call(f, site)) if **f == *"linear" => {
+                        let angle = p.parts.first().and_then(|a| match &a.how {
+                            How::Literal(s) => match Literal::read(&s.text) {
+                                Literal::Num(v, Unit::Deg) => Some((v, s.clone())),
+                                _ => None,
+                            },
+                            _ => None,
+                        });
+                        m.grain = Some(GrainSource::Linear { at: site.clone(), angle });
+                    }
+                    (_, How::Literal(site)) => match Literal::read(&site.text) {
+                        Literal::Int(n) => m.fields.push((k.clone(), n as f32, site.clone())),
+                        Literal::Num(v, _) => m.fields.push((k.clone(), v, site.clone())),
+                        _ => {}
                     },
-                    _ => None,
-                })
-                .collect();
-            return Some(MaterialSource { name: at.text.clone(), at: at.clone(), fields });
+                    _ => {}
+                }
+            }
+            return Some(m);
         }
         stack.extend(d.parts.iter().map(|p| &**p));
     }
@@ -716,7 +731,7 @@ fn walk(d: &Derived, at: At, out: &mut Placing) {
         }
     };
     match &d.how {
-        How::Literal(site) => {
+        How::Literal(site) | How::Word(site) => {
             let here = place(at);
             match out.index.get(&(site.file.clone(), site.start)) {
                 Some(&i) => out.out[i].1 = meet(out.out[i].1, here),
@@ -772,7 +787,7 @@ fn walk(d: &Derived, at: At, out: &mut Placing) {
         }
         // A definitions module read whole, which nothing reads a field of.
         How::Defs(_) => parts(out, &|_| At::Nothing),
-        How::Call(name) => {
+        How::Call(name, _) => {
             if let Some(args) = colour_function(name) {
                 parts(out, &|i| match args.get(i) {
                     Some(a) if a.fraction => At::Fraction,
@@ -838,6 +853,7 @@ fn place(at: At) -> Place {
             Want::Duration => Place::Number(Unit::Ms),
             Want::Colour | Want::Albedo => Place::Colour,
             Want::Bool => Place::Bool,
+            w if !schema::words(w).is_empty() => Place::Word(schema::words(w)),
             _ => Place::Open,
         },
     }

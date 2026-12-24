@@ -69,7 +69,7 @@ pub fn replay(d: &Derived, at: &Site, now: &Value) -> Option<Value> {
                 (false, _) => None,
             }
         }
-        How::Op(_) | How::Call(_) => applied(d, d.parts.iter().map(|p| again(p)).collect::<Option<_>>()?),
+        How::Op(_) | How::Call(..) => applied(d, d.parts.iter().map(|p| again(p)).collect::<Option<_>>()?),
         How::List | How::Tuple | How::Record(_) => Some(built(d, d.parts.iter().map(|p| again(p)).collect::<Option<_>>()?)),
         _ => None,
     }
@@ -118,9 +118,9 @@ fn made(d: &Derived) -> Option<Value> {
             Some(arm) => made(arm),
             None => made(&d.parts[0]).filter(|v| v.as_bool().is_some()),
         },
-        How::Op(_) | How::Call(_) => applied(d, d.parts.iter().map(|p| made(p)).collect::<Option<_>>()?),
+        How::Op(_) | How::Call(..) => applied(d, d.parts.iter().map(|p| made(p)).collect::<Option<_>>()?),
         How::List | How::Tuple | How::Record(_) => Some(built(d, d.parts.iter().map(|p| made(p)).collect::<Option<_>>()?)),
-        How::Input | How::Made => read(&d.value),
+        How::Word(_) | How::Input | How::Made => read(&d.value),
         _ => None,
     }
 }
@@ -130,7 +130,7 @@ fn applied(d: &Derived, parts: Vec<Value>) -> Option<Value> {
     let kind = match &d.how {
         How::Op(op) if parts.len() == 1 => ExprKind::Unary(operator(op), Box::new(bound(0))),
         How::Op(op) => ExprKind::Binary(operator(op), Box::new(bound(0)), Box::new(bound(1))),
-        How::Call(name) => ExprKind::Call(Word(name.clone()), (0..parts.len()).map(bound).collect()),
+        How::Call(name, _) => ExprKind::Call(Word(name.clone()), (0..parts.len()).map(bound).collect()),
         other => unreachable!("only an operator or a call is applied, not {other:?}"),
     };
     evaluated(kind, parts)

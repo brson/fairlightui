@@ -10,7 +10,8 @@
 //! was, through however many names, and its material's definition. A
 //! slider moved on the page is turned into a [`SourceEdit`] of one of those
 //! literals, which the app makes in the file and reloads, and the next
-//! scene shows.
+//! scene shows. So is a switch of the material's texture's pattern or its
+//! grain, where its definition writes them.
 //!
 //! Until that scene arrives the page holds what was sent: the literals it
 //! rewrote, moved by every edit sent, its own or another's, and the values
@@ -37,7 +38,7 @@ use fairlightui_core::geom::Point;
 use fairlightui_core::hit::element_at;
 use fairlightui_core::material::Material;
 use fairlightui_core::scene::Scene;
-use fairlightui_core::source::{Derived, MaterialSource, Revision, Site, SourceEdit, Sources};
+use fairlightui_core::source::{Derived, GrainSource, MaterialSource, Revision, Site, SourceEdit, Sources};
 use fairlightui_lang::literal::{self, Literal};
 use fairlightui_lang::schema::{self, Prop, Want};
 use fairlightui_lang::unit::Unit;
@@ -96,6 +97,43 @@ impl Field {
     }
 }
 
+/// The words the material field `prop` takes.
+fn words(prop: Prop) -> &'static [&'static str] {
+    let spec = schema::MATERIAL.iter().find(|p| p.name == prop).expect("a material field");
+    schema::words(spec.want)
+}
+
+/// Where a linear grain's slider runs, in degrees: a grain is an
+/// orientation, so half a turn is every one.
+const GRAIN_ANGLE: (f32, f32) = (0.0, 180.0);
+
+/// One of the material's sliders: a numeric field, by its index in the
+/// source's fields and its place in [`FIELDS`], or a linear grain's angle.
+#[derive(Clone, Copy)]
+enum Knob {
+    Field(usize, &'static Field),
+    Angle,
+}
+
+/// The grain `at` is written as now, as an edit of the whole of it left it.
+///
+/// What a page writes is `radial`, `linear` or `linear(angle)`: the angle
+/// is where that puts it.
+fn regrained(at: Site) -> GrainSource {
+    if *at.text == *"radial" {
+        return GrainSource::Radial(at);
+    }
+    let angle = at.text.strip_prefix("linear(").and_then(|r| r.strip_suffix(')')).and_then(|lit| {
+        let start = at.start + "linear(".len() as u32;
+        let site = Site { start, end: start + lit.len() as u32, text: Arc::from(lit), ..at.clone() };
+        match literal::is_literal(lit).then(|| Literal::read(lit)) {
+            Some(Literal::Num(v, Unit::Deg)) => Some((v, site)),
+            _ => None,
+        }
+    });
+    GrainSource::Linear { at, angle }
+}
+
 /// Every numeric material field, as the finish editor labels it.
 pub const FIELDS: [Field; 15] = [
     field(Prop::Roughness, "ROUGHNESS"),
@@ -147,6 +185,14 @@ pub struct View {
     /// of the materials it could be, and which it is.
     pub names: Vec<String>,
     pub named: Option<usize>,
+    /// The material's texture's patterns, where its definition writes one
+    /// as a word, and which it is.
+    pub textures: Vec<String>,
+    pub texture: Option<usize>,
+    /// The material's grains, where its definition writes one, and which
+    /// it is.
+    pub grains: Vec<String>,
+    pub grain: Option<usize>,
     /// The picked element's properties, its finish first where it drew
     /// one, each a switch.
     pub props: Vec<Line>,
@@ -240,18 +286,36 @@ impl Finished {
             for (_, _, s) in &mut m.fields {
                 *s = s.after(edit);
             }
+            if let Some(s) = &mut m.texture {
+                *s = s.after(edit);
+            }
+            if let Some(g) = &mut m.grain {
+                let at = g.at();
+                *g = match (edit.start, edit.end) == (at.start, at.end) && edit.file == at.file {
+                    true => regrained(at.after(edit)),
+                    false => match g {
+                        GrainSource::Radial(at) => GrainSource::Radial(at.after(edit)),
+                        GrainSource::Linear { at, angle } => GrainSource::Linear {
+                            at: at.after(edit),
+                            angle: angle.as_ref().map(|(v, s)| (*v, s.after(edit))),
+                        },
+                    },
+                };
+            }
         }
     }
 
-    /// The material fields the page can move, each with its index in the
-    /// source's fields and its place in [`FIELDS`].
-    fn fields(&self) -> Vec<(usize, &'static Field)> {
+    /// The material's sliders: the fields the page can move, then a linear
+    /// grain's angle where it is written as a literal.
+    fn knobs(&self) -> Vec<Knob> {
         let Some((m, _)) = &self.material else { return Vec::new() };
-        m.fields
+        let fields = m
+            .fields
             .iter()
             .enumerate()
-            .filter_map(|(i, (name, ..))| FIELDS.iter().find(|f| f.name() == &**name).map(|f| (i, f)))
-            .collect()
+            .filter_map(|(i, (name, ..))| FIELDS.iter().find(|f| f.name() == &**name).map(|f| Knob::Field(i, f)));
+        let angle = matches!(m.grain, Some(GrainSource::Linear { angle: Some(_), .. })).then_some(Knob::Angle);
+        fields.chain(angle).collect()
     }
 }
 
@@ -445,7 +509,22 @@ impl Picker {
         } else {
             let n = normalized.clamp(0.0, 1.0);
             let i = i - literal;
-            let (at, f) = *pick.fields().get(i)?;
+            let (at, f) = match *pick.knobs().get(i)? {
+                Knob::Field(at, f) => (at, f),
+                Knob::Angle => {
+                    let (m, _) = pick.material.as_mut().expect("it has a grain");
+                    let Some(GrainSource::Linear { angle: Some((v, site)), .. }) = &mut m.grain else { unreachable!("an angle's knob") };
+                    let (lo, hi) = GRAIN_ANGLE;
+                    let text = Literal::Num(step(lo + n * (hi - lo), &site.text), Unit::Deg).write(&site.text);
+                    if text == *site.text {
+                        return None;
+                    }
+                    let edit = site.edit(text);
+                    let Literal::Num(now, _) = Literal::read(&edit.now) else { unreachable!("an angle") };
+                    *v = now;
+                    return Some(edit);
+                }
+            };
             let (m, _) = pick.material.as_mut().expect("it has fields");
             let site = &m.fields[at].2;
             let (lo, hi) = f.bounds();
@@ -487,6 +566,38 @@ impl Picker {
     pub fn name_material(&mut self, i: usize) -> Option<SourceEdit> {
         let (tree, prefer) = shown(self.pick.as_ref()?, self.prop.as_ref())?;
         self.chooser.name(tree, prefer, i)
+    }
+
+    /// The material's texture's pattern set to the `i`th of
+    /// [`View::textures`]: the edit, if it changes what is written.
+    pub fn texture(&mut self, i: usize) -> Option<SourceEdit> {
+        let site = self.material()?.texture.as_ref()?;
+        let now = words(Prop::Texture)[i];
+        (*site.text != *now).then(|| site.edit(now.to_string()))
+    }
+
+    /// The material's grain set to the `i`th of [`View::grains`]: the edit,
+    /// if it changes what is written. A grain made linear is written with
+    /// its angle, so the page has a slider for it.
+    pub fn grain(&mut self, i: usize) -> Option<SourceEdit> {
+        let grain = self.material()?.grain.as_ref()?;
+        let now = match (words(Prop::Grain)[i], grain) {
+            ("radial", GrainSource::Radial(_)) | ("linear", GrainSource::Linear { .. }) => return None,
+            ("radial", _) => "radial",
+            ("linear", _) => "linear(0deg)",
+            (other, _) => unreachable!("a grain is not `{other}`"),
+        };
+        Some(grain.at().edit(now.to_string()))
+    }
+
+    /// The source of the material the picked finish was made with, while
+    /// the finish is shown.
+    fn material(&self) -> Option<&MaterialSource> {
+        let pick = self.pick.as_ref()?;
+        if property(pick, self.prop.as_ref()).is_some() {
+            return None;
+        }
+        pick.finish.as_ref()?.material.as_ref().map(|(m, _)| m)
     }
 
     /// `revision` was sent, the page's own or another's: everything held
@@ -581,18 +692,45 @@ impl Picker {
             Some((m, _)) => format!("MATERIAL {}  {}", m.name, m.at.place()),
             None => "MATERIAL the prelude's default".into(),
         };
-        for (at, field) in f.fields() {
-            let v = f.material.as_ref().expect("it has fields").0.fields[at].1;
-            let (lo, hi) = field.bounds();
+        let source = f.material.as_ref().map(|(m, _)| m);
+        for knob in f.knobs() {
+            let m = source.expect("it has knobs");
+            let (label, unit, v, (lo, hi)) = match knob {
+                Knob::Field(at, field) => (field.label, field.unit(), m.fields[at].1, field.bounds()),
+                Knob::Angle => {
+                    let Some(GrainSource::Linear { angle: Some((v, _)), .. }) = &m.grain else { unreachable!("an angle's knob") };
+                    ("GRAIN ANGLE", "deg", *v, GRAIN_ANGLE)
+                }
+            };
             sliders.push(Slider {
-                label: field.label.to_string(),
-                unit: field.unit().to_string(),
+                label: label.to_string(),
+                unit: unit.to_string(),
                 lo,
                 hi,
                 literal: false,
                 at: ((v - lo) / (hi - lo)).clamp(0.0, 1.0),
             });
         }
+        let listed = |prop: Prop, at: Option<&Site>| match at {
+            Some(site) => {
+                let all = words(prop);
+                (all.iter().map(|w| w.to_string()).collect(), all.iter().position(|w| **w == *site.text))
+            }
+            None => (Vec::new(), None),
+        };
+        let (textures, texture) = listed(Prop::Texture, source.and_then(|m| m.texture.as_ref()));
+        let grain = source.and_then(|m| m.grain.as_ref());
+        let grains = match grain {
+            Some(_) => words(Prop::Grain).iter().map(|w| w.to_string()).collect(),
+            None => Vec::new(),
+        };
+        let grain = grain.map(|g| {
+            let kind = match g {
+                GrainSource::Radial(_) => "radial",
+                GrainSource::Linear { .. } => "linear",
+            };
+            words(Prop::Grain).iter().position(|w| *w == kind).expect("a grain is one of its words")
+        });
         View {
             title: format!("{}  {}", p.element.to_uppercase(), f.at.place()),
             finish: true,
@@ -604,6 +742,10 @@ impl Picker {
             emission,
             material,
             sliders,
+            textures,
+            texture,
+            grains,
+            grain,
             ..common
         }
     }

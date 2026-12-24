@@ -101,6 +101,53 @@ fn a_colour_is_traced_through_names_to_its_literal() {
     assert_eq!(fields, [("roughness", 1.0, "1"), ("metallic", 0.0, "0"), ("specular", 0.25, "0.25")]);
 }
 
+/// A material's pattern and its grain are read where its definition writes
+/// them: a word, and `radial`, `linear` or `linear(angle)`, the angle with
+/// its literal.
+#[test]
+fn a_materials_pattern_and_grain_are_read_where_written() {
+    use fairlightui_core::source::GrainSource;
+
+    let doc = r#"materials {
+  a = { texture = noise, grain = radial }
+  b = { grain = linear(30deg), roughness = 0.4 }
+  c = { grain = linear }
+  d = { roughness = 0.2 }
+}
+
+scene {
+  size = (100px, 20px)
+  row {
+    stack { w = 20px; finish = { albedo = #808080, material = a } }
+    stack { w = 20px; finish = { albedo = #808080, material = b } }
+    stack { w = 20px; finish = { albedo = #808080, material = c } }
+    stack { w = 20px; finish = { albedo = #808080, material = d } }
+  }
+}
+"#;
+    let path = dir("grain").join("doc.fui");
+    std::fs::write(&path, doc).unwrap();
+    let mut hosted = Hosted::new(Document::open(&path).unwrap());
+    hosted.set_sources(true);
+    let scene = frame(&mut hosted);
+    let keys: Vec<Key> = fills(&scene).iter().map(|(k, _)| *k).collect();
+    let [a, b, c, d] = keys[..] else { panic!("four patches, not {}", keys.len()) };
+
+    let a = defined(&scene, a);
+    assert_eq!(a.texture.as_ref().map(|s| &*s.text), Some("noise"));
+    assert!(matches!(&a.grain, Some(GrainSource::Radial(s)) if &*s.text == "radial"), "{:?}", a.grain);
+
+    let b = defined(&scene, b);
+    assert_eq!(b.texture, None);
+    let Some(GrainSource::Linear { at, angle: Some((v, site)) }) = &b.grain else { panic!("{:?}", b.grain) };
+    assert_eq!((&*at.text, *v, &*site.text), ("linear(30deg)", 30.0, "30deg"));
+    assert_eq!(b.fields.len(), 1, "the angle is the grain's, not a field");
+
+    let c = defined(&scene, c);
+    assert!(matches!(&c.grain, Some(GrainSource::Linear { angle: None, .. })), "{:?}", c.grain);
+    assert_eq!(defined(&scene, d).grain, None);
+}
+
 #[test]
 fn an_edit_is_drawn_at_once_and_written_when_committed() {
     let path = dir("rewrite").join("doc.fui");

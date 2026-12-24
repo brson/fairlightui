@@ -459,7 +459,7 @@ The list is closed; an entry declares any of them, and the rest default.
 | `metallic` | 0 | 0 or 1 | not a style knob: it changes what the colour means (below) |
 | `specular` | 0.5 | 0 to 1 | a dielectric's reflectance; 0.5 is the 4% nearly every non-metal has. Ignored for a metal |
 | `anisotropy` | 0 | 0 to 1 | how much of the highlight's width is spent along the grain |
-| `grain` | none | `radial`, `linear(angle)` | which way the grain runs |
+| `grain` | `linear`, as `linear(0deg)` | `radial`, `linear`, `linear(angle)` | which way the grain runs; read only where `anisotropy` is not 0 |
 | `clearcoat` | 0 | 0 to 1 | a clear gloss lacquer over everything else |
 | `clearcoat_roughness` | 0.08 | 0 to 1 | the coat's own roughness; about 0.3 is satin |
 | `sheen` | 0 | 0 to 1 | fibres over the surface, brightest at grazing: velvet, soft-touch rubber |
@@ -1060,8 +1060,14 @@ and `albedo = base * 1.4` to `base` and to `1.4`. The first sliders rewrite
 the chosen literal, which reloads and redraws: a colour by CIE L*, C* and
 hue, held to what reflectance allows; a number across where its place says
 it is usefully moved, or across a range about it; a boolean by TRUE and
-FALSE; a material's name by the names in scope. Below them are a slider for
-each number the material's `materials` entry writes. Editing a literal an
+FALSE; a material's name by the names in scope; a word, `align = center`,
+by the others its place takes. Below them are the material's own controls,
+for what its `materials` entry writes: a switch of patterns for its
+`texture`, a switch of `radial` and `linear` for its `grain`, which made
+linear is written `linear(0deg)`, and a slider for each number and for a
+linear grain's angle. A field the entry does not write has no control, since
+the page rewrites and adds nothing: `swatches/materials.fui` writes every
+field for that reason. Editing a literal an
 alias reads edits everything else that reads it, which is the point of the
 alias, and the tree says how many other elements it reaches. A theme role is
 written in the prelude, so picking an unthemed control and moving its

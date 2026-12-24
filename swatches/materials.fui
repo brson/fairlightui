@@ -16,38 +16,50 @@ use "palette/colors.fui" as colors
 
 materials {
   // Every field a material has is written out, its default where it takes
-  // one, so the inspector's finish page has a slider for each: it rewrites
-  // the numbers a definition writes and adds none. Only the textured
-  // materials write the texture's, which an untextured one does not read.
+  // one, so the inspector's finish page has a control for each: it rewrites
+  // what a definition writes and adds nothing. An untextured material writes
+  // its texture's numbers too, for when its pattern is switched on.
 
   // Paint with no highlight, so each colour patch is its albedo.
   paint = {
-    roughness = 1, metallic = 0, specular = 0, anisotropy = 0
+    roughness = 1, metallic = 0, specular = 0, anisotropy = 0, grain = linear(0deg)
     clearcoat = 0, clearcoat_roughness = 0.08, sheen = 0, sheen_roughness = 0.5
+    texture = none, texture_scale = 4px, texture_relief = 0px, texture_tone = 0
+    texture_gloss = 0, texture_stretch = 24, texture_detail = 0.5, texture_seed = 0
   }
 
   matte = {
-    roughness = 0.9, metallic = 0, specular = 0.4, anisotropy = 0
+    roughness = 0.9, metallic = 0, specular = 0.4, anisotropy = 0, grain = linear(0deg)
     clearcoat = 0, clearcoat_roughness = 0.08, sheen = 0, sheen_roughness = 0.5
+    texture = none, texture_scale = 4px, texture_relief = 0px, texture_tone = 0
+    texture_gloss = 0, texture_stretch = 24, texture_detail = 0.5, texture_seed = 0
   }
   satin = {
-    roughness = 0.45, metallic = 0, specular = 0.5, anisotropy = 0
+    roughness = 0.45, metallic = 0, specular = 0.5, anisotropy = 0, grain = linear(0deg)
     clearcoat = 0, clearcoat_roughness = 0.08, sheen = 0, sheen_roughness = 0.5
+    texture = none, texture_scale = 4px, texture_relief = 0px, texture_tone = 0
+    texture_gloss = 0, texture_stretch = 24, texture_detail = 0.5, texture_seed = 0
   }
   gloss = {
-    roughness = 0.12, metallic = 0, specular = 0.6, anisotropy = 0
+    roughness = 0.12, metallic = 0, specular = 0.6, anisotropy = 0, grain = linear(0deg)
     clearcoat = 0, clearcoat_roughness = 0.08, sheen = 0, sheen_roughness = 0.5
+    texture = none, texture_scale = 4px, texture_relief = 0px, texture_tone = 0
+    texture_gloss = 0, texture_stretch = 24, texture_detail = 0.5, texture_seed = 0
   }
   lacquer = {
-    roughness = 0.7, metallic = 0, specular = 0.5, anisotropy = 0
+    roughness = 0.7, metallic = 0, specular = 0.5, anisotropy = 0, grain = linear(0deg)
     clearcoat = 1, clearcoat_roughness = 0.05, sheen = 0, sheen_roughness = 0.5
+    texture = none, texture_scale = 4px, texture_relief = 0px, texture_tone = 0
+    texture_gloss = 0, texture_stretch = 24, texture_detail = 0.5, texture_seed = 0
   }
   soft_touch = {
-    roughness = 0.85, metallic = 0, specular = 0.4, anisotropy = 0
+    roughness = 0.85, metallic = 0, specular = 0.4, anisotropy = 0, grain = linear(0deg)
     clearcoat = 0, clearcoat_roughness = 0.08, sheen = 0.5, sheen_roughness = 0.6
+    texture = none, texture_scale = 4px, texture_relief = 0px, texture_tone = 0
+    texture_gloss = 0, texture_stretch = 24, texture_detail = 0.5, texture_seed = 0
   }
   powder_coat = {
-    roughness = 0.6, metallic = 0, specular = 0.5, anisotropy = 0
+    roughness = 0.6, metallic = 0, specular = 0.5, anisotropy = 0, grain = linear(0deg)
     clearcoat = 0, clearcoat_roughness = 0.08, sheen = 0, sheen_roughness = 0.5
     texture = noise, texture_scale = 3px, texture_relief = 0.3px, texture_tone = 0
     texture_gloss = 0, texture_stretch = 24, texture_detail = 0.5, texture_seed = 0
@@ -59,7 +71,7 @@ materials {
     texture_gloss = 0, texture_stretch = 24, texture_detail = 0.5, texture_seed = 0
   }
   leather = {
-    roughness = 0.7, metallic = 0, specular = 0.5, anisotropy = 0
+    roughness = 0.7, metallic = 0, specular = 0.5, anisotropy = 0, grain = linear(0deg)
     clearcoat = 0, clearcoat_roughness = 0.08, sheen = 0.2, sheen_roughness = 0.5
     texture = pebbles, texture_scale = 7px, texture_relief = 0.6px, texture_tone = 0
     texture_gloss = 0, texture_stretch = 24, texture_detail = 0.5, texture_seed = 0
@@ -78,11 +90,13 @@ materials {
     texture_gloss = 0, texture_stretch = 24, texture_detail = 0.5, texture_seed = 0
   }
   polished_metal = {
-    roughness = 0.08, metallic = 1, specular = 0.5, anisotropy = 0
+    roughness = 0.08, metallic = 1, specular = 0.5, anisotropy = 0, grain = linear(0deg)
     clearcoat = 0, clearcoat_roughness = 0.08, sheen = 0, sheen_roughness = 0.5
+    texture = none, texture_scale = 4px, texture_relief = 0px, texture_tone = 0
+    texture_gloss = 0, texture_stretch = 24, texture_detail = 0.5, texture_seed = 0
   }
   hammered_metal = {
-    roughness = 0.35, metallic = 1, specular = 0.5, anisotropy = 0
+    roughness = 0.35, metallic = 1, specular = 0.5, anisotropy = 0, grain = linear(0deg)
     clearcoat = 0, clearcoat_roughness = 0.08, sheen = 0, sheen_roughness = 0.5
     texture = dimples, texture_scale = 12px, texture_relief = 1px, texture_tone = 0
     texture_gloss = 0, texture_stretch = 24, texture_detail = 0.2, texture_seed = 0

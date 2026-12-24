@@ -368,6 +368,8 @@ impl Controller for FinishPage {
             (Action::Activate { .. }, "prop") => picker.choose_prop(num(&b) as usize),
             // A switch is a gesture of its own, one step to undo.
             (Action::Activate { .. }, "mat") => shared.edited(picker.name_material(num(&b) as usize), true),
+            (Action::Activate { .. }, "texture") => shared.edited(picker.texture(num(&b) as usize), true),
+            (Action::Activate { .. }, "grain") => shared.edited(picker.grain(num(&b) as usize), true),
             (Action::Activate { .. }, "flag") => shared.edited(picker.flag(num(&b) == 1), true),
             _ => {}
         }
@@ -403,6 +405,10 @@ impl Writes for FinishPage {
         scope.set("flag", Value::int(f.flag.map_or(-1, i64::from)));
         scope.set("mats", Value::List(f.names.iter().map(|n| text(n)).collect()));
         scope.set("mat", Value::int(f.named.map_or(-1, |i| i as i64)));
+        scope.set("textures", Value::List(f.textures.iter().map(|n| text(n)).collect()));
+        scope.set("texture", Value::int(f.texture.map_or(-1, |i| i as i64)));
+        scope.set("grains", Value::List(f.grains.iter().map(|n| text(n)).collect()));
+        scope.set("grain", Value::int(f.grain.map_or(-1, |i| i as i64)));
         let props = f.props.iter().map(|p| record(&[("name", text(&p.name)), ("value", text(&p.value))]));
         scope.set("props", Value::List(props.collect()));
         scope.set("prop", Value::int(f.prop as i64));

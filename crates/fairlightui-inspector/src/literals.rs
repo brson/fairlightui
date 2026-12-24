@@ -4,9 +4,10 @@
 //! down to every literal that fed it, through names, lists, loops, a
 //! component's props and the prelude's theme, each literal a switch. A
 //! [`Chooser`] holds which of them the page's first sliders rewrite, and
-//! makes the edit a slider, a switch or a material's name asks for: a colour
-//! by its lightness, chroma and hue, a number across a range about its
-//! value, a boolean by TRUE and FALSE.
+//! makes the edit a slider, a switch or a name asks for: a colour by its
+//! lightness, chroma and hue, a number across a range about its value, a
+//! boolean by TRUE and FALSE, and a material's name or a word by the others
+//! it could be.
 //!
 //! Each literal is edited as its place takes it ([`fairlightui_lang::literal::placed`]), of
 //! every use the document shows, so a name read where a fraction goes and
@@ -70,7 +71,7 @@ pub struct Shown {
     /// What it is, when it is a boolean.
     pub flag: Option<bool>,
     /// When it is a material named in a file, the names of the materials it
-    /// could be, and which it is.
+    /// could be, and which it is; or likewise the words a word could be.
     pub names: Vec<String>,
     pub named: Option<usize>,
 }
@@ -83,6 +84,8 @@ enum Leaf {
     Literal(Place, Option<(f32, f32)>),
     /// A material named where it is written, which could be any of these.
     Material(Vec<Arc<str>>),
+    /// A word, written where these go, or none where its place says nothing.
+    Word(&'static [&'static str]),
 }
 
 /// How a page edits a literal or a material's name.
@@ -95,7 +98,8 @@ enum Editor {
     Number { value: f32, unit: Unit, whole: bool, fraction: bool, span: Option<(f32, f32)> },
     /// By a switch.
     Flag(bool),
-    /// By the names of the materials in scope, this one now.
+    /// By the names it could be, the materials in scope or the words its
+    /// place takes, this one now.
     Name(usize),
     None,
 }
@@ -169,12 +173,26 @@ fn materials_named(d: &Derived) -> Vec<(Site, Vec<Arc<str>>)> {
     out
 }
 
-/// Every literal `d` was made of, and every material named, each once, in
-/// the order a walk down it first reaches them; not the numbers a
-/// material's definition writes, which are the material's sliders.
+/// Where each word `d` was made of is written.
+fn words(d: &Derived) -> Vec<Site> {
+    let mut out = Vec::new();
+    let mut stack = vec![d];
+    while let Some(d) = stack.pop() {
+        match &d.how {
+            How::Word(site) => out.push(site.clone()),
+            How::Material { .. } => {}
+            _ => stack.extend(d.parts.iter().map(|p| &**p)),
+        }
+    }
+    out
+}
+
+/// Every literal `d` was made of, every word and every material named,
+/// each once, in the order a walk down it first reaches them; not what a
+/// material's definition writes, which is the material's own controls'.
 fn leaves(d: &Derived) -> Vec<Site> {
     fn walk(d: &Derived, out: &mut Vec<Site>) {
-        if let How::Literal(site) | How::Material { at: site, .. } = &d.how
+        if let How::Literal(site) | How::Word(site) | How::Material { at: site, .. } = &d.how
             && !out.iter().any(|l| l.same_literal(site))
         {
             out.push(site.clone());
@@ -214,7 +232,7 @@ fn made_of(d: &Arc<Derived>, whole: bool, leaves: &[Site], others: &[usize]) -> 
         }
         seen.push(ptr);
         let (note, leaf) = match &d.how {
-            How::Literal(site) | How::Material { at: site, .. } => {
+            How::Literal(site) | How::Word(site) | How::Material { at: site, .. } => {
                 let leaf = leaves.iter().position(|l| l.same_literal(site)).expect("every literal is a leaf");
                 let note = match others[leaf] {
                     0 => site.place(),
@@ -418,7 +436,7 @@ impl LiteralSets {
             return set.clone();
         }
         let set: Rc<[u32]> = match &d.how {
-            How::Literal(site) => {
+            How::Literal(site) | How::Word(site) => {
                 let next = self.sites.len() as u32;
                 let id = *self.ids.entry((site.file.clone(), site.start)).or_insert_with(|| {
                     self.sites.push((site.file.clone(), site.start));
@@ -469,13 +487,18 @@ impl Tree {
     pub fn of(d: &Arc<Derived>, whole: bool, o: &Outline, known: &Known, element: Option<usize>) -> Tree {
         let leaves = leaves(d);
         let named = materials_named(d);
+        let words = words(d);
         let kinds = leaves
             .iter()
             .map(|l| match named.iter().find(|(s, _)| s.same_literal(l)) {
                 Some((_, names)) => Leaf::Material(names.clone()),
                 None => {
                     let place = known.placed.iter().find(|(s, _)| s.same_literal(l)).expect("every literal of a use is placed").1;
-                    Leaf::Literal(place, known.spans.iter().find(|(s, _)| s.same_literal(l)).map(|(_, span)| *span))
+                    match (words.iter().any(|w| w.same_literal(l)), place) {
+                        (true, Place::Word(words)) => Leaf::Word(words),
+                        (true, _) => Leaf::Word(&[]),
+                        (false, _) => Leaf::Literal(place, known.spans.iter().find(|(s, _)| s.same_literal(l)).map(|(_, span)| *span)),
+                    }
                 }
             })
             .collect();
@@ -499,6 +522,21 @@ impl Tree {
                 let at = names.iter().position(|n| **n == *self.leaves[i].text);
                 Editor::Name(at.expect("a material is named by a name in scope"))
             }
+            // A word its place does not take is the check's to say, and is
+            // left as it is.
+            Leaf::Word(words) => match words.iter().position(|w| *w == &*self.leaves[i].text) {
+                Some(at) => Editor::Name(at),
+                None => Editor::None,
+            },
+        }
+    }
+
+    /// What leaf `i`, a material's name or a word, could be named instead.
+    fn names(&self, i: usize) -> Vec<&str> {
+        match &self.kinds[i] {
+            Leaf::Material(names) => names.iter().map(|n| &**n).collect(),
+            Leaf::Word(words) => words.to_vec(),
+            Leaf::Literal(..) => panic!("a literal is not named"),
         }
     }
 }
@@ -619,17 +657,17 @@ impl Chooser {
         Some(site.edit(Literal::Bool(on).write(&site.text)))
     }
 
-    /// The chosen part, a material's name, named `i`th of [`Shown::names`]
-    /// instead: the edit, if it changes what is written.
+    /// The chosen part, a material's name or a word, named `i`th of
+    /// [`Shown::names`] instead: the edit, if it changes what is written.
     pub fn name(&mut self, tree: &Tree, prefer: Option<&Site>, i: usize) -> Option<SourceEdit> {
         let at = self.chosen(tree, prefer)?;
-        let Leaf::Material(names) = &tree.kinds[at] else { panic!("a page names a material only of a material's name") };
+        let name = tree.names(at)[i];
         let site = &tree.leaves[at];
         self.asked = Some(site.clone());
-        if *site.text == *names[i] {
+        if *site.text == *name {
             return None;
         }
-        Some(site.edit(names[i].to_string()))
+        Some(site.edit(name.to_string()))
     }
 
     /// Everything held, moved by `edit`.
@@ -664,8 +702,7 @@ impl Chooser {
             }
             Some((_, Editor::Flag(on))) => shown.flag = Some(on),
             Some((i, Editor::Name(at))) => {
-                let Leaf::Material(all) = &tree.kinds[i] else { unreachable!("named only of a material") };
-                shown.names = all.iter().map(|n| n.to_string()).collect();
+                shown.names = tree.names(i).into_iter().map(str::to_string).collect();
                 shown.named = Some(at);
             }
             Some((_, Editor::None)) | None => {}
@@ -690,7 +727,7 @@ pub struct Line {
 /// anything else as what it came to.
 pub fn listed(d: &Derived) -> String {
     match d.how {
-        How::Literal(_) => d.written.to_string(),
+        How::Literal(_) | How::Word(_) => d.written.to_string(),
         _ => rounded(&d.value),
     }
 }

@@ -4566,3 +4566,23 @@ fn a_fors_key_is_checked_where_it_is_written() {
     }
 }
 
+
+/// A grain is `radial`, `linear` or `linear(angle)`, which the check holds
+/// to an angle, and a material that writes none is as `linear` is.
+#[test]
+fn a_grains_angle_is_an_angle() {
+    let e = error("materials { m = { anisotropy = 0.5, grain = linear(5px) } }\nscene { size = (10px, 10px); stack { finish = { albedo = #808080, material = m } } }");
+    assert!(e.contains("a grain's direction"), "{e}");
+    let e = error("materials { m = { grain = none } }\nscene { size = (10px, 10px); stack { finish = { albedo = #808080, material = m } } }");
+    assert!(e.contains("radial, linear"), "{e}");
+
+    let grain = |m: &str| {
+        let doc = Document::parse_strict("t.fui", &format!("materials {{ m = {{ {m} }} }}\nscene {{ size = (10px, 10px); stack {{ finish = {{ albedo = #808080, material = m }} }} }}")).unwrap();
+        let scene = doc.scene(0.0, &mut FixedMetrics::default()).unwrap();
+        scene.materials.iter().find(|m| &*m.name == "m").expect("the material").grain
+    };
+    assert_eq!(grain("roughness = 0.5"), grain("grain = linear"));
+    assert_eq!(grain("grain = linear"), grain("grain = linear(0deg)"));
+    let default = fairlightui_lang::schema::MATERIAL.iter().find(|p| p.name == fairlightui_lang::schema::Prop::Grain).unwrap();
+    assert!(matches!(default.default, fairlightui_lang::schema::Default_::Name("linear")));
+}

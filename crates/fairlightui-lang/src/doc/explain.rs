@@ -150,6 +150,8 @@ pub(super) fn made(prog: &Program, e: &Expr, written: Arc<str>, env: &Env<'_>) -
                 Some(how) => node(How::Name, vec![how]),
                 None => node(How::Input, Vec::new()),
             },
+            // A word, which a place reads as one of those it takes.
+            None if matches!(&made, Ok(Value::Name(w)) if **w == **n) => node(How::Word(site(prog, m, e.span)), Vec::new()),
             None => node(How::Input, Vec::new()),
         },
         ExprKind::Field(base, name)
@@ -232,7 +234,7 @@ pub(super) fn made(prog: &Program, e: &Expr, written: Arc<str>, env: &Env<'_>) -
             Some(false) => chose(vec![sub(c), sub(b)], vec![sub(a)]),
             None => chose(vec![sub(c)], vec![sub(a), sub(b)]),
         },
-        ExprKind::Call(f, args) => node(How::Call(Arc::from(f.as_str())), args.iter().map(sub).collect()),
+        ExprKind::Call(f, args) => node(How::Call(Arc::from(f.as_str()), site(prog, m, e.span)), args.iter().map(sub).collect()),
     }
 }
 
@@ -304,7 +306,7 @@ fn alternatives(d: &Arc<Derived>) -> Vec<Arc<Derived>> {
 /// holds.
 fn deciders(d: &Arc<Derived>) -> Vec<Arc<Derived>> {
     match &d.how {
-        How::List | How::Tuple | How::Record(_) | How::Defs(_) | How::Literal(_) | How::Material { .. } | How::Input => Vec::new(),
+        How::List | How::Tuple | How::Record(_) | How::Defs(_) | How::Literal(_) | How::Word(_) | How::Material { .. } | How::Input => Vec::new(),
         How::Name => d.parts.first().map(deciders).unwrap_or_default(),
         How::Decided => {
             let mut out = vec![d.parts[0].clone()];
@@ -317,7 +319,7 @@ fn deciders(d: &Arc<Derived>) -> Vec<Arc<Derived>> {
             out
         }
         // Made some other way, all of it might decide.
-        How::Op(_) | How::Call(_) | How::Made => vec![d.clone()],
+        How::Op(_) | How::Call(..) | How::Made => vec![d.clone()],
     }
 }
 

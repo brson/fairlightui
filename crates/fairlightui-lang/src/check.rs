@@ -1603,6 +1603,8 @@ const PROFILE_FORMS: Forms = &[
 
 const MOTION_FORMS: Forms = &[("spring", &[(Want::Duration, "a spring's time"), (Want::Ratio, "a spring's bounce")])];
 
+const GRAIN_FORMS: Forms = &[("linear", &[(Want::Angle, "a grain's direction")])];
+
 const TRAVEL_FORMS: Forms = &[
     ("vertical", &[(Want::Extent, "a travel's distance")]),
     ("horizontal", &[(Want::Extent, "a travel's distance")]),
@@ -1615,6 +1617,7 @@ pub(crate) fn form_wants(want: &Want, tag: &str) -> Option<&'static [(Want, &'st
         Want::Profile => PROFILE_FORMS,
         Want::Motion => MOTION_FORMS,
         Want::Travel => TRAVEL_FORMS,
+        Want::Grain => GRAIN_FORMS,
         _ => return None,
     };
     forms.iter().find(|(t, _)| *t == tag).map(|(_, wants)| *wants)
@@ -2039,11 +2042,12 @@ pub fn satisfies(want: &Want, ty: &Ty, subject: &str, span: Span) -> Result<(), 
         // A name or a call of one of the forms, a call's arguments each held
         // to its place's want, wherever it came from.
         Want::Profile | Want::Travel | Want::Grain | Want::Motion => {
-            let (names, tags): (&[&str], &[&str]) = match want {
-                Want::Profile => (&["flat", "dome"], &["bevel", "groove", "dome", "cylinder", "edge"]),
-                Want::Travel => (&[], &["vertical", "horizontal"]),
-                Want::Grain => (&["radial", "linear"], &["linear"]),
-                _ => (&["none"], &["spring"]),
+            let names = schema::words(*want);
+            let tags: &[&str] = match want {
+                Want::Profile => &["bevel", "groove", "dome", "cylinder", "edge"],
+                Want::Travel => &["vertical", "horizontal"],
+                Want::Grain => &["linear"],
+                _ => &["spring"],
             };
             let forms = || {
                 let calls = tags.iter().map(|t| format!("{t}(…)"));

@@ -1140,3 +1140,88 @@ fn a_draft_that_will_not_draw_does_not_lose_the_page_its_place() {
     assert_ne!(drawn(&host), before, "the draft that draws again is drawn");
     assert_eq!(std::fs::read_to_string(path.with_file_name("pal.fui")).unwrap(), PALETTE);
 }
+
+const GRAINED: &str = r#"materials {
+  grained = { roughness = 0.4, anisotropy = 0.6, grain = radial, texture = noise, texture_relief = 0.5px }
+}
+
+scene {
+  size = (200px, 100px)
+  finish = { albedo = #000000 }
+  row {
+    pin = 20px; gap = 20px
+    stack { w = 60px; finish = { albedo = #808080, material = grained } }
+    text { content = "AB"; size = 20px; align = right; finish = { albedo = #808080 } }
+  }
+}
+"#;
+
+/// The material the first patch is drawn with: drawn over the backdrop,
+/// so the last drawn there.
+fn first_material(host: &Host) -> fairlightui_core::material::Material {
+    let id = host
+        .scene
+        .display
+        .cmds
+        .iter()
+        .rev()
+        .find_map(|c| {
+            (c.key().is_some() && c.rect().is_some_and(|r| r.contains(Point::new(40.0, 50.0))))
+                .then(|| c.finishes().next().unwrap().material)
+        })
+        .unwrap();
+    host.scene.materials.get(id).clone()
+}
+
+/// A material's pattern and its grain are words its definition writes, each
+/// switched among those it takes, and a linear grain's angle is a slider.
+#[test]
+fn a_materials_pattern_and_grain_are_switched_and_its_angle_slid() {
+    use fairlightui_core::material::Grain;
+    use fairlightui_core::texture::Pattern;
+
+    let path = file_of("grain", GRAINED);
+    let mut host = Host::open(&path);
+    host.pick(Point::new(40.0, 50.0));
+    let v = host.view();
+    assert_eq!(v.textures, ["none", "noise", "streaks", "dimples", "pebbles"]);
+    assert_eq!(v.texture, Some(1));
+    assert_eq!(v.grains, ["radial", "linear"]);
+    assert_eq!(v.grain, Some(0));
+    assert!(!v.sliders.iter().any(|s| s.label == "GRAIN ANGLE"), "a radial grain has no angle");
+
+    host.press("dimples");
+    assert_eq!(first_material(&host).texture.pattern, Pattern::Dimples);
+    assert_eq!(host.view().texture, Some(3));
+
+    // Made linear, it is written with an angle, which a slider then moves.
+    host.press("linear");
+    assert_eq!(first_material(&host).grain, Grain::Linear(0.0));
+    let v = host.view();
+    assert_eq!(v.grain, Some(1));
+    let angle = v.sliders.iter().find(|s| s.label == "GRAIN ANGLE").expect("a linear grain's angle");
+    assert_eq!((angle.lo, angle.hi, angle.unit.as_str()), (0.0, 180.0, "deg"));
+    host.drag("GRAIN ANGLE", 60.0);
+    let Grain::Linear(a) = first_material(&host).grain else { panic!("the grain is linear still") };
+    assert!(a > 0.0, "the angle did not move: {a}");
+
+    host.press("radial");
+    assert_eq!(first_material(&host).grain, Grain::Radial);
+    assert_eq!(host.view().grain, Some(0));
+}
+
+/// A word an element is given is a leaf of its tree, named as any of the
+/// words its place takes.
+#[test]
+fn a_word_is_switched_among_those_its_place_takes() {
+    let path = file_of("word", GRAINED);
+    let mut host = Host::open(&path);
+    host.pick(Point::new(120.0, 50.0));
+    host.press("align");
+    let v = host.view();
+    assert_eq!(v.names, ["left", "center", "right"]);
+    assert_eq!(v.named, Some(2));
+    host.press("center");
+    assert_eq!(host.view().named, Some(1));
+    assert!(host.view().props.iter().any(|p| p.name == "align" && p.value == "center"), "{:?}", host.view().props);
+}

@@ -165,7 +165,9 @@ pub struct Drafted {
 }
 
 /// A material a finish was made with, as its tree says: its name where the
-/// finish names it, and each number its definition writes as a literal.
+/// finish names it, each number its definition writes as a literal, and
+/// its texture's pattern and its grain where it writes them as words or a
+/// form.
 #[derive(Clone, PartialEq, Debug)]
 pub struct MaterialSource {
     pub name: Arc<str>,
@@ -173,6 +175,28 @@ pub struct MaterialSource {
     /// The field as the `materials` block names it, its value, and the
     /// literal.
     pub fields: Vec<(Arc<str>, f32, Site)>,
+    /// The pattern, where it is written as a word: `noise`.
+    pub texture: Option<Site>,
+    pub grain: Option<GrainSource>,
+}
+
+/// A material's grain as its definition writes it.
+#[derive(Clone, PartialEq, Debug)]
+pub enum GrainSource {
+    /// `radial`, where it is written.
+    Radial(Site),
+    /// `linear` or `linear(angle)`, where it is written, and the angle in
+    /// degrees and its literal where it is written as one.
+    Linear { at: Site, angle: Option<(f32, Site)> },
+}
+
+impl GrainSource {
+    /// Where the whole grain is written.
+    pub fn at(&self) -> &Site {
+        match self {
+            GrainSource::Radial(at) | GrainSource::Linear { at, .. } => at,
+        }
+    }
 }
 
 /// What one node's `finish` was made from: the surface it fills, or a
@@ -325,6 +349,10 @@ pub struct Derived {
 pub enum How {
     /// A literal written in a file: what an editor changes.
     Literal(Site),
+    /// A word written where the language reads it as one rather than as a
+    /// name bound to something: `center`, `noise`, `radial`. An editor
+    /// changes which, of the words its place takes.
+    Word(Site),
     /// A material named where it is written, and every name of a material
     /// that could be written there instead: an editor changes which.
     /// `parts[0]` is its definition, a record of its fields.
@@ -333,8 +361,9 @@ pub enum How {
     Name,
     /// An operator of its parts, as written: `*`, or `-` of one part.
     Op(Arc<str>),
-    /// A function or a form of its parts, by its name: `darken`, `linear`.
-    Call(Arc<str>),
+    /// A function or a form of its parts, by its name, and where the whole
+    /// call is written: `darken`, `linear`.
+    Call(Arc<str>, Site),
     /// Made of its parts some other way: a string with holes, or a loop's
     /// index.
     Made,
@@ -357,7 +386,8 @@ pub enum How {
     /// test, and `parts[1]`, if any, the branch taken.
     Decided,
     /// From outside the document: the model, the clock, the window, the
-    /// pointer, or a bare name.
+    /// pointer, or a bare name that would not evaluate, which a word, a
+    /// [`How::Word`], does.
     Input,
 }
 

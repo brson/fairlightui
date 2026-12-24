@@ -8,7 +8,8 @@
 //
 // The Rust behind it, `FinishPage` in `sidebar.rs`, writes what the viewer's
 // `Picker` shows here, and hands it what a control writes: a literal or a
-// property chosen, a slider moved, a material named, a boolean set.
+// property chosen, a slider moved, a material or a word named, a boolean
+// set, a material's pattern or grain switched.
 
 use uilib/panel as lib_panel
 use uilib/switch as lib_switch
@@ -41,10 +42,16 @@ model {
   // The chosen literal, when it is a boolean: 0 for false, 1 for true, and
   // -1 when it is not one.
   flag: int = -1
-  // The chosen part, when it is a material named in a file: the names it
-  // could be, and which it is; -1 when it is not one.
+  // The chosen part, when it is a material named in a file or a word: the
+  // names it could be, and which it is; -1 when it is not one.
   mats: [str] = [""]
   mat: int = -1
+  // The material's texture's patterns and its grains, where its definition
+  // writes them, and which each is; -1 where it does not.
+  textures: [str] = [""]
+  texture: int = -1
+  grains: [str] = [""]
+  grain: int = -1
   // The picked element's properties, its finish first where it drew one,
   // and which is shown: another's tree and sliders go in the finish's place.
   props: [{ name: str, value: str }] = [{ name = "finish", value = "" }]
@@ -130,7 +137,8 @@ scene {
               }
             }
           }
-          // A material's name chosen is set to another in scope.
+          // A material's name chosen is set to another in scope, and a word
+          // to another its place takes.
           if model.mat >= 0 {
             for (i, n) in model.mats {
               lib_switch { id = (f_named, i); w = 100pct; h = row; slot = model.mat; value = i; label = n }
@@ -166,6 +174,26 @@ scene {
           text {
             content = model.material; size = label * 0.95
             finish = { albedo = theme.text_label.albedo }
+          }
+          // The material's pattern and grain, a switch each they could be:
+          // the patterns are more than fit across, so they wrap.
+          if model.texture >= 0 {
+            row {
+              wrap = true; gap = tight
+
+              for (i, n) in model.textures {
+                lib_switch { id = (f_texture, i); grow = 1; h = row; slot = model.texture; value = i; label = n }
+              }
+            }
+          }
+          if model.grain >= 0 {
+            row {
+              h = row; gap = tight; align = stretch
+
+              for (i, n) in model.grains {
+                lib_switch { id = (f_grain, i); grow = 1; h = row; slot = model.grain; value = i; label = n }
+              }
+            }
           }
           for (i, p) in model.params {
             if not p.literal {
