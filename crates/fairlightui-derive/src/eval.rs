@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::derivation::{Derivation, How, Input};
-use crate::expr::{Binary, Expr, File, Kind, Program, Span};
+use crate::expr::{Binary, Expr, File, Kind, Lit, Program, Span};
 use crate::ops;
 use crate::resolve::Binder;
 use crate::value::{Data, Value};
@@ -166,7 +166,8 @@ impl Cx<'_> {
                     return Ok(self.input(at, Input::Time, Data::Num(self.inputs.t, crate::value::Unit::None)));
                 }
                 self.names.borrow_mut().push((at, Binder::Word));
-                Ok(self.input(at, Input::Word(n.clone()), Data::Word(n.clone())))
+                let lit = Lit::Word(n.clone());
+                Ok(self.made(ops::literal(&lit), || How::Literal { at, lit }))
             }
             Kind::Field(base, k)
                 if let Kind::Name(root) = &base.kind

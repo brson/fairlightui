@@ -44,6 +44,11 @@ pub enum Lit {
     Str(Arc<str>),
     /// `#rrggbb`, sRGB.
     Hex(u32),
+    /// A bare word: a name written where nothing binds it, which
+    /// [`resolve()`](crate::resolve()) says before anything is evaluated. Rewritten to
+    /// another word, it is a literal still only where that word too is bound
+    /// to nothing.
+    Word(Arc<str>),
 }
 
 /// A unary operator.
@@ -263,21 +268,27 @@ impl Program {
 
     /// The literals written in the program, by span.
     pub fn literals(&self) -> Vec<(Span, Lit)> {
+        let resolved = crate::resolve(self);
         self.exprs()
             .into_iter()
             .filter_map(|e| match &e.kind {
                 Kind::Lit(l) => Some((e.span, l.clone())),
+                Kind::Name(n) if resolved.get(&e.span) == Some(&crate::Binder::Word) => Some((e.span, Lit::Word(n.clone()))),
                 _ => None,
             })
             .collect()
     }
 
-    /// The program with the literal at `span` written as `now`.
+    /// The program with the literal at `span` written as `now`: a word as
+    /// the name it is, which reads a binding where one is in scope.
     pub fn with_literal(&self, span: Span, now: Lit) -> Program {
         fn walk(e: &mut Expr, span: Span, now: &Lit) -> bool {
             if e.span == span {
-                assert!(matches!(e.kind, Kind::Lit(_)), "{span:?} is not a literal");
-                e.kind = Kind::Lit(now.clone());
+                assert!(matches!(e.kind, Kind::Lit(_) | Kind::Name(_)), "{span:?} is not a literal");
+                e.kind = match now {
+                    Lit::Word(w) => Kind::Name(w.clone()),
+                    _ => Kind::Lit(now.clone()),
+                };
                 return true;
             }
             e.children_mut().any(|c| walk(c, span, now))

@@ -459,9 +459,9 @@ theorem replay_made : (e : Expr L) → (ρ : List (String × (V × Deriv L V))) 
     cases hk : inp k <;> simp [hk] at h
     obtain ⟨rfl, rfl⟩ := h; exact made_all_opaque O rfl (by simp [replay])
   | .name m, ρ, hρ, v, d, h => by
-    simp only [evalT, Option.some.injEq] at h
+    simp only [evalT] at h
     cases hl : ρ.lookup m with
-    | none => simp [hl] at h; obtain ⟨rfl, rfl⟩ := h; exact made_all_opaque O rfl (by simp [replay])
+    | none => simp [hl] at h
     | some x =>
       simp [hl] at h; obtain ⟨rfl, rfl⟩ := h
       exact fun n => made_of_same O (by simp [replay]) (by simp [elements]) (by simp [keys]) (hρ m x hl n)
@@ -904,12 +904,10 @@ theorem local_agrees : (e : Expr L) → ∀ (ρ : List (String × (V × Deriv L 
     simp only [Expr.edit, eval, hk, Option.some.injEq] at h'
     exact fun n => agrees_opaque O σ n _ _ rfl (fun w hw => by simp [replay] at hw; rw [← hw, h'])
   | .name m, ρ, ρ', _, hρ', v, d, h, v', h' => by
-    simp only [evalT, Option.some.injEq] at h
-    simp only [Expr.edit, eval, Option.some.injEq] at h'
+    simp only [evalT] at h
+    simp only [Expr.edit, eval] at h'
     rcases EnvAgree.lookup O σ m hρ' with ⟨hl, hl'⟩ | ⟨x, y, hl, hl', hxy⟩
-    · simp [hl] at h; obtain ⟨rfl, rfl⟩ := h
-      simp [hl'] at h'
-      exact fun n => agrees_opaque O σ n _ _ rfl (fun w hw => by simp [replay] at hw; rw [← hw, ← h'])
+    · simp [hl] at h
     · simp [hl] at h; obtain ⟨rfl, rfl⟩ := h
       simp [hl'] at h'; subst h'
       exact fun n => agrees_of_same O σ (by simp [replay]) (by simp [elements]) (by simp [keys]) (hxy n)

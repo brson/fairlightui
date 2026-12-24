@@ -13,6 +13,9 @@ out entirely while the Rust works in `f32`.
 
 The calculus has literals, inputs, names and `let`, operators, calls of
 builtins, `and` and `or`, `if`, lists, records, indexing, fields and loops.
+A bare word is a literal, of whatever literals `L` are: so an editor
+switching one word for another is editing a literal, and the laws are of it
+as of any other, so long as the word written is bound to nothing there.
 A list literal is a chain of `cons`es, and a record literal its names and a
 chain of its fields' values, as is a call's arguments, which keeps every
 inductive here unnested. A component is a `let` of its props around its
@@ -40,8 +43,6 @@ structure Ops (L V : Type) where
   /-- Whether a value is true or false, if it is either. -/
   bool : V → Option Bool
   ofBool : Bool → V
-  /-- A bare name that names no binding. -/
-  word : String → V
   list : List V → V
   /-- The elements of a list. -/
   items : V → Option (List V)
@@ -71,6 +72,10 @@ inductive Expr (L : Type) where
   | lit (s : Nat) (l : L)
   /-- A value from outside: the model, the clock. -/
   | input (k : Nat)
+  /-- A name, which a binding in scope gives its value. A bare word, a name
+  nothing binds, is no name here but a literal: whether a name is bound is
+  known before anything is evaluated, the Rust's `resolve`, so a program is
+  written with its words as literals, and a name nothing binds refuses. -/
   | name (n : String)
   | un (op : Nat) (a : Expr L)
   | bin (op : Nat) (a b : Expr L)
@@ -96,7 +101,7 @@ inductive Expr (L : Type) where
 /-- How a value was made. -/
 inductive Deriv (L V : Type) where
   | lit (s : Nat) (l : L)
-  /-- From outside, or a bare word: no literal of the program. -/
+  /-- From outside: no literal of the program. -/
   | input (v : V)
   | name (of : Deriv L V)
   | un (op : Nat) (a : Deriv L V)
@@ -176,7 +181,7 @@ def loop {α β : Type} (ev : List (String × α) → Option β) (item : String)
 def eval : List (String × V) → Expr L → Option V
   | _, .lit _ l => some (O.lit l)
   | _, .input k => inp k
-  | ρ, .name n => some ((ρ.lookup n).getD (O.word n))
+  | ρ, .name n => ρ.lookup n
   | ρ, .un op a => match eval ρ a with
     | some x => O.un op x
     | none => none
@@ -345,9 +350,7 @@ each was made. -/
 def evalT : List (String × (V × Deriv L V)) → Expr L → Option (V × Deriv L V)
   | _, .lit s l => some (O.lit l, .lit s l)
   | _, .input k => (inp k).map fun v => (v, .input v)
-  | ρ, .name n => some (match ρ.lookup n with
-    | some (v, d) => (v, .name d)
-    | none => (O.word n, .input (O.word n)))
+  | ρ, .name n => (ρ.lookup n).map fun (v, d) => (v, .name d)
   | ρ, .un op a => match evalT ρ a with
     | some (x, dx) => (O.un op x).map fun y => (y, .un op dx)
     | none => none

@@ -1061,7 +1061,8 @@ the chosen literal, which reloads and redraws: a colour by CIE L*, C* and
 hue, held to what reflectance allows; a number across where its place says
 it is usefully moved, or across a range about it; a boolean by TRUE and
 FALSE; a material's name by the names in scope; a word, `align = center`,
-by the others its place takes. Below them are the material's own controls,
+by the others its place takes, less any bound to something where it is written,
+which written there would read the binding. Below them are the material's own controls,
 for what its `materials` entry writes: a switch of patterns for its
 `texture`, a switch of `radial` and `linear` for its `grain`, which made
 linear is written `linear(0deg)`, and a slider for each number and for a

@@ -352,7 +352,11 @@ pub enum How {
     /// A word written where the language reads it as one rather than as a
     /// name bound to something: `center`, `noise`, `radial`. An editor
     /// changes which, of the words its place takes.
-    Word(Site),
+    ///
+    /// `bound` is every word the language gives a place that is bound to
+    /// something where this one is written: written here, it would read the
+    /// binding, so an editor does not offer it.
+    Word { at: Site, bound: Vec<Arc<str>> },
     /// A material named where it is written, and every name of a material
     /// that could be written there instead: an editor changes which.
     /// `parts[0]` is its definition, a record of its fields.

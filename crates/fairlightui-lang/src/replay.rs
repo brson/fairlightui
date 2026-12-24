@@ -35,7 +35,7 @@ pub fn replay(d: &Derived, at: &Site, now: &Value) -> Option<Value> {
     }
     let again = |p: &Derived| replay(p, at, now);
     match &d.how {
-        How::Literal(site) => {
+        How::Literal(site) | How::Word { at: site, .. } => {
             assert!(site.same_literal(at), "a literal reaches only itself");
             Some(now.clone())
         }
@@ -80,7 +80,7 @@ pub fn replay(d: &Derived, at: &Site, now: &Value) -> Option<Value> {
 /// makes again, or makes sure is made still.
 fn touches(d: &Derived, at: &Site) -> bool {
     match &d.how {
-        How::Literal(site) => site.same_literal(at),
+        How::Literal(site) | How::Word { at: site, .. } => site.same_literal(at),
         How::Chosen => d.parts.iter().chain(&d.untaken).any(|p| touches(p, at)),
         _ => d.parts.iter().any(|p| touches(p, at)),
     }
@@ -105,7 +105,7 @@ fn still(u: &Derived, at: &Site, now: &Value) -> bool {
 /// says nothing of how, as the derivation says it came to.
 fn made(d: &Derived) -> Option<Value> {
     match &d.how {
-        How::Literal(site) => read(&site.text),
+        How::Literal(site) | How::Word { at: site, .. } => read(&site.text),
         // A name whose binding says nothing of how it was made, and a read
         // that could not say which element it was, as they came to.
         How::Name | How::Chosen => match d.parts.first() {
@@ -120,7 +120,7 @@ fn made(d: &Derived) -> Option<Value> {
         },
         How::Op(_) | How::Call(..) => applied(d, d.parts.iter().map(|p| made(p)).collect::<Option<_>>()?),
         How::List | How::Tuple | How::Record(_) => Some(built(d, d.parts.iter().map(|p| made(p)).collect::<Option<_>>()?)),
-        How::Word(_) | How::Input | How::Made => read(&d.value),
+        How::Input | How::Made => read(&d.value),
         _ => None,
     }
 }

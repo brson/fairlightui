@@ -104,27 +104,35 @@ impl Gen {
 }
 
 /// A list literal of `es` as the oracle reads it: a chain of `cons`es.
-fn chain<'a>(es: impl DoubleEndedIterator<Item = &'a Expr>) -> Json {
-    es.rev().fold(json!("nil"), |rest, x| json!({"cons": [encode(x), rest]}))
+fn chain<'a>(es: impl DoubleEndedIterator<Item = &'a Expr>, words: &Words) -> Json {
+    es.rev().fold(json!("nil"), |rest, x| json!({"cons": [encode(x, words), rest]}))
 }
 
 /// `p` as the oracle reads it: its materials as `let`s around its main
 /// expression, each the builtin numbered past `Builtin::ALL` by the
 /// material's place, of its definition's record.
 fn program(p: &Program) -> Json {
-    p.materials.iter().enumerate().rev().fold(encode(&p.main), |body, (i, b)| {
-        let made = json!({"call": [Builtin::ALL.len() + i, {"cons": [encode(&b.value), "nil"]}]});
+    let words = resolve(p);
+    p.materials.iter().enumerate().rev().fold(encode(&p.main, &words), |body, (i, b)| {
+        let made = json!({"call": [Builtin::ALL.len() + i, {"cons": [encode(&b.value, &words), "nil"]}]});
         json!({"let": [&*b.name, made, body]})
     })
 }
 
-/// `e` as the oracle reads it, each literal named by its place.
-fn encode(e: &Expr) -> Json {
+/// Where each name of a program is bound, which says which are words.
+type Words = std::collections::HashMap<Span, Binder>;
+
+/// `e` as the oracle reads it, each literal named by its place, and a name
+/// `words` says is bound to nothing a literal, a word, as the model writes
+/// one.
+fn encode(e: &Expr, words: &Words) -> Json {
+    let encode = |e: &Expr| encode(e, words);
     let op = |b: Binary| Binary::ALL.iter().position(|o| *o == b).expect("every operator is in ALL");
     match &e.kind {
         Kind::Lit(Lit::Int(n)) => json!({"lit": [e.span.at, {"int": n}]}),
         Kind::Lit(Lit::Bool(b)) => json!({"lit": [e.span.at, {"bool": b}]}),
         Kind::Lit(other) => unreachable!("not in the fragment: {other:?}"),
+        Kind::Name(n) if words.get(&e.span) == Some(&Binder::Word) => json!({"lit": [e.span.at, {"word": &**n}]}),
         Kind::Name(n) => json!({"name": &**n}),
         Kind::Unary(u, a) => json!({"un": [if *u == Unary::Neg { 0 } else { 1 }, encode(a)]}),
         // Decided when the left side is what decides it: false for `and`.
@@ -133,12 +141,12 @@ fn encode(e: &Expr) -> Json {
         Kind::Binary(b, x, y) => json!({"bin": [op(*b), encode(x), encode(y)]}),
         Kind::Cond(c, a, b) => json!({"cond": [encode(c), encode(a), encode(b)]}),
         Kind::Let(n, v, body) => json!({"let": [&**n, encode(v), encode(body)]}),
-        Kind::List(xs) => chain(xs.iter()),
-        Kind::Record(fs) => json!({"record": [fs.iter().map(|(k, _)| &**k).collect::<Vec<_>>(), chain(fs.iter().map(|(_, e)| e))]}),
+        Kind::List(xs) => chain(xs.iter(), words),
+        Kind::Record(fs) => json!({"record": [fs.iter().map(|(k, _)| &**k).collect::<Vec<_>>(), chain(fs.iter().map(|(_, e)| e), words)]}),
         Kind::Field(r, k) => json!({"field": [encode(r), &**k]}),
         Kind::Call(f, args) => {
             let f = Builtin::ALL.iter().position(|g| g == f).expect("every builtin is in ALL");
-            json!({"call": [f, chain(args.iter())]})
+            json!({"call": [f, chain(args.iter(), words)]})
         }
         Kind::Index(l, i) => json!({"index": [encode(l), encode(i)]}),
         Kind::For { item, index, list, body } => {
@@ -167,7 +175,9 @@ fn the_rusts_derivations_are_the_models() {
         println!("Skipping the oracle tests (set FORMAL_ORACLE_TEST=1 to run)");
         return;
     }
-    let atoms = [int(0), int(1), int(2), int(-1), boolean(true), boolean(false), name("paint")];
+    // `dome` is bound to nothing, a word, as is a loop's `n` where the loop
+    // has no index.
+    let atoms = [int(0), int(1), int(2), int(-1), boolean(true), boolean(false), name("paint"), name("dome")];
     let inputs = Inputs { t: 0.0, model: Vec::new() };
     // Ten programs a seed, so that a record's field, which a random program
     // reads without failing one time in a hundred, is read often enough.
@@ -223,7 +233,10 @@ fn the_two_models_agree() {
         let mut asked = Vec::new();
         for _ in 0..10 {
             let e = Program::of(g.expr(&atoms, 3)).numbered().main;
-            asked.push(Question { what: format!("seed {seed}: {e:?}"), query: json!({"agree": [env, encode(&e)]}), rust: () });
+            // The names are bound by `env`, which the program does not
+            // say, so none is a word.
+            let query = json!({"agree": [env, encode(&e, &Words::new())]});
+            asked.push(Question { what: format!("seed {seed}: {e:?}"), query, rust: () });
         }
         asked
     };

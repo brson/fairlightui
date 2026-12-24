@@ -213,5 +213,6 @@ pub fn literal(lit: &crate::expr::Lit) -> Data {
         Lit::Bool(b) => Data::Bool(*b),
         Lit::Str(s) => Data::Str(s.clone()),
         Lit::Hex(v) => Data::Colour(Color::hex(*v)),
+        Lit::Word(w) => Data::Word(w.clone()),
     }
 }

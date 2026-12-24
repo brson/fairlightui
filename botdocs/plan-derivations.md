@@ -590,10 +590,16 @@ the next to be useful.
   unless it is made only of literals, lists, records and names.
 
   Gaps: a list or a record written in a `let` nothing reads holds its
-  parts, as one in a factor does, though nothing makes it. Bare
-  words such as `vertical` are inputs to the
-  explanation, not literals, so they get no editor, which matters only once
-  an editor shows properties other than a finish.
+  parts, as one in a factor does, though nothing makes it.
+
+  Bare words such as `vertical` are leaves, `How::Word`, which the
+  inspector switches among the words their place takes, less those bound
+  where the word is written (`How::Word::bound`), since written there one
+  would read the binding. In the calculus a word is a literal, `Lit::Word`,
+  and the laws hold of it where the word written is bound to nothing; see
+  `formal.md`. The language's replay of an edited word, and its leaves
+  against the calculus's, are held in `crates/fairlightui-derive/tests/
+  language.rs`.
 
   Rough edges: strings are shown but not edited; a shared literal says how
   many it feeds and not which.

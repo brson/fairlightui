@@ -538,6 +538,24 @@ that call. 768 of the 20,000 programs make a value holding one, and agree;
 a mutant that gave a material no leaves disagreed at the second seed, and
 the crate's test against the language caught it too.
 
+A bare word is a literal. Whether a name is bound is known before anything
+is evaluated (the resolution law), so a name nothing binds is written in the
+model as `Expr.lit s (.word n)`, `CLit.word` in the concrete semantics, and
+a `.name` the model evaluates that nothing binds refuses; `Ops.word` is
+gone. The laws are of any literal type, so they hold of words with no new
+proof, and only the `.name` cases of `replay_made` and `local_edits` change,
+each losing its unbound branch. What the model cannot say is the side
+condition, which is the translation's: rewriting the word at a span to `w`
+is an edit of a literal only where `w` too is bound to nothing there, and
+otherwise reads the binding. The Rust's law tests rewrite each word to one
+that names nothing and to `accent`, a palette entry every context sees, and
+hold the laws only to the first; without that condition local edits breaks
+on `dome` alone, which replays to the word and evaluates to the colour. The
+oracle writes a name `resolve` says is a word as a word literal; 20,000
+programs, with `dome` among the atoms and a loop's `n` a word where the loop
+has no index, agree, and a mutant that gave a word no leaves disagreed at
+the third seed.
+
 The concrete `==` (`CVal.equals`) is a structural definition, not a
 `partial` one, so it can be reasoned about: `CVal.equals_iff` proves it is
 equality, `==` of lists and records included.

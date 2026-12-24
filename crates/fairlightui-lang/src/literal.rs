@@ -590,7 +590,7 @@ pub fn read_as_is(d: &Derived, out: &mut Vec<Site>) {
 /// could have.
 fn covered(d: &Arc<Derived>, read: &HashSet<*const Derived>) -> bool {
     read.contains(&Arc::as_ptr(d))
-        || matches!(d.how, How::Literal(_) | How::Word(_) | How::List | How::Tuple | How::Record(_) | How::Name) && d.parts.iter().all(|p| covered(p, read))
+        || matches!(d.how, How::Literal(_) | How::Word { .. } | How::List | How::Tuple | How::Record(_) | How::Name) && d.parts.iter().all(|p| covered(p, read))
 }
 
 /// What a prop of the type a component declares, as written there, takes.
@@ -637,9 +637,9 @@ pub fn material(d: &Derived, name: &str) -> Option<MaterialSource> {
             let mut m = MaterialSource { name: at.text.clone(), at: at.clone(), fields: Vec::new(), texture: None, grain: None };
             for (k, p) in keys.iter().zip(&def.parts) {
                 match (&**k, &p.how) {
-                    ("texture", How::Word(site)) => m.texture = Some(site.clone()),
-                    ("grain", How::Word(site)) if *site.text == *"radial" => m.grain = Some(GrainSource::Radial(site.clone())),
-                    ("grain", How::Word(site)) => m.grain = Some(GrainSource::Linear { at: site.clone(), angle: None }),
+                    ("texture", How::Word { at: site, .. }) => m.texture = Some(site.clone()),
+                    ("grain", How::Word { at: site, .. }) if *site.text == *"radial" => m.grain = Some(GrainSource::Radial(site.clone())),
+                    ("grain", How::Word { at: site, .. }) => m.grain = Some(GrainSource::Linear { at: site.clone(), angle: None }),
                     ("grain", How::Call(f, site)) if **f == *"linear" => {
                         let angle = p.parts.first().and_then(|a| match &a.how {
                             How::Literal(s) => match Literal::read(&s.text) {
@@ -731,7 +731,7 @@ fn walk(d: &Derived, at: At, out: &mut Placing) {
         }
     };
     match &d.how {
-        How::Literal(site) | How::Word(site) => {
+        How::Literal(site) | How::Word { at: site, .. } => {
             let here = place(at);
             match out.index.get(&(site.file.clone(), site.start)) {
                 Some(&i) => out.out[i].1 = meet(out.out[i].1, here),

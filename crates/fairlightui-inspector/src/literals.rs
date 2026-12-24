@@ -84,8 +84,9 @@ enum Leaf {
     Literal(Place, Option<(f32, f32)>),
     /// A material named where it is written, which could be any of these.
     Material(Vec<Arc<str>>),
-    /// A word, written where these go, or none where its place says nothing.
-    Word(&'static [&'static str]),
+    /// A word, which could be any of these: those its place takes that are
+    /// not bound where it is written, or none where its place says nothing.
+    Word(Vec<&'static str>),
 }
 
 /// How a page edits a literal or a material's name.
@@ -173,13 +174,13 @@ fn materials_named(d: &Derived) -> Vec<(Site, Vec<Arc<str>>)> {
     out
 }
 
-/// Where each word `d` was made of is written.
-fn words(d: &Derived) -> Vec<Site> {
+/// Where each word `d` was made of is written, and the words bound there.
+fn words(d: &Derived) -> Vec<(Site, &[Arc<str>])> {
     let mut out = Vec::new();
     let mut stack = vec![d];
     while let Some(d) = stack.pop() {
         match &d.how {
-            How::Word(site) => out.push(site.clone()),
+            How::Word { at, bound } => out.push((at.clone(), &bound[..])),
             How::Material { .. } => {}
             _ => stack.extend(d.parts.iter().map(|p| &**p)),
         }
@@ -192,7 +193,7 @@ fn words(d: &Derived) -> Vec<Site> {
 /// material's definition writes, which is the material's own controls'.
 fn leaves(d: &Derived) -> Vec<Site> {
     fn walk(d: &Derived, out: &mut Vec<Site>) {
-        if let How::Literal(site) | How::Word(site) | How::Material { at: site, .. } = &d.how
+        if let How::Literal(site) | How::Word { at: site, .. } | How::Material { at: site, .. } = &d.how
             && !out.iter().any(|l| l.same_literal(site))
         {
             out.push(site.clone());
@@ -232,7 +233,7 @@ fn made_of(d: &Arc<Derived>, whole: bool, leaves: &[Site], others: &[usize]) -> 
         }
         seen.push(ptr);
         let (note, leaf) = match &d.how {
-            How::Literal(site) | How::Word(site) | How::Material { at: site, .. } => {
+            How::Literal(site) | How::Word { at: site, .. } | How::Material { at: site, .. } => {
                 let leaf = leaves.iter().position(|l| l.same_literal(site)).expect("every literal is a leaf");
                 let note = match others[leaf] {
                     0 => site.place(),
@@ -436,7 +437,7 @@ impl LiteralSets {
             return set.clone();
         }
         let set: Rc<[u32]> = match &d.how {
-            How::Literal(site) | How::Word(site) => {
+            How::Literal(site) | How::Word { at: site, .. } => {
                 let next = self.sites.len() as u32;
                 let id = *self.ids.entry((site.file.clone(), site.start)).or_insert_with(|| {
                     self.sites.push((site.file.clone(), site.start));
@@ -494,10 +495,12 @@ impl Tree {
                 Some((_, names)) => Leaf::Material(names.clone()),
                 None => {
                     let place = known.placed.iter().find(|(s, _)| s.same_literal(l)).expect("every literal of a use is placed").1;
-                    match (words.iter().any(|w| w.same_literal(l)), place) {
-                        (true, Place::Word(words)) => Leaf::Word(words),
-                        (true, _) => Leaf::Word(&[]),
-                        (false, _) => Leaf::Literal(place, known.spans.iter().find(|(s, _)| s.same_literal(l)).map(|(_, span)| *span)),
+                    match (words.iter().find(|(w, _)| w.same_literal(l)), place) {
+                        (Some((_, bound)), Place::Word(words)) => {
+                            Leaf::Word(words.iter().copied().filter(|w| !bound.iter().any(|b| **b == **w)).collect())
+                        }
+                        (Some(_), _) => Leaf::Word(Vec::new()),
+                        (None, _) => Leaf::Literal(place, known.spans.iter().find(|(s, _)| s.same_literal(l)).map(|(_, span)| *span)),
                     }
                 }
             })
@@ -535,7 +538,7 @@ impl Tree {
     fn names(&self, i: usize) -> Vec<&str> {
         match &self.kinds[i] {
             Leaf::Material(names) => names.iter().map(|n| &**n).collect(),
-            Leaf::Word(words) => words.to_vec(),
+            Leaf::Word(words) => words.clone(),
             Leaf::Literal(..) => panic!("a literal is not named"),
         }
     }
@@ -727,7 +730,7 @@ pub struct Line {
 /// anything else as what it came to.
 pub fn listed(d: &Derived) -> String {
     match d.how {
-        How::Literal(_) | How::Word(_) => d.written.to_string(),
+        How::Literal(_) | How::Word { .. } => d.written.to_string(),
         _ => rounded(&d.value),
     }
 }

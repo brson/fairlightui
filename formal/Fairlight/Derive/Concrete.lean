@@ -25,10 +25,11 @@ namespace Fairlight.Derive
 
 open Lean (Json)
 
-/-- A literal: a whole number or a boolean. -/
+/-- A literal: a whole number, a boolean or a bare word. -/
 inductive CLit where
   | int (n : Int)
   | bool (b : Bool)
+  | word (s : String)
 
 /-- A value. -/
 inductive CVal where
@@ -132,13 +133,13 @@ def concrete : Ops CLit CVal where
   lit
     | .int n => .int n
     | .bool b => .bool b
+    | .word s => .word s
   un := CVal.un
   bin := CVal.bin
   bool
     | .bool b => some b
     | _ => none
   ofBool := .bool
-  word := .word
   list := .list
   items
     | .list xs => some xs
@@ -177,6 +178,7 @@ def CLit.fromJson (j : Json) : Except String CLit := do
   match k with
   | "int" => return .int (← v.getInt?)
   | "bool" => return .bool (← v.getBool?)
+  | "word" => return .word (← v.getStr?)
   | k => throw s!"no literal `{k}`"
 
 /-- An expression: `"nil"`, or one of `{"lit": [span, L]}`, `{"name": n}`,

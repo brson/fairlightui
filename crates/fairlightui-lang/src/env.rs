@@ -1476,6 +1476,11 @@ impl<'a> Env<'a> {
         }
     }
 
+    /// Whether `name` is bound to anything here, read as nothing.
+    pub fn binds(&self, name: &str) -> bool {
+        self.find_scoped(name).is_some() || self.find_shared(name).is_some()
+    }
+
     /// What `name` is in the prelude's palette, read as nothing.
     fn find_shared(&self, name: &str) -> Option<&Value> {
         self.shared.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v)

@@ -1623,6 +1623,22 @@ pub(crate) fn form_wants(want: &Want, tag: &str) -> Option<&'static [(Want, &'st
     forms.iter().find(|(t, _)| *t == tag).map(|(_, wants)| *wants)
 }
 
+/// Every word the language gives some place, of every element's and the
+/// scene's properties, a material's fields and the forms' arguments: what a
+/// word written anywhere could be switched to.
+pub(crate) fn every_word() -> &'static [&'static str] {
+    static WORDS: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
+        let specs = std::iter::once(&schema::SCENE).chain(schema::ELEMENTS).flat_map(|e| e.props());
+        let forms = [PROFILE_FORMS, MOTION_FORMS, GRAIN_FORMS, TRAVEL_FORMS].into_iter().flatten().flat_map(|(_, args)| args.iter());
+        let wants = specs.chain(schema::MATERIAL.iter().copied()).map(|p| p.want).chain(forms.map(|(w, _)| *w));
+        let mut words: Vec<&'static str> = wants.flat_map(schema::words).copied().collect();
+        words.sort_unstable();
+        words.dedup();
+        words
+    });
+    &WORDS
+}
+
 /// A form's arguments' types held to its wants, as `tagged` holds them
 /// where it is written: one at least, no more than it takes, an `edge` of
 /// one side or four, and each satisfying its place's want.

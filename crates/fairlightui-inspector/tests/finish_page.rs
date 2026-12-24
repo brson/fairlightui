@@ -1225,3 +1225,19 @@ fn a_word_is_switched_among_those_its_place_takes() {
     assert_eq!(host.view().named, Some(1));
     assert!(host.view().props.iter().any(|p| p.name == "align" && p.value == "center"), "{:?}", host.view().props);
 }
+
+/// A word is not switched to one bound where it is written, which written
+/// there would read the binding.
+#[test]
+fn a_word_is_not_switched_to_a_name_bound_where_it_is_written() {
+    let text = GRAINED.replace("scene {", "let center = 20px\n\nscene {").replace("gap = 20px", "gap = center");
+    let path = file_of("bound_word", &text);
+    let mut host = Host::open(&path);
+    host.pick(Point::new(120.0, 50.0));
+    host.press("align");
+    let v = host.view();
+    assert_eq!(v.names, ["left", "right"]);
+    assert_eq!(v.named, Some(1));
+    host.press("left");
+    assert!(host.view().props.iter().any(|p| p.name == "align" && p.value == "left"), "{:?}", host.view().props);
+}

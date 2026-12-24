@@ -32,9 +32,10 @@ pub struct Derivation(Rc<How>);
 /// What made a value, one step.
 #[derive(Debug)]
 pub enum How {
-    /// A literal written in a file: the one thing an editor can change.
+    /// A literal written in a file, a bare word among them: the one thing an
+    /// editor can change.
     Literal { at: Span, lit: Lit },
-    /// A value from outside the program, or a bare name: shown, not edited.
+    /// A value from outside the program: shown, not edited.
     Input { at: Span, input: Input, value: Data },
     /// A name as written, and what it is bound to.
     Name { at: Span, name: Arc<str>, binder: Binder, of: Derivation },
@@ -70,8 +71,6 @@ pub enum How {
 pub enum Input {
     Time,
     Model(Arc<str>),
-    /// A bare name that named no binding.
-    Word(Arc<str>),
 }
 
 /// What a container is made of, for a replay to read one element of.

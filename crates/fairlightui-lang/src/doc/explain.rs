@@ -21,6 +21,7 @@ use fairlightui_core::material::MaterialId;
 use fairlightui_core::source::{Derived, How, Site};
 
 use crate::ast::{Expr, ExprKind};
+use crate::check::every_word;
 use crate::diag::Span;
 use crate::env::{Env, FUNCTIONS, Inputs, Instance, Model, eval};
 
@@ -151,7 +152,13 @@ pub(super) fn made(prog: &Program, e: &Expr, written: Arc<str>, env: &Env<'_>) -
                 None => node(How::Input, Vec::new()),
             },
             // A word, which a place reads as one of those it takes.
-            None if matches!(&made, Ok(Value::Name(w)) if **w == **n) => node(How::Word(site(prog, m, e.span)), Vec::new()),
+            None if matches!(&made, Ok(Value::Name(w)) if **w == **n) => node(
+                How::Word {
+                    at: site(prog, m, e.span),
+                    bound: every_word().iter().filter(|w| env.binds(w)).map(|w| Arc::from(*w)).collect(),
+                },
+                Vec::new(),
+            ),
             None => node(How::Input, Vec::new()),
         },
         ExprKind::Field(base, name)
@@ -306,7 +313,7 @@ fn alternatives(d: &Arc<Derived>) -> Vec<Arc<Derived>> {
 /// holds.
 fn deciders(d: &Arc<Derived>) -> Vec<Arc<Derived>> {
     match &d.how {
-        How::List | How::Tuple | How::Record(_) | How::Defs(_) | How::Literal(_) | How::Word(_) | How::Material { .. } | How::Input => Vec::new(),
+        How::List | How::Tuple | How::Record(_) | How::Defs(_) | How::Literal(_) | How::Word { .. } | How::Material { .. } | How::Input => Vec::new(),
         How::Name => d.parts.first().map(deciders).unwrap_or_default(),
         How::Decided => {
             let mut out = vec![d.parts[0].clone()];

@@ -45,7 +45,8 @@ fn materials() -> Vec<Binding> {
 }
 
 fn atoms() -> Vec<Expr> {
-    let names = ["a", "c", "xs", "r", "f", "k", "paint"].map(name);
+    // `dome` is bound to nothing: a word.
+    let names = ["a", "c", "xs", "r", "f", "k", "paint", "dome"].map(name);
     let literals = [num(1.5), num(0.0), int(0), int(1), int(2), boolean(true), boolean(false), hex(0x804020), px(4.0), string("s")];
     names.into_iter().chain(literals).collect()
 }
@@ -126,6 +127,7 @@ impl Written {
             Lit::Bool(b) => b.to_string(),
             Lit::Str(s) => format!("\"{s}\""),
             Lit::Hex(h) => format!("#{h:06x}"),
+            Lit::Word(w) => w.to_string(),
         };
         self.text.push_str(&s);
     }
@@ -140,7 +142,11 @@ impl Written {
         };
         match &e.kind {
             Kind::Lit(l) => self.lit(e.span, l),
-            Kind::Name(n) => self.text.push_str(n),
+            // A name is where it is written, for if it is a word.
+            Kind::Name(n) => {
+                self.at.push((e.span, self.text.len()));
+                self.text.push_str(n);
+            }
             Kind::Field(x, k) => {
                 paren(self, x);
                 self.text.push_str(&format!(".{k}"));
@@ -239,7 +245,7 @@ fn binding(n: &str, value: Expr) -> Binding {
 /// it made nothing.
 fn language(dir: &Path, text: &str) -> Result<BTreeSet<usize>, String> {
     let d = out(dir, text)?;
-    Ok(d.literals().iter().map(|s| s.start as usize).collect())
+    Ok(leaves(&d).iter().map(|s| s.start as usize).collect())
 }
 
 /// How the language says `out` was made, or why it made nothing.
@@ -331,14 +337,30 @@ fn the_language_has_the_leaves_the_calculus_has() {
     assert!(both * 5 > count as usize, "only {both} of {count} made a value");
 }
 
-/// Every literal `d` was made of, and every one an element or a field it
-/// read did not take was: what a replay makes again, or makes sure is made
-/// still.
+/// Every literal and word `d` was made of, each once: the language's
+/// leaves, as the calculus's are its literals, a bare word among them.
+fn leaves(d: &Derived) -> Vec<&Site> {
+    let mut out: Vec<&Site> = Vec::new();
+    let mut stack = vec![d];
+    while let Some(d) = stack.pop() {
+        if let How::Literal(site) | How::Word { at: site, .. } = &d.how
+            && !out.contains(&site)
+        {
+            out.push(site);
+        }
+        stack.extend(d.parts.iter().map(|p| &**p));
+    }
+    out
+}
+
+/// Every literal and word `d` was made of, and every one an element or a
+/// field it read did not take was: what a replay makes again, or makes sure
+/// is made still.
 fn touched(d: &Derived) -> Vec<&Site> {
     let mut out: Vec<&Site> = Vec::new();
     let mut stack = vec![d];
     while let Some(d) = stack.pop() {
-        if let How::Literal(site) = &d.how
+        if let How::Literal(site) | How::Word { at: site, .. } = &d.how
             && !out.contains(&site)
         {
             out.push(site);
@@ -348,11 +370,15 @@ fn touched(d: &Derived) -> Vec<&Site> {
     out
 }
 
-/// Other literals of the kind `text` is, to write in its place.
+/// Other literals of the kind `text` is, to write in its place: a word as
+/// others that are bound to nothing.
 fn others(text: &str) -> Vec<String> {
     match text {
         "true" => vec!["false".into()],
         "false" => vec!["true".into()],
+        _ if text.starts_with(|c: char| c.is_ascii_alphabetic()) => {
+            ["flat", "other"].into_iter().filter(|w| *w != text).map(String::from).collect()
+        }
         _ if text.starts_with('#') => vec!["#a0b0c0".into()],
         _ if text.starts_with('"') => vec!["\"t\"".into()],
         _ => {

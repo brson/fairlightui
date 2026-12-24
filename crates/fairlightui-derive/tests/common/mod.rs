@@ -9,7 +9,9 @@ use std::sync::Arc;
 use fairlightui_derive::expr::build::*;
 use fairlightui_derive::*;
 
-/// Every other literal a literal could have been, of its kind and not.
+/// Every other literal a literal could have been, of its kind and not: a
+/// word as one that names nothing and as `accent`, the prelude's, which
+/// every context can see.
 pub fn perturbations(lit: &Lit) -> Vec<Lit> {
     match lit {
         Lit::Num(v, u) => vec![
@@ -22,6 +24,7 @@ pub fn perturbations(lit: &Lit) -> Vec<Lit> {
         Lit::Bool(b) => vec![Lit::Bool(!b), Lit::Int(1)],
         Lit::Str(_) => vec![Lit::Str(Arc::from("other")), Lit::Str(Arc::from("")), Lit::Int(0)],
         Lit::Hex(h) => vec![Lit::Hex(h ^ 0xffffff), Lit::Hex(0), Lit::Num(1.0, Unit::None)],
+        Lit::Word(_) => vec![Lit::Word(Arc::from("other")), Lit::Word(Arc::from("accent")), Lit::Int(0)],
     }
 }
 
@@ -36,6 +39,8 @@ pub struct Tally {
     pub programs: usize,
     pub valued: usize,
     pub perturbed: usize,
+    /// Words rewritten to a name bound where they are: no literal edit.
+    pub bound: usize,
     pub replayed: usize,
 }
 
@@ -88,6 +93,12 @@ pub fn laws(p: &Program, inputs: &Inputs, tally: &mut Tally) -> Result<(), Strin
         for q in perturbations(lit) {
             tally.perturbed += 1;
             let edited = p.with_literal(*span, q.clone());
+            // A word written where a binding is in scope reads the binding:
+            // the edit is of a name, which none of the laws is about.
+            if matches!(q, Lit::Word(_)) && resolve(&edited).get(span) != Some(&Binder::Word) {
+                tally.bound += 1;
+                continue;
+            }
             let now = value_of(&edited, inputs);
             if !leaves.contains(span) {
                 // A replay reads nothing but the leaves.

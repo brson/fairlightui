@@ -100,7 +100,7 @@ fn made_of(out: &mut Vec<Line>, d: &Derived) {
             let indent = "  ".repeat(depth);
             let kind = match &part.how {
                 How::Literal(_) => "literal",
-                How::Word(_) => "word",
+                How::Word { .. } => "word",
                 How::Material { .. } => "material",
                 How::Name => "name",
                 How::Op(_) | How::Call(..) | How::Made => "of",
@@ -119,7 +119,7 @@ fn made_of(out: &mut Vec<Line>, d: &Derived) {
             }
             seen.push(ptr);
             let note = match &part.how {
-                How::Literal(site) | How::Word(site) | How::Material { at: site, .. } => site.place(),
+                How::Literal(site) | How::Word { at: site, .. } | How::Material { at: site, .. } => site.place(),
                 _ if part.value == part.written => String::new(),
                 _ => crate::literals::rounded(&part.value),
             };
