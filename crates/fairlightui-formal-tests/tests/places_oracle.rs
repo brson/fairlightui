@@ -1,6 +1,6 @@
 //! The places `literal::placed` gives literals held to the Lean model's.
 //!
-//! The finish page edits a whole number as any number with no unit where
+//! The element page edits a whole number as any number with no unit where
 //! `placed` makes it a fraction or a factor (`Place::Fraction`,
 //! `Place::Number(Unit::None)`). `formal/Fairlight/Proofs/Places.lean`
 //! proves that an edit `widens` holds of makes no run refused and no value

@@ -964,7 +964,7 @@ them found the model unsure of a list of carves written, whose length
 `checkAt` holds to a box's most where it is written; it is sure of one now
 where its element type is (`carves_written_sound`).
 
-Holding the finish page's places to `widens` found two holes in
+Holding the element page's places to `widens` found two holes in
 `literal::walk`. A literal used twice in one property took the place the
 walk reached first, so `seed = floor(lerp(0, 4, c)) + c` let `c` be made a
 fraction, and the seed one; `placed` met uses across properties but not
@@ -1083,7 +1083,7 @@ only the plain ones:
 cargo test -p fairlightui-formal-tests --test law_tests
 ```
 
-**The finish page's places** (`tests/places_oracle.rs`, in
+**The element page's places** (`tests/places_oracle.rs`, in
 `just test-formal`): generated documents, each one property over names
 bound to literals, at a ratio, a whole number, a length and a motion; every
 whole number `literal::placed` would make bare is made bare in the model's

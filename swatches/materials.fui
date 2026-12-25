@@ -16,7 +16,7 @@ use "palette/colors.fui" as colors
 
 materials {
   // Each writes what it does not take from the defaults. The inspector's
-  // finish page has a control for every field all the same, and writes one
+  // element page has a control for every field all the same, and writes one
   // a definition does not when it is moved.
 
   // Paint with no highlight, so each colour patch is its albedo.

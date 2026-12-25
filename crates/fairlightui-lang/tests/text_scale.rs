@@ -194,7 +194,7 @@ fn a_literal_in_sp_is_read_solved_and_written_back_in_sp() {
 
 #[test]
 fn a_literal_scaled_by_the_text_scale_solves_to_what_is_written() {
-    // What the finish page does with a length it is asked to move: the
+    // What the element page does with a length it is asked to move: the
     // literal is moved, and the scale it is read at is left as it is.
     let path = dir("solve").join("doc.fui");
     std::fs::write(&path, "lighting { ao_radius = 4px * text_scale }\nscene { size = (10px, 10px) }\n").unwrap();

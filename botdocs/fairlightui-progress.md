@@ -79,7 +79,7 @@ controllers, wrapping text with real shaping, icons and emoji.
 | `fairlightui-lang` | 17650 | 444 | the `.fui` language: parser over `bcts`, schema, check pass, evaluator, components and controllers, schemes, the prelude's loading, diagnostics, highlighting for the website |
 | `fairlightui-gpu` | 7010 | 143 | the wgpu renderer and its one WGSL file |
 | `fairlightui-desktop` | 2660 | 56 | the desktop host: the winit window (`window/`), the headless `--check`, `--dump` and `--png`, the flags, placing a scene, the `.flui` scene file (version 20), and `Dress`, the chrome and the relighting a host may be dressed with |
-| `fairlightui-inspector` | 5750 | 106 | the viewer's inspector, as apps on fronts and the host's `Chrome` (`overlay.rs`), knowing no window library: the sidebar (`inspector.rs`, `rig.rs`, `sidebar.rs`, `inspector.fui` and its pages) with the finish page (`picker.rs`) and the lighting page, the browser (`browser.rs`, `browser.fui`) and its selection mark (`mark.rs`, `mark.fui`) |
+| `fairlightui-inspector` | 5750 | 106 | the viewer's inspector, as apps on fronts and the host's `Chrome` (`overlay.rs`), knowing no window library: the sidebar (`inspector.rs`, `rig.rs`, `sidebar.rs`, `inspector.fui` and its pages) with the element page (`picker.rs`) and the lighting page, the browser (`browser.rs`, `browser.fui`) and its selection mark (`mark.rs`, `mark.fui`) |
 | `fairlightui-view` | 290 | 78 | the viewer: the desktop host dressed with the inspector, and its flags; the viewer binary, examples (showcase, mixer, nonogram, typography, glyphs, finish editor) and benchmarks |
 | `fairlightui-text` | 2960 | 90 | skrifa fonts, HarfRust shaping, UAX #14 line breaking, glyph outlines and the text cache, bundled Roboto and Roboto Mono, emoji fallback |
 | `fairlightui-host` | 3350 | 41 | what every host shares: `App`, the `Editor` and `Pane` between input and a drawn scene, the `Front` that builds an app's scenes on a thread of its own, the capabilities apps reach each other by (`Link`, `Rewriter`, watching, `Capture`) and the fences frames are held for (`hold`), layers over a window's app with their layout and routing (`layers`, `layout`), `Chrome`, what a host draws around its app (`chrome`), frame scheduling, the glyph atlas, `DocumentApp` |
@@ -337,7 +337,7 @@ saves. Flags: `--png`, `--dump`, `--check`, `--complete`, `--caps`,
 `--no-inspector`. How to run it from a sandbox is in
 [running the viewer](running-the-viewer.md).
 
-The sidebar's FINISH page edits a picked surface's colour and material in
+The sidebar's ELEMENT page edits a picked surface's colour and material in
 its file, and the browser shows the viewed document as a tree of what was
 written, outlining the selected element over the scene; see [the authoring
 guide](fairlightui-authoring.md). The panels are apps like any other, each

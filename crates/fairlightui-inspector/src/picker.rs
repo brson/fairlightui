@@ -1,4 +1,4 @@
-//! The finish page: pick an element in the scene, and change its finish
+//! The element page: pick an element in the scene, and change its finish
 //! and its other properties where they were written.
 //!
 //! A click on the canvas finds the innermost element there, what painted
@@ -412,7 +412,7 @@ fn inserted(m: &mut MaterialSource, ins: Insertion, edit: &SourceEdit) -> Option
     (!across).then(|| Insertion { at: at.after(edit), ..ins.clone() })
 }
 
-/// The finish page's state: what is picked in the viewed scene, what its
+/// The element page's state: what is picked in the viewed scene, what its
 /// finish was made of, and the literal chosen in that.
 ///
 /// An edit it makes is not yet sent: whoever sends it moves what the page

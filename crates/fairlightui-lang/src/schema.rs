@@ -703,7 +703,7 @@ pub fn words(want: Want) -> &'static [&'static str] {
 
 /// A material's fields. `doc.rs::prepare` reads these with a `match` today.
 ///
-/// Each number is a fraction or has a span, which the finish page's
+/// Each number is a fraction or has a span, which the element page's
 /// material sliders run over: a fraction's want, a ratio, does not say it
 /// is one, as a colour function's (`env::colour_function`) does not.
 pub const MATERIAL: &[PropSpec] = &[

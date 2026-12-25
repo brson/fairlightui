@@ -1,7 +1,7 @@
 //! The viewer's sidebar, drawn by documents with Rust behind them.
 //!
 //! `inspector.fui` is the sidebar's frame, and its three pages are
-//! components of their own: `rig_page.fui`, `finish_page.fui` and
+//! components of their own: `rig_page.fui`, `element_page.fui` and
 //! `lighting_page.fui`. Behind the frame is a `Frame` and behind each page
 //! a controller of its own, which write what the page shows and turn what
 //! its controls write into what they ask for. The top bar, `topbar.fui`,
@@ -11,7 +11,7 @@
 //! redo, revert and commit are told to both pages as theirs are.
 //!
 //! What they show is not theirs. The rig is the [`Inspector`], which the
-//! window keeps and tells the sidebar of; the finish page is a [`Picker`]
+//! window keeps and tells the sidebar of; the element page is a [`Picker`]
 //! and the lighting page a [`LightingPage`], which hear the viewed scene and
 //! every edit sent whether they are shown or not, though the lighting page
 //! reads what a scene says of the rig only once it is shown, since that is
@@ -106,7 +106,7 @@ fn designed(path: PathBuf, text: f32) -> Size {
 }
 
 /// The modes, as `inspector.fui`'s mode switch writes them.
-const MODES: [Mode; 3] = [Mode::Rig, Mode::Finish, Mode::Lighting];
+const MODES: [Mode; 3] = [Mode::Rig, Mode::Element, Mode::Lighting];
 
 /// The schemes, as `topbar.fui`'s scheme switch writes them: the window
 /// system's first.
@@ -343,13 +343,13 @@ fn vals(sliders: &[Slider]) -> Value {
     Value::List(sliders.iter().map(|s| Value::num(s.at)).collect())
 }
 
-/// The Rust behind `finish_page.fui`: the viewer's [`Picker`], and the
+/// The Rust behind `element_page.fui`: the viewer's [`Picker`], and the
 /// edits its sliders and switches make.
-struct FinishPage {
+struct ElementPage {
     shared: Rc<Shared>,
 }
 
-impl Controller for FinishPage {
+impl Controller for ElementPage {
     fn start(&mut self, scope: &mut Scope<'_>) {
         self.write(scope);
     }
@@ -376,7 +376,7 @@ impl Controller for FinishPage {
     }
 }
 
-impl Writes for FinishPage {
+impl Writes for ElementPage {
     fn write(&mut self, scope: &mut Scope<'_>) {
         let f = self.shared.picker.borrow().view();
         scope.set("title", text(&f.title));
@@ -507,7 +507,7 @@ impl Sidebar {
             Box::new(RigPage { shared: s.clone() })
         });
         let s = shared.clone();
-        hosted.control(panel::path("finish_page.fui"), move |_| Box::new(FinishPage { shared: s.clone() }));
+        hosted.control(panel::path("element_page.fui"), move |_| Box::new(ElementPage { shared: s.clone() }));
         let s = shared.clone();
         hosted.control(panel::path("lighting_page.fui"), move |_| {
             Box::new(LightingControl { shared: s.clone() })
@@ -554,7 +554,7 @@ impl Sidebar {
         let hosted = self.view.hosted_mut();
         write::<Frame>(hosted, "");
         write::<RigPage>(hosted, "rig");
-        write::<FinishPage>(hosted, "finish");
+        write::<ElementPage>(hosted, "element");
         write::<LightingControl>(hosted, "lighting");
         write::<Bar>(self.bar.hosted_mut(), "");
     }
@@ -572,12 +572,12 @@ impl Sidebar {
         self.shared.insp.borrow()
     }
 
-    /// The finish page's picker.
+    /// The element page's picker.
     pub fn picker(&self) -> Ref<'_, Picker> {
         self.shared.picker.borrow()
     }
 
-    /// The finish page's picker, to be changed from outside the sidebar, as
+    /// The element page's picker, to be changed from outside the sidebar, as
     /// a test of the picker itself does: the page shows what changed once
     /// the sidebar is next told something, as by [`inspect`](Self::inspect).
     pub fn picker_mut(&mut self) -> RefMut<'_, Picker> {
@@ -625,14 +625,14 @@ impl Sidebar {
         }
     }
 
-    /// Pick for the finish page what is under `p` in `scene`, in its units,
+    /// Pick for the element page what is under `p` in `scene`, in its units,
     /// as [`Picker::pick`] does.
     pub fn pick(&mut self, scene: &Scene, p: Point, sent: u64) {
         self.shared.picker.borrow_mut().pick(scene, p, sent);
         self.sync();
     }
 
-    /// Pick for the finish page the element `picked` names in `scene`, or
+    /// Pick for the element page the element `picked` names in `scene`, or
     /// nothing, as [`Picker::choose`] does.
     pub fn choose(&mut self, scene: &Scene, picked: Option<Ident>, sent: u64) {
         self.shared.picker.borrow_mut().choose(scene, picked, sent);
@@ -865,7 +865,7 @@ mod tests {
         // added there without a command here fails now rather than when it
         // is clicked. The language holds every switch to a declared event.
         let mut names = 0;
-        for file in ["inspector.fui", "topbar.fui", "rig_page.fui", "lighting_page.fui", "finish_page.fui"] {
+        for file in ["inspector.fui", "topbar.fui", "rig_page.fui", "lighting_page.fui", "element_page.fui"] {
             let src = panel::files().unwrap().read_to_string(&panel::path(file)).unwrap();
             for line in src.lines().filter(|l| l.starts_with("events {")) {
                 let inside = line.trim_start_matches("events {").trim_end_matches('}');

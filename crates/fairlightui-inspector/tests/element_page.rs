@@ -1,4 +1,4 @@
-//! The finish page, end to end: pick a surface in a document's scene, drag a
+//! The element page, end to end: pick a surface in a document's scene, drag a
 //! slider in the sidebar, and find the next scene drawn from the literal
 //! rewritten, and the file rewritten once committed. And the lighting page,
 //! which rewrites the document's rig the same way.
@@ -49,7 +49,7 @@ scene {
 /// The window, at one device pixel per logical one.
 const WINDOW: LogicalSize = LogicalSize::new(1000.0, 760.0);
 
-/// A window the whole finish page fits in, a material's every slider
+/// A window the whole element page fits in, a material's every slider
 /// included: the host presses where a control is drawn, not where the page
 /// has scrolled it.
 const TALL: LogicalSize = LogicalSize::new(1000.0, 1400.0);
@@ -60,7 +60,7 @@ fn file(name: &str) -> PathBuf {
 }
 
 fn file_of(name: &str, text: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("fairlightui-finish-page-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("fairlightui-element-page-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("doc.fui");
     std::fs::write(&path, text).unwrap();
@@ -92,14 +92,14 @@ impl Host {
         app.sources(true);
         let mut metrics = bundled::shaper();
         let scene = app.scene(0.0, &mut metrics);
-        let insp = Inspector { mode: Mode::Finish, collapsed: false, bar_collapsed: false, ..Inspector::default() };
+        let insp = Inspector { mode: Mode::Element, collapsed: false, bar_collapsed: false, ..Inspector::default() };
         let sidebar = Sidebar::open().unwrap();
         let mut host = Host { app, scene, insp, sidebar, ui: Ui::new(), bar_ui: Ui::new(), metrics, window: WINDOW, sent: 0 };
         host.sidebar.observe(&host.scene, 0);
         host
     }
 
-    /// Pick for the finish page what is under `at` in the scene.
+    /// Pick for the element page what is under `at` in the scene.
     fn pick(&mut self, at: Point) {
         self.sidebar.pick(&self.scene, at, self.sent);
     }
@@ -349,11 +349,11 @@ fn shoot(host: &mut Host) {
     eprintln!("wrote {path}");
 }
 
-/// The browser's selection is the finish page's pick: a line chosen in the
+/// The browser's selection is the element page's pick: a line chosen in the
 /// tree is picked by the key of its element's own box, and a click on
 /// nothing lets both go.
 #[test]
-fn a_line_chosen_in_the_browser_is_the_finish_pages_pick() {
+fn a_line_chosen_in_the_browser_is_the_element_pages_pick() {
     let path = file("browsed");
     let mut host = Host::open(&path);
     let mut browser = fairlightui_inspector::browser::Browser::open().unwrap();
@@ -492,7 +492,7 @@ fn every_literal_a_finish_was_made_of_can_be_chosen_and_rewritten() {
 /// The page scrolls, so a finish made of many parts does not push its
 /// material's sliders out of reach: a wheel over the tree moves them up.
 #[test]
-fn the_finish_page_scrolls() {
+fn the_element_page_scrolls() {
     let path = file_of("scrolls", MADE);
     let mut host = Host::open(&path);
     // As short as the window may be, which the page does not fit.
@@ -757,10 +757,10 @@ fn the_two_pages_follow_each_others_edits() {
     host.drag("VALUE", 40.0);
     let ambient = host.scene.lighting.ambient;
     assert!(ambient > 0.3, "{ambient}");
-    assert!(host.view().picked, "the finish page lost its pick");
+    assert!(host.view().picked, "the element page lost its pick");
     assert_eq!(host.sidebar.drafted(), "1 uncommitted step");
 
-    host.insp.mode = Mode::Finish;
+    host.insp.mode = Mode::Element;
     host.drag("L*", 40.0);
     assert_ne!(host.view().hex, "#4b4b4b");
     host.insp.mode = Mode::Lighting;
@@ -785,7 +785,7 @@ fn an_edit_typed_elsewhere_moves_the_literals_the_pages_hold() {
     host.drag("VALUE", 40.0);
     let ambient = host.scene.lighting.ambient;
     assert!(ambient > 0.3, "{ambient}");
-    host.insp.mode = Mode::Finish;
+    host.insp.mode = Mode::Element;
     host.drag("L*", 40.0);
     assert_ne!(host.view().hex, "#4b4b4b");
     host.press("COMMIT");
@@ -795,7 +795,7 @@ fn an_edit_typed_elsewhere_moves_the_literals_the_pages_hold() {
 }
 
 /// A field the document does not write is the prelude's, edited where the
-/// prelude writes it, as a theme role is on the finish page: drafted, and
+/// prelude writes it, as a theme role is on the element page: drafted, and
 /// never committed here, since that would write the prelude every document
 /// reads.
 #[test]
@@ -1045,7 +1045,7 @@ fn a_long_tree_lists_every_part_and_scrolls_on_its_own() {
     };
     let (last, rough) = at(&mut host);
     // Over the tree's first lines, which are drawn below the tabs.
-    let over = host.centre_of("FINISH").offset(0.0, 200.0);
+    let over = host.centre_of("ELEMENT").offset(0.0, 200.0);
     host.gesture([Event::scroll(over, 0.0, -3.0, 0.0)]);
     let (last_after, rough_after) = at(&mut host);
     assert!(last_after < last, "the tree did not scroll: {last} to {last_after}");

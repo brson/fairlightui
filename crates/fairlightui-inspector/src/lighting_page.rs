@@ -3,16 +3,16 @@
 //!
 //! Each field of the rig is a line: what the document's `lighting` block
 //! makes it, or, where the block does not write it, what the prelude does.
-//! The field chosen shows what it was made of as a tree, as the finish page
+//! The field chosen shows what it was made of as a tree, as the element page
 //! shows a finish, each literal a switch, and the chosen literal's sliders
 //! rewrite it where it is written ([`crate::literals`]): in the document,
 //! or in the prelude, which every document that does not write the field
-//! reads, as the finish page edits a theme role. A field the document does
+//! reads, as the element page edits a theme role. A field the document does
 //! not write has OVERRIDE HERE too, which writes the prelude's value for it
 //! into the document's `lighting` block, so it is the document's alone.
 //!
 //! The rig is the document's, and its edits are drafts that undo, redo,
-//! revert and commit as the finish page's do.
+//! revert and commit as the element page's do.
 
 use std::sync::Arc;
 

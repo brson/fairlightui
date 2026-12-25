@@ -13,7 +13,7 @@
 //! controls write and [`Browser`] reads.
 //!
 //! What it shows is the [`Outline`] the viewed document attaches to its scene
-//! while the browser is open, which costs what the finish page's sources do:
+//! while the browser is open, which costs what the element page's sources do:
 //! every element built every frame. Collapsed, it asks for nothing.
 
 use std::collections::HashMap;

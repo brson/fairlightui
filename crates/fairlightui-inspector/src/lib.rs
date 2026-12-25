@@ -24,10 +24,10 @@
 //! - [`rig`]: the tables of the rig's fields and layers, `--rig`, `--layers`
 //!   and what `P` prints.
 //! - [`sidebar`]: `inspector.fui` and its pages, and `topbar.fui`, and the
-//!   controllers behind them, which show the inspector, the finish page,
+//!   controllers behind them, which show the inspector, the element page,
 //!   the lighting page and the drafts, and say what a gesture on them asks
 //!   for.
-//! - [`picker`]: the finish page's state: a surface picked in the scene, and
+//! - [`picker`]: the element page's state: a surface picked in the scene, and
 //!   edits to where its finish was written.
 //! - [`lighting_page`]: the lighting page's state: the document's own rig,
 //!   and edits to where each field is written.

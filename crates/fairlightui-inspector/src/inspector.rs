@@ -73,9 +73,9 @@ pub enum Mode {
     /// The switches for the stages of the rig.
     #[default]
     Rig,
-    /// The finish of a surface picked in the scene, changed where it is
-    /// written; see [`crate::picker`].
-    Finish,
+    /// An element picked in the scene, its finish and its other properties,
+    /// changed where they are written; see [`crate::picker`].
+    Element,
     /// The document's own rig, changed where it is written; see
     /// [`crate::lighting_page`].
     Lighting,
@@ -95,7 +95,7 @@ pub enum RigFrom {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Command {
     Mode(Mode),
-    /// From the rig to the finish page, to the lighting page, and back.
+    /// From the rig to the element page, to the lighting page, and back.
     NextMode,
     /// Switch layer `i` of [`LAYERS`] off, or back on.
     Layer(usize),
@@ -305,9 +305,9 @@ impl Inspector {
         panel::scale(self.ui) * self.panel_zoom
     }
 
-    /// Whether a click on the scene picks an element for the finish page.
+    /// Whether a click on the scene picks an element for the element page.
     pub fn is_picking(&self) -> bool {
-        self.open() && self.mode == Mode::Finish
+        self.open() && self.mode == Mode::Element
     }
 
     /// Logical pixels of sidebar, which is none when it is hidden or
@@ -403,8 +403,8 @@ impl Inspector {
             Command::Mode(mode) => self.mode = mode,
             Command::NextMode => {
                 self.mode = match self.mode {
-                    Mode::Rig => Mode::Finish,
-                    Mode::Finish => Mode::Lighting,
+                    Mode::Rig => Mode::Element,
+                    Mode::Element => Mode::Lighting,
                     Mode::Lighting => Mode::Rig,
                 }
             }
@@ -602,7 +602,7 @@ mod tests {
     fn every_type_size_on_every_page_of_the_sidebar_follows_the_text_scale() {
         // None written in pixels alone, which would stay small as the rest
         // grew.
-        for mode in [Mode::Rig, Mode::Finish, Mode::Lighting] {
+        for mode in [Mode::Rig, Mode::Element, Mode::Lighting] {
             let i = Inspector { mode, ..opened() };
             let (one, more) = (drawn_sizes(i.clone()), drawn_sizes_at(i, 1.5));
             assert!(!one.is_empty(), "{mode:?} draws no text");
@@ -809,11 +809,11 @@ mod tests {
     }
 
     #[test]
-    fn the_finish_page_picks_only_while_it_is_open() {
+    fn the_element_page_picks_only_while_it_is_open() {
         let mut i = opened();
         assert!(!i.is_picking());
         press(&mut i, Command::NextMode);
-        assert_eq!(i.mode, Mode::Finish);
+        assert_eq!(i.mode, Mode::Element);
         assert!(i.is_picking());
         press(&mut i, Command::Collapse);
         assert!(!i.is_picking(), "a folded sidebar's page does not take clicks");

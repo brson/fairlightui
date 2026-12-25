@@ -3,7 +3,7 @@ import Fairlight.Expr
 /-!
 # Where a whole number may be written as a bare one
 
-The finish page edits a literal as the place it is written for takes it
+The element page edits a literal as the place it is written for takes it
 (`crates/fairlightui-lang/src/literal.rs`): a colour as a colour, a length
 as a length, and a number with no unit as any number with none, whole or
 not, where it is a fraction or a factor (`Place::Fraction`,

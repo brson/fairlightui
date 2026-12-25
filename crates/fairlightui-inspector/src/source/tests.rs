@@ -176,7 +176,7 @@ fn a_change_made_elsewhere_comes_in_as_an_edit_and_the_caret_stays_with_its_text
     }
     assert_eq!(v.source.view().unwrap().editor().spans()[0].head, at);
 
-    // The colour rewritten, as the finish page's sliders do, and a line
+    // The colour rewritten, as the element page's sliders do, and a line
     // put in above.
     let colour = DOC.find("#335577").unwrap() as u32;
     let file = v.file();

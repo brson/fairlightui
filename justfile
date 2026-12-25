@@ -35,7 +35,7 @@ formal-build:
     cd formal && lake build --wfail
 
 # The check pass's types and the readers' rules, the core calculus's
-# derivations, the places the finish page edits a literal as, and the code
+# derivations, the places the element page edits a literal as, and the code
 # editor's text summaries, held to the Lean model's oracle, over COUNT seeds
 # from SEED. `just test` runs fifty where Lean is installed, CI a thousand on
 # each push, and the nightly `formal-long` workflow many more from a seed it

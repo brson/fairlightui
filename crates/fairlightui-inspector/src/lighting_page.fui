@@ -1,6 +1,6 @@
 // The sidebar's lighting page: the chosen field of the document's rig,
 // where it is written and what it was made of, its literals rewritten as
-// the finish page's are, and then every field, each the document's or the
+// the element page's are, and then every field, each the document's or the
 // prelude's. One the document does not write is written into its
 // `lighting` block first.
 //
@@ -20,7 +20,7 @@ use "sidebar_style.fui" as style
 model {
   // Where the document's rig is written, each field with what it is, the
   // one chosen, where that is written and whether the document writes it,
-  // and what it was made of, as the finish page has it.
+  // and what it was made of, as the element page has it.
   title: str = "LIGHTING"
   fields: [{ name: str, value: str }] = [{ name = "ambient", value = "0.14  prelude" }]
   field: int = 0

@@ -13,7 +13,7 @@ the scene's switched right off.
 SCHEME draws the scene and the sidebar light or dark, or as the window
 system asks, which is where it starts unless --scheme said otherwise.
 
-FINISH turns the sidebar to the finish page: click an element in the scene
+ELEMENT turns the sidebar to the element page: click an element in the scene
 and the page shows its finish -- the albedo as a hex, L*, C* and hue,
 sRGB and linear, its emission and its material -- and what it was made
 of, through any `let`s, `defs`, loops and arithmetic, down to each
@@ -29,7 +29,7 @@ children picks the row, which has no finish but its gap and the rest.
 LIGHTING turns it to the document's own rig: each field, as the
 document's `lighting` block writes it or, where it does not, as the
 prelude does. The chosen field's literals are rewritten where they are
-written, as the finish page's are, the prelude's in the prelude; OVERRIDE
+written, as the element page's are, the prelude's in the prelude; OVERRIDE
 HERE writes the prelude's value for a field the document does not write
 into its `lighting` block, so it is the document's alone.
 Both pages' edits are drafts until COMMIT.
@@ -60,7 +60,7 @@ at 100% one scene pixel is one screen pixel, and on a desktop scaled past
   E     the document's own file, to edit, in the browser's place: what
         is typed is drafted and drawn at once; Ctrl+Z and Ctrl+Shift+Z
         undo and redo, and Ctrl+S writes the drafts to their files
-  F     the finish page, the lighting page, or back to the rig
+  F     the element page, the lighting page, or back to the rig
   N     pixels on/off            P   print the rig
   T     scheme: system, light, dark
   H     height view: the elevation field, with contours, instead of

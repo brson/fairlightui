@@ -15,7 +15,7 @@
 //! place says it is usefully moved ([`fairlightui_lang::literal::spans`]), or else across a
 //! range about its value.
 //!
-//! The finish page ([`crate::picker`]) and the lighting page
+//! The element page ([`crate::picker`]) and the lighting page
 //! ([`crate::lighting_page`]) are both made of these.
 
 use rmx::rustc_hash::FxHashMap as HashMap;

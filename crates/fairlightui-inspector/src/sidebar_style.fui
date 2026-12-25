@@ -1,5 +1,5 @@
 // The lengths the sidebar's documents share: `inspector.fui` and its three
-// pages, `rig_page.fui`, `finish_page.fui` and `lighting_page.fui`.
+// pages, `rig_page.fui`, `element_page.fui` and `lighting_page.fui`.
 //
 // In the sidebar's units, which are drawn at ten sevenths of their size,
 // times `--ui-scale`: the uilib controls are written against a seven-pixel

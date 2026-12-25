@@ -87,7 +87,7 @@ The sidebar (`sidebar.rs`, `inspector.fui`) followed the browser. Its
 frame -- folding away, the mode, the drafts, the scheme, the zoom, the
 width -- is `inspector.fui` with a `Frame` behind it, and each page is a
 component with a controller of its own type: `rig_page.fui` (`RigPage`),
-`finish_page.fui` (`FinishPage`) and `lighting_page.fui`
+`element_page.fui` (`ElementPage`) and `lighting_page.fui`
 (`LightingControl`), with the lengths they share in `sidebar_style.fui`.
 Before, one hand-written `Sidebar::write` set some forty-five slots, `f_` and
 `l_` prefixed by page, and `Sidebar::intent` read every press back by the
@@ -100,7 +100,7 @@ Unlike the browser's, what the pages show is not theirs:
   the overlay of. A control's write is turned into a `Command` for the
   window, and the page is written again from the inspector when it comes
   back.
-- The finish page's `Picker` and the lighting page's `LightingPage` hear
+- The element page's `Picker` and the lighting page's `LightingPage` hear
   the viewed scene, and each other's edits, whether their page is drawn or
   not, and a page's controller is not made until it is first drawn.
 

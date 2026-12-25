@@ -11,7 +11,7 @@
 //
 // Each hue's variant for a mode moves its lightness from the baseline one:
 // `lighten` in the dark scheme and `darken` in the light, each its own
-// number to try on the finish page.
+// number to try on the element page.
 //
 // No channel goes over #f3, the most a surface reflects. The dark scheme's
 // hues but brown are lightened up to that, which takes some of their chroma:

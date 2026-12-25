@@ -96,7 +96,7 @@ synthetic input on a virtual X server and look at screenshots.
   a tab not yet lit -- rather than a bug. Comparing a latency against the
   previous commit's binary, built side by side, tells a regression from
   llvmpipe's spread, which is a few hundred milliseconds.
-- **The finish page writes files when committed**: a slider dragged on a
+- **The element page writes files when committed**: a slider dragged on a
   picked surface drafts an edit of the literal in the document or in
   `uilib/prelude.fui`, and COMMIT writes it. Restore it with `git checkout`
   afterwards.

@@ -20,7 +20,7 @@
 //! [watches](Front::watch) the viewed app's scenes, holds a [`Rewriter`] for
 //! its source, which the pages' sliders and the source panel edit and the
 //! top bar's undo, redo, revert and commit revise, and a [`Capture`] of its
-//! clicks, which it takes while the finish page or the browser is picking.
+//! clicks, which it takes while the element page or the browser is picking.
 //! A slider's edit and a click each ask for the frame to be held until they
 //! are answered; what is typed in the source does not.
 //!
@@ -31,8 +31,8 @@
 //! moves what the pages hold before it is sent.
 //!
 //! There is one selection: the browser's. A click on the scene selects
-//! what is under it in the browser and picks it for the finish page, and a
-//! line chosen in the tree is the finish page's pick too. The mark outlines
+//! what is under it in the browser and picks it for the element page, and a
+//! line chosen in the tree is the element page's pick too. The mark outlines
 //! it while either is open.
 //!
 //! [`Panels`] is the overlay as the host holds it: the host's
@@ -122,7 +122,7 @@ fn told(window: Option<Size>) -> LogicalSize {
     LogicalSize::new(w.w, w.h)
 }
 
-/// The sidebar with the finish page's picker and the lighting page, the
+/// The sidebar with the element page's picker and the lighting page, the
 /// browser, and the mark.
 struct Overlay {
     sidebar: RefCell<Sidebar>,
@@ -218,7 +218,7 @@ impl Overlay {
     }
 
     /// A click on the viewed scene, at `at` in its units, which selects
-    /// what is under it in both the browser and the finish page, whichever
+    /// what is under it in both the browser and the element page, whichever
     /// is picking.
     fn clicked(&mut self, at: fairlightui_core::geom::Point) {
         let scene = self.scene.as_ref().expect("a click on a scene it watched");
@@ -285,7 +285,7 @@ impl App for Overlay {
                 let browser = self.browser.get_mut();
                 let was = browser.selected_ident();
                 browser.apply(action);
-                // A line chosen in the tree is the finish page's pick too.
+                // A line chosen in the tree is the element page's pick too.
                 let now = browser.selected_ident();
                 if now != was
                     && let Some(scene) = &self.scene
@@ -725,7 +725,7 @@ impl Chrome for Panels {
     }
 
     fn sources(&self) -> bool {
-        matches!(self.inspector.mode, Mode::Finish | Mode::Lighting) || self.wants_sources
+        matches!(self.inspector.mode, Mode::Element | Mode::Lighting) || self.wants_sources
     }
 
     fn take(&mut self, natural: Size, window: LogicalSize) -> bool {
@@ -779,9 +779,9 @@ mod tests {
 
     /// The overlay as the window makes it, granted `viewed`'s clicks, told
     /// its window and shown `scene`, with the sidebar and the top bar open,
-    /// and the finish page when `finish`.
-    fn overlay(viewed: &mut Front, scene: &Arc<Scene>, finish: bool) -> Overlay {
-        let mode = if finish { Mode::Finish } else { Mode::Rig };
+    /// and the element page when `element`.
+    fn overlay(viewed: &mut Front, scene: &Arc<Scene>, element: bool) -> Overlay {
+        let mode = if element { Mode::Element } else { Mode::Rig };
         let inspector = Inspector { mode, collapsed: false, bar_collapsed: false, ..Inspector::default() };
         let mut o = Overlay::open(inspector, viewed.rewriter(), Link::unheard()).unwrap_or_else(|e| panic!("{e}"));
         o.window(Some(Size::new(1200.0, 700.0)));
@@ -819,14 +819,14 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_the_scene_picks_in_the_browser_and_the_finish_page_alike() {
+    fn a_click_on_the_scene_picks_in_the_browser_and_the_element_page_alike() {
         let (mut viewed, scene) = viewed();
         let mut o = overlay(&mut viewed, &scene, true);
         o.message(Box::new(ToOverlay::ToggleBrowser));
         o.message(Box::new(Clicked(centre(&scene, "lib_knob"))));
         let browsed = o.browser.get_mut().selected_ident();
         assert!(browsed.is_some(), "the browser selected nothing");
-        assert_eq!(o.sidebar.get_mut().picker().picked(), browsed.as_ref(), "the finish page picked what the browser selected");
+        assert_eq!(o.sidebar.get_mut().picker().picked(), browsed.as_ref(), "the element page picked what the browser selected");
         // And the mark outlines it, the browser being open.
         assert_eq!(o.mark.get_mut().rect, o.browser.get_mut().mark());
     }
@@ -839,9 +839,9 @@ mod tests {
         use fairlightui_test::Audit;
         let mut spilt = Vec::new();
         for text in [1.0, 1.3, 2.0] {
-            for mode in [Mode::Rig, Mode::Finish, Mode::Lighting] {
+            for mode in [Mode::Rig, Mode::Element, Mode::Lighting] {
                 let (mut viewed, scene) = viewed();
-                let mut o = overlay(&mut viewed, &scene, mode == Mode::Finish);
+                let mut o = overlay(&mut viewed, &scene, mode == Mode::Element);
                 o.window(Some(Size::new(1600.0, 900.0)));
                 let told = Inspector { mode, panel_text: text, ..o.inspector.clone() };
                 o.message(Box::new(ToOverlay::Inspector(Box::new(told))));
@@ -860,7 +860,7 @@ mod tests {
     }
 
     #[test]
-    fn a_line_chosen_in_the_tree_is_the_finish_pages_pick() {
+    fn a_line_chosen_in_the_tree_is_the_element_pages_pick() {
         let (mut viewed, scene) = viewed();
         let mut o = overlay(&mut viewed, &scene, true);
         o.message(Box::new(ToOverlay::ToggleBrowser));
@@ -894,9 +894,9 @@ mod tests {
         assert!(viewed.captured(), "the open browser picks");
         o.message(Box::new(ToOverlay::ToggleBrowser));
         assert!(!viewed.captured());
-        let finish = Inspector { mode: Mode::Finish, ..o.inspector.clone() };
-        o.message(Box::new(ToOverlay::Inspector(Box::new(finish))));
-        assert!(viewed.captured(), "the finish page picks");
+        let element = Inspector { mode: Mode::Element, ..o.inspector.clone() };
+        o.message(Box::new(ToOverlay::Inspector(Box::new(element))));
+        assert!(viewed.captured(), "the element page picks");
     }
 
     #[test]

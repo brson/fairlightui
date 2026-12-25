@@ -1048,7 +1048,7 @@ scene's switched off. Its left edge drags to make
 it wider, up to two and a half times as wide as it opens; its controls take
 the room, and the window will not shrink past a canvas beside it.
 
-**The finish page** (FINISH at the top of the sidebar, or `F`) edits a
+**The element page** (ELEMENT at the top of the sidebar, or `F`) edits a
 picked element where it is written. Click an element on the canvas, which
 picks it rather than pressing it, and the page shows its finish: the albedo
 as a light, a hex, L*, C* and hue, eight-bit sRGB and linear; its emission;
@@ -1092,7 +1092,7 @@ pixel count or a share of the parent, gets a slider about its value rather
 than one across a span.
 
 **The lighting page** (LIGHTING at the top of the sidebar) edits the
-document's own rig where it is written, as the finish page edits a finish.
+document's own rig where it is written, as the element page edits a finish.
 Each field of the rig is a line: what the document's `lighting` block
 makes it, or, marked `prelude`, what the prelude does where the block does
 not write it. The chosen field, at the top, shows what it was made of, down
@@ -1102,7 +1102,7 @@ made of arithmetic has a slider of its own too, named for the field, which
 moves the chosen literal to whatever makes the field what the slider asks:
 `key_intensity = 0.5 * 2` dragged to 1.76 writes `0.88 * 2`. A field the
 document does not write is edited where the prelude writes it, in
-`uilib/prelude.fui`, as a theme role is on the finish page, which changes
+`uilib/prelude.fui`, as a theme role is on the element page, which changes
 every document that leaves it to the prelude. Such a field has OVERRIDE
 HERE too, which writes the prelude's value for it into the document's
 `lighting` block instead, so moving it changes this document alone: on a
@@ -1146,7 +1146,7 @@ reloading, refused if the file no longer holds the text it replaces. See
 | `P` | print the rig |
 | `T` | scheme: system, light, dark |
 | `H` | the height view on and off |
-| `F` | the finish page, the lighting page, or back to the rig |
+| `F` | the element page, the lighting page, or back to the rig |
 | `Tab` | next sidebar page |
 | ctrl-wheel, middle-drag | zoom, pan |
 
@@ -1169,7 +1169,7 @@ over the scene. It folds to a white switch over the scene, as the sidebar
 does, and opens folded.
 
 How it works: while it is open the document builds every element every
-frame, as for the finish page, and puts an `Outline` on the scene's
+frame, as for the element page, and puts an `Outline` on the scene's
 `Sources`: each element as written, inside what it is written in, with the
 nodes it built and its box. The lists are virtual: a controller behind
 `browser.fui` itself writes only the lines in view, and one behind each of

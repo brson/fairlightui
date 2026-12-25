@@ -39,7 +39,7 @@ same is written `7sp` and `18.2sp` since `sp` was added: see below.
 The first sketch was a unit, `7sp`, a length the text scale multiplies.
 The name was chosen instead, for what the rest of the language already does:
 
-- **Solving a literal.** The finish page moves a literal to make a value it
+- **Solving a literal.** The element page moves a literal to make a value it
   is asked for, by replaying the value's derivation (`replay.rs`). A read of
   the host is a part a replay reads back as it was, so in `7px * text_scale`
   the literal is `7px`, the scale is an input, and solving for 12 at a scale

@@ -1,5 +1,5 @@
 //! A layer over the viewed scene scrolls where its router scrolled it, as
-//! the viewed scene does: the finish page's panel is one.
+//! the viewed scene does: the element page's panel is one.
 
 use std::path::PathBuf;
 

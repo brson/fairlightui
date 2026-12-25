@@ -19,7 +19,7 @@ page gained drafted edits; nothing here is built yet.
 
 ## The problem
 
-The finish page edits a value only when the value *is* a literal, reached
+The element page edits a value only when the value *is* a literal, reached
 through names. A colour evaluates to `Value::Colour(c, Some(Lit))`
 (`value.rs`), the `Lit` travels with the value through `let`s, `defs`,
 lists, loops, props and theme roles, and the page rewrites the literal it
@@ -63,7 +63,7 @@ emission   if model.on { glow } else { #000 }   #ffcc00
 - The property itself keeps a slider. Moving it solves back along the
   expression for one chosen literal: lighter albedo, with `base_color`
   absorbing the change, so `base_color` becomes `target / 5`. Today's
-  finish page is the case where the path is the identity.
+  element page is the case where the path is the identity.
 
 Model state, `t` and host values are shown and not edited. An `if` shows
 its condition and the branch taken. A literal reached twice is shown once
@@ -98,7 +98,7 @@ fetched. Each is added to the [bibliography](fairlightui-bibliography.md).
   slices a Galois connection. Ricciotti, Stolarek, Perera, Cheney, ICFP 2017,
   extend it to effects; Perera et al., *Linked Visualisations via Galois
   Dependencies*, POPL 2022 (the Fluid language), apply it to charts linked to
-  their data, which is the browser and the finish page with proofs.
+  their data, which is the browser and the element page with proofs.
 - **Data provenance.** Buneman, Khanna, Tan, *Why and Where: A
   Characterization of Data Provenance*, ICDT 2001: where-provenance, which
   `Lit` is. Green, Karvounarakis, Tannen, *Provenance Semirings*, PODS 2007:
@@ -317,9 +317,9 @@ the next to be useful.
    document.
 5. **The browser, read-only.** The selected element's properties as
    expandable trees. The first thing a user sees, and it edits nothing.
-6. **The finish page on derivations.** Leaves edited in place, blast radius,
+6. **The element page on derivations.** Leaves edited in place, blast radius,
    *make this a literal here*, and the property sliders driving the result.
-   The finish page's present literal-only path removed.
+   The element page's present literal-only path removed.
 7. **The rig and layout numbers** on the same machinery, the rig's `override
    here` inserting a field the document does not write.
 8. **Optional: the shared resolver in front of the abstract model,** giving
@@ -383,7 +383,7 @@ the next to be useful.
   gives what is written, and PutGet, that a frame made with what solving
   for a target gives comes to it, where any number does.
 
-  Not done: a field's own slider on the finish page, whose properties are
+  Not done: a field's own slider on the element page, whose properties are
   colours, which solving one number at a time does not reach (see "Solving
   for a colour" below); the
   heuristics for which literal absorbs a change, which is the one chosen;
@@ -462,7 +462,7 @@ the next to be useful.
 - **Phase 5, first cut done.** The browser shows, beneath each property not
   written as a literal, what it was made of, down to each literal and where
   it is written. Read-only, all of it open, bounded at 16 lines a property.
-- **Phase 6, first cut done: direct editing, no solving.** The finish page
+- **Phase 6, first cut done: direct editing, no solving.** The element page
   (`crates/fairlightui-inspector/src/picker.rs`) shows what the picked finish
   was made of, from the `finish` property's derivation in the outline,
   each literal a switch. The chosen literal gets the first sliders: L*, C*
@@ -473,7 +473,7 @@ the next to be useful.
   and commit work as before, and a literal shared with other places
   changes them too. A choice is held by the literal's site, moved by the
   page's own edits, so it survives a tree that reorders under it.
-  `tests/finish_page.rs` drives `albedo = base * gain` end to end. The
+  `tests/element_page.rs` drives `albedo = base * gain` end to end. The
   scene's own properties are now in the outline, so the backdrop's finish
   has a tree as well.
 
@@ -609,10 +609,10 @@ the next to be useful.
   the rig, each from the outline's `UseOf::Rig` uses: the document's, or,
   where it does not write one, the prelude's, which the pass explains as it
   does a theme role (`PreludeExplained::lighting`), so a prelude field is a
-  tree of the prelude's literal and is edited there, as the finish page
+  tree of the prelude's literal and is edited there, as the element page
   edits the prelude's theme. `Sources::rig` says which fields the document
   writes. The chosen field's tree and its literals' sliders
-  are the finish page's, factored out into
+  are the element page's, factored out into
   `crates/fairlightui-inspector/src/literals.rs` (`Tree`, `Chooser`), which both
   pages now use. *Override here* is an insertion
   (`source::Insertion`, a `SourceEdit` of nothing) that the language works
@@ -622,13 +622,13 @@ the next to be useful.
   `normalize` rescales. The viewer's own rig, the RIG page, is unchanged:
   an A/B against the document's, written nowhere until PRINT RIG. Each page
   counts the revisions the other sends, or one would wait for a scene that
-  never comes. `tests/finish_page.rs` drives it end to end, and
+  never comes. `tests/element_page.rs` drives it end to end, and
   `fairlightui-lang/tests/sources.rs` holds where an insertion lands.
 
   Not done: `normalize` is listed only where the document writes it, since
   the prelude does not.
 
-  Layout numbers: the finish page lists every other property the picked
+  Layout numbers: the element page lists every other property the picked
   element was given below its finish, each a switch that shows it in the
   finish's place, with its tree, its chosen literal's sliders, and, where it
   is one number made of arithmetic, a slider of its own that solves for the
@@ -663,7 +663,7 @@ the next to be useful.
   limit), and `number(lo..hi)` on a declared prop or slot type
   (`TypeKind::Spanned`, which the checker reads as the number it spans).
   The rig's spans, which the viewer's RIG sliders read, and the material
-  fields' spans and fractions, which the finish page's read, are the
+  fields' spans and fractions, which the element page's read, are the
   schema's; `MATERIAL_FRACTIONS` and the two pages' own tables are gone.
   `literal::spans` follows each property and use down through names, reads
   and `if`s to its literals, as the places walk does, and solves for the

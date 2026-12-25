@@ -590,7 +590,7 @@ another view has a scene untaken, so they are drawn in one frame. Every
 view is asked whenever anything of the app's might have changed it, and a
 view that returns the `Arc` it returned last is not published again.
 
-The viewer's overlay -- the sidebar with the finish page's picker, the top
+The viewer's overlay -- the sidebar with the element page's picker, the top
 bar, the browser, and the browser's selection mark -- is one app like any
 other, on fronts of its own, drawn as four views since its parts go to four places
 (`fairlightui-inspector/src/overlay.rs`). Asynchrony is worth its cost
@@ -620,8 +620,8 @@ messages, a `Rewriter` (`Front::rewriter`) only the right to edit its source,
 holder takes while it says so and is sent as `Clicked`, in that scene's
 units, in place of the app's router. The viewer grants the overlay the
 viewed app's scenes, a capture of its clicks, which it takes while the
-finish page or the browser is picking, and a `Rewriter` for its source,
-which the finish page's sliders edit. An app holds no other way to reach
+element page or the browser is picking, and a `Rewriter` for its source,
+which the element page's sliders edit. An app holds no other way to reach
 another. A message sent with
 `Link::ask`, and every edit, asks the receiver's host to hold the frame
 until it is answered (`Front::asked`), so what the sender drew of it and the

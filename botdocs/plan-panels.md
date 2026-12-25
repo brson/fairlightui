@@ -1,6 +1,6 @@
 # Unprivileged panels
 
-A plan: the viewer's panels -- the sidebar, the browser, the finish page's
+A plan: the viewer's panels -- the sidebar, the browser, the element page's
 picker and the browser's mark -- become an app like any other, using nothing
 the window does for them alone. Whatever they need is a capability any app
 can ask for, and if a frame has to be held, it is held by a mechanism apps
@@ -115,7 +115,7 @@ Each stands alone and removes one special case.
    the answer; the scene's router never sees it, and the cursor is a
    crosshair. It applies to any layer, not only the viewed one. The viewer
    grants a capture over the viewed app to the sidebar, which takes clicks
-   while the finish page is open, and to the browser, which takes them
+   while the element page is open, and to the browser, which takes them
    while picking; `Panels::pick`, `Panels::picking`, the `Pick` messages
    and the window's `scene_fit` are gone. A capture is granted by message
    once its holder runs, since it is granted for the holder's link.
@@ -164,15 +164,15 @@ Each stands alone and removes one special case.
     the sidebar and the browser, in that order. The viewer grants it the
     viewed app's scenes, a capture of its clicks, and a `Rewriter`.
 12. **One selection.** Done. The browser's selection is the overlay's: a
-    click on the scene, taken while the finish page or the browser is
-    picking, selects in the browser and picks for the finish page; a line
-    chosen in the tree is the finish page's pick, by the key of its
+    click on the scene, taken while the element page or the browser is
+    picking, selects in the browser and picks for the element page; a line
+    chosen in the tree is the element page's pick, by the key of its
     element's own box (`Picker::choose`); and the mark outlines it while
     either is open. A click on nothing lets both go. An element whose own
     box has no finish -- a `row` -- is picked as nothing given a finish,
     as a click on one always was.
 
-13. **Drafted edits.** Done. The finish page's edits are drafts: a
+13. **Drafted edits.** Done. The element page's edits are drafts: a
     `Revision` (`fairlightui_core::source`) is an edit, the end of a step,
     an abandoned step, undo, redo, revert or commit, sent by
     `Rewriter::revise` to `App::revise`. `Hosted` reads its document
@@ -184,7 +184,7 @@ Each stands alone and removes one special case.
     drafts and the steps, with a notice. The history is the app's, not the
     overlay's, so it and the drafts cannot disagree.
 
-Step 6 is open, and modest: the finish page reads where each literal was
+Step 6 is open, and modest: the element page reads where each literal was
 written from `Scene::sources` to show it anyway, so the gain is the target
 checking its own byte ranges rather than trusting the editor's.
 

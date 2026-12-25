@@ -73,7 +73,7 @@ fn commands(said: Vec<Said>) -> Vec<Command> {
     said.into_iter()
         .map(|said| match said {
             Said::Command(c) => c,
-            other => panic!("{other:?} is the finish page's, not the rig's"),
+            other => panic!("{other:?} is the element page's, not the rig's"),
         })
         .collect()
 }
@@ -659,16 +659,16 @@ fn every_page_is_drawn_and_the_frame_answers_its_switches() {
         assert!(said.is_empty(), "{mode:?}: {}", said.iter().map(ToString::to_string).collect::<String>());
     }
     {
-        let insp = Inspector { mode: Mode::Finish, ..opened() };
+        let insp = Inspector { mode: Mode::Element, ..opened() };
         let (chrome, _) = shown(&mut sidebar, &insp, size, ScaleFactor::ONE, &mut bundled::shaper());
-        assert!(chrome.display.snapshot().contains("click the scene to pick what is there"), "the finish page did not draw");
+        assert!(chrome.display.snapshot().contains("click the scene to pick what is there"), "the element page did not draw");
         let said = sidebar.view().hosted_mut().take_notices();
         assert!(said.is_empty(), "Finish: {}", said.iter().map(ToString::to_string).collect::<String>());
     }
 
     let mut insp = opened();
-    click(&mut insp, "FINISH", size);
-    assert_eq!(insp.mode, Mode::Finish);
+    click(&mut insp, "ELEMENT", size);
+    assert_eq!(insp.mode, Mode::Element);
     // Pressed twice, a momentary switch in the top bar is heard twice.
     insp.bar_collapsed = false;
     let mut sidebar = Sidebar::open().unwrap_or_else(|e| panic!("{e}"));

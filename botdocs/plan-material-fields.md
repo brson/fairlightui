@@ -1,13 +1,13 @@
 # Writing a material field a definition does not write: a design note
 
-The finish page edits a material by rewriting what its `materials` entry
+The element page edits a material by rewriting what its `materials` entry
 writes. Until this change a field the entry left to its default had no
 control, since the page rewrote text and added none, and
 `swatches/materials.fui` wrote all seventeen fields of every material to
 get a control for each. The lighting page already wrote a field its block
 did not, through `Rig::insert`, an [`Insertion`] and an OVERRIDE HERE that
 writes the prelude's value and then waits for the scene. This note says how
-the finish page does the same for a material, and why it differs.
+the element page does the same for a material, and why it differs.
 
 ## What the page shows
 

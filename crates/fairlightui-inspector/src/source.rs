@@ -8,7 +8,7 @@
 //! what its file is as drafted and how many revisions it had been asked for
 //! then. One from before the last revision sent arrived, by this panel or
 //! anyone, is left alone; in any other, a text not the panel's is a change
-//! made elsewhere -- the finish page's sliders, the top bar's undo, a save
+//! made elsewhere -- the element page's sliders, the top bar's undo, a save
 //! from outside, an edit of the panel's refused -- and is made here as
 //! edits, so the carets and the scroll stay with their text.
 //!

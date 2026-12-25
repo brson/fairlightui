@@ -62,7 +62,7 @@ Everything a window, a PNG or a dump needs from an application. The trait is
 | `wake(&self) -> bool` | `true` | whether an `After` frame has anything new; `false` waits again. Every host asks |
 | `generation(&self) -> u64` | `0` | bumped on a reload, so the new scene does not animate in |
 | `notices(&self) -> Vec<Notice>` | none | what to say since last asked; the viewer prints them and `--check` fails on a fault, the plugin host sends them to its log |
-| `sources(&mut self, on)` | ignores it | put `Scene::sources` on each scene from the next, or stop: where its finishes were written, for the finish page |
+| `sources(&mut self, on)` | ignores it | put `Scene::sources` on each scene from the next, or stop: where its finishes were written, for the element page |
 | `revise(&mut self, Revision)` | ignores it | make a revision of the source the sources described -- an edit, drafted; the end of a step; undo, redo, revert to the commit, commit -- and draw what it makes |
 | `message(&mut self, Message) -> bool` | panics | a message from the host or another app (§3.1); say whether the scene has to be built again |
 | `outbox(&mut self) -> Vec<Message>` | none | what the app asks of its host, taken after each message, intent and build (§3.1) |

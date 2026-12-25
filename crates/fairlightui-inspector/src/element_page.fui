@@ -1,12 +1,12 @@
-// The sidebar's finish page: a click on the scene picks a surface, and each
+// The sidebar's element page: a click on the scene picks a surface, and each
 // slider rewrites a literal in the file it was made from: drafted, drawn at
 // once, and written when committed. The first rewrite whichever literal of
 // what the finish was made of is chosen.
 //
-//     use "finish_page.fui" as finish_page
-//     finish_page { id = finish; grow = 1 }
+//     use "element_page.fui" as element_page
+//     element_page { id = element; grow = 1 }
 //
-// The Rust behind it, `FinishPage` in `sidebar.rs`, writes what the viewer's
+// The Rust behind it, `ElementPage` in `sidebar.rs`, writes what the viewer's
 // `Picker` shows here, and hands it what a control writes: a literal or a
 // property chosen, a slider moved, a material or a word named, a boolean
 // set, a material's pattern or grain switched.

@@ -845,7 +845,7 @@ overlay's, the colours on the colourer's. Reading the document again
 for every keystroke, which came with the drafts' path as the finish
 page's sliders use it, is not what costs; a frame that says where
 everything is written is, and the panel asks for those as the browser
-and the finish page do, every frame of an animated document. A quarter
+and the element page do, every frame of an animated document. A quarter
 and more of that was the line of each literal found by counting the
 `\n`s before it, for every literal of every frame; modules now keep
 where their lines start. What is left is spread over explaining every

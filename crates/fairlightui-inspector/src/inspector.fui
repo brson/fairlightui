@@ -1,10 +1,10 @@
 // The viewer's sidebar: the switches for the stages of the lighting model;
-// or, on the finish page, the finish of a surface picked in the scene; or,
+// or, on the element page, the finish of a surface picked in the scene; or,
 // on the lighting page, the rig the document writes.
 //
 // This file is the sidebar's frame: folding it away, which page it shows,
 // and its width. The pages are components of their own, `rig_page.fui`,
-// `finish_page.fui` and `lighting_page.fui`, each with Rust behind it, as
+// `element_page.fui` and `lighting_page.fui`, each with Rust behind it, as
 // this file has: `sidebar.rs`. What the viewer does whichever page is
 // shown -- the drafts, the zoom and the scheme -- is the top bar's,
 // `topbar.fui`. The state they show is the viewer's -- the rig is
@@ -21,7 +21,7 @@ use uilib/sash as lib_sash
 use uilib/float_switch as lib_float_switch
 use "sidebar_style.fui" as style
 use "rig_page.fui" as rig_page
-use "finish_page.fui" as finish_page
+use "element_page.fui" as element_page
 use "lighting_page.fui" as lighting_page
 
 // What is here is only what it is before the first frame, which is also
@@ -45,7 +45,7 @@ model {
   collapsed: bool = false
   // Not drawn at all, so the whole window is the scene's.
   hidden: bool = false
-  // 0 for the rig, 1 for the finish page, 2 for the lighting page.
+  // 0 for the rig, 1 for the element page, 2 for the lighting page.
   mode: int = 0
 }
 
@@ -56,7 +56,7 @@ let row = style.row
 let label = style.label
 
 // The shortest the contents fit in: room for five sliders, which holds the
-// finish page's albedo and three of a material's, and clips the rest, as
+// element page's albedo and three of a material's, and clips the rest, as
 // the lighting page does.
 let page_h = 5 * style.slider_h + 4 * gap + 2 * style.inner
 let min_h = 2 * pad + 2 * row + page_h + 2 * gap
@@ -103,7 +103,7 @@ scene {
           h = row; gap = tight; align = stretch
 
           lib_switch { id = mode_rig; grow = 1; h = row; slot = model.mode; value = 0; label = "RIG" }
-          lib_switch { id = mode_finish; grow = 1; h = row; slot = model.mode; value = 1; label = "FINISH" }
+          lib_switch { id = mode_element; grow = 1; h = row; slot = model.mode; value = 1; label = "ELEMENT" }
           lib_switch { id = mode_lighting; grow = 1; h = row; slot = model.mode; value = 2; label = "LIGHTING" }
         }
 
@@ -111,7 +111,7 @@ scene {
           lighting_page { id = lighting; grow = 1 }
         }
         if model.mode == 1 {
-          finish_page { id = finish; grow = 1 }
+          element_page { id = element; grow = 1 }
         }
         if model.mode == 0 {
           rig_page { id = rig; grow = 1 }
