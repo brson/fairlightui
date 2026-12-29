@@ -1,4 +1,4 @@
-# Bot docs
+# FairlightUI Botdocs
 
 Documentation maintained by Claude sessions,
 published under `botdocs/` on the website.

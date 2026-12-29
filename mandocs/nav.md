@@ -1,4 +1,4 @@
-**[Fairlight UI](README.md)**
+**[FairlightUI](README.md)**
 
 ---
 

@@ -1,4 +1,4 @@
-**[Botdocs](README.md)**
+**[FairlightUI Botdocs](README.md)**
 
 ---
 

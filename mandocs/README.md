@@ -1,4 +1,4 @@
-# Fairlight UI
+# FairlightUI
 
 A native UI toolkit
 where all rendering primitives are
