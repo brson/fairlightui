@@ -307,3 +307,11 @@ pre code {
         padding: 0 1rem 2rem 1rem;
     }
 }
+
+/* The notice atop every botdocs page, pointing to the docs for humans. */
+.botdocs-banner {
+    border-left: 3px solid var(--accent);
+    padding-left: 1rem;
+    font-style: italic;
+    color: var(--text-dim);
+}
