@@ -37,9 +37,15 @@ it; `just doc` publishes a stub page in its place.
 | `target/site-code/code/` | `/code/` | API docs and source browser, from `just doc-code` |
 
 Each of `mandocs/` and `botdocs/` has a `template.html` and a `nav.md`, the
-sidebar; `mandocs/` also has `posts-template.html` and `post-template.html`.
+sidebar's contents; `mandocs/` also has `posts-template.html` and `post-template.html`.
 `botdocs/` uses `mandocs/style.css`. A `README.md` is published as the
 directory's `index.html`.
+
+The layout follows datalove's and synth4's: no header bar, only a sidebar,
+collapsed to its icon (Lucide's `sun`, `icon_logo`) until it is clicked. Opened,
+it shows the doc set's `nav.md` and, below it, the links every page has --
+docs, bot docs, posts and RSS -- which the templates write, so `nav.md` does
+not repeat them.
 
 Links in the markdown are written as they read on GitHub, against the source
 files, and pipeliner rewrites them to the published pages. The templates' link

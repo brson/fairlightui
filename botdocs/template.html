@@ -12,29 +12,28 @@
     {% endif %}
 </head>
 <body>
-    <header class="site-header">
-        <a class="site-title" href="{{ home_link }}">{{ icon_home | safe }}<span>Fairlight UI</span></a>
-        <nav class="site-nav">
-            <a href="{{ home_link }}">{{ icon_book | safe }}<span>Docs</span></a>
-            <a href="{{ botdocs_link }}">{{ icon_bot | safe }}<span>Bot docs</span></a>
-            <a href="{{ posts_link }}">{{ icon_posts | safe }}<span>Posts</span></a>
-            <a href="{{ path_prefix }}../posts.xml">{{ icon_rss | safe }}<span>RSS</span></a>
-        </nav>
-    </header>
-    <div class="site-body">
-        {% if nav_html %}
-        <aside class="site-sidebar">
+    <nav id="navbar">
+        <button class="nav-logo" type="button" aria-label="Contents" aria-controls="nav-links"
+                onclick="this.setAttribute('aria-expanded', document.getElementById('navbar').classList.toggle('expanded'))"
+                aria-expanded="false">{{ icon_logo | safe }}</button>
+        <div class="nav-links" id="nav-links">
             {{ nav_html | safe }}
-        </aside>
-        {% endif %}
-        <main>
-            {{ content | safe }}
-        </main>
-    </div>
-    <footer class="site-footer">
-        Set in <a href="{{ fonts_license_url }}">Roboto</a>
-        and icons by <a href="{{ icons_license_url }}">Lucide</a>,
-        as the toolkit is.
-    </footer>
+            <hr>
+            <ul class="site-links">
+                <li><a href="{{ home_link }}">{{ icon_book | safe }}<span>Docs</span></a></li>
+                <li><a href="{{ botdocs_link }}">{{ icon_bot | safe }}<span>Bot docs</span></a></li>
+                <li><a href="{{ posts_link }}">{{ icon_posts | safe }}<span>Posts</span></a></li>
+                <li><a href="{{ path_prefix }}../posts.xml">{{ icon_rss | safe }}<span>RSS</span></a></li>
+            </ul>
+        </div>
+    </nav>
+    <main>
+        {{ content | safe }}
+        <footer class="site-footer">
+            Set in <a href="{{ fonts_license_url }}">Roboto</a>
+            and icons by <a href="{{ icons_license_url }}">Lucide</a>,
+            as the toolkit is.
+        </footer>
+    </main>
 </body>
 </html>

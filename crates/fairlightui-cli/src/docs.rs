@@ -39,7 +39,7 @@ const CATEGORIES: &[&str] = &["design", "devlog", "milestone"];
 
 /// The icons the templates draw, by template variable and Lucide name.
 const ICONS: &[(&str, &str)] = &[
-    ("icon_home", "house"),
+    ("icon_logo", "sun"),
     ("icon_bot", "bot"),
     ("icon_book", "book-open"),
     ("icon_posts", "newspaper"),
