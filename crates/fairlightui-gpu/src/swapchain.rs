@@ -81,7 +81,11 @@ impl Swapchain {
     /// `VK_TIMEOUT` now and then, and wgpu made it a validation error, so a
     /// phone rotated while a frame was in flight panicked. Waited for here
     /// in slices first, wgpu's own wait finds the work done.
+    ///
+    /// Not on the web, where no wait can end: a WebGL fence is signalled only
+    /// once the page yields, and the browser orders the work itself.
     fn configure(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
         crate::wait_for_gpu(&self.device, None);
         self.surface.configure(&self.device, &self.config);
     }

@@ -332,8 +332,10 @@ struct StrokeInst {
 struct Instance {
     rect: [f32; 4],
     radius: [f32; 4],
-    color_a: [f32; 4],
-    color_b: [f32; 4],
+    /// The face's two colours, the solid or the gradient's start and its end,
+    /// as [`pack_unorm16`] packs them: one attribute rather than two, to stay
+    /// under [`RECT_ATTRIBUTES`].
+    face: [u32; 4],
     grad: [f32; 4],
     border_color: [f32; 4],
     surface: [f32; 4],
@@ -367,6 +369,24 @@ struct Instance {
     /// for a solid band, which the shader then draws the same whichever way
     /// the two run.
     border_to: [f32; 4],
+}
+
+/// The vertex attributes the rect shaders can have: WebGL2's sixteen, less
+/// the two that `vertex_index` and `instance_index` take.
+///
+/// Mesa's GL counts those built-ins as attributes, and Firefox, which knows
+/// Mesa misbehaves past its limit, refuses to link a program over it. wgpu
+/// cannot see that, so a native test would pass a pipeline Firefox rejects.
+const RECT_ATTRIBUTES: usize = 16 - 2;
+
+const _: () = assert!(std::mem::size_of::<Instance>() / 16 <= RECT_ATTRIBUTES);
+
+/// Two colours as four pairs of 16-bit unorms, as WGSL's `pack2x16unorm`
+/// packs them.
+fn pack_unorm16(a: [f32; 4], b: [f32; 4]) -> [u32; 4] {
+    let q = |x: f32| (0.5 + 65535.0 * x.clamp(0.0, 1.0)).floor() as u32;
+    let pair = |lo: f32, hi: f32| q(lo) | (q(hi) << 16);
+    [pair(a[0], a[1]), pair(a[2], a[3]), pair(b[0], b[1]), pair(b[2], b[3])]
 }
 
 /// Every full-resolution attachment a frame needs, kept between frames.
@@ -1153,8 +1173,7 @@ fn rect_instance(
     Instance {
         rect: [rect.x, rect.y, rect.w, rect.h],
         radius: radius_array(radius),
-        color_a,
-        color_b,
+        face: pack_unorm16(color_a, color_b),
         // `z` is the band's layers slot. It was a flag saying whether the fill
         // was a gradient, which the direction already says, and the instance
         // is at the varying limit with nowhere else to put it.
@@ -1567,7 +1586,13 @@ const GPU_WAIT_SLICE: std::time::Duration = std::time::Duration::from_secs(1);
 /// tenth of a second into a frame that, drawn without waiting for it, came
 /// out. On a driver that gets the unbounded wait right this is the same
 /// wait.
+///
+/// It panics on the web rather than spinning: a WebGL fence is signalled only
+/// once the page yields, so the wait would never end, and the page would hang.
 fn wait_for_gpu(device: &wgpu::Device, submission: Option<wgpu::SubmissionIndex>) {
+    if cfg!(target_arch = "wasm32") {
+        panic!("waiting for the GPU cannot finish on the web");
+    }
     loop {
         let wait = wgpu::PollType::Wait { submission_index: submission.clone(), timeout: Some(GPU_WAIT_SLICE) };
         match device.poll(wait) {
@@ -2249,9 +2274,10 @@ impl Renderer {
         // Instance layouts mirror the structs, a vec4 at a time, and are
         // counted from them so a lane added to one cannot be left unread.
         let vec4s = |size: usize| 0..(size / 16) as u32;
+        let face = (std::mem::offset_of!(Instance, face) / 16) as u32;
         let attrs: Vec<wgpu::VertexAttribute> = vec4s(std::mem::size_of::<Instance>())
             .map(|i| wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x4,
+                format: if i == face { wgpu::VertexFormat::Uint32x4 } else { wgpu::VertexFormat::Float32x4 },
                 offset: (i * 16) as u64,
                 shader_location: i,
             })

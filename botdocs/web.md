@@ -82,9 +82,15 @@ is where WebGPU's validation errors go.
 Firefox is a different engine in every part that matters here -- its own
 JavaScript collector, its own WebGL, and WebGPU off on Linux -- and has found
 a bug Chromium did not. `npx playwright-core install firefox` fetches one
-into the same cache, and `firefox.launch({ headless: true })` from
-`playwright-core` runs it, drawing on WebGL2. Run a demo there for longer
-than a glance: what it found happened ten seconds in.
+into the same cache; on Ubuntu 26.04, which Playwright does not list, prefix
+it with `PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64`. Headless Firefox
+gets no WebGL in a sandbox, so launch it with `headless: false` under
+`LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a`, which draws on WebGL2 over Mesa's
+llvmpipe -- the same Mesa that Firefox works around below. Run a demo there
+for longer than a glance: what it found happened ten seconds in.
+
+A page that hangs is the wasm spinning. Chromium can say where: a CDP
+session's `Debugger.pause` reports the stack, by Rust function names.
 
 This is worth doing for any shader change. Chromium compiles WGSL with Tint,
 which is stricter than naga, the compiler every native test uses: the first
@@ -118,6 +124,20 @@ needs `INDEPENDENT_BLEND`, and every page panicked at startup on WebGL2.
 `Renderer::with_adapter` now asks the adapter and builds that pipeline only
 where it can. A pipeline whose targets differ in blend or write mask wants
 the same; run the swatches on WebGL2 after adding one.
+
+Nor is the attribute limit quite 16. Mesa's GL counts `vertex_index` and
+`instance_index` as vertex attributes, and Firefox, on Mesa, refuses to link
+a program whose count goes over the limit ("Number of attributes exceeds
+Mesa's reported max attribute count"). wgpu does not count them, so the rect
+instance, which reads both, had 15 attributes, passed every native test, and
+panicked every page in Firefox on Linux. It is held to 14 by a compile-time
+assertion (`RECT_ATTRIBUTES`), the face's two colours riding as packed
+unorms in one.
+
+Nothing on the web can wait for the GPU: a WebGL fence is signalled only once
+the page yields, so a wait in a loop spins forever. `wait_for_gpu` panics on
+wasm rather than hang, and the swapchain does not wait before configuring
+there. One that did hung every page at its first resize.
 
 ## Checking a kept frame in the browser
 

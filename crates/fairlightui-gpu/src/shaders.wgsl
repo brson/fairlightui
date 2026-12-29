@@ -264,26 +264,30 @@ fn textured(slot: f32, s: Surface, p: vec2<f32>, centre: vec2<f32>, angle: f32, 
 struct Instance {
     @location(0) rect: vec4<f32>,          // x, y, w, h in logical px
     @location(1) radius: vec4<f32>,        // tl, tr, br, bl
-    @location(2) color_a: vec4<f32>,       // linear; solid, or gradient start
-    @location(3) color_b: vec4<f32>,       // gradient end
-    @location(4) grad: vec4<f32>,          // dir.xy (zero for a solid fill), the band's layers slot, border_width
-    @location(5) border_color: vec4<f32>,
-    @location(6) surface: vec4<f32>,       // elevation, roughness, the profile's plane, profile kind
-    @location(7) misc: vec4<f32>,          // profile param, dim, metallic, specular
-    @location(8) clip: vec4<f32>,          // x, y, w, h in logical px
-    @location(9) grain: vec4<f32>,         // see `grain_vector`
-    @location(10) emission: vec4<f32>,     // premultiplied light this makes; w the face's layers slot
+    // The face's two colours, linear, the solid or the gradient's start and
+    // its end, as four pairs of 16-bit unorms: `RectOut::face` as it is,
+    // packed on the CPU. One attribute rather than two, because Mesa's GL
+    // counts `vertex_index` and `instance_index` against the sixteen
+    // attributes, and Firefox refuses a program that goes over.
+    @location(2) face: vec4<u32>,
+    @location(3) grad: vec4<f32>,          // dir.xy (zero for a solid fill), the band's layers slot, border_width
+    @location(4) border_color: vec4<f32>,
+    @location(5) surface: vec4<f32>,       // elevation, roughness, the profile's plane, profile kind
+    @location(6) misc: vec4<f32>,          // profile param, dim, metallic, specular
+    @location(7) clip: vec4<f32>,          // x, y, w, h in logical px
+    @location(8) grain: vec4<f32>,         // see `grain_vector`
+    @location(9) emission: vec4<f32>,      // premultiplied light this makes; w the face's layers slot
     // The band's own three terms -- a lit ring on an unlit face, a brushed rim
     // on a plastic one. `w` of each carries the band's grain strength and
     // angle; see `border_grain_of`.
-    @location(11) border_emission: vec4<f32>,
-    @location(12) border_material: vec4<f32>,
+    @location(10) border_emission: vec4<f32>,
+    @location(11) border_material: vec4<f32>,
     // The command's texture seed, the angle the band's colours run at, and a
     // series' first column in the curve texture and its count; no columns is
     // an ordinary rect.
-    @location(13) seed: vec4<f32>,
+    @location(12) seed: vec4<f32>,
     // The colour the band runs to, `border_color` being where it starts.
-    @location(14) border_to: vec4<f32>,
+    @location(13) border_to: vec4<f32>,
 };
 
 struct RectOut {
@@ -295,10 +299,10 @@ struct RectOut {
     // neighbours ride with it for nothing.
     @location(1) @interpolate(flat) seed: vec4<f32>,
     @location(2) radius: vec4<f32>,
-    // The face's two colours, as four pairs of 16-bit unorms: `color_a` and
-    // `color_b` on the instance. Packed because the band's gradient needed a
-    // varying and the rect was at the limit. An albedo lands in an 8-bit
-    // target, so clamping it to [0, 1] here loses nothing a plausible one
+    // The face's two colours, as four pairs of 16-bit unorms: `face` on the
+    // instance. Packed because the band's gradient needed a varying and the
+    // rect was at the limit. An albedo lands in an 8-bit target, so clamping
+    // it to [0, 1] in packing loses nothing a plausible one
     // has, and 16 bits hold it to a part in sixty thousand.
     //
     // Not halves: `pack2x16float` needs `SHADER_F16_IN_F32`, which wgpu
@@ -352,12 +356,7 @@ fn rect_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32, ins
     out.frame = vec4<f32>(local, inst.rect.zw);
     out.seed = inst.seed;
     out.radius = inst.radius;
-    out.face = vec4<u32>(
-        pack2x16unorm(inst.color_a.xy),
-        pack2x16unorm(inst.color_a.zw),
-        pack2x16unorm(inst.color_b.xy),
-        pack2x16unorm(inst.color_b.zw),
-    );
+    out.face = inst.face;
     // CSS's convention, as `brush_lanes` turns the face's angle: 0 points up.
     let angle = inst.seed.y;
     out.band = vec4<u32>(
@@ -402,7 +401,7 @@ fn rect_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32, ins
 // been shaded: skipping it draws the same frame.
 @vertex
 fn occluder_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32, inst: Instance) -> @builtin(position) vec4<f32> {
-    let face = inst.color_a.a >= 1.0 && (all(inst.grad.xy == vec2<f32>(0.0)) || inst.color_b.a >= 1.0);
+    let face = (inst.face.y >> 16u) == 0xffffu && (all(inst.grad.xy == vec2<f32>(0.0)) || (inst.face.w >> 16u) == 0xffffu);
     let band = inst.grad.w <= 0.0 || (inst.border_color.a >= 1.0 && inst.border_to.a >= 1.0);
     let r = max(max(inst.radius.x, inst.radius.y), max(inst.radius.z, inst.radius.w));
     let tall = vi >= 6u;
