@@ -21,7 +21,7 @@
             <hr>
             <ul class="site-links">
                 <li><a href="{{ home_link }}">{{ icon_book | safe }}<span>Docs</span></a></li>
-                <li><a href="{{ botdocs_link }}">{{ icon_bot | safe }}<span>Bot docs</span></a></li>
+                <li><a href="{{ botdocs_link }}">{{ icon_bot | safe }}<span>Botdocs</span></a></li>
                 <li><a href="{{ posts_link }}">{{ icon_posts | safe }}<span>Posts</span></a></li>
                 <li><a href="{{ path_prefix }}posts.xml">{{ icon_rss | safe }}<span>RSS</span></a></li>
             </ul>
@@ -30,9 +30,6 @@
     <main>
         {{ content | safe }}
         <footer class="site-footer">
-            Set in <a href="{{ fonts_license_url }}">Roboto</a>
-            and icons by <a href="{{ icons_license_url }}">Lucide</a>,
-            as the toolkit is.
         </footer>
     </main>
 </body>
